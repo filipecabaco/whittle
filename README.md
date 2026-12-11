@@ -8,7 +8,7 @@ Makes and runs micro models: small, offline, and good at one job.
 `whittle run` answers a request. A small router decides which micro model should take it, and says so if none should. It isn't a language model: it compares the request with ones each model is known to handle (`requests.txt` and its practice examples). `whittle route` shows what it picks.
 `whittle models` lists every model by what it's for and what it takes to run: no model at all (a program such as `date` works it out), a `tiny` or `medium` model, or a `large` one. Whittle picks the one that needs least. What's plain from the words is settled by rules, however long the request. A short request that isn't plain is put to the medium model, which takes about half a second. Anything else is left to the large model, as a wrong answer costs more than a slow one. Of 40 requests nobody had tuned it on, it sent 15 of 20 to the right small model, 1 to the wrong one, and left 18 of 20 alone that it should have.
 
-Whittle comes with `react`, `elixir`, `rust`, `typescript` and `sql`, which write code and need the large model. Each answer is tried in its lab. `to-json`, `plain` and `triage` are medium. The scores in `whittle models` are from tasks someone else wrote.
+Whittle comes with `react`, `elixir`, `rust`, `typescript` and `sql`, which write code and need the large model. Each answer is tried in its lab. `to-json`, `plain` and `triage` are medium. The code models' scores in `whittle models` are from tasks someone else wrote. The medium ones' are from tests written alongside them, so they're kinder.
 
 `whittle attach pi` adds them"""},
  {"## Using it from other tools\n", ~S"""
@@ -63,6 +63,11 @@ Linear is connected by signing in, in your browser, the first time it's needed. 
 Signing in is OAuth with PKCE, so there's no app secret to steal. GitHub and Supabase are read with `gh` and `supabase`, which have their own.
 
 ## Sharing models
+
+`whittle search` lists models people have shared, and `whittle add NAME` adds one. They're listed in `docs/index.json`, which the website shows too. Each stays in its author's GitHub repository, and the list pins it to a commit and the file's SHA-256, so what's added is what was listed, whatever changes there later. Being listed isn't being trusted: it's checked like any other, and every command it has is shown before it's added.
+
+`whittle publish NAME` shares one of yours. It saves the file for you to read first, then, with `gh` and asking before each step, puts it in your public `whittle-models` repository and opens a pull request to list it.
+
 
 A model is one file, so people can pass them around. `whittle share NAME` saves one, without your own requests. `whittle add FILE` adds one, and so does `whittle add someone/their-models`, for a GitHub repository with models in `models/NAME/model.json`. The ones in `models/` here are added the same way.
 

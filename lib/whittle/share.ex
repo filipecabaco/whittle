@@ -46,7 +46,8 @@ defmodule Whittle.Share do
     cond do
       File.regular?(source) -> {:ok, [source]}
       source =~ ~r{\A[A-Za-z0-9][\w-]*/[A-Za-z0-9_][\w.-]*\z} -> clone(source, run)
-      true -> {:error, "Give a file, or a GitHub repository such as someone/their-models."}
+      source =~ ~r/\A[a-z][a-z0-9-]{0,39}\z/ -> with({:ok, file, _} <- Whittle.Index.fetch(source), do: {:ok, [file]})
+      true -> {:error, "Give a shared model's name, a file, or a GitHub repository such as someone/their-models."}
     end
     |> case do
       {:ok, files} -> check_all(files)

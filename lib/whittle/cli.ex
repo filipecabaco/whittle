@@ -60,9 +60,11 @@ defmodule Whittle.CLI do
     whittle attach raycast        add them to Raycast
 
   Share
-    whittle add FILE              add a model someone made, or a GitHub repository of them
+    whittle search [WORDS]        find models people have shared
+    whittle add NAME              add one of those (or a FILE, or a GitHub repository of them)
     whittle remove NAME           remove one you added
     whittle share NAME            save a model as a file to give someone
+    whittle publish NAME          share it with everyone, from your GitHub, and ask for it to be listed
 
   Build
     whittle missed                show requests no model was right for
@@ -534,6 +536,29 @@ defmodule Whittle.CLI do
   end
 
   defp run(["remove", name]), do: Share.remove(name)
+
+  defp run(["search" | words]) do
+    with {:ok, list} <- Whittle.Index.all() do
+      case Whittle.Index.search(list, Enum.join(words, " ")) do
+        [] ->
+          {:ok, "None found."}
+
+        found ->
+          {:ok,
+           Enum.map_join(found, "\n", &"#{String.pad_trailing(&1["name"], 16)}#{&1["about"]}  (by #{&1["author"]})") <>
+             "\n\nTo add one: whittle add NAME"}
+      end
+    end
+  end
+
+  defp run(["publish", name]) do
+    with {:ok, text} <- Share.export(name) do
+      file = "#{name}.model.json"
+      File.write!(file, text)
+      IO.puts("This is what everyone will see: #{file}\nYour own requests stay here. Read it, as it can't be taken back.\n")
+      Whittle.Publish.run(name, &yes?("#{&1} [y/N] "), &IO.puts/1)
+    end
+  end
 
   defp run(["share", name]) do
     file = "#{name}.model.json"

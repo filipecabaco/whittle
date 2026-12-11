@@ -1,0 +1,45 @@
+{
+  "models": [
+    {
+      "about": "Git repositories on this Mac",
+      "author": "filipecabaco",
+      "commit": "c321bb5bb6b0e9dac6e83cbfb10b54de3e1d5899",
+      "kind": "cli",
+      "name": "git",
+      "path": "models/git/model.json",
+      "repo": "filipecabaco/whittle",
+      "sha256": "c9639e222b3eb209174c1e1e8c3d7728d3d423d2029d5ee38cd242cc63a7c1ab"
+    },
+    {
+      "about": "GitHub pull requests, issues and workflow runs",
+      "author": "filipecabaco",
+      "commit": "c321bb5bb6b0e9dac6e83cbfb10b54de3e1d5899",
+      "kind": "cli",
+      "name": "github",
+      "path": "models/github/model.json",
+      "repo": "filipecabaco/whittle",
+      "sha256": "7a2e708be6627d0ae217086006363d2228c7ee8a0a3aac17330543cb29e5c873"
+    },
+    {
+      "about": "Linear issues, projects and cycles",
+      "author": "filipecabaco",
+      "commit": "c321bb5bb6b0e9dac6e83cbfb10b54de3e1d5899",
+      "kind": "cli",
+      "name": "linear",
+      "path": "models/linear/model.json",
+      "repo": "filipecabaco/whittle",
+      "sha256": "1b0c4c51e3dae0f99caa7b5598e75433830575ef0a27bd98a147123949c28a20"
+    },
+    {
+      "about": "Supabase projects, and Supabase running on this Mac",
+      "author": "filipecabaco",
+      "commit": "c321bb5bb6b0e9dac6e83cbfb10b54de3e1d5899",
+      "kind": "cli",
+      "name": "supabase",
+      "path": "models/supabase/model.json",
+      "repo": "filipecabaco/whittle",
+      "sha256": "930e928604089105cfb91379513ffa72a99a374aa0fdc83981627474d56e8cc1"
+    }
+  ]
+}
+
