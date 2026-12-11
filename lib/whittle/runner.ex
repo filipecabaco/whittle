@@ -1,7 +1,7 @@
 defmodule Whittle.Runner do
   @moduledoc "Answers requests with micro models. Keeps one model process open once it's needed, and takes requests in turn."
   use GenServer
-  alias Whittle.{Missed, Models, Router, Shell, Talk, Worker}
+  alias Whittle.{Decide, Harness, Look, Missed, Models, Router, Shell, Talk, Worker, Writer}
 
   def start_link(opts \\ []), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 
@@ -11,6 +11,14 @@ defmodule Whittle.Runner do
   """
   def ask(request, opts \\ []), do: GenServer.call(__MODULE__, {:ask, request, opts}, 120_000)
 
+  @doc "Which model something's for, by asking a small one. Nil if that can't be done."
+  def sort(request) do
+    if Process.whereis(__MODULE__) == nil, do: GenServer.start(__MODULE__, [], name: __MODULE__)
+    GenServer.call(__MODULE__, {:sort, request}, 6_000)
+  catch
+    :exit, _ -> nil
+  end
+
   @impl true
   def init(_) do
     Process.flag(:trap_exit, true)
@@ -18,9 +26,21 @@ defmodule Whittle.Runner do
   end
 
   @impl true
-  def handle_call({:ask, request, opts}, _, s) do
-    s = fresh(s)
+  def handle_call({:ask, request, opts}, from, s) do
+    case opts[:model] == nil && Look.asked(request) do
+      text when is_binary(text) -> {:reply, {:ok, %{model: "looks", answer: text}}, s}
+      _ -> pick(request, opts, from, fresh(s))
+    end
+  end
 
+  def handle_call({:sort, request}, _, s) do
+    case worker(s.port) do
+      {:ok, port} -> {:reply, Decide.sort(port, request), %{s | port: port}}
+      _ -> {:reply, nil, s}
+    end
+  end
+
+  defp pick(request, opts, _, s) do
     with {:ok, name} <- choose(s.router, request, opts),
          {:ok, model} <- Models.get(name),
          {:ok, port} <- worker(s.port) do
@@ -85,22 +105,20 @@ defmodule Whittle.Runner do
   defp answer(_, %{"kind" => "tool"} = model, _, _), do: {:error, "Use #{model["name"]} with: #{model["use"]}"}
   defp answer(port, %{"kind" => "text"} = model, request, _), do: Talk.say(port, model, request)
 
+  defp answer(port, %{"kind" => "writer"} = model, request, _), do: Writer.say(port, model, request)
+
   defp answer(port, %{"kind" => "command"} = model, request, data) do
     fields = %{
       model: model["base"],
       adapter: Models.adapter(model),
       instructions: Shell.instructions(),
-      examples: Shell.examples(),
-      inputs: [input(request, data)]
+      examples: Shell.examples()
     }
 
-    with {:ok, %{"texts" => [text]}} <- Worker.call(port, "generate", fields) do
-      command = Shell.extract(text)
-
-      case Shell.Command.parse(command) do
-        {:ok, _} -> {:ok, command}
-        {:error, why} -> {:error, "#{model["name"]} couldn't answer this (#{why})."}
-      end
+    case Harness.run(Harness.of(model), input(request, data), Harness.asking(port, fields)) do
+      {:ok, command, _} -> {:ok, command}
+      {:wrong, _, why, _} -> {:error, "#{model["name"]} couldn't answer this (#{why})."}
+      error -> error
     end
   end
 end

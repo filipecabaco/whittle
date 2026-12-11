@@ -1,0 +1,25 @@
+{
+  "about": "Write React components",
+  "examples": [],
+  "harness": {
+    "check": [
+      "react",
+      "usable"
+    ],
+    "finish": [
+      {
+        "add": "look",
+        "check": [
+          "same",
+          "style"
+        ]
+      }
+    ],
+    "tries": 1
+  },
+  "instructions": "You write React 19 components in plain JavaScript.\n\nFirst plan in at most six short lines: what state there is, what changes it, and every exact text to show. Then reply with one complete file in a single jsx code block, under 80 lines.\n\n- No styling, no comments and no TypeScript. Import everything you use, only from react and react-dom.\n- The component is the one and only default export. Don't render it yourself.\n- Copy every label, text, name and starting value exactly as given. Show a text in one element, such as {`Total: ${n}`}.\n- Give each input a label with htmlFor, or an aria-label.\n- Work out what can be worked out while rendering. Don't store it.",
+  "kind": "writer",
+  "name": "react",
+  "score": [31,38],
+  "size": "large"
+}

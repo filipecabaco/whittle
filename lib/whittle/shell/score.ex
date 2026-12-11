@@ -1,6 +1,6 @@
 defmodule Whittle.Shell.Score do
   @moduledoc "Scores the shell helper on its 100 tests."
-  alias Whittle.{Models, Shell, Worker}
+  alias Whittle.{Harness, Models, Shell, Worker}
 
   def run(name, on_event \\ fn _ -> :ok end) do
     tests = Shell.tests()
@@ -13,18 +13,16 @@ defmodule Whittle.Shell.Score do
            examples: Shell.examples(),
            inputs: Enum.map(tests, &Shell.prompt/1)
          },
-         {:ok, reply} <- Worker.with(&Worker.call(&1, "generate", fields, on_event)) do
+         {:ok, reply} <- Worker.with(&answers(&1, model, fields, on_event)) do
       rows =
-        for {test, text} <- Enum.zip(tests, reply["texts"]) do
-          command = Shell.extract(text)
-
+        for {test, {command, tries}} <- Enum.zip(tests, reply["answers"]) do
           why =
             case Shell.mark(test, command) do
               :pass -> nil
               {:fail, why} -> why
             end
 
-          %{"id" => test.id, "kind" => test.kind, "command" => command, "pass" => why == nil, "why" => why}
+          %{"id" => test.id, "kind" => test.kind, "command" => command, "pass" => why == nil, "why" => why, "tries" => tries}
         end
 
       result = %{
@@ -38,6 +36,24 @@ defmodule Whittle.Shell.Score do
       File.mkdir_p!(Path.dirname(file))
       File.write!(file, JSON.encode!(result))
       {:ok, result}
+    end
+  end
+
+  # As it would answer anyone, with what's wrong put right.
+  defp answers(port, model, fields, on_event) do
+    with {:ok, reply} <- Worker.call(port, "generate", fields, on_event) do
+      ask = Harness.asking(port, Map.delete(fields, :inputs))
+
+      answers =
+        for {input, text} <- Enum.zip(fields.inputs, reply["texts"]) do
+          case Harness.run(Harness.of(model), input, ask, first: text) do
+            {:ok, command, info} -> {command, info.tries}
+            {:wrong, text, _, info} -> {Shell.extract(text), info.tries}
+            _ -> {Shell.extract(text), 0}
+          end
+        end
+
+      {:ok, Map.put(reply, "answers", answers)}
     end
   end
 

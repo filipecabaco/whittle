@@ -23,4 +23,12 @@ defmodule Whittle.ServiceTest do
   test "asks for JSON" do
     assert Service.call(%{Plug.Test.conn(:post, "/ask", "hi") | host: "localhost"}, []).status == 400
   end
+
+  test "deciding for Pi is only there when it's asked for" do
+    for path <- ["/turn", "/here"] do
+      conn = %{Plug.Test.conn(:post, path, ~s({"text": "git status", "pid": 99})) | host: "localhost"}
+      assert Service.call(conn, []).status == 404
+      assert Service.call(conn, program: "x").status == 404
+    end
+  end
 end

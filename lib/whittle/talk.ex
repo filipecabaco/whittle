@@ -1,18 +1,30 @@
 defmodule Whittle.Talk do
   @moduledoc "Models that reply with a little text. Their instructions and examples are in model.json."
-  alias Whittle.{Models, Worker}
+  alias Whittle.{Harness, Ladder, Models, Skills, Writer}
 
   @doc "Asks one. The reply is checked, so a ramble or the wrong sort of thing is refused."
   def say(port, model, request) do
+    case Ladder.run(model, request, &write(port, &1, request)) do
+      {:ok, text, %{unchecked: []}} -> {:ok, text}
+      {:ok, text, %{unchecked: list}} -> {:ok, "#{text}\n\nWhittle couldn't check: #{Enum.join(list, ", ")}."}
+      {:wrong, _, _, _} -> {:error, "#{model["name"]} couldn't answer this."}
+      error -> error
+    end
+  end
+
+  @doc "The same, as `Whittle.Harness.run/4` says it."
+  def write(port, model, request, opts \\ []) do
+    h = Harness.of(model)
+
     fields = %{
-      model: model["base"],
+      model: Models.base(model),
       adapter: Models.adapter(model),
-      instructions: model["instructions"],
+      instructions: Writer.instructions(model, h.skills |> Skills.notes() |> Writer.suited(request)),
       examples: model["examples"] || [],
-      inputs: [request]
+      most: if(model["only"] == "text", do: 1000, else: 200)
     }
 
-    with {:ok, %{"texts" => [text]}} <- Worker.call(port, "generate", fields), do: check(model, text)
+    Harness.run(h, request, opts[:ask] || Harness.asking(port, fields), opts)
   end
 
   def check(%{"only" => "emoji"} = model, text) do

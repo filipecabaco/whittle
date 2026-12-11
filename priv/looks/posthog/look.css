@@ -1,0 +1,37 @@
+.look {
+  color-scheme: light;
+  --paper: #fcfcfa;
+  --well: #e5e7e0;
+  --line: #bfc1b7;
+  --edge: #6c6e63;
+  --ink: #23251d;
+  --soft: #4d4f46;
+  --main: #f7a501;
+  --main-deep: #dd9001;
+  --on-main: #23251d;
+  --tint: #fdf0d5;
+  --bad: #a02a22;
+  --bad-tint: #f7d6d3;
+  --wide: 34rem;
+  --pad: 24px;
+  --button-pad: 16px;
+  --shadow: none;
+  --field-line: var(--line);
+  --size: 15px;
+  --font: "IBM Plex Sans", system-ui, sans-serif;
+  --title: 24px;
+  --bold: 800;
+  --track: -0.02em;
+  --corner: 8px;
+  --control-corner: 6px;
+  --control: 40px;
+  --frame: 1px solid #bfc1b7;
+  --field: #ffffff;
+  --focus: #1d4ed8;
+  --link: #1d4ed8;
+  button { font-weight: 600; background: #e5e7e0; border-color: #bfc1b7; box-shadow: 0 2px 0 #bfc1b7; }
+  button:active:not(:disabled) { transform: translateY(2px); box-shadow: none; }
+  button:is([type=submit], form button:not([type]), :only-of-type):not(:is(li, td, th, [role=tablist]) *, :disabled) { border-color: #b17816; box-shadow: 0 2px 0 #b17816; }
+  label { font-weight: 600; }
+  th { text-transform: uppercase; font-size: 12px; letter-spacing: 0.04em; }
+}

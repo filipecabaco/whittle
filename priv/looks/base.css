@@ -1,0 +1,127 @@
+/* Every look has these rules. Its own file only says what differs. */
+.look {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: var(--wide);
+  margin: 0 auto;
+  padding: var(--pad);
+  background: var(--paper);
+  color: var(--ink);
+  border: var(--frame);
+  border-radius: var(--corner);
+  box-shadow: var(--shadow);
+  font: 400 var(--size)/1.5 var(--font);
+  font-variant-numeric: tabular-nums;
+  *, *::before, *::after { box-sizing: border-box; }
+
+  &, div, form, section, article, main, header, footer, nav, fieldset {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+  }
+  & > style { display: none; }
+  div, form, section, article, main, header, footer, nav, fieldset, ul, ol, table, p, h1, h2, h3, h4 { flex: 1 1 100%; min-width: 0; }
+  & > :is(div, form, main), form, main, section, article { row-gap: 16px; }
+  [hidden] { display: none; }
+
+  h1, h2, h3, h4, p { margin: 0; text-wrap: pretty; }
+  h1, h2 { font-size: var(--title); line-height: 1.25; font-weight: var(--bold); letter-spacing: var(--track); }
+  h3, h4 { font-size: 16px; line-height: 1.35; font-weight: 650; }
+  p { color: var(--soft); }
+  p:has(> strong), p > strong, p > b { color: var(--ink); }
+  a { color: var(--link); text-underline-offset: 3px; }
+  small { font-size: 13px; color: var(--soft); }
+  hr { flex: 1 1 100%; border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+  code, pre { font: 13px/1.5 ui-monospace, monospace; background: var(--well); border-radius: 6px; padding: 2px 6px; }
+  pre { flex: 1 1 100%; padding: 12px 16px; margin: 0; overflow: auto; }
+  img { max-width: 100%; border-radius: var(--control-corner); }
+
+  button {
+    min-height: var(--control);
+    padding: 0 var(--button-pad);
+    font: inherit;
+    font-weight: 550;
+    color: var(--ink);
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: var(--control-corner);
+    box-shadow: 0 1px 1px rgb(0 0 0 / 0.04);
+    cursor: pointer;
+    transition: background 120ms, border-color 120ms, transform 120ms;
+  }
+  button:hover:not(:disabled) { background: var(--well); border-color: var(--edge); }
+  button:active:not(:disabled) { transform: translateY(1px); }
+  button:is([type=submit], form button:not([type]), :only-of-type):not(:is(li, td, th, [role=tablist]) *, :disabled) {
+    color: var(--on-main);
+    background: var(--main);
+    border-color: transparent;
+  }
+  button:is([type=submit], form button:not([type]), :only-of-type):not(:is(li, td, th, [role=tablist]) *, :disabled):hover:not(:disabled) { background: var(--main-deep); }
+  button:disabled { color: var(--soft); background: var(--well); border-color: transparent; box-shadow: none; cursor: not-allowed; }
+  button:is([aria-pressed=true], [aria-current]:not([aria-current=false])) { color: var(--main); background: var(--tint); border-color: var(--main); }
+  button[aria-expanded] { flex: 1 1 100%; text-align: left; color: var(--ink); background: var(--well); border-color: transparent; }
+
+  label { font-size: 14px; font-weight: 550; color: var(--ink); }
+  label:has(+ :is(select, textarea, input:not([type=checkbox], [type=radio]))) { flex: 1 1 100%; margin-bottom: -8px; }
+  label:has(> :is(select, textarea, input:not([type=checkbox], [type=radio]))) { flex: 1 1 100%; display: grid; gap: 6px; }
+  label:has(> :is([type=checkbox], [type=radio])) { display: inline-flex; align-items: center; gap: 10px; font-weight: 400; font-size: 15px; }
+  label:has(> input) > input { width: 100%; }
+  label:has(> :is([type=checkbox], [type=radio])) > input { width: 18px; }
+  :is([type=checkbox], [type=radio]) + label { font-weight: 400; font-size: 15px; }
+  legend { font-weight: 650; padding: 0; margin-bottom: 8px; }
+  fieldset { border: 0; padding: 0; margin: 0; }
+
+  :is(select, textarea, input:not([type=checkbox], [type=radio], [type=range], [type=color])) {
+    flex: 1 1 200px;
+    min-width: 0;
+    min-height: var(--control);
+    padding: 8px 14px;
+    font: inherit;
+    color: var(--ink);
+    background-color: var(--field);
+    border: 1px solid var(--field-line);
+    border-radius: var(--control-corner);
+    transition: border-color 120ms;
+  }
+  :is(select, textarea, input):hover { border-color: var(--edge); }
+  textarea { flex-basis: 100%; min-height: 108px; resize: vertical; }
+  select:not([multiple]) {
+    appearance: none;
+    padding-right: 40px !important;
+    background-image: linear-gradient(45deg, transparent 50%, var(--soft) 50%), linear-gradient(135deg, var(--soft) 50%, transparent 50%);
+    background-size: 6px 6px;
+    background-position: calc(100% - 21px) 50%, calc(100% - 15px) 50%;
+    background-repeat: no-repeat;
+  }
+  ::placeholder { color: var(--soft); opacity: 1; }
+  :is([type=checkbox], [type=radio]) { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--main); }
+  :is([type=range], progress, meter) { flex: 1 1 200px; accent-color: var(--main); }
+  [aria-invalid=true] { border-color: var(--bad); }
+  :is(button, a, input, select, textarea, summary, [tabindex]):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+  ul, ol { list-style: none; margin: 0; padding: 0; }
+  li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+  li:first-child { border-top: 0; }
+  li > :is(span, label, div) { flex: 1 1 0; }
+  :is(li, td) button { min-height: 34px; padding: 0 12px; font-size: 14px; color: var(--ink); background: var(--paper); border-color: var(--line); }
+  :is(li, td) button:hover:not(:disabled) { background: var(--well); }
+  li ul { padding-left: 18px; }
+
+  table { width: 100%; border-collapse: collapse; }
+  caption { text-align: left; font-weight: 650; padding-bottom: 8px; }
+  th, td { padding: 11px 12px 11px 0; text-align: left; border-bottom: 1px solid var(--line); }
+  th { font-size: 13px; font-weight: 550; color: var(--soft); }
+  th button { min-height: 0; padding: 4px 8px; margin-left: -8px; font-size: 13px; color: var(--soft); background: none; border: 0; box-shadow: none; }
+  tbody tr:last-child td { border-bottom: 0; }
+
+  [role=tablist] { gap: 4px; padding: 4px; background: var(--well); border-radius: 12px; }
+  [role=tab] { flex: 1; min-height: 36px; padding: 0 12px; color: var(--soft); background: none; border-color: transparent; box-shadow: none; }
+  [role=tab][aria-selected=true] { color: var(--ink); background: var(--paper); box-shadow: 0 1px 3px rgb(0 0 0 / 0.14); }
+  [role=alert] { flex: 1 1 100%; padding: 10px 14px; font-size: 14px; color: var(--bad); background: var(--bad-tint); border-radius: var(--control-corner); }
+  [role=status] { color: var(--soft); }
+  :is(dialog, [role=dialog]) { padding: 20px; color: var(--ink); background: var(--well); border: 0; border-radius: 12px; }
+
+  @media (max-width: 480px) { padding: 20px; border-radius: 12px; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none; } }
+}

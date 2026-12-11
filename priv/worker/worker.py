@@ -216,7 +216,7 @@ def generate(request):
     inputs, texts, started = request["inputs"], [], time.time()
     for text in inputs:
         prompt = encode(tokenizer, request["instructions"], text, request.get("examples", []))
-        texts.append(mlx_generate(model, tokenizer, prompt=prompt, max_tokens=200))
+        texts.append(mlx_generate(model, tokenizer, prompt=prompt, max_tokens=request.get("most", 200)))
         if len(texts) % 10 == 0:
             reply(request["id"], event="progress", done=len(texts), total=len(inputs))
     reply(request["id"], ok=True, texts=texts, seconds=round(time.time() - started, 1), peak_gb=round(mx.get_peak_memory() / 1e9, 2))

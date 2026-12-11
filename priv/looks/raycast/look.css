@@ -1,0 +1,39 @@
+.look {
+  color-scheme: dark;
+  --paper: #0d0d0d;
+  --well: #1b1c1d;
+  --line: rgb(255 255 255 / 0.1);
+  --edge: rgb(255 255 255 / 0.28);
+  --ink: #f4f4f6;
+  --soft: #9c9c9d;
+  --main: #ffffff;
+  --main-deep: #e0e0e0;
+  --on-main: #18191a;
+  --tint: rgb(255 255 255 / 0.08);
+  --bad: #ff6161;
+  --bad-tint: rgb(255 97 97 / 0.15);
+  --wide: 34rem;
+  --size: 14px;
+  --font: Inter, system-ui, sans-serif;
+  --frame: 1px solid var(--line);
+  --shadow: none;
+  --field-line: var(--line);
+  --pad: 20px;
+  --title: 18px;
+  --bold: 500;
+  --track: 0;
+  --corner: 16px;
+  --control-corner: 8px;
+  --control: 36px;
+  --button-pad: 14px;
+  --field: #121212;
+  --link: #57c1ff;
+  --focus: #57c1ff;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06);
+  font-feature-settings: "calt", "kern", "liga", "ss03";
+  button { font-weight: 500; background: #1b1c1d; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.07); }
+  label { font-size: 13px; font-weight: 500; color: #cdcdcd; }
+  ul { margin: 0 -10px; }
+  li { border: 0; padding: 8px 10px; border-radius: 8px; transition: background 120ms; }
+  li:hover { background: rgb(255 255 255 / 0.06); }
+}

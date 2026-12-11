@@ -1,0 +1,164 @@
+defmodule Whittle.Skills do
+  @moduledoc """
+  Skills: the folders of advice, each with a SKILL.md, that larger agents follow.
+
+  A small model can't take a whole one in, so each is split into its sections,
+  and a model's given only the one that suits what it was asked, or what was
+  wrong with its answer. A skill's only ever read. What it says to run isn't.
+  """
+  alias Whittle.Models
+
+  @places ~w(.agents/skills .claude/skills .pi/agent/skills)
+  @name ~r/\A[a-z][a-z0-9-]{0,63}\z/
+  # What a small model can make use of.
+  @longest 1800
+  @shortest 80
+  @biggest 200_000
+  @most_files 150
+
+  def name?(name), do: is_binary(name) and name =~ @name
+
+  @doc "The skills models can use: yours, and those Whittle comes with."
+  def names do
+    for(root <- roots(), file <- Path.wildcard(Path.join(root, "*/SKILL.md")), do: file |> Path.dirname() |> Path.basename())
+    |> Enum.uniq()
+    |> Enum.sort()
+  end
+
+  defp roots, do: [dir(), Path.join(Models.priv(), "recipes")]
+  defp at(skill), do: Enum.find(Enum.map(roots(), &Path.join(&1, skill)), &File.exists?(Path.join(&1, "SKILL.md")))
+
+  @doc "One line for each."
+  def list do
+    case names() do
+      [] -> "There are none yet. Add one with: whittle skill add NAME"
+      names -> Enum.map_join(names, "\n", &"#{&1}: #{length(notes([&1]))} sections#{used(&1)}")
+    end
+  end
+
+  defp used(name) do
+    case for(m <- Models.all(), name in Whittle.Harness.of(m).skills, do: m["name"]) do
+      [] -> ""
+      models -> ", used by #{Enum.join(models, ", ")}"
+    end
+  end
+
+  @doc "Which of some skills aren't here."
+  def missing(skills), do: Enum.reject(skills, &at/1)
+
+  @doc "What's in some skills, section by section, as a model's notes are."
+  def notes(skills) do
+    for skill <- skills, name?(skill), at(skill), file <- files(skill), note <- file |> File.read!() |> sections(), do: note
+  end
+
+  # READMEs and the like are for people, or are all the rest again.
+  defp files(skill) do
+    Path.wildcard(Path.join(at(skill), "**/*.md"))
+    |> Enum.reject(&(Path.basename(&1) =~ ~r/\A_|\A(README|AGENTS|CLAUDE|CHANGELOG|LICENSE)\b/i))
+  end
+
+  @doc false
+  def sections(text) do
+    text = Regex.replace(~r/\A---\n.*?\n---\n/s, text, "")
+
+    # A # in a block of code isn't a heading.
+    {parts, _} =
+      text
+      |> String.split("\n")
+      |> Enum.reduce({[], false}, fn line, {parts, code} ->
+        code = if line =~ ~r/^\s*```/, do: not code, else: code
+
+        case parts do
+          _ when not code and binary_part(line, 0, min(1, byte_size(line))) == "#" -> {[{heading(line), []} | parts], code}
+          [{title, lines} | rest] -> {[{title, [line | lines]} | rest], code}
+          [] -> {[], code}
+        end
+      end)
+
+    for {title, lines} <- Enum.reverse(parts),
+        body = lines |> Enum.reverse() |> Enum.join("\n") |> String.trim() |> cut(),
+        String.length(body) >= @shortest,
+        # A small model would take what not to do as what to do.
+        not (title =~ ~r/❌|\b(?:bad|wrong|incorrect|anti-?patterns?|don.t)\b/iu),
+        do: %{"title" => title, "words" => "", "text" => body}
+  end
+
+  defp heading(line), do: line |> String.replace(~r/^#+\s*|[*`]/, "") |> String.trim()
+
+  # At the end of a paragraph, and never inside a block of code.
+  defp cut(text) do
+    if String.length(text) <= @longest do
+      text
+    else
+      text
+      |> String.split(~r/\n\n+/)
+      |> Enum.scan("", &if(&2 == "", do: &1, else: &2 <> "\n\n" <> &1))
+      |> Enum.filter(&(String.length(&1) <= @longest and rem(length(String.split(&1, "```")), 2) == 1))
+      |> List.last() || ""
+    end
+  end
+
+  @doc """
+  Copies a skill you have, by its name or where it is, for models to use. Only
+  its words are copied, and only once you ask. `run` is for tests.
+  """
+  def add(source, run \\ &System.cmd/3) do
+    name = source |> Path.basename() |> String.downcase()
+    home = System.user_home!()
+    places = if source =~ "/", do: [Path.expand(source)], else: Enum.map(@places, &Path.join([home, &1, source]))
+
+    with true <- name?(name) || {:error, "That isn't a skill's name."},
+         {:ok, from, files} <- find(places, run) do
+      to = Path.join(dir(), name)
+      File.rm_rf!(to)
+
+      for file <- files, {text, 0} <- [run.("/bin/cat", [file], [])], String.valid?(text) do
+        target = Path.join(to, Path.relative_to(file, from))
+        File.mkdir_p!(Path.dirname(target))
+        File.write!(target, text)
+      end
+
+      {:ok,
+       "Added #{name}, with #{length(notes([name]))} sections. Have a model use it with \"skills\": [\"#{name}\"] in its harness."}
+    else
+      {:error, why} ->
+        {:error, why}
+
+      nil ->
+        {:error,
+         "There's no skill called #{name} in #{Enum.map_join(@places, ", ", &"~/#{&1}")}. Give the folder it's in instead."}
+    end
+  end
+
+  # Whittle itself can't see most folders, so programs that can are asked.
+  defp find(places, run) do
+    Enum.find_value(places, fn place ->
+      case run.("/usr/bin/find", ["-L", place, "-type", "f", "-name", "*.md", "-size", "-#{div(@biggest, 1000)}k"],
+             stderr_to_stdout: true
+           ) do
+        {out, 0} ->
+          files = out |> String.split("\n", trim: true) |> Enum.reject(&(&1 =~ ~r{/\.\.?/})) |> Enum.take(@most_files)
+          if Path.join(place, "SKILL.md") in files, do: {:ok, place, files}
+
+        _ ->
+          nil
+      end
+    end)
+  end
+
+  def remove(name) do
+    cond do
+      not (name?(name) and File.dir?(Path.join(dir(), name))) ->
+        {:error, "You haven't added a skill called #{name}."}
+
+      used(name) != "" ->
+        {:error, "#{name} is#{String.trim_leading(used(name), ",")}. Change that first."}
+
+      true ->
+        File.rm_rf!(Path.join(dir(), name))
+        {:ok, "Removed #{name}."}
+    end
+  end
+
+  def dir, do: Path.join(Models.home(), "skills")
+end

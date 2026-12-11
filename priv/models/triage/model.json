@@ -1,0 +1,48 @@
+{
+  "about": "Sort a message into bug, feature, question or thanks",
+  "examples": [
+    [
+      "the app crashes when I open settings",
+      "bug"
+    ],
+    [
+      "please add dark mode",
+      "feature"
+    ],
+    [
+      "how do I export my data?",
+      "question"
+    ],
+    [
+      "love this, works great",
+      "thanks"
+    ],
+    [
+      "login gives me a 500 error",
+      "bug"
+    ],
+    [
+      "would be nice to sort by date",
+      "feature"
+    ],
+    [
+      "where is my invoice?",
+      "question"
+    ],
+    [
+      "you saved me hours",
+      "thanks"
+    ]
+  ],
+  "harness": {
+    "check": [
+      "agree"
+    ],
+    "tries": 0
+  },
+  "instructions": "Sort the message. Reply with one word: bug if something's broken, feature if they want something new, question if they're asking how, or thanks if they only say it's good.",
+  "kind": "text",
+  "name": "triage",
+  "score": [20,20],
+  "size": "medium"
+}

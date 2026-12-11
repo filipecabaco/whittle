@@ -130,6 +130,17 @@ defmodule Whittle.Clock do
             time(request) != nil))
   end
 
+  @doc "Whether that's all a request is about, however it's put."
+  def plainly?(request) do
+    asks? =
+      request =~
+        ~r/\b(what|when|which) (time|hour)s?\b|\btime is it\b|\bwhat('s| is| would| will)\b.*\b(time|[ap]m)\b|\btime difference\b|\bhours? (ahead|behind|between)\b|\b(convert|in (my|our|local) time|my time|for me)\b/i
+
+    places = length(places(request))
+    together? = places > 1 and request =~ ~r/\b(meet|meeting|call|catch up|all of us|everyone|overlap|hour|time)\b/i
+    (mine?(request) and places > 0 and (asks? or (time(request) != nil and places > 1))) or together?
+  end
+
   @doc "The job that's plainly meant, or nil."
   def hint(request) do
     cond do

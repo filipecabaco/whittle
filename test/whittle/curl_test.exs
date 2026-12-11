@@ -91,7 +91,7 @@ defmodule Whittle.CurlTest do
     assert_received {:curl, args, [{"WHITTLE_KEY", "s3cret"}]}
     refute inspect(args) =~ "s3cret"
     assert {:error, why} = Kit.go(plan, web({"ok", 0}))
-    assert why =~ "security add-generic-password -U -s whittle -a api.acme.com -w"
+    assert why =~ "whittle connect api.acme.com"
     assert_received {:security, _}
     assert {:error, "A key is only sent over https."} = plan("get", "call http://acme.com with my key")
     {:ok, plan} = plan("get", "get https://api.acme.com/x")
@@ -129,7 +129,7 @@ defmodule Whittle.CurlTest do
     assert Curl.trouble("curl: (6) Could not resolve host: x", nil) == "Could not resolve host: x"
     out = "curl: (22) The requested URL returned error: 401\n{\"errors\":[{\"message\":\"No\"}]}"
     assert Curl.trouble(out, nil) == "No"
-    assert Curl.trouble(out, "api.acme.com") =~ "didn't accept your key"
+    assert Curl.trouble(out, "api.acme.com") =~ "didn't let you in"
   end
 
   test "the right model is asked" do
@@ -273,7 +273,7 @@ defmodule Whittle.CurlTest do
     end
 
     test "needs a key" do
-      assert {:error, "That needs your key for api.linear.app" <> _} = linear("mine", "my issues", %{}, nil)
+      assert {:error, "Linear isn't connected" <> _} = linear("mine", "my issues", %{}, nil)
     end
   end
 end

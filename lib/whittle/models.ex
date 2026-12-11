@@ -18,6 +18,7 @@ defmodule Whittle.Models do
     |> Enum.flat_map(&Path.wildcard(Path.join(&1, "*/model.json")))
     |> Enum.map(fn file -> file |> File.read!() |> JSON.decode!() |> Map.put("dir", Path.dirname(file)) end)
     |> Enum.uniq_by(& &1["name"])
+    |> Enum.map(&Whittle.Retro.tuned/1)
   end
 
   @doc "A model that's ready to use."
@@ -78,9 +79,25 @@ defmodule Whittle.Models do
     end
   end
 
+  @bases %{"tiny" => "mlx-community/Qwen3.5-0.8B-bf16", "medium" => "mlx-community/Qwen3.5-4B-MLX-4bit"}
+
+  @doc """
+  Which is the larger model, as a name for what `base/1` gives. It's whichever
+  one someone runs on this Mac, so it's asked rather than opened.
+  """
+  def larger, do: "larger"
+
+  @doc "What a model is made from. One someone shares can only say how big."
+  def base(%{"size" => "large"}), do: larger()
+  def base(model), do: model["base"] || @bases[model["size"] || "tiny"]
+
+  def sizes, do: Map.keys(@bases) ++ ["large"]
+
   def priv, do: :code.priv_dir(:whittle) |> to_string()
 
   @doc "The trained part, once there is one."
+  def adapter(%{"rung" => true}), do: nil
+
   def adapter(model) do
     dir = work(model["name"], "adapter")
     if File.exists?(Path.join(dir, "adapters.safetensors")), do: dir

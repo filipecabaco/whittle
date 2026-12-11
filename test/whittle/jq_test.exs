@@ -66,6 +66,10 @@ defmodule Whittle.JqTest do
     with [%{"title" => _} | _] <- out, do: Enum.map(out, & &1["title"])
   end
 
+  test "a yes-or-no field is meant by its plural too" do
+    assert {:ok, _, "1"} = Jq.ask("how many admins", ~s([{"name": "a", "admin": true}, {"name": "b", "admin": false}]), &run/2)
+  end
+
   test "picks rows, counts and adds up" do
     for {request, want} <- [
           {"how many issues", 3},

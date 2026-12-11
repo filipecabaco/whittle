@@ -57,6 +57,15 @@ defmodule Whittle.Cleaner do
     %{text: text, hidden: seen |> Map.keys() |> Enum.frequencies_by(&elem(&1, 0)), warning: warning}
   end
 
+  @doc "Hides only what's plainly a key, for text such as code that's mostly not about anyone."
+  def keys(text) do
+    @patterns
+    |> Enum.filter(&(elem(&1, 0) in ["KEY", "SECRET"]))
+    |> Enum.take(3)
+    |> Enum.reduce({text, %{}}, &hide_pattern/2)
+    |> elem(0)
+  end
+
   # Runs of words with capitals, and any house number before them. An everyday
   # word at the start is dropped: "The Acme" is Acme.
   defp candidates(line, common) do
@@ -75,7 +84,7 @@ defmodule Whittle.Cleaner do
   defp trim(words, _), do: Enum.join(words, " ")
 
   # Acronyms, dates, and the labels put in by the patterns.
-  defp label?(words), do: words =~ ~r/^\p{Lu}+$/u or String.downcase(words) in @dates
+  defp label?(words), do: words =~ ~r/^\p{Lu}+$/u or (words |> String.downcase() |> String.replace(~r/\A\d+ /, "")) in @dates
 
   # Better to hide too much: an unusual word goes unless the model is fairly
   # sure it's ordinary, and an everyday one stays unless it's fairly sure it isn't.

@@ -3,8 +3,15 @@ defmodule Whittle.CLI do
   alias Whittle.{
     ACP,
     Cleaner,
+    Connect,
+    Decide,
+    Desk,
+    Harness,
     Jq,
     Kit,
+    Lab,
+    Look,
+    Maker,
     Missed,
     Models,
     Practice,
@@ -17,8 +24,10 @@ defmodule Whittle.CLI do
     Service,
     Share,
     Shell,
+    Skills,
     Teacher,
-    Widgets
+    Widgets,
+    Worker
   }
 
   @default "shell-helper"
@@ -33,12 +42,19 @@ defmodule Whittle.CLI do
         --file FILE               what the request is about, such as a JSON file
         --json                    for other programs
     whittle list                  show your models
+    whittle models                the same, by what they're for and what they need
     whittle widget "REQUEST"      make a Raycast widget of anything Whittle can look up (--slot 1 to 4)
     whittle do "REQUEST"          run a command: Docker, Kubernetes, Bluetooth, or this Mac
     whittle jq "REQUEST" [FILE]   pick things out of JSON, from a file or | whittle jq
     whittle folders FOLDER        say where your Git repositories are
     whittle clean < FILE          hide private things in text
     whittle serve                 let Pi and other programs use them
+        --pi                      be beside a sandboxed Pi (--large PROGRAM --at URL is a larger model to start)
+    whittle connect SITE          connect a site in your browser, such as: whittle connect linear
+    whittle connect SITE key      the same, with a key you make
+    whittle disconnect SITE       sign out of it
+    whittle allowed               what Pi's always allowed to do (whittle allowed clear)
+    whittle mcp                   for agents that speak the Model Context Protocol (whittle attach mcp)
     whittle acp                   for editors and apps that speak the Agent Client Protocol
     whittle attach pi             add them to Pi
     whittle attach raycast        add them to Raycast
@@ -53,6 +69,17 @@ defmodule Whittle.CLI do
     whittle teach NAME 1 2        have a model take requests 1 and 2 from now on
     whittle new NAME 1 2          start building a model from them (--about "what it's for")
     whittle forget 1 2            drop them
+    whittle make "WHAT IT'S FOR"   have a larger model build a small one
+        --brief                   or print what to ask of any other model
+        --draft FILE              and check and score what it wrote (--json)
+    whittle guide                 how to build a model safely, for people and agents
+    whittle verify FILE           check a model, without adding it
+    whittle looks                 list the ways things can look
+    whittle look NAME             the rules to design by, for any agent
+    whittle skills                list the skills models can use
+    whittle skill add NAME        let models use one of yours (remove NAME to stop)
+    whittle retro                 what went wrong, and what might help (retro NAME, retro undo NAME, retro clear)
+    whittle harness [NAME]        show how a model's answers are checked and put right
     whittle practice [NAME]       have a larger model write examples (--count 500)
     whittle teacher URL           say which larger model, such as http://localhost:8080/v1
     whittle review [NAME]         check the examples
@@ -61,6 +88,9 @@ defmodule Whittle.CLI do
 
   Set up
     whittle setup                 install what runs the models
+    whittle setup medium          download what medium models are made from
+    whittle setup react           install what tries out React code (also: elixir, rust, sql, typescript)
+    whittle tables FILE           say what your database's tables are, so queries can be tried
     whittle check                 is the Mac ready for heavy work?
   """
 
@@ -114,29 +144,55 @@ defmodule Whittle.CLI do
   end
 
   defp run(["route", request]) do
-    {name, ranked} = Router.pick(Router.build(), request)
-    for {n, close} <- ranked, do: IO.puts(:stderr, "#{Float.round(close / 1, 2)}  #{n || "none"}")
-    {:ok, name || "none"}
+    d = Decide.pick(request, sort: &Runner.sort/1)
+
+    name = d.model || Decide.words(request)
+    d = if name != d.model, do: Map.merge(Decide.of(name), %{model: name, why: "It's like what that's for."}), else: d
+
+    IO.puts(:stderr, "#{d.why} It needs #{if d.needs == "none", do: "no model", else: "a #{d.needs} model"}.")
+    {:ok, d.model || "none"}
   end
 
-  defp run(["serve"]) do
-    case Service.start() do
-      :ok ->
-        IO.puts(
-          "Serving #{Models.all() |> Enum.map_join(", ", & &1["name"])} at http://127.0.0.1:#{Service.port()}. Press Ctrl-C twice to stop."
-        )
+  defp run(["serve" | rest]) do
+    case OptionParser.parse(rest, strict: [pi: :boolean, online: :boolean, large: :string, at: :string]) do
+      {opts, [], []} -> serve(opts)
+      _ -> {:error, "Try: whittle serve"}
+    end
+  end
 
-        Process.sleep(:infinity)
+  defp run(["connect", site]), do: connect(site, [])
+  defp run(["connect", site, "key"]), do: connect(site, key: true)
 
-      {:error, {:shutdown, _}} ->
-        {:error, "Port #{Service.port()} is in use. Is Whittle already serving?"}
+  defp run(["disconnect", site]) do
+    if host = Connect.host(site),
+      do: Connect.close(host),
+      else: {:error, "Say which site, such as: whittle disconnect linear"}
+  end
 
-      {:error, why} ->
-        {:error, "Couldn't start: #{if is_binary(why), do: why, else: inspect(why)}"}
+  defp run(["allowed"]) do
+    case Whittle.Consent.always() do
+      [] -> {:ok, "Nothing is always allowed."}
+      list -> {:ok, "Always allowed beside Pi: #{Enum.join(list, ", ")}\nTo be asked again: whittle allowed clear"}
+    end
+  end
+
+  defp run(["allowed", "clear"]) do
+    Whittle.Consent.forget()
+    {:ok, "You'll be asked again."}
+  end
+
+  # What Pi calls, with what was said as JSON. It's given a step to take.
+  defp run(["turn", said]) do
+    case JSON.decode(said) do
+      {:ok, %{"text" => text} = said} when is_binary(text) -> {:ok, said |> Desk.turn() |> JSON.encode!()}
+      _ -> {:error, "Send JSON with some text."}
     end
   end
 
   defp run(["acp"]), do: ACP.serve()
+  defp run(["mcp"]), do: Whittle.MCP.serve()
+  defp run(["attach", "mcp"]), do: {:ok, Whittle.MCP.attach(System.find_executable("whittle") || "whittle")}
+  defp run(["models"]), do: {:ok, Decide.said()}
 
   defp run(["attach", "pi"]) do
     file = Path.join([Models.home(), "pi", "whittle.ts"])
@@ -144,7 +200,7 @@ defmodule Whittle.CLI do
     File.cp!(Path.join(Models.priv(), "pi/whittle.ts"), file)
 
     {:ok,
-     "Start `whittle serve`, and then Pi with:\npi --extension #{file}\nTo have it every time, copy that file to Pi's own extensions folder."}
+     "Start Pi with:\npi --extension #{file}\n\nThen try: /small what time is it in tokyo\nTo have it every time, copy that file to Pi's own extensions folder."}
   end
 
   defp run(["teacher"]), do: {:ok, Whittle.Teacher.url() || "None yet. Try: whittle teacher http://localhost:8080/v1"}
@@ -266,7 +322,7 @@ defmodule Whittle.CLI do
       {[about: about], numbers, []} ->
         with {:ok, ids} <- ids(numbers), {:ok, count} <- Missed.start(name, about, ids) do
           {:ok,
-           "Started #{name} from #{plural(count, "request")}. Next it needs tests and a way to check its answers. Nothing has been trained."}
+           "Started #{name} from #{plural(count, "request")}. Next it needs tests and a way to check its answers. Nothing has been trained. First read: whittle guide"}
         end
 
       _ ->
@@ -350,6 +406,81 @@ defmodule Whittle.CLI do
     ErlangError -> {:error, "Whittle needs uv: https://docs.astral.sh/uv"}
   end
 
+  # What's downloaded can't run anything: it's only numbers and words.
+  defp run(["setup", "medium"]) do
+    dir = Path.join(Models.home(), "worker")
+
+    case System.cmd("uv", ["run", "--quiet", "--project", dir, "hf", "download", "--quiet", Models.base(%{"size" => "medium"})],
+           stderr_to_stdout: true
+         ) do
+      {_, 0} -> {:ok, "Medium models are ready."}
+      {out, _} -> {:error, "Couldn't download it: #{String.slice(out, 0, 500)}"}
+    end
+  end
+
+  defp run(["setup", lab]), do: Lab.setup(lab)
+
+  defp run(["retro"]) do
+    IO.puts(Whittle.Retro.report())
+
+    for p <- Whittle.Retro.proposals(), p = shadowed(p) do
+      sizes = if p.ladder == [], do: "only its own size", else: "#{Enum.join(p.ladder, " and ")} first"
+
+      if yes?("\n#{p.model}: #{p.why}\nHave it try #{sizes}? [y/N] ") do
+        Whittle.Retro.keep(p.model, %{"ladder" => p.ladder})
+        IO.puts("Done. To put it back: whittle retro undo #{p.model}")
+      end
+    end
+
+    {:ok, "\nTo have the larger model suggest better words for one: whittle retro NAME"}
+  end
+
+  defp run(["retro", "clear"]), do: with(:ok <- Whittle.Retro.clear(), do: {:ok, "Forgotten."})
+  defp run(["retro", "undo", name]), do: Whittle.Retro.undo(name)
+
+  defp run(["retro", name]) do
+    with {:ok, model} <- Models.get(name),
+         true <- model["kind"] in ["text", "writer"] || {:error, "Only text models and writers can be tuned."},
+         {:ok, change, scores} <- Worker.with(fn port -> Whittle.Retro.tune(model, &tried(port, &1, &2)) end) do
+      IO.puts(
+        "The larger model suggests adding#{if change["more_instructions"], do: " to its instructions:\n  #{change["more_instructions"]}", else: ":"}"
+      )
+
+      for [a, b] <- change["more_examples"] || [], do: IO.puts("  Example: #{a}\n    #{b}")
+      IO.puts(Whittle.Retro.said(scores))
+
+      if yes?("Keep it? [y/N] "),
+        do: with(:ok <- Whittle.Retro.keep(name, change), do: {:ok, "Kept. To put it back: whittle retro undo #{name}"}),
+        else: {:ok, "Nothing changed."}
+    end
+  end
+
+  defp run(["looks"]), do: {:ok, Look.list()}
+
+  defp run(["look", name]) do
+    if name in Look.names(),
+      do: {:ok, Look.rules(name)},
+      else: {:error, "There's no look called #{name}. There's: #{Enum.join(Look.names(), ", ")}."}
+  end
+
+  defp run(["skills"]), do: {:ok, Skills.list()}
+  defp run(["skill", "add", name]), do: Skills.add(name)
+  defp run(["skill", "remove", name]), do: Skills.remove(name)
+
+  defp run(["tables", file]) do
+    case File.read(file) do
+      {:ok, sql} -> Lab.tables(sql)
+      _ -> {:error, "There's no file called #{file}."}
+    end
+  end
+
+  defp run(["harness"]) do
+    for m <- Models.all(), do: IO.puts("#{m["name"]}\n#{harness(m)}\n")
+    :ok
+  end
+
+  defp run(["harness", name]), do: with({:ok, m} <- Models.find(name), do: {:ok, harness(m)})
+
   defp run(["folders"]), do: {:ok, Enum.join(Repos.folders(), "\n")}
 
   defp run(["folders", folder]) do
@@ -357,10 +488,40 @@ defmodule Whittle.CLI do
     {:ok, "Whittle will look for Git repositories in #{Path.expand(folder)}."}
   end
 
+  defp run(["guide"]) do
+    [_, _, guide] = Path.join(Models.priv(), "skills/whittle-model/SKILL.md") |> File.read!() |> String.split("---\n", parts: 3)
+    {:ok, String.trim(guide)}
+  end
+
+  defp run(["make" | rest]) do
+    case OptionParser.parse(rest, strict: [brief: :boolean, draft: :string, json: :boolean]) do
+      {[brief: true], [about], []} -> {:ok, Maker.brief(about)}
+      {opts, [], []} -> if opts[:draft], do: drafted(opts[:draft], opts[:json]), else: run(["make", "", ""])
+      {[], [about], []} -> make(about)
+      _ -> {:error, ~s(Try: whittle make "answer questions about our releases")}
+    end
+  end
+
+  defp run(["verify", file]) do
+    with true <- File.regular?(file) || {:error, "There's no file called #{file}."},
+         {:ok, [model]} <- Share.fetch(file),
+         nil <- unlinked(model) do
+      {:ok,
+       Enum.join(
+         ([Share.summary(model)] ++ Harness.news(model) ++ [Share.advice(model), "It passes Whittle's checks."])
+         |> Enum.reject(&is_nil/1),
+         "\n\n"
+       )}
+    end
+  end
+
   defp run(["add", source]) do
     with {:ok, models} <- Share.fetch(source) do
       Enum.each(models, fn model ->
-        answer = IO.gets("#{Share.summary(model)}\n\nOnly add models from people you trust. Add #{model["name"]}? [y/N] ")
+        answer =
+          IO.gets(
+            "#{Enum.join([Share.summary(model) | Harness.news(model)], "\n")}\n\nOnly add models from people you trust. Add #{model["name"]}? [y/N] "
+          )
 
         if is_binary(answer) and answer =~ ~r/\Ay/i do
           {_, message} = Share.add(model)
@@ -389,6 +550,32 @@ defmodule Whittle.CLI do
 
   ## Helpers
 
+  # Trying a smaller size is only offered once it's been seen to say the same.
+  defp shadowed(%{shadow: size} = p) do
+    {:ok, model} = Models.get(p.model)
+    IO.puts("\nTrying #{size} on what #{p.model} got right…")
+
+    case Worker.with(fn port -> Whittle.Retro.shadow(model, size, &tried(port, &1, &2)) end) do
+      {same, of} = seen ->
+        if Whittle.Retro.same_enough?(seen) do
+          %{p | why: "#{size} said the same as #{model["size"]} #{same} times of #{of}."}
+        else
+          IO.puts("#{size} said the same #{same} times of #{of}, which isn't enough.")
+          nil
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  defp shadowed(p), do: p
+
+  defp yes?(question), do: match?("y" <> _, IO.gets(question))
+
+  defp tried(port, %{"kind" => "text"} = m, request), do: Whittle.Talk.write(port, m, request)
+  defp tried(port, m, request), do: Whittle.Writer.write(port, m, request)
+
   defp picked(request, text) when is_binary(text) do
     with {:ok, filter, out} <- Jq.ask(request, text, &System.cmd(&1, &2, stderr_to_stdout: true)) do
       IO.puts(:stderr, "jq '#{filter}'")
@@ -397,6 +584,26 @@ defmodule Whittle.CLI do
   end
 
   defp picked(_, _), do: {:error, "Give some JSON, such as: whittle jq \"how many\" file.json"}
+
+  # Once nobody has been here for a while, it needn't be either.
+  defp serve(opts) do
+    case Service.start(
+           [program: opts[:large], url: opts[:at], gone: fn -> System.halt(0) end] ++ Keyword.take(opts, [:pi, :online])
+         ) do
+      :ok ->
+        IO.puts(
+          "Serving #{Models.all() |> Enum.map_join(", ", & &1["name"])} at http://127.0.0.1:#{Service.port()}. Press Ctrl-C twice to stop."
+        )
+
+        Process.sleep(:infinity)
+
+      {:error, {:shutdown, _}} ->
+        {:error, "Port #{Service.port()} is in use. Is Whittle already serving?"}
+
+      {:error, why} ->
+        {:error, "Couldn't start: #{if is_binary(why), do: why, else: inspect(why)}"}
+    end
+  end
 
   defp commanded(request, opts) do
     chosen = opts[:model]
@@ -444,8 +651,76 @@ defmodule Whittle.CLI do
   defp doing({:none, why}, _, _), do: {:error, why}
   defp doing({:error, _} = error, _, _), do: error
 
+  defp harness(%{"kind" => "tool"} = m), do: "It's checked by its own rules: #{m["use"]}"
+  defp harness(m), do: Enum.join([Harness.said(Harness.of(m)) | Harness.news(m)], "\n")
+
+  defp unlinked(model),
+    do: with(why when is_binary(why) <- Harness.broken(model), do: {:error, "The #{model["name"]} model #{why}."})
+
+  defp make(about) do
+    with :ok <- Teacher.ready(), {:ok, made} <- Maker.make(about, &IO.puts/1) do
+      file = Maker.save(made)
+      IO.puts("\n#{Maker.said(made)}\nSaved as #{file}\n")
+      run(["add", file])
+    end
+  end
+
+  # Only ever checked. Adding it is for whoever's here.
+  defp drafted(file, json) do
+    result =
+      case File.read(file) do
+        {:ok, text} -> Maker.check(text)
+        _ -> {:error, "There's no file called #{file}."}
+      end
+
+    case result do
+      {:ok, made} when json ->
+        {:ok, made |> Maker.told() |> Map.put(:saved, if(made.pass, do: Maker.save(made))) |> JSON.encode!()}
+
+      {:error, why} when json ->
+        {:ok, JSON.encode!(%{ok: false, why: why})}
+
+      {:ok, %{pass: true} = made} ->
+        {:ok, "#{Maker.said(made)}\nTo add it: whittle add #{Maker.save(made)}"}
+
+      {:ok, made} ->
+        {:error, Maker.said(made)}
+
+      error ->
+        error
+    end
+  end
+
+  defp connect(site, opts) do
+    case Connect.host(site) do
+      nil ->
+        {:error, "Say which site, such as: whittle connect linear"}
+
+      host ->
+        IO.puts("Finish in your browser…")
+        with :ok <- Connect.open(host, opts), do: {:ok, "#{Connect.name(host)} is connected."}
+    end
+  end
+
+  # Somewhere it can be asked, so it's asked.
+  defp connected(plan, json) do
+    host = plan[:key]
+
+    if json || host == nil || Connect.connected?(host) do
+      :ok
+    else
+      case IO.gets("#{Connect.name(host)} isn't connected. Connect it in your browser? [Y/n] ") do
+        said when is_binary(said) ->
+          if String.trim(said) =~ ~r/\A(y(es)?)?\z/i, do: Connect.open(host), else: {:error, "Nothing was looked up."}
+
+        _ ->
+          :ok
+      end
+    end
+  end
+
   defp did(plan, json) do
-    with {:ok, output} <- Kit.go(plan) do
+    with :ok <- connected(plan, json), {:ok, output} <- Kit.go(plan) do
       if json do
         {:ok,
          JSON.encode!(

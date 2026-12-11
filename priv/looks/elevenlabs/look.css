@@ -1,0 +1,36 @@
+.look {
+  color-scheme: light;
+  --paper: #ffffff;
+  --well: #f5f5f4;
+  --line: #e7e5e4;
+  --edge: #a8a29e;
+  --ink: #0c0a09;
+  --soft: #6b6560;
+  --main: #1c1917;
+  --main-deep: #3a3532;
+  --on-main: #ffffff;
+  --tint: #f0efed;
+  --bad: #c81e1e;
+  --bad-tint: #fdf0f0;
+  --wide: 34rem;
+  --font: Inter, system-ui, sans-serif;
+  --frame: 1px solid var(--line);
+  --shadow: none;
+  --focus: var(--main);
+  --link: var(--main);
+  --pad: 32px;
+  --size: 15px;
+  --title: 28px;
+  --bold: 300;
+  --track: -0.02em;
+  --corner: 20px;
+  --control-corner: 12px;
+  --control: 42px;
+  --button-pad: 20px;
+  --field: #ffffff;
+  --field-line: #d6d3d1;
+  letter-spacing: 0.01em;
+  h1, h2 { font-family: Waldenburg, "Helvetica Neue", Inter, sans-serif; }
+  button { font-weight: 500; border-radius: 99px; box-shadow: none; }
+  label { font-size: 13px; font-weight: 500; }
+}

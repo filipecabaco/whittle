@@ -1,0 +1,26 @@
+{
+  "about": "Rewrite something in plain words",
+  "examples": [
+    [
+      "We are thrilled to announce that we'll be leveraging a robust new platform to streamline your onboarding journey, effective 3 May.",
+      "From 3 May, a new system will make it easier to get started."
+    ],
+    [
+      "Per our previous correspondence, kindly action the attached at your earliest convenience.",
+      "Please do what's in the attached file soon."
+    ]
+  ],
+  "harness": {
+    "check": [
+      "grounded",
+      "voice"
+    ],
+    "tries": 1
+  },
+  "instructions": "Rewrite what you're given in short, plain words that anyone would understand. Keep every fact, name and number. Add nothing, and leave out what's only there to impress. Reply with only the new version.",
+  "kind": "text",
+  "name": "plain",
+  "only": "text",
+  "score": [14,14],
+  "size": "medium"
+}

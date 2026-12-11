@@ -205,7 +205,7 @@ defmodule Whittle.ACP do
   def text(words), do: %{sessionUpdate: "agent_message_chunk", content: %{type: "text", text: words}}
 
   defp commands do
-    models = for m <- Models.all(), m["kind"] in ["cli", "text", "command"] or m["name"] == "jq", do: m
+    models = for m <- Models.all(), m["kind"] in ["cli", "text", "command", "writer"] or m["name"] == "jq", do: m
 
     for m <- models do
       %{name: m["name"], description: m["about"], input: %{hint: hint(m)}}
@@ -220,7 +220,7 @@ defmodule Whittle.ACP do
   def named?(name),
     do:
       name == "jq" or Enum.any?(Kit.all(), &(&1["name"] == name)) or
-        match?({:ok, %{"kind" => k}} when k in ["text", "command"], Models.get(name))
+        match?({:ok, %{"kind" => k}} when k in ["text", "command", "writer"], Models.get(name))
 
   defp params(%{"params" => %{} = p}), do: p
   defp params(_), do: %{}

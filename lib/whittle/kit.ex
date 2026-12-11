@@ -7,9 +7,7 @@ defmodule Whittle.Kit do
   Names, such as a container's, must be on the list of real ones. Models someone
   adds are checked first: see `Whittle.Share`.
   """
-  alias Whittle.{Actions, Clock, Curl, Jobs, Jq, Models, Output, Readings, Repos, Router, Search, Share, Worker}
-
-  @base "mlx-community/Qwen3.5-0.8B-bf16"
+  alias Whittle.{Actions, Clock, Curl, Harness, Jobs, Jq, Models, Output, Readings, Repos, Router, Search, Share, Worker}
 
   # Never passed to a model, so it can't be talked into something like it.
   @never ~r/\b(delete|deleting|remove|erase|wipe|prune|purge|destroy|drop|uninstall|rm|exec|secrets?|passwords?|prod|production|staging)\b/i
@@ -109,6 +107,7 @@ defmodule Whittle.Kit do
   def go(%{web: true} = plan, run) do
     case Curl.run(plan.argv, plan[:key], run) do
       {:needs_key, host} -> {:error, Curl.needs_key(host)}
+      {:error, why} -> {:error, why}
       {out, 0} -> came(plan, out, run)
       {out, _} -> {:error, Curl.trouble(out, plan[:key])}
     end
@@ -292,21 +291,48 @@ defmodule Whittle.Kit do
   defp hint(%{"commands" => [%{"send" => _, "name" => name}]}, _), do: name
   defp hint(_, _), do: nil
 
+  @doc "The command a model would pick, by name. Runs nothing."
+  def picked(kit, request, pick) do
+    with :ok <- allowed(request, kit),
+         {:ok, command} <- command(kit, request, pick: pick),
+         do: command["name"],
+         else: (_ -> "none")
+  end
+
+  # With few enough ways to say it, being close to an example is enough.
+  @doc "Picks by the examples alone, with no model."
+  def by_examples(kit, request) do
+    known = for [text, name] <- kit["examples"], do: {text, if(name != "none", do: name)}
+    {name, _} = known |> Router.build() |> Router.pick(request)
+    name || "none"
+  end
+
+  defp pick(%{"pick" => "examples"} = kit, request), do: by_examples(kit, request)
+
   defp pick(kit, request) do
+    case Worker.with(&ask(&1, kit, request)) do
+      {:ok, name} -> name
+      _ -> "none"
+    end
+  end
+
+  @doc "What a model that's open already would pick."
+  def ask(port, kit, request) do
     list = Enum.map_join(kit["commands"], "\n", &"#{&1["name"]}: #{&1["about"]}")
+    h = Harness.of(kit)
 
     fields = %{
-      model: kit["base"] || @base,
+      model: Models.base(kit),
       adapter: Models.adapter(kit),
       instructions:
-        "Choose the command that does what's asked, about #{kit["about"]}. Reply with one name from this list:\n#{list}\nnone: anything else",
-      examples: kit["examples"],
-      inputs: [request]
+        "Choose the command that does what's asked, about #{kit["about"]}. Reply with one name from this list:\n#{list}\nnone: anything else#{if h.hint, do: "\n" <> h.hint}",
+      examples: kit["examples"]
     }
 
-    case Worker.with(&Worker.call(&1, "generate", fields)) do
-      {:ok, %{"texts" => [name]}} -> String.trim(name)
-      _ -> "none"
+    case Harness.run(h, request, Harness.asking(port, fields), names: Enum.map(kit["commands"], & &1["name"])) do
+      {:ok, name, _} -> {:ok, name}
+      {:wrong, _, _, _} -> {:ok, "none"}
+      error -> error
     end
   end
 

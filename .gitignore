@@ -9,3 +9,7 @@ erl_crash.dump
 *.key
 /supabase/
 /*.model.json
+/tmp/
+!/.claude/
+/.claude/*
+!/.claude/skills/

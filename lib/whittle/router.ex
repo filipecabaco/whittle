@@ -58,6 +58,20 @@ defmodule Whittle.Router do
     end
   end
 
+  @doc "Which of some texts are closest to a request, best first, by where they are in the list."
+  def closest(texts, request, count) do
+    rarity = texts |> Enum.flat_map(&Map.keys(pieces(&1))) |> Enum.frequencies()
+    weigh = %{rarity: rarity, count: length(texts)}
+    v = vector(request, weigh)
+
+    texts
+    |> Enum.with_index(fn text, i -> {close(v, vector(text, weigh)), i} end)
+    |> Enum.filter(&(elem(&1, 0) > @alike))
+    |> Enum.sort(:desc)
+    |> Enum.take(count)
+    |> Enum.map(&elem(&1, 1))
+  end
+
   @doc "The text to route by: the request, and the name of what it's about."
   def text(request, nil), do: request
 

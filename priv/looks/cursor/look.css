@@ -1,0 +1,35 @@
+.look {
+  color-scheme: light;
+  --paper: #ffffff;
+  --well: #f7f7f4;
+  --line: #e6e5e0;
+  --edge: #a09c92;
+  --ink: #26251e;
+  --soft: #6b6860;
+  --main: #d04200;
+  --main-deep: #b03800;
+  --on-main: #ffffff;
+  --tint: #fbeee6;
+  --bad: #b8204a;
+  --bad-tint: #fbecf0;
+  --wide: 34rem;
+  --pad: 24px;
+  --corner: 12px;
+  --control-corner: 8px;
+  --frame: 1px solid var(--line);
+  --shadow: none;
+  --field-line: var(--line);
+  --focus: var(--main);
+  --link: var(--main);
+  --size: 15px;
+  --font: "CursorGothic", "Helvetica Neue", system-ui, sans-serif;
+  --title: 24px;
+  --bold: 400;
+  --track: -0.02em;
+  --control: 40px;
+  --button-pad: 18px;
+  --field: #fafaf7;
+  button { font-weight: 500; box-shadow: none; }
+  label { font-size: 13px; font-weight: 400; color: #5a5852; }
+  code, pre { font-family: "JetBrains Mono", ui-monospace, monospace; }
+}

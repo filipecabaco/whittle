@@ -1,0 +1,34 @@
+.look {
+  color-scheme: dark;
+  --paper: #0f1011;
+  --well: #18191a;
+  --line: #23252a;
+  --edge: #3e3e44;
+  --ink: #f7f8f8;
+  --soft: #8a8f98;
+  --main: #5e6ad2;
+  --main-deep: #6b76db;
+  --on-main: #ffffff;
+  --tint: #1d1f33;
+  --bad: #ff7b7b;
+  --bad-tint: #2a1618;
+  --wide: 34rem;
+  --pad: 24px;
+  --size: 14px;
+  --font: Inter, system-ui, sans-serif;
+  --title: 20px;
+  --bold: 600;
+  --corner: 12px;
+  --control-corner: 8px;
+  --control: 38px;
+  --button-pad: 16px;
+  --frame: 1px solid var(--line);
+  --shadow: none;
+  --field-line: var(--line);
+  --field: #141516;
+  --focus: #828fff;
+  --link: #a3abff;
+  --track: -0.02em;
+  button { font-weight: 500; background: #18191a; }
+  label { font-size: 13px; font-weight: 500; color: #d0d6e0; }
+}

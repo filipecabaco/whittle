@@ -118,6 +118,18 @@
   ],
   "examples": [
     [
+      "how much battery is left",
+      "battery"
+    ],
+    [
+      "battery level",
+      "battery"
+    ],
+    [
+      "how much disk space do I have",
+      "disk"
+    ],
+    [
       "how much charge is left",
       "battery"
     ],

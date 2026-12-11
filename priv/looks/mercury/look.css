@@ -1,0 +1,34 @@
+.look {
+  color-scheme: light dark;
+  --paper: light-dark(#ffffff, #1e1e2a);
+  --well: light-dark(#f2f2fb, #2a2a39);
+  --line: light-dark(#e6e6f2, #32323f);
+  --edge: light-dark(#a9a6c4, #5d5d6e);
+  --ink: light-dark(#28253b, #ededf3);
+  --soft: light-dark(#625d7e, #a9a9b8);
+  --main: #5266eb;
+  --main-deep: #4355d1;
+  --on-main: #ffffff;
+  --tint: light-dark(#edecfb, #2c2f4f);
+  --bad: light-dark(#b4234a, #ff9db1);
+  --bad-tint: light-dark(#fbebf0, #3a2029);
+  --wide: 34rem;
+  --track: -0.015em;
+  --field: var(--well);
+  --pad: 32px;
+  --size: 15px;
+  --font: Arcadia, "Avenir Next", system-ui, sans-serif;
+  --title: 24px;
+  --bold: 480;
+  --corner: 20px;
+  --control-corner: 20px;
+  --control: 44px;
+  --button-pad: 20px;
+  --frame: 0;
+  --shadow: 0 1px 2px rgb(23 23 33 / 0.06), 0 20px 48px -20px rgb(23 23 33 / 0.18);
+  --field-line: transparent;
+  --focus: light-dark(#5266eb, #9cb4e8);
+  --link: light-dark(#4355d1, #9cb4e8);
+  button { font-weight: 480; border-radius: 99px; border-color: transparent; background: var(--tint); box-shadow: none; }
+  label { font-weight: 480; }
+}

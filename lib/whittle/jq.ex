@@ -5,7 +5,7 @@ defmodule Whittle.Jq do
   their fields. These combine. The jq model is only asked when the words alone
   don't say which field is meant.
   """
-  alias Whittle.{Models, Worker}
+  alias Whittle.{Harness, Models, Worker}
 
   @jq "/usr/bin/jq"
   @looked 300
@@ -511,7 +511,7 @@ defmodule Whittle.Jq do
     |> Enum.reduce({ws, request, used}, fn f, {ws, request, used} ->
       name = f.words |> String.replace(~r/\A(is|has) /, "") |> Regex.escape()
 
-      case Regex.run(~r/\b((?:(?:not|no|isn't|aren't|without)\s+(?:yet\s+)?|un|non-|in)?)#{name}\b/i, request) do
+      case Regex.run(~r/\b((?:(?:not|no|isn't|aren't|without)\s+(?:yet\s+)?|un|non-|in)?)#{name}s?\b/i, request) do
         [said, no] ->
           {ws ++ ["#{get(f)} == #{no == ""}"], cut(request, said), used ++ [f]}
 
@@ -727,11 +727,12 @@ defmodule Whittle.Jq do
       |> Enum.take(40)
       |> Enum.map_join("\n", fn {key, value} -> "#{key}=#{value |> to_string() |> String.slice(0, 30)}" end)
 
-    inputs = ["fields:\n#{list}\nrequest: #{request}"]
-    ask = %{model: jq["base"], adapter: Models.adapter(jq), instructions: jq["field"], examples: jq["fields"], inputs: inputs}
+    input = "fields:\n#{list}\nrequest: #{request}"
+    ask = %{model: jq["base"], adapter: Models.adapter(jq), instructions: jq["field"], examples: jq["fields"]}
+    h = %{Harness.of(jq) | check: ["listed"]}
 
-    case Worker.with(&Worker.call(&1, "generate", ask)) do
-      {:ok, %{"texts" => [name]}} -> String.trim(name)
+    case Worker.with(&Harness.run(h, input, Harness.asking(&1, ask), names: Enum.map(fields, fn {key, _} -> to_string(key) end))) do
+      {:ok, name, _} -> name
       _ -> "none"
     end
   end

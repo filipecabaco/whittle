@@ -1,0 +1,32 @@
+.look {
+  color-scheme: light dark;
+  --paper: light-dark(#ffffff, #17191c);
+  --well: light-dark(#f4f5f3, #22252a);
+  --line: light-dark(#dfe2dd, #34383e);
+  --edge: light-dark(#8a928b, #747c84);
+  --ink: light-dark(#1a211d, #eceee9);
+  --soft: light-dark(#59625c, #a5ada6);
+  --main: light-dark(#17614a, #7fd1b0);
+  --main-deep: light-dark(#0f4a38, #9ee0c4);
+  --on-main: light-dark(#ffffff, #0c241b);
+  --tint: light-dark(#e6f1ec, #1d332a);
+  --bad: light-dark(#a3271f, #ff9c92);
+  --bad-tint: light-dark(#fbecea, #3a1f1d);
+  --wide: 34rem;
+  --pad: 28px;
+  --size: 15px;
+  --font: ui-rounded, system-ui, sans-serif;
+  --title: 22px;
+  --bold: 650;
+  --track: -0.015em;
+  --corner: 16px;
+  --control-corner: 10px;
+  --control: 42px;
+  --button-pad: 18px;
+  --frame: 1px solid var(--line);
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 12px 32px -12px rgb(0 0 0 / 0.14);
+  --field: var(--well);
+  --field-line: var(--line);
+  --focus: var(--main);
+  --link: var(--main);
+}

@@ -1,0 +1,34 @@
+.look {
+  color-scheme: light dark;
+  --paper: light-dark(oklch(1 0 0), oklch(0 0 0));
+  --well: light-dark(oklch(0.961 0 0), oklch(0.218 0 0));
+  --line: light-dark(oklch(0.925 0 0), oklch(0.301 0 0));
+  --edge: light-dark(oklch(0.65 0 0), oklch(0.623 0 0));
+  --ink: light-dark(oklch(0.205 0 0), oklch(0.946 0 0));
+  --soft: light-dark(oklch(0.42 0 0), oklch(0.706 0 0));
+  --main: var(--ink);
+  --main-deep: light-dark(oklch(0.33 0 0), oklch(0.84 0 0));
+  --on-main: var(--paper);
+  --tint: var(--well);
+  --bad: light-dark(oklch(54.99% 0.232 25.29), oklch(69.96% 0.2136 22.03));
+  --bad-tint: light-dark(oklch(96.5% 0.0223 13.09), oklch(22.1% 0.0657 15.11));
+  --wide: 34rem;
+  --frame: 1px solid var(--line);
+  --pad: 24px;
+  --size: 14px;
+  --font: Geist, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --title: 20px;
+  --bold: 600;
+  --track: -0.02em;
+  --corner: 8px;
+  --control-corner: 6px;
+  --control: 40px;
+  --button-pad: 14px;
+  --shadow: 0 2px 2px rgb(0 0 0 / 0.04);
+  --field: var(--paper);
+  --field-line: light-dark(oklch(0.836 0 0), oklch(0.39 0 0));
+  --focus: light-dark(oklch(57.61% 0.2508 258.23), oklch(71.7% 0.1648 250.794));
+  --link: var(--focus);
+  button { box-shadow: none; font-weight: 500; }
+  label { font-size: 13px; font-weight: 400; color: var(--soft); }
+}

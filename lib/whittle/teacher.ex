@@ -1,6 +1,7 @@
 defmodule Whittle.Teacher do
   @moduledoc """
-  A larger model that writes practice examples for the small ones. It can be any
+  A larger model, that writes practice examples for the small ones, and answers
+  for models that are too much for a small one. It can be any
   that runs on this Mac behind an OpenAI-style address, such as llama.cpp,
   Ollama, LM Studio or vLLM. You start it, and say where it is: `whittle teacher URL`.
   """
@@ -27,7 +28,7 @@ defmodule Whittle.Teacher do
   def ready do
     case url() && models() do
       nil ->
-        {:error, "Say which larger model to use: whittle teacher http://localhost:8080/v1"}
+        {:error, "This needs a larger model. Start one, and say where it is: whittle teacher http://localhost:8080/v1"}
 
       {:ok, [_ | _]} ->
         :ok
@@ -36,8 +37,7 @@ defmodule Whittle.Teacher do
         {:error, "The larger model's server has no model loaded."}
 
       {:error, 401} ->
-        {:error,
-         "The larger model wants a key. Save it once in Terminal:\nsecurity add-generic-password -U -s whittle -a #{site()} -w"}
+        {:error, "The larger model wants a key. Save it with: whittle connect #{site()}"}
 
       {:error, _} ->
         {:error, "The larger model isn't running at #{url()}. Start it first."}
@@ -51,14 +51,29 @@ defmodule Whittle.Teacher do
       model: model,
       messages: messages,
       temperature: opts[:temperature] || 0,
-      max_tokens: 3500,
+      max_tokens: opts[:most] || 3500,
       # Models that can think first needn't. Others pay no attention to this.
       chat_template_kwargs: %{enable_thinking: false}
     }
 
-    reply = Req.post!(url() <> "/chat/completions", [json: body, receive_timeout: 180_000] ++ settings())
+    reply = Req.post!(url() <> "/chat/completions", [json: body, receive_timeout: opts[:wait] || 180_000] ++ settings())
     200 = reply.status
     get_in(reply.body, ["choices", Access.at(0), "message", "content"])
+  end
+
+  @doc "Its answer, as a small model's would be. `fields` are what `Whittle.Harness.asking/2` was given."
+  def answer(fields, request) do
+    with :ok <- ready() do
+      said = for [a, b] <- fields[:examples] || [], m <- [%{role: "user", content: a}, %{role: "assistant", content: b}], do: m
+      messages = [%{role: "system", content: fields[:instructions] || ""} | said] ++ [%{role: "user", content: request}]
+
+      case ask(messages, most: max(fields[:most] || 200, 1000), wait: 110_000) do
+        text when is_binary(text) -> {:ok, text}
+        _ -> {:error, "The larger model didn't say anything."}
+      end
+    end
+  rescue
+    _ -> {:error, "The larger model stopped, or took too long."}
   end
 
   defp models do

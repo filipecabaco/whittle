@@ -297,16 +297,33 @@ defmodule Whittle.Curl do
   def run([curl | args], nil, run), do: run.(curl, args)
 
   def run([curl | args], host, run) do
+    case Whittle.Login.token(host, run: run) do
+      {:ok, token} -> login(curl, args, host, token, run)
+      {:error, why} -> {:error, why}
+      :none -> key(curl, args, host, run)
+    end
+  end
+
+  defp key(curl, args, host, run) do
     case run.("/usr/bin/security", ["find-generic-password", "-s", "whittle", "-a", host, "-w"]) do
       {out, 0} -> run.({curl, [{"WHITTLE_KEY", String.trim(out)}]}, args)
       _ -> {:needs_key, host}
     end
   end
 
+  # A key is sent as it is, and this with a word before it.
+  defp login(curl, args, host, token, run) do
+    word = if Enum.any?(args, &(&1 =~ "Bearer {{")), do: "", else: "Bearer "
+    {out, code} = result = run.({curl, [{"WHITTLE_KEY", word <> token}]}, args)
+    if code != 0 and refused?(out), do: Whittle.Login.refused(host, token, run)
+    result
+  end
+
+  defp refused?(out), do: out =~ ~r/returned error: 401|"AUTHENTICATION_ERROR"/
+
   @doc "How to save a key."
   def needs_key(host),
-    do:
-      "That needs your key for #{host}. Save it once in Terminal, which asks for it without showing it:\nsecurity add-generic-password -U -s whittle -a #{host} -w"
+    do: "#{Whittle.Connect.name(host)} isn't connected. Connect it with: #{Whittle.Connect.command(host)}"
 
   ## What came back
 
@@ -371,11 +388,20 @@ defmodule Whittle.Curl do
     code = Regex.run(~r/returned error: (\d+)/, out)
 
     cond do
-      code && Enum.at(code, 1) in ["401", "403"] && host -> "#{host} didn't accept your key. #{needs_key(host)}"
-      said -> said
-      code -> "The site said no, with code #{Enum.at(code, 1)}."
-      m = Regex.run(~r/curl: \(\d+\) (.+)/, out) -> Enum.at(m, 1)
-      true -> String.slice(out, 0, 300)
+      host && (refused?(out) || (code && Enum.at(code, 1) == "403")) ->
+        "#{Whittle.Connect.name(host)} didn't let you in. Connect it again with: #{Whittle.Connect.command(host)}"
+
+      said ->
+        said
+
+      code ->
+        "The site said no, with code #{Enum.at(code, 1)}."
+
+      m = Regex.run(~r/curl: \(\d+\) (.+)/, out) ->
+        Enum.at(m, 1)
+
+      true ->
+        String.slice(out, 0, 300)
     end
   end
 end

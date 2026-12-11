@@ -7,7 +7,7 @@ defmodule Whittle.Share do
   Whittle itself knows to be looking; every other command asks first, whatever
   the model says. If its file changes later, it stops working until it's added again.
   """
-  alias Whittle.{Curl, Jq, Models}
+  alias Whittle.{Curl, Harness, Jq, Models}
 
   @programs %{
     "git" => "/usr/bin/git",
@@ -21,7 +21,20 @@ defmodule Whittle.Share do
   @readings Whittle.Readings.names() ++ ~w(paired signal bluetooth)
   @never ~r/\A(rm|rmi|prune|exec|delete|destroy|reset|clean|gc|alias|extension|config|secrets?|auth|(?-i:-c|-f|-d|-D)|--force.*|--hard|--no-backup|--db-url.*|--linked|--password.*|--delete|--mirror|--exec.*|--upload-pack.*|--receive-pack.*|--output.*|-o.+)\z/i
   @places ~w({repo} {slug} {id} {ref} {target} {socket} {context} {namespace} {name} {count})
-  @biggest 64_000
+  # Notes take up most of it.
+  @biggest 500_000
+
+  # Keys as sites write them, one that's being sent, and one in an address.
+  @secret [
+    ~r/-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+    ~r/\beyJ[\w-]{8,}\.[\w-]{8,}\./,
+    ~r/\b(?:sk|pk|rk)[-_][\w-]{16,}|\bgh[pousr]_\w{20,}|\bgithub_pat_\w{20,}|\bglpat-[\w-]{16,}|\bxox[a-z]-[\w-]{10,}|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bAIza[\w-]{30,}/,
+    ~r/\blin_(?:api|oauth)_\w{16,}|\bsbp_\w{20,}|\bsb_secret_\w{10,}|\bhf_\w{20,}|\bnpm_\w{20,}/,
+    ~r/\b(?:bearer|basic)\s+[\w.~+\/=-]{16,}/i,
+    ~r{://[^\s/@]+@},
+    ~r/[?&](?:api[_-]?key|(?:access|auth)[_-]?token|token|secret|password)=/i
+  ]
+  @secret_name ~r/\A(?:api[_-]?key|(?:access|auth|refresh)[_-]?token|token|(?:client[_-]?)?secret|password|authorization)\z/i
 
   @doc "Where a program is."
   def program(name), do: @programs[name] || name
@@ -91,11 +104,14 @@ defmodule Whittle.Share do
 
           {:ok,
            m
-           |> Map.take(~w(name kind about examples off lists join holds key))
+           |> Map.take(~w(name kind about examples off lists join holds key pick harness))
            |> Map.merge(%{"commands" => commands, "words" => m["words"] || [], "names" => m["names"] || []})}
 
         "text" ->
-          {:ok, Map.take(m, ~w(name kind about examples instructions only))}
+          {:ok, Map.take(m, ~w(name kind about examples instructions only size ladder harness))}
+
+        "writer" ->
+          {:ok, Map.take(m, ~w(name kind about examples instructions size ladder notes harness))}
       end
     else
       {:error, why} when is_binary(why) -> {:error, why}
@@ -105,8 +121,11 @@ defmodule Whittle.Share do
 
   defp valid(m) do
     cond do
-      not plain?(m) ->
+      not plain?(written(m)) ->
         {:error, "That model has hidden characters in it."}
+
+      secret?(m) ->
+        {:error, "That model has what looks like a key or password in it. Models never do: see whittle guide."}
 
       not (is_binary(m["name"]) and m["name"] =~ ~r/\A[a-z][a-z0-9-]{0,39}\z/) ->
         {:error, "That model needs a short name like git-helper."}
@@ -114,14 +133,24 @@ defmodule Whittle.Share do
       m["name"] in ["none", "router"] or built_in?(m["name"]) ->
         {:error, "Whittle already comes with a model called #{m["name"]}."}
 
-      not is_binary(m["about"]) or not examples?(m["examples"]) ->
+      not is_binary(m["about"]) or not examples?(m["examples"] || if(m["kind"] == "writer", do: [])) ->
         {:error, "That isn't a Whittle model."}
 
-      m["kind"] == "text" and is_binary(m["instructions"]) ->
+      why = Whittle.Ladder.wrong(m) ->
+        {:error, "The #{m["name"]} model #{why}."}
+
+      why = Harness.wrong(m["harness"], m["kind"]) ->
+        {:error, "The #{m["name"]} model #{why}."}
+
+      m["kind"] == "writer" and is_binary(m["instructions"]) and m["size"] in [nil | Models.sizes()] and notes?(m["notes"]) ->
+        :ok
+
+      m["kind"] == "text" and is_binary(m["instructions"]) and m["size"] in [nil | Models.sizes()] and
+          m["only"] in [nil, "emoji", "text"] ->
         :ok
 
       m["kind"] == "cli" and is_list(m["commands"]) and words?(m["words"]) and words?(m["names"]) and holds?(m["holds"]) and
-        key?(m["key"]) and
+        key?(m["key"]) and m["pick"] in [nil, "examples"] and
           lists?(m["lists"]) ->
         commands(m)
 
@@ -143,6 +172,43 @@ defmodule Whittle.Share do
   defp lists?(m), do: is_map(m) and Enum.all?(Map.values(m), &(is_map(&1) or (words?(&1) and &1 != [])))
   defp examples?(list), do: is_list(list) and Enum.all?(list, &match?([a, b] when is_binary(a) and is_binary(b), &1))
 
+  # Everything that isn't a model's own field could be sent somewhere.
+  defp secret?(m), do: holds_secret?(m) or Enum.any?(commands_of(m), &named_secret?(&1["send"]))
+
+  defp commands_of(m) do
+    commands = if is_list(m["commands"]), do: m["commands"], else: []
+    lists = if is_map(m["lists"]), do: Map.values(m["lists"]), else: []
+    Enum.filter(commands ++ lists, &is_map/1)
+  end
+
+  defp holds_secret?(x) when is_binary(x), do: Enum.any?(@secret, &(x =~ &1))
+  defp holds_secret?(x) when is_list(x), do: Enum.any?(x, &holds_secret?/1)
+  defp holds_secret?(x) when is_map(x), do: Enum.any?(x, fn {k, v} -> holds_secret?(k) or holds_secret?(v) end)
+  defp holds_secret?(_), do: false
+
+  defp named_secret?(x) when is_map(x),
+    do: Enum.any?(x, fn {k, v} -> (k =~ @secret_name and is_binary(v)) or named_secret?(v) end)
+
+  defp named_secret?(x) when is_list(x), do: Enum.any?(x, &named_secret?/1)
+  defp named_secret?(_), do: false
+
+  defp notes?(nil), do: true
+
+  defp notes?(list),
+    do:
+      is_list(list) and
+        Enum.all?(list, &(is_map(&1) and is_binary(&1["title"]) and is_binary(&1["words"]) and is_binary(&1["text"])))
+
+  # What's only ever read by a model that writes can be in lines. What's run can't.
+  defp written(%{"kind" => "writer"} = m),
+    do: Map.new(m, fn {k, v} -> {k, if(k in ~w(instructions examples notes harness tests), do: lines(v), else: v)} end)
+
+  defp written(m), do: m
+  defp lines(x) when is_binary(x), do: String.replace(x, ["\n", "\t"], " ")
+  defp lines(x) when is_list(x), do: Enum.map(x, &lines/1)
+  defp lines(x) when is_map(x), do: Map.new(x, fn {k, v} -> {k, lines(v)} end)
+  defp lines(x), do: x
+
   # Nothing that could make what's shown differ from what's run.
   defp plain?(x) when is_binary(x), do: String.valid?(x) and not (x =~ ~r/(?!\x{200D})[\p{Cc}\p{Cf}]/u)
   defp plain?(x) when is_list(x), do: Enum.all?(x, &plain?/1)
@@ -162,7 +228,11 @@ defmodule Whittle.Share do
             if not read?(argv), do: "lists things with “#{Enum.join(argv, " ")}”, which isn't known to be safe"
         end)
 
-    if bad, do: {:error, "The #{m["name"]} model #{bad}."}, else: :ok
+    cond do
+      bad -> {:error, "The #{m["name"]} model #{bad}."}
+      m["key"] && length(hosts(m)) != 1 -> {:error, "The #{m["name"]} model uses a key, so it must go to one site."}
+      true -> :ok
+    end
   end
 
   defp wrong(%{"name" => name, "about" => about} = c, lists) when is_binary(name) and is_binary(about) do
@@ -298,7 +368,8 @@ defmodule Whittle.Share do
   ## Keeping
 
   @doc "What a model would be able to do, for someone to check."
-  def summary(%{"kind" => "text"} = m), do: "#{m["name"]}: #{m["about"]}\n  Only writes text. It runs nothing."
+  def summary(%{"kind" => kind} = m) when kind in ["text", "writer"],
+    do: "#{m["name"]}: #{m["about"]}\n  Only writes text. It runs nothing."
 
   def summary(m) do
     {asks, looks} = Enum.split_with(m["commands"], & &1["change"])
@@ -309,10 +380,27 @@ defmodule Whittle.Share do
     end
 
     part = fn title, list -> if list == [], do: "", else: "\n  #{title}\n" <> Enum.map_join(list, "\n", show) end
-    key = if m["key"], do: "\n  Uses the key you've saved for #{m |> hosts() |> Enum.join(", ")}."
+    key = if m["key"], do: "\n  " <> Enum.map_join(hosts(m), "\n  ", &gets_in/1)
 
     "#{m["name"]}: #{m["about"]}#{key}" <>
       part.("Runs straight away, as it only looks:", looks) <> part.("Asks you each time:", asks)
+  end
+
+  defp gets_in(host) do
+    if Whittle.Login.offered?(host),
+      do: "You sign in to #{Whittle.Connect.name(host)} in your browser.",
+      else: "Uses the key you've saved for #{host}."
+  end
+
+  @doc "What whoever's building a model should know, or nil."
+  def advice(m) do
+    case m["kind"] == "cli" && m["key"] && Enum.reject(hosts(m), &Whittle.Login.offered?/1) do
+      [host | _] ->
+        "It needs a key someone makes for #{host}. If #{host} has OAuth with PKCE, add signing in instead: see whittle guide."
+
+      _ ->
+        nil
+    end
   end
 
   defp hosts(m),
@@ -341,6 +429,16 @@ defmodule Whittle.Share do
   end
 
   def remove(name) do
+    linked = Harness.linked(name)
+
+    if linked != [] and is_map_key(agreed(), name) do
+      {:error, "#{Enum.map_join(linked, ", ", & &1["name"])} gets its harness from #{name}. Remove that first."}
+    else
+      drop(name)
+    end
+  end
+
+  defp drop(name) do
     if is_map_key(agreed(), name) do
       File.rm(Models.work(name, "model.json"))
       save(Map.delete(agreed(), name))
@@ -379,7 +477,10 @@ defmodule Whittle.Share do
   """
   def export(name) do
     with {:ok, m} <- Models.find(name) do
-      if m["kind"] in ["cli", "text"] and name != "mac" do
+      if m["kind"] in ["cli", "text", "writer"] and name != "mac" do
+        m = if(m["kind"] == "writer", do: Map.put(m, "notes", Whittle.Writer.notes(m)), else: m)
+        # Whoever gets it may not have what its harness is linked to.
+        m = if(m["harness"], do: m |> Harness.flat() |> Map.update!("harness", &Map.delete(&1, "missing")), else: m)
         m = m |> Map.drop(~w(dir base draft)) |> Map.replace_lazy("commands", fn cs -> Enum.map(cs, &bare/1) end)
 
         m =

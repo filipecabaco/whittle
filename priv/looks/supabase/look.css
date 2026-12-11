@@ -1,0 +1,34 @@
+.look {
+  color-scheme: light dark;
+  --paper: light-dark(#fcfcfc, #1c1c1c);
+  --well: light-dark(#f3f3f3, #282828);
+  --line: light-dark(#dbdbdb, #343434);
+  --edge: light-dark(#8f8f8f, #707070);
+  --ink: light-dark(#171717, #ededed);
+  --soft: light-dark(#6f6f6f, #a0a0a0);
+  --main: light-dark(hsl(156.5 86.5% 26.1%), hsl(154.9 100% 19.2%));
+  --main-deep: light-dark(hsl(156.5 86.5% 21%), hsl(154.9 100% 23%));
+  --on-main: #ffffff;
+  --tint: light-dark(hsl(147.6 72.5% 90%), hsl(155.5 100% 9.6%));
+  --bad: light-dark(hsl(9.9 82% 43.5%), hsl(9.7 85.2% 62.9%));
+  --bad-tint: light-dark(hsl(7.1 100% 96.7%), hsl(7.5 51.3% 15.3%));
+  --wide: 34rem;
+  --frame: 1px solid var(--line);
+  --field-line: var(--line);
+  --pad: 24px;
+  --size: 14px;
+  --font: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --title: 20px;
+  --bold: 500;
+  --track: -0.01em;
+  --corner: 8px;
+  --control-corner: 6px;
+  --control: 38px;
+  --button-pad: 16px;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.06);
+  --field: light-dark(#f8f8f8, #232323);
+  --focus: light-dark(hsl(155.3 78.4% 40%), hsl(153.1 60.2% 52.7%));
+  --link: light-dark(hsl(156.5 86.5% 26.1%), hsl(153.1 60.2% 52.7%));
+  button, label { font-weight: 500; }
+  button:is([type=submit], form button:not([type]), :only-of-type):not(:is(li, td, th, [role=tablist]) *, :disabled) { border-color: light-dark(transparent, hsl(153.1 60.2% 52.7% / 0.35)); }
+}

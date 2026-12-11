@@ -1,6 +1,6 @@
 defmodule Whittle.ACP.Answer do
   @moduledoc "Works out the answer to one message from an editor or app."
-  alias Whittle.{ACP, Jq, Kit, Runner, Screen}
+  alias Whittle.{ACP, Connect, Jq, Kit, Models, Runner, Screen}
 
   @most 50
 
@@ -109,10 +109,13 @@ defmodule Whittle.ACP.Answer do
 
     case Runner.ask(words, model: model, data: data) do
       {:ok, %{model: "shell-helper", answer: answer}} -> say(main, fenced(answer, "sh"))
-      {:ok, %{answer: answer}} -> say(main, plain(answer))
+      # What a writer writes is meant to look as it wrote it.
+      {:ok, %{model: name, answer: answer}} -> say(main, if(writer?(name), do: answer, else: plain(answer)))
       {:error, why} -> say(main, plain(why))
     end
   end
+
+  defp writer?(name), do: match?({:ok, %{"kind" => "writer"}}, Models.get(name))
 
   # It outlives this answer, so the model needn't load again for the next.
   defp start do
@@ -168,6 +171,41 @@ defmodule Whittle.ACP.Answer do
   end
 
   defp finish(plan, main) do
+    case connected(plan[:key], plan, main) do
+      :ok -> finished(plan, main)
+      {:error, why} -> failed(main, why)
+    end
+  end
+
+  # A site that needs a key has a page for it.
+  defp connected(nil, _, _), do: :ok
+
+  defp connected(host, plan, main) do
+    if Connect.connected?(host) do
+      :ok
+    else
+      options = [
+        %{optionId: "run", name: "Connect #{Connect.name(host)} in my browser", kind: "allow_once"},
+        %{optionId: "no", name: "Not now", kind: "reject_once"}
+      ]
+
+      tool = %{
+        toolCallId: id(),
+        title: "#{title(plan)}. #{Connect.name(host)} isn't connected.",
+        kind: "fetch",
+        status: "pending"
+      }
+
+      send(main, {:ask, self(), %{toolCall: tool, options: options}})
+
+      receive do
+        {:said, %{"outcome" => "selected", "optionId" => "run"}} -> Connect.open(host)
+        {:said, _} -> {:error, "#{Connect.name(host)} wasn't connected."}
+      end
+    end
+  end
+
+  defp finished(plan, main) do
     case Kit.go(plan) do
       {:ok, out} ->
         done(main, "completed", nil)

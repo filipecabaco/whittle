@@ -1,0 +1,39 @@
+.look {
+  color-scheme: dark;
+  --paper: oklch(0.13 0.008 70);
+  --well: oklch(0.25 0.009 70);
+  --line: oklch(0.28 0.010 70);
+  --edge: oklch(0.34 0.010 70);
+  --ink: oklch(0.96 0.012 70);
+  --soft: oklch(0.72 0.010 70);
+  --main: oklch(0.97 0.012 70);
+  --main-deep: oklch(0.86 0.012 70);
+  --on-main: oklch(0.13 0.008 70);
+  --tint: oklch(0.25 0.009 70);
+  --bad: oklch(0.68 0.17 28);
+  --bad-tint: transparent;
+  --wide: 34rem;
+  --frame: 1px solid var(--line);
+  --focus: var(--main);
+  --pad: 24px;
+  --size: 14px;
+  --font: "Space Mono", ui-monospace, monospace;
+  --title: 18px;
+  --bold: 700;
+  --track: -0.04em;
+  --corner: 0;
+  --control-corner: 0;
+  --control: 40px;
+  --button-pad: 14px;
+  --shadow: none;
+  --field: oklch(0.19 0.009 70);
+  --field-line: var(--edge);
+  --link: inherit;
+  li, hr { border-top-style: dotted; }
+  th, td { border-bottom-style: dotted; }
+  label, button { font-weight: 400; }
+  button { box-shadow: none; }
+  button:active:not(:disabled) { transform: none; }
+  [role=alert] { padding: 0; }
+  [role=tablist], :is(dialog, [role=dialog]) { border-radius: 0; }
+}

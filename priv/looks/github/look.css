@@ -1,0 +1,34 @@
+.look {
+  color-scheme: light dark;
+  --paper: light-dark(#ffffff, #0d1117);
+  --well: light-dark(#f6f8fa, #151b23);
+  --line: light-dark(#d1d9e0, #3d444d);
+  --edge: light-dark(#818b98, #656c76);
+  --ink: light-dark(#1f2328, #f0f6fc);
+  --soft: light-dark(#59636e, #9198a1);
+  --main: light-dark(#1a7f37, #238636);
+  --main-deep: light-dark(#116329, #29903b);
+  --on-main: #ffffff;
+  --tint: light-dark(#ddf4ff, #121d2f);
+  --bad: light-dark(#d1242f, #f85149);
+  --bad-tint: light-dark(#ffebe9, #25171c);
+  --wide: 34rem;
+  --frame: 1px solid var(--line);
+  --field-line: var(--line);
+  --pad: 24px;
+  --size: 14px;
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+  --title: 20px;
+  --bold: 600;
+  --track: 0;
+  --corner: 6px;
+  --control-corner: 6px;
+  --control: 36px;
+  --button-pad: 16px;
+  --shadow: none;
+  --field: var(--paper);
+  --focus: light-dark(#0969da, #4493f8);
+  --link: light-dark(#0969da, #4493f8);
+  button { background: var(--well); font-weight: 500; }
+  label { font-weight: 600; }
+}

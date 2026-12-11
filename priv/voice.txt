@@ -1,0 +1,41 @@
+# Words that make writing sound like a machine or a brochure. The voice check
+# refuses them, unless the request used them. Add your own in ~/.whittle/voice.txt.
+delve
+leverage
+utilize
+utilise
+seamless
+seamlessly
+robust
+cutting-edge
+game-changer
+game-changing
+synergy
+holistic
+paradigm
+empower
+unlock the power
+unleash
+supercharge
+elevate your
+streamline
+best-in-class
+world-class
+state-of-the-art
+revolutionize
+revolutionise
+tapestry
+testament to
+ever-evolving
+fast-paced
+it's worth noting
+it is worth noting
+it's important to note
+needless to say
+at the end of the day
+in today's world
+dive into
+deep dive
+I hope this helps
+feel free to
+as an AI
