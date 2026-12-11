@@ -1,0 +1,38 @@
+# How Ampoule packs Whittle into one file: `ampoule release`.
+home = "host"
+main = "Whittle.CLI.main"
+
+# Whittle's own start script is in priv/, which needs no entry here.
+# It starts the model process. open is for `whittle attach raycast`.
+# The rest is what widgets read, in lib/whittle/readings.ex, and what models
+# may run, in priv/models/*/model.json.
+[process]
+allow = ["/usr/bin/perl", "/usr/bin/pmset", "/usr/bin/memory_pressure", "/usr/sbin/sysctl", "/usr/bin/open", "uv",
+  "/usr/sbin/lsof", "/bin/ps", "/bin/df", "/usr/local/bin/docker", "/usr/bin/osascript", "/usr/sbin/system_profiler",
+  "/usr/sbin/scutil", "/usr/bin/fdesetup", "/usr/libexec/ApplicationFirewall/socketfilterfw", "/usr/bin/csrutil", "/usr/sbin/spctl",
+  "/bin/kill", "/usr/local/bin/kubectl", "/usr/local/bin/orb", "/usr/bin/git", "/usr/bin/find", "gh", "supabase",
+  "/usr/bin/curl", "/usr/bin/jq", "/usr/bin/security",
+  "/bin/date", "/usr/bin/readlink", "/bin/launchctl", "/usr/bin/id"]
+
+[[mounts]]
+host = "$PWD"
+
+# Models, practice examples and the Python that runs them.
+[[mounts]]
+host = "~/.whittle"
+create = true
+
+# Where commands under test run, in their own sandbox.
+[[mounts]]
+host = "/private/tmp/whittle"
+create = true
+
+# Scheduled jobs, one small file each.
+[[mounts]]
+host = "~/Library/LaunchAgents"
+create = true
+
+# Everyday words, so hiding names leaves them alone.
+[[mounts]]
+host = "/usr/share/dict"
+ro = true

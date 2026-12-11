@@ -1,0 +1,46 @@
+{
+  "about": "Choose what a Raycast widget shows, from a fixed list",
+  "base": "mlx-community/Qwen3.5-0.8B-bf16",
+  "examples": [
+    [
+      "how much charge is left, and free space",
+      "battery, disk"
+    ],
+    [
+      "is anything listening on port 3000",
+      "services"
+    ],
+    [
+      "my calendar",
+      "none"
+    ],
+    [
+      "what's eating my processor",
+      "apps"
+    ],
+    [
+      "count down 15 minutes",
+      "timer"
+    ],
+    [
+      "RAM and time since reboot",
+      "memory, uptime"
+    ],
+    [
+      "search the web for cats",
+      "none"
+    ],
+    [
+      "what am I listening to",
+      "music"
+    ],
+    [
+      "open my photos",
+      "none"
+    ]
+  ],
+  "instructions": "You choose what a widget shows. Pick from this list only:\nLIST\nReply with the names, separated by commas. If nothing on the list fits, reply none.",
+  "kind": "tool",
+  "name": "widget-maker",
+  "use": "whittle widget \"battery and disk\""
+}

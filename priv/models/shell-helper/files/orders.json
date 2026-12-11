@@ -1,0 +1,6 @@
+{"page": 1, "orders": [
+  {"id": "A1", "customer": "ana", "status": "shipped", "items": [{"sku": "pen", "qty": 3, "price": 2}, {"sku": "book", "qty": 1, "price": 14}]},
+  {"id": "A2", "customer": "ben", "status": "pending", "items": [{"sku": "lamp", "qty": 1, "price": 40}]},
+  {"id": "A3", "customer": "ana", "status": "pending", "items": [{"sku": "book", "qty": 2, "price": 14}, {"sku": "cup", "qty": 4, "price": 5}]},
+  {"id": "A4", "customer": "chi", "status": "cancelled", "items": []}
+]}

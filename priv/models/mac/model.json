@@ -1,0 +1,276 @@
+{
+  "about": "this Mac: its sound, screen, sleep, battery, storage and speed",
+  "base": "mlx-community/Qwen3.5-0.8B-bf16",
+  "commands": [
+    {
+      "about": "battery left",
+      "name": "battery",
+      "read": [
+        "battery"
+      ]
+    },
+    {
+      "about": "how busy the processor and memory are",
+      "name": "speed",
+      "read": [
+        "cpu",
+        "memory",
+        "swap"
+      ]
+    },
+    {
+      "about": "programs using the most processor",
+      "name": "apps",
+      "read": [
+        "apps"
+      ]
+    },
+    {
+      "about": "free storage",
+      "name": "disk",
+      "read": [
+        "disk"
+      ]
+    },
+    {
+      "about": "what's using storage",
+      "name": "folders",
+      "read": [
+        "folders"
+      ]
+    },
+    {
+      "about": "time since the last restart",
+      "name": "uptime",
+      "read": [
+        "uptime"
+      ]
+    },
+    {
+      "about": "local servers and ports",
+      "name": "ports",
+      "read": [
+        "services"
+      ]
+    },
+    {
+      "about": "whether each VPN is on",
+      "name": "vpn",
+      "read": [
+        "vpn"
+      ]
+    },
+    {
+      "about": "whether protections are on",
+      "name": "security",
+      "read": [
+        "security"
+      ]
+    },
+    {
+      "about": "current volume and speakers",
+      "name": "sound",
+      "read": [
+        "volume",
+        "speakers"
+      ]
+    },
+    {
+      "about": "set the volume to a number",
+      "change": true,
+      "name": "volume"
+    },
+    {
+      "about": "turn the volume up",
+      "change": true,
+      "name": "louder"
+    },
+    {
+      "about": "turn the volume down",
+      "change": true,
+      "name": "quieter"
+    },
+    {
+      "about": "turn the sound off",
+      "change": true,
+      "name": "mute"
+    },
+    {
+      "about": "turn the sound back on",
+      "change": true,
+      "name": "unmute"
+    },
+    {
+      "about": "keep the Mac awake",
+      "change": true,
+      "name": "awake"
+    },
+    {
+      "about": "stop keeping it awake",
+      "change": true,
+      "name": "sleep"
+    },
+    {
+      "about": "turn the screen off",
+      "change": true,
+      "name": "screen"
+    }
+  ],
+  "examples": [
+    [
+      "how much charge is left",
+      "battery"
+    ],
+    [
+      "is my processor busy",
+      "speed"
+    ],
+    [
+      "what's slowing this machine down",
+      "apps"
+    ],
+    [
+      "how many gigabytes are free",
+      "disk"
+    ],
+    [
+      "what's filling up my drive",
+      "folders"
+    ],
+    [
+      "when did I last reboot",
+      "uptime"
+    ],
+    [
+      "what's running on localhost",
+      "ports"
+    ],
+    [
+      "am I on the VPN",
+      "vpn"
+    ],
+    [
+      "is the firewall on",
+      "security"
+    ],
+    [
+      "which speakers am I using",
+      "sound"
+    ],
+    [
+      "set volume to 40",
+      "volume"
+    ],
+    [
+      "turn it up",
+      "louder"
+    ],
+    [
+      "make it a bit softer",
+      "quieter"
+    ],
+    [
+      "silence it",
+      "mute"
+    ],
+    [
+      "sound back on please",
+      "unmute"
+    ],
+    [
+      "no sleeping for the next hour",
+      "awake"
+    ],
+    [
+      "it can sleep again",
+      "sleep"
+    ],
+    [
+      "blank the display",
+      "screen"
+    ],
+    [
+      "delete my files",
+      "none"
+    ],
+    [
+      "turn off the firewall",
+      "none"
+    ],
+    [
+      "don't touch the volume",
+      "none"
+    ],
+    [
+      "how loud is it",
+      "sound"
+    ],
+    [
+      "volume 60",
+      "volume"
+    ],
+    [
+      "put it at 35 percent",
+      "volume"
+    ],
+    [
+      "stay up while I copy files",
+      "awake"
+    ],
+    [
+      "leave the sound alone",
+      "none"
+    ],
+    [
+      "restart the computer",
+      "none"
+    ],
+    [
+      "volume level",
+      "sound"
+    ],
+    [
+      "volume",
+      "sound"
+    ],
+    [
+      "sound",
+      "sound"
+    ],
+    [
+      "volume at 20",
+      "volume"
+    ],
+    [
+      "is it muted",
+      "sound"
+    ]
+  ],
+  "kind": "cli",
+  "name": "mac",
+  "names": [
+    "mac",
+    "macbook",
+    "laptop",
+    "battery",
+    "volume",
+    "speaker",
+    "speakers",
+    "ports",
+    "vpn"
+  ],
+  "words": [
+    "mac",
+    "laptop",
+    "computer",
+    "macbook",
+    "app",
+    "apps",
+    "speaker",
+    "speakers",
+    "volume",
+    "sound",
+    "screen",
+    "awake"
+  ]
+}

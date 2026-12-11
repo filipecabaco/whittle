@@ -1,0 +1,22 @@
+{
+  "about": "Tell a moment in three emoji",
+  "base": "mlx-community/Qwen3.5-0.8B-bf16",
+  "examples": [
+    [
+      "I missed my train",
+      "🏃💨🚆"
+    ],
+    [
+      "pizza and a movie",
+      "🍕🍿🎬"
+    ],
+    [
+      "the server is on fire",
+      "🖥️🔥😱"
+    ]
+  ],
+  "instructions": "Reply with exactly three emoji that tell the story. Emoji only.",
+  "kind": "text",
+  "name": "emoji",
+  "only": "emoji"
+}

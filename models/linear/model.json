@@ -1,0 +1,728 @@
+{
+  "about": "Linear issues, projects and cycles",
+  "commands": [
+    {
+      "about": "my open issues",
+      "fields": [
+        "identifier",
+        "title",
+        "state",
+        "priority",
+        "who",
+        "team",
+        "project",
+        "due",
+        "updated",
+        "url"
+      ],
+      "key": [
+        "identifier"
+      ],
+      "name": "mine",
+      "narrow": [
+        "state",
+        "priority",
+        "team",
+        "who"
+      ],
+      "rows": [
+        "issue"
+      ],
+      "run": [
+        "curl",
+        "https://api.linear.app/graphql"
+      ],
+      "send": { "query": "query{issues(first:250,orderBy:updatedAt,filter:{assignee:{isMe:{eq:true}} state:{type:{nin:[\"completed\",\"canceled\"]}}}){nodes{identifier title url updatedAt dueDate priorityLabel state{name} assignee{displayName} team{key} project{name}}}}" },
+      "then": [
+        "jq",
+        "def row: {identifier, title, state: .state.name, priority: .priorityLabel, who: .assignee.displayName, team: .team.key, project: .project.name, due: .dueDate, updated: .updatedAt, url}; [.data.issues.nodes[] | row]"
+      ]
+    },
+    {
+      "about": "issues I'm working on now",
+      "fields": [
+        "identifier",
+        "title",
+        "state",
+        "priority",
+        "who",
+        "team",
+        "project",
+        "due",
+        "updated",
+        "url"
+      ],
+      "key": [
+        "identifier"
+      ],
+      "name": "working",
+      "narrow": [
+        "state",
+        "priority",
+        "team",
+        "who"
+      ],
+      "rows": [
+        "issue"
+      ],
+      "run": [
+        "curl",
+        "https://api.linear.app/graphql"
+      ],
+      "send": { "query": "query{issues(first:250,orderBy:updatedAt,filter:{assignee:{isMe:{eq:true}} state:{type:{eq:\"started\"}}}){nodes{identifier title url updatedAt dueDate priorityLabel state{name} assignee{displayName} team{key} project{name}}}}" },
+      "then": [
+        "jq",
+        "def row: {identifier, title, state: .state.name, priority: .priorityLabel, who: .assignee.displayName, team: .team.key, project: .project.name, due: .dueDate, updated: .updatedAt, url}; [.data.issues.nodes[] | row]"
+      ]
+    },
+    {
+      "about": "my urgent and high priority issues",
+      "fields": [
+        "identifier",
+        "title",
+        "state",
+        "priority",
+        "who",
+        "team",
+        "project",
+        "due",
+        "updated",
+        "url"
+      ],
+      "key": [
+        "identifier"
+      ],
+      "name": "urgent",
+      "narrow": [
+        "state",
+        "priority",
+        "team",
+        "who"
+      ],
+      "rows": [
+        "issue"
+      ],
+      "run": [
+        "curl",
+        "https://api.linear.app/graphql"
+      ],
+      "send": { "query": "query{issues(first:250,orderBy:updatedAt,filter:{assignee:{isMe:{eq:true}} state:{type:{nin:[\"completed\",\"canceled\"]}} priority:{in:[1,2]}}){nodes{identifier title url updatedAt dueDate priorityLabel state{name} assignee{displayName} team{key} project{name}}}}" },
+      "then": [
+        "jq",
+        "def row: {identifier, title, state: .state.name, priority: .priorityLabel, who: .assignee.displayName, team: .team.key, project: .project.name, due: .dueDate, updated: .updatedAt, url}; [.data.issues.nodes[] | row]"
+      ]
+    },
+    {
+      "about": "my issues due soon or overdue",
+      "fields": [
+        "identifier",
+        "title",
+        "state",
+        "priority",
+        "who",
+        "team",
+        "project",
+        "due",
+        "updated",
+        "url"
+      ],
+      "key": [
+        "identifier"
+      ],
+      "name": "due",
+      "narrow": [
+        "state",
+        "priority",
+        "team",
+        "who"
+      ],
+      "rows": [
+        "issue"
+      ],
+      "run": [
+        "curl",
+        "https://api.linear.app/graphql"
+      ],
+      "send": { "query": "query{issues(first:250,orderBy:updatedAt,filter:{assignee:{isMe:{eq:true}} state:{type:{nin:[\"completed\",\"canceled\"]}} dueDate:{lt:\"P1W\"}}){nodes{identifier title url updatedAt dueDate priorityLabel state{name} assignee{displayName} team{key} project{name}}}}" },
+      "then": [
+        "jq",
+        "def row: {identifier, title, state: .state.name, priority: .priorityLabel, who: .assignee.displayName, team: .team.key, project: .project.name, due: .dueDate, updated: .updatedAt, url}; [.data.issues.nodes[] | row]"
+      ]
+    },
+    {
+      "about": "my issues in this cycle or sprint",
+      "fields": [
+        "identifier",
+        "title",
+        "state",
+        "priority",
+        "who",
+        "team",
+        "project",
+        "due",
+        "updated",
+        "url"
+      ],
+      "key": [
+        "identifier"
+      ],
+      "name": "cycle",
+      "narrow": [
+        "state",
+        "priority",
+        "team",
+        "who"
+      ],
+      "rows": [
+        "issue"
+      ],
+      "run": [
+        "curl",
+        "https://api.linear.app/graphql"
+      ],
+      "send": { "query": "query{issues(first:250,orderBy:updatedAt,filter:{assignee:{isMe:{eq:true}} cycle:{isActive:{eq:true}}}){nodes{identifier title url updatedAt dueDate priorityLabel state{name} assignee{displayName} team{key} project{name}}}}" },
+      "then": [
+        "jq",
+        "def row: {identifier, title, state: .state.name, priority: .priorityLabel, who: .assignee.displayName, team: .team.key, project: .project.name, due: .dueDate, updated: .updatedAt, url}; [.data.issues.nodes[] | row]"
+      ]
+    },
+    {
+      "about": "issues I finished in the last week",
+      "fields": [
+        "identifier",
+        "title",
+        "state",
+        "priority",
+        "who",
+        "team",
+        "project",
+        "due",
+        "updated",
+        "url"
+      ],
+      "key": [
+        "identifier"
+      ],
+      "name": "done",
+      "narrow": [
+        "state",
+        "priority",
+        "team",
+        "who"
+      ],
+      "rows": [
+        "issue"
+      ],
+      "run": [
+        "curl",
+        "https://api.linear.app/graphql"
+      ],
+      "send": { "query": "query{issues(first:250,orderBy:updatedAt,filter:{assignee:{isMe:{eq:true}} completedAt:{gte:\"-P1W\"}}){nodes{identifier title url updatedAt dueDate priorityLabel state{name} assignee{displayName} team{key} project{name}}}}" },
+      "then": [
+        "jq",
+        "def row: {identifier, title, state: .state.name, priority: .priorityLabel, who: .assignee.displayName, team: .team.key, project: .project.name, due: .dueDate, updated: .updatedAt, url}; [.data.issues.nodes[] | row]"
+      ]
+    },
+    {
+      "about": "open issues I created",
+      "fields": [
+        "identifier",
+        "title",
+        "state",
+        "priority",
+        "who",
+        "team",
+        "project",
+        "due",
+        "updated",
+        "url"
+      ],
+      "key": [
+        "identifier"
+      ],
+      "name": "created",
+      "narrow": [
+        "state",
+        "priority",
+        "team",
+        "who"
+      ],
+      "rows": [
+        "issue"
+      ],
+      "run": [
+        "curl",
+        "https://api.linear.app/graphql"
+      ],
+      "send": { "query": "query{issues(first:250,orderBy:updatedAt,filter:{creator:{isMe:{eq:true}} state:{type:{nin:[\"completed\",\"canceled\"]}}}){nodes{identifier title url updatedAt dueDate priorityLabel state{name} assignee{displayName} team{key} project{name}}}}" },
+      "then": [
+        "jq",
+        "def row: {identifier, title, state: .state.name, priority: .priorityLabel, who: .assignee.displayName, team: .team.key, project: .project.name, due: .dueDate, updated: .updatedAt, url}; [.data.issues.nodes[] | row]"
+      ]
+    },
+    {
+      "about": "my issues blocked by something",
+      "fields": [
+        "identifier",
+        "title",
+        "state",
+        "priority",
+        "who",
+        "team",
+        "project",
+        "due",
+        "updated",
+        "url"
+      ],
+      "key": [
+        "identifier"
+      ],
+      "name": "blocked",
+      "narrow": [
+        "state",
+        "priority",
+        "team",
+        "who"
+      ],
+      "rows": [
+        "issue"
+      ],
+      "run": [
+        "curl",
+        "https://api.linear.app/graphql"
+      ],
+      "send": { "query": "query{issues(first:250,orderBy:updatedAt,filter:{assignee:{isMe:{eq:true}} state:{type:{nin:[\"completed\",\"canceled\"]}} hasBlockedByRelations:{eq:true}}){nodes{identifier title url updatedAt dueDate priorityLabel state{name} assignee{displayName} team{key} project{name}}}}" },
+      "then": [
+        "jq",
+        "def row: {identifier, title, state: .state.name, priority: .priorityLabel, who: .assignee.displayName, team: .team.key, project: .project.name, due: .dueDate, updated: .updatedAt, url}; [.data.issues.nodes[] | row]"
+      ]
+    },
+    {
+      "about": "a team's open issues",
+      "fields": [
+        "identifier",
+        "title",
+        "state",
+        "priority",
+        "who",
+        "team",
+        "project",
+        "due",
+        "updated",
+        "url"
+      ],
+      "key": [
+        "identifier"
+      ],
+      "name": "team",
+      "narrow": [
+        "state",
+        "priority",
+        "team",
+        "who"
+      ],
+      "rows": [
+        "issue"
+      ],
+      "run": [
+        "curl",
+        "https://api.linear.app/graphql"
+      ],
+      "send": {
+        "query": "query($key:String!){issues(first:250,orderBy:updatedAt,filter:{team:{key:{eq:$key}} state:{type:{nin:[\"completed\",\"canceled\"]}}}){nodes{identifier title url updatedAt dueDate priorityLabel state{name} assignee{displayName} team{key} project{name}}}}",
+        "variables": { "key": "{key}" }
+      },
+      "target": "team",
+      "then": [
+        "jq",
+        "def row: {identifier, title, state: .state.name, priority: .priorityLabel, who: .assignee.displayName, team: .team.key, project: .project.name, due: .dueDate, updated: .updatedAt, url}; [.data.issues.nodes[] | row]"
+      ]
+    },
+    {
+      "about": "search issues for some words",
+      "fields": [
+        "identifier",
+        "title",
+        "state",
+        "priority",
+        "who",
+        "team",
+        "project",
+        "due",
+        "updated",
+        "url"
+      ],
+      "key": [
+        "identifier"
+      ],
+      "name": "find",
+      "narrow": [
+        "state",
+        "priority",
+        "team",
+        "who"
+      ],
+      "rows": [
+        "issue"
+      ],
+      "run": [
+        "curl",
+        "https://api.linear.app/graphql"
+      ],
+      "send": {
+        "query": "query($text:String!){issues(first:100,orderBy:updatedAt,filter:{title:{containsIgnoreCase:$text}}){nodes{identifier title url updatedAt dueDate priorityLabel state{name} assignee{displayName} team{key} project{name}}}}",
+        "variables": { "text": "{text}" }
+      },
+      "then": [
+        "jq",
+        "def row: {identifier, title, state: .state.name, priority: .priorityLabel, who: .assignee.displayName, team: .team.key, project: .project.name, due: .dueDate, updated: .updatedAt, url}; [.data.issues.nodes[] | row]"
+      ]
+    },
+    {
+      "about": "what one issue says",
+      "name": "issue",
+      "run": [
+        "curl",
+        "https://api.linear.app/graphql"
+      ],
+      "send": {
+        "query": "query($id:String!){issue(id:$id){identifier title url description priorityLabel dueDate createdAt updatedAt state{name} assignee{displayName} project{name} team{name}}}",
+        "variables": { "id": "{issue}" }
+      },
+      "target": "issue",
+      "then": [
+        "jq",
+        ".data.issue | {issue: .identifier, title, state: .state.name, who: .assignee.displayName, priority: .priorityLabel, project: .project.name, due: .dueDate, created: .createdAt[:10], updated: .updatedAt[:10], url, description} | with_entries(select(.value != null and .value != \"\"))"
+      ]
+    },
+    {
+      "about": "comments on one issue",
+      "fields": [
+        "comment",
+        "who",
+        "date"
+      ],
+      "name": "comments",
+      "run": [
+        "curl",
+        "https://api.linear.app/graphql"
+      ],
+      "send": {
+        "query": "query($id:String!){issue(id:$id){comments(first:50){nodes{body createdAt user{displayName}}}}}",
+        "variables": { "id": "{issue}" }
+      },
+      "target": "issue",
+      "then": [
+        "jq",
+        "[.data.issue.comments.nodes[] | {who: .user.displayName, comment: .body, date: .createdAt}] | sort_by(.date)"
+      ],
+      "when": [
+        "comment",
+        "comments",
+        "reply",
+        "replies",
+        "say",
+        "said",
+        "discussion",
+        "discussed"
+      ]
+    },
+    {
+      "about": "projects I'm in",
+      "fields": [
+        "name",
+        "status",
+        "progress",
+        "lead",
+        "target",
+        "url"
+      ],
+      "name": "projects",
+      "narrow": [
+        "status"
+      ],
+      "run": [
+        "curl",
+        "https://api.linear.app/graphql"
+      ],
+      "send": { "query": "query{projects(first:100,filter:{status:{type:{nin:[\"completed\",\"canceled\"]}} members:{some:{isMe:{eq:true}}}}){nodes{name url progress targetDate status{name} lead{displayName}}}}" },
+      "then": [
+        "jq",
+        "[.data.projects.nodes[] | {name, status: .status.name, progress: \"\\(.progress * 100 | floor)%\", lead: .lead.displayName, target: .targetDate, url}]"
+      ]
+    },
+    {
+      "about": "teams",
+      "fields": [
+        "name",
+        "key"
+      ],
+      "name": "teams",
+      "run": [
+        "curl",
+        "https://api.linear.app/graphql"
+      ],
+      "send": { "query": "query{teams(first:250){nodes{key name}}}" },
+      "then": [
+        "jq",
+        "[.data.teams.nodes[] | {name, key}] | sort_by(.name)"
+      ]
+    },
+    {
+      "about": "unread notifications in my inbox",
+      "fields": [
+        "title",
+        "subtitle",
+        "date",
+        "url"
+      ],
+      "name": "inbox",
+      "run": [
+        "curl",
+        "https://api.linear.app/graphql"
+      ],
+      "send": { "query": "query{notifications(first:100){nodes{title subtitle createdAt readAt url}}}" },
+      "then": [
+        "jq",
+        "[.data.notifications.nodes[] | select(.readAt == null) | {title, subtitle, date: .createdAt, url}]"
+      ]
+    }
+  ],
+  "examples": [
+    [
+      "my linear issues",
+      "mine"
+    ],
+    [
+      "what's on my plate in linear",
+      "mine"
+    ],
+    [
+      "how many linear tickets do I have",
+      "mine"
+    ],
+    [
+      "linear issues assigned to me",
+      "mine"
+    ],
+    [
+      "what am I working on in linear",
+      "working"
+    ],
+    [
+      "my issues in progress",
+      "working"
+    ],
+    [
+      "urgent linear issues",
+      "urgent"
+    ],
+    [
+      "high priority tickets of mine",
+      "urgent"
+    ],
+    [
+      "what's due this week in linear",
+      "due"
+    ],
+    [
+      "overdue linear issues",
+      "due"
+    ],
+    [
+      "my issues in this cycle",
+      "cycle"
+    ],
+    [
+      "what's left in the sprint",
+      "cycle"
+    ],
+    [
+      "what did I finish last week in linear",
+      "done"
+    ],
+    [
+      "linear tickets I closed",
+      "done"
+    ],
+    [
+      "linear issues I opened",
+      "created"
+    ],
+    [
+      "tickets I reported",
+      "created"
+    ],
+    [
+      "what's blocked in linear",
+      "blocked"
+    ],
+    [
+      "linear issues in the mobile team",
+      "team"
+    ],
+    [
+      "open tickets for platform",
+      "team"
+    ],
+    [
+      "find linear issues about login",
+      "find"
+    ],
+    [
+      "search linear for timeouts",
+      "find"
+    ],
+    [
+      "show ABC-123",
+      "issue"
+    ],
+    [
+      "what is ABC-12 about",
+      "issue"
+    ],
+    [
+      "comments on ABC-123",
+      "comments"
+    ],
+    [
+      "what did people say on ABC-12",
+      "comments"
+    ],
+    [
+      "my linear projects",
+      "projects"
+    ],
+    [
+      "how far along are my projects",
+      "projects"
+    ],
+    [
+      "linear teams",
+      "teams"
+    ],
+    [
+      "which teams are in linear",
+      "teams"
+    ],
+    [
+      "linear inbox",
+      "inbox"
+    ],
+    [
+      "any linear notifications",
+      "inbox"
+    ],
+    [
+      "issues of the api team",
+      "team"
+    ],
+    [
+      "number of linear issues I have",
+      "mine"
+    ],
+    [
+      "is there an issue for the slow page",
+      "find"
+    ],
+    [
+      "linear tickets mentioning billing",
+      "find"
+    ],
+    [
+      "is there a ticket for the crash",
+      "find"
+    ],
+    [
+      "ABC-99",
+      "issue"
+    ],
+    [
+      "describe ticket ABC-4",
+      "issue"
+    ],
+    [
+      "replies on ABC-4",
+      "comments"
+    ],
+    [
+      "list my tickets",
+      "mine"
+    ],
+    [
+      "what do I have to do",
+      "mine"
+    ],
+    [
+      "tickets I've started",
+      "working"
+    ],
+    [
+      "linear deadlines",
+      "due"
+    ],
+    [
+      "unread linear notifications",
+      "inbox"
+    ],
+    [
+      "what's new in linear",
+      "inbox"
+    ],
+    [
+      "who is the best engineer",
+      "none"
+    ],
+    [
+      "what's the weather",
+      "none"
+    ]
+  ],
+  "key": "Authorization: ",
+  "kind": "cli",
+  "lists": {
+    "issue": {
+      "run": [
+        "curl",
+        "https://api.linear.app/graphql"
+      ],
+      "send": { "query": "query{issues(first:100,orderBy:updatedAt,filter:{assignee:{isMe:{eq:true}} state:{type:{nin:[\"completed\",\"canceled\"]}}}){nodes{identifier title}}}" },
+      "then": [
+        "jq",
+        ".data.issues.nodes[] | \"\\(.identifier) \\(.title)\""
+      ]
+    },
+    "team": {
+      "run": [
+        "curl",
+        "https://api.linear.app/graphql"
+      ],
+      "send": { "query": "query{teams(first:250){nodes{key name}}}" },
+      "then": [
+        "jq",
+        ".data.teams.nodes[] | \"\\(.key) \\(.name)\""
+      ]
+    }
+  },
+  "name": "linear",
+  "names": [
+    "linear",
+    "issue",
+    "issues",
+    "ticket",
+    "tickets",
+    "cycle",
+    "sprint"
+  ],
+  "words": [
+    "linear",
+    "issue",
+    "issues",
+    "ticket",
+    "tickets",
+    "cycle",
+    "sprint",
+    "backlog",
+    "inbox"
+  ]
+}

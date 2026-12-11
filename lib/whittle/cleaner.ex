@@ -1,0 +1,163 @@
+defmodule Whittle.Cleaner do
+  @moduledoc """
+  Hides private things in text, so it's safer to paste somewhere else.
+
+  Patterns find secrets and numbers. For names and addresses, this finds anything
+  with a capital letter, and a small model says whether each is private. The model
+  only answers yes or no, so it can't change the text. Nothing is saved.
+  """
+  alias Whittle.{Models, Worker}
+
+  # In order: the first to match wins, so a key in a link is hidden as a key.
+  @patterns [
+    {"KEY", ~r/-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\z)/s},
+    {"SECRET", ~r/\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]*/},
+    {"SECRET",
+     ~r/\b(?:sk|pk|rk)[-_][\w-]{16,}|\bgh[pousr]_\w{20,}|\bgithub_pat_\w{20,}|\bglpat-[\w-]{16,}|\bxox[a-z]-[\w-]{10,}|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bAIza[\w-]{30,}/},
+    {"SECRET",
+     ~r/(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)["']?\s*[:=]\s*["']?\K[^\s"',;]{4,}/i},
+    {"SECRET", ~r/\b(?:bearer|basic)\s+\K[\w.~+\/=-]{8,}/i},
+    {"SECRET", ~r{://[^\s:/@]+:\K[^\s/@]+(?=@)}},
+    {"EMAIL", ~r/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/u},
+    {"BANK", ~r/\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,3})?\b/},
+    {"CARD", ~r/\b(?:\d[ -]?){12,18}\d\b/},
+    {"IP", ~r/\b(?:\d{1,3}\.){3}\d{1,3}\b/},
+    {"PHONE",
+     ~r/(?<![\w.])(?<!\d[ -])(?:\+\d{1,3}[ -]?)?(?:\(\d{2,4}\)[ -]?|\d{2,5}[ -])\d{3,4}[ -]?\d{3,4}(?!\w|\.\d|[ -]?\d)|(?<![\w.])\+\d{9,14}\b/},
+    {"SECRET", ~r/\b(?=[\w\/+]*[a-z])(?=[\w\/+]*[A-Z])(?=[\w\/+]*\d)[\w\/+]{28,}\b/}
+  ]
+
+  # The model is asked about this many words.
+  @most 200
+  @dates ~w(monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december)
+
+  @doc "Returns `%{text, hidden, warning}`. `judge` says whether each `{line, words}` is private."
+  def clean(text, judge \\ &judge/1) do
+    text = if String.valid?(text), do: text, else: ""
+    {text, seen} = Enum.reduce(@patterns, {text, %{}}, &hide_pattern/2)
+    common = common()
+    asked = text |> String.split("\n") |> Enum.flat_map(&candidates(&1, common)) |> Enum.uniq_by(&elem(&1, 1))
+    {now, later} = Enum.split(asked, @most)
+
+    {found, warning} =
+      case now != [] and judge.(now) do
+        false ->
+          {[], nil}
+
+        {:ok, verdicts} ->
+          found = for {{_, words}, verdict} <- Enum.zip(now, verdicts), private?(words, verdict, common), do: words
+          {found, if(later != [], do: "Only the start was checked for names.")}
+
+        {:error, _} ->
+          {[], "Names weren't checked, because the model didn't run."}
+      end
+
+    # Longest first, so a full name goes before the first name in it.
+    {text, seen} = found |> Enum.sort_by(&(-String.length(&1))) |> Enum.reduce({text, seen}, &hide_name/2)
+    %{text: text, hidden: seen |> Map.keys() |> Enum.frequencies_by(&elem(&1, 0)), warning: warning}
+  end
+
+  # Runs of words with capitals, and any house number before them. An everyday
+  # word at the start is dropped: "The Acme" is Acme.
+  defp candidates(line, common) do
+    for [words] <- Regex.scan(~r/(?:\b\d+[A-Za-z]? )?(?<![\[\p{L}])\p{Lu}[\p{L}]+(?:[ ’'-]\p{Lu}[\p{L}]+)*/u, line),
+        words = trim(String.split(words), common),
+        words != "" and not label?(words),
+        do: {line, words}
+  end
+
+  defp trim([first, second | rest], common) do
+    if first =~ ~r/^\p{L}/u and common?(first, common) and not common?(second, common),
+      do: trim([second | rest], common),
+      else: Enum.join([first, second | rest], " ")
+  end
+
+  defp trim(words, _), do: Enum.join(words, " ")
+
+  # Acronyms, dates, and the labels put in by the patterns.
+  defp label?(words), do: words =~ ~r/^\p{Lu}+$/u or String.downcase(words) in @dates
+
+  # Better to hide too much: an unusual word goes unless the model is fairly
+  # sure it's ordinary, and an everyday one stays unless it's fairly sure it isn't.
+  defp private?(words, {answer, sure}, common) do
+    everyday? = words |> String.split() |> Enum.all?(&common?(&1, common))
+
+    if everyday? and not (words =~ " "),
+      do: answer == "private" and sure >= 0.6,
+      else: answer == "private" or (not everyday? and sure < 0.6)
+  end
+
+  defp common?(word, common), do: MapSet.member?(common, String.downcase(word))
+
+  # Everyday words, from the list on every Mac. Without it, more is hidden.
+  defp common do
+    case File.read("/usr/share/dict/words") do
+      {:ok, text} -> for word <- String.split(text, "\n"), word =~ ~r/^[a-z]/, into: MapSet.new(), do: word
+      _ -> MapSet.new()
+    end
+  end
+
+  defp hide_pattern({kind, pattern}, {text, seen}) do
+    pattern
+    |> Regex.scan(text, return: :index)
+    |> Enum.map(fn [{at, size} | _] -> binary_part(text, at, size) end)
+    |> Enum.uniq()
+    |> Enum.filter(&real?(kind, &1))
+    |> Enum.sort_by(&(-byte_size(&1)))
+    |> Enum.reduce({text, seen}, fn value, {text, seen} ->
+      {label, seen} = label(kind, value, seen)
+      {String.replace(text, value, label), seen}
+    end)
+  end
+
+  # Not inside another word, or a label already put in.
+  defp hide_name(name, {text, seen}) do
+    whole = ~r/(?<![\p{L}\p{N}\[])#{Regex.escape(name)}(?![\p{L}\p{N}]|\x20\d+\])/u
+
+    if text =~ whole do
+      {label, seen} = label("NAME", name, seen)
+      {Regex.replace(whole, text, label), seen}
+    else
+      {text, seen}
+    end
+  end
+
+  # The same thing gets the same label, so the text still makes sense.
+  defp label(kind, value, seen) do
+    seen = Map.put_new_lazy(seen, {kind, value}, fn -> 1 + Enum.count(seen, fn {{k, _}, _} -> k == kind end) end)
+    {"[#{kind} #{seen[{kind, value}]}]", seen}
+  end
+
+  # Long numbers are only cards if their check digit is right.
+  defp real?("CARD", text) do
+    digits = for <<c <- text>>, c in ?0..?9, do: c - ?0
+
+    sum =
+      digits
+      |> Enum.reverse()
+      |> Enum.with_index()
+      |> Enum.sum_by(fn {d, i} -> if rem(i, 2) == 1, do: rem(d * 2, 10) + div(d * 2, 10), else: d end)
+
+    rem(sum, 10) == 0
+  end
+
+  defp real?("IP", text),
+    do: text not in ["127.0.0.1", "0.0.0.0"] and text |> String.split(".") |> Enum.all?(&(String.to_integer(&1) < 256))
+
+  defp real?("SECRET", "[" <> _), do: false
+  defp real?(_, _), do: true
+
+  defp judge(asked) do
+    with {:ok, model} <- Models.get("leak-guard"),
+         fields = %{
+           model: model["base"],
+           adapter: Models.adapter(model),
+           instructions: model["instructions"],
+           labels: model["labels"],
+           examples: model["examples"],
+           inputs: Enum.map(asked, fn {line, words} -> "Text: #{String.slice(line, 0, 300)}\nMarked: #{words}" end)
+         },
+         {:ok, %{"results" => results}} <- Worker.with(&Worker.call(&1, "predict", fields)),
+         do: {:ok, Enum.map(results, &{&1["label"], &1["confidence"]})}
+  end
+end

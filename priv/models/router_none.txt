@@ -1,0 +1,31 @@
+# Requests no micro model should take, to compare against. None are in router_tests.txt.
+Write a short story about a dragon
+Fix the failing spec in user_test.exs
+Who wrote Don Quixote?
+Add pagination to the posts page
+Explain what a closure is
+Show the last five git commits
+Move the CSS into its own file
+Plan a trip to the Azores
+Refactor this module into two
+Why is my GenServer timing out?
+What should I cook tonight?
+Rename this function everywhere
+What time is it in Tokyo?
+Read the README and tell me what this app does
+Add a button to the sign-up page
+Install the dependencies
+Write documentation for this module
+Open a pull request
+Find where this function is used
+Why did the build fail?
+Change the font on the home page
+Turn this into a GenServer
+Give me ideas for a birthday present
+Compare React and LiveView
+Clean up the unused imports
+How does garbage collection work?
+Write an email to the team
+Debug the crash when I log out
+Make the tests run in parallel
+Create a new Elixir project

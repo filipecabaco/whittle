@@ -1,0 +1,21 @@
+{
+  "about": "Suggest playful names for a project",
+  "base": "mlx-community/Qwen3.5-0.8B-bf16",
+  "examples": [
+    [
+      "an app that reminds you to drink water",
+      "Sipster, Gulp, Hydra"
+    ],
+    [
+      "a tool that cleans up git branches",
+      "Pruner, Lumberjack, Twig"
+    ],
+    [
+      "a small model maker",
+      "Whittle, Chisel, Splinter"
+    ]
+  ],
+  "instructions": "Invent three short, playful project names for the idea. One word each, separated by commas.",
+  "kind": "text",
+  "name": "namer"
+}

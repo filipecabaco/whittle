@@ -1,0 +1,11 @@
+/_build/
+/deps/
+/cover/
+/priv/worker/.venv/
+erl_crash.dump
+.DS_Store
+.env*
+*.pem
+*.key
+/supabase/
+/*.model.json

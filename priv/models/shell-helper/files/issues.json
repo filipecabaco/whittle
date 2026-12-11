@@ -1,0 +1,7 @@
+[
+  {"number": 101, "title": "Login button does nothing", "state": "open", "author": {"login": "ana"}, "labels": ["bug", "ui"], "comments": 4, "created_at": "2026-03-02T09:15:00Z", "milestone": "v2"},
+  {"number": 102, "title": "Add dark mode", "state": "open", "author": {"login": "ben"}, "labels": ["feature", "ui"], "comments": 12, "created_at": "2026-03-05T11:00:00Z", "milestone": null},
+  {"number": 103, "title": "Crash on empty file", "state": "closed", "author": {"login": "ana"}, "labels": ["bug"], "comments": 7, "created_at": "2026-01-20T16:40:00Z", "milestone": "v1"},
+  {"number": 104, "title": "Update README", "state": "open", "author": {"login": "chi"}, "labels": [], "comments": 0, "created_at": "2026-02-11T08:05:00Z", "milestone": null},
+  {"number": 105, "title": "Slow search", "state": "closed", "author": {"login": "dev"}, "labels": ["bug", "performance"], "comments": 3, "created_at": "2026-02-27T13:30:00Z", "milestone": "v2"}
+]

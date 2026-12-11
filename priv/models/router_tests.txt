@@ -1,0 +1,31 @@
+# Requests no micro model should take. The router's other tests are the micro models' own.
+Write a poem about the sea
+What is the capital of Portugal?
+Rename the variable user to account in lib/accounts.ex
+Why does this GenServer time out?
+Add a test for the login page
+Explain what a monad is
+Commit my changes with a good message
+Translate "good morning" into Japanese
+Refactor this function to use pattern matching
+What's wrong with this stack trace?
+Plan a weekend in Lisbon
+Make the header of the page sticky
+Write a migration that adds an email column to users
+Summarise this article for me
+How do I centre a div?
+Find all the TODO comments in the project
+Run the test suite and fix what fails
+Delete the files in the tmp folder
+Sort my bank transactions into categories
+Write a Python script that resizes images
+List the running Docker containers
+Upgrade Phoenix to the latest version
+Is it going to rain tomorrow?
+Write a SQL query that counts orders by customer
+Review my pull request
+Show me the biggest files in this folder
+Create a YAML file for GitHub Actions
+Convert this video to MP4
+Explain how JSON differs from XML
+What does HTTP status 418 mean?

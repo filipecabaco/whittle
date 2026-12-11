@@ -1,0 +1,602 @@
+{
+  "about": "Git repositories on this Mac",
+  "commands": [
+    {
+      "about": "files changed and not committed",
+      "name": "status",
+      "run": [
+        "git",
+        "-C",
+        "{repo}",
+        "status",
+        "-sb"
+      ]
+    },
+    {
+      "about": "how much each file changed",
+      "name": "sizes",
+      "run": [
+        "git",
+        "-C",
+        "{repo}",
+        "diff",
+        "--stat",
+        "HEAD"
+      ]
+    },
+    {
+      "about": "the changed lines themselves",
+      "name": "diff",
+      "run": [
+        "git",
+        "-C",
+        "{repo}",
+        "diff",
+        "--no-ext-diff",
+        "--no-textconv",
+        "HEAD"
+      ]
+    },
+    {
+      "about": "recent commits",
+      "columns": [
+        "commit",
+        "title",
+        "author",
+        "date"
+      ],
+      "name": "history",
+      "run": [
+        "git",
+        "-C",
+        "{repo}",
+        "log",
+        "--format=%h%x09%s%x09%an%x09%cI",
+        "-20"
+      ]
+    },
+    {
+      "about": "commits made today",
+      "columns": [
+        "commit",
+        "title",
+        "author",
+        "date"
+      ],
+      "name": "today",
+      "run": [
+        "git",
+        "-C",
+        "{repo}",
+        "log",
+        "--all",
+        "--format=%h%x09%s%x09%an%x09%cI",
+        "--since=midnight"
+      ]
+    },
+    {
+      "about": "commits not pushed yet",
+      "columns": [
+        "commit",
+        "title",
+        "author",
+        "date"
+      ],
+      "name": "unpushed",
+      "run": [
+        "git",
+        "-C",
+        "{repo}",
+        "log",
+        "--format=%h%x09%s%x09%an%x09%cI",
+        "@{upstream}..HEAD"
+      ]
+    },
+    {
+      "about": "branches",
+      "columns": [
+        "name",
+        "state",
+        "last commit",
+        "date"
+      ],
+      "key": [
+        "name"
+      ],
+      "name": "branches",
+      "rows": [
+        "branch"
+      ],
+      "run": [
+        "git",
+        "-C",
+        "{repo}",
+        "for-each-ref",
+        "--sort=-committerdate",
+        "--format=%(refname:short)%09%(if:equals=*)%(HEAD)%(then)current%(end)%09%(contents:subject)%09%(committerdate:iso-strict)",
+        "refs/heads"
+      ]
+    },
+    {
+      "about": "stashed work",
+      "name": "stashes",
+      "run": [
+        "git",
+        "-C",
+        "{repo}",
+        "stash",
+        "list"
+      ]
+    },
+    {
+      "about": "who made the most commits",
+      "name": "authors",
+      "run": [
+        "git",
+        "-C",
+        "{repo}",
+        "shortlog",
+        "-sn",
+        "HEAD"
+      ]
+    },
+    {
+      "about": "tags",
+      "name": "tags",
+      "run": [
+        "git",
+        "-C",
+        "{repo}",
+        "tag",
+        "--sort=-creatordate"
+      ]
+    },
+    {
+      "about": "check the server for new commits",
+      "name": "fetch",
+      "run": [
+        "git",
+        "-C",
+        "{repo}",
+        "fetch"
+      ]
+    },
+    {
+      "about": "get the latest commits",
+      "name": "pull",
+      "run": [
+        "git",
+        "-C",
+        "{repo}",
+        "pull",
+        "--ff-only"
+      ]
+    },
+    {
+      "about": "send commits to the server",
+      "name": "push",
+      "run": [
+        "git",
+        "-C",
+        "{repo}",
+        "push"
+      ]
+    },
+    {
+      "about": "change to another branch",
+      "name": "switch",
+      "run": [
+        "git",
+        "-C",
+        "{repo}",
+        "switch",
+        "{target}"
+      ],
+      "target": "branch"
+    },
+    {
+      "about": "commits made in the last week",
+      "columns": [
+        "commit",
+        "title",
+        "author",
+        "date"
+      ],
+      "name": "week",
+      "run": [
+        "git",
+        "-C",
+        "{repo}",
+        "log",
+        "--all",
+        "--format=%h%x09%s%x09%an%x09%cI",
+        "--since=1.week"
+      ]
+    },
+    {
+      "about": "commits on the server not pulled yet",
+      "columns": [
+        "commit",
+        "title",
+        "author",
+        "date"
+      ],
+      "name": "behind",
+      "run": [
+        "git",
+        "-C",
+        "{repo}",
+        "log",
+        "--format=%h%x09%s%x09%an%x09%cI",
+        "HEAD..@{upstream}"
+      ]
+    },
+    {
+      "about": "commits on this branch that main doesn't have",
+      "columns": [
+        "commit",
+        "title",
+        "author",
+        "date"
+      ],
+      "name": "ours",
+      "run": [
+        "git",
+        "-C",
+        "{repo}",
+        "log",
+        "--format=%h%x09%s%x09%an%x09%cI",
+        "origin/HEAD..HEAD"
+      ]
+    },
+    {
+      "about": "what the last commit changed",
+      "name": "latest",
+      "run": [
+        "git",
+        "-C",
+        "{repo}",
+        "show",
+        "--stat",
+        "--oneline",
+        "HEAD"
+      ]
+    },
+    {
+      "about": "changes ready to commit",
+      "name": "staged",
+      "run": [
+        "git",
+        "-C",
+        "{repo}",
+        "diff",
+        "--cached",
+        "--stat"
+      ]
+    },
+    {
+      "about": "new files git doesn't know",
+      "name": "untracked",
+      "run": [
+        "git",
+        "-C",
+        "{repo}",
+        "ls-files",
+        "--others",
+        "--exclude-standard"
+      ]
+    },
+    {
+      "about": "files with merge conflicts",
+      "name": "conflicts",
+      "run": [
+        "git",
+        "-C",
+        "{repo}",
+        "diff",
+        "--name-only",
+        "--diff-filter=U"
+      ]
+    },
+    {
+      "about": "branches already merged",
+      "name": "merged",
+      "run": [
+        "git",
+        "-C",
+        "{repo}",
+        "branch",
+        "--merged"
+      ]
+    },
+    {
+      "about": "branches on the server",
+      "columns": [
+        "name",
+        "last commit",
+        "date"
+      ],
+      "name": "remote",
+      "run": [
+        "git",
+        "-C",
+        "{repo}",
+        "for-each-ref",
+        "--sort=-committerdate",
+        "--format=%(refname:short)%09%(contents:subject)%09%(committerdate:iso-strict)",
+        "refs/remotes"
+      ]
+    },
+    {
+      "about": "worktrees",
+      "name": "worktrees",
+      "run": [
+        "git",
+        "-C",
+        "{repo}",
+        "worktree",
+        "list"
+      ]
+    },
+    {
+      "about": "how many commits there are",
+      "name": "total",
+      "run": [
+        "git",
+        "-C",
+        "{repo}",
+        "rev-list",
+        "--count",
+        "HEAD"
+      ]
+    },
+    {
+      "about": "how much disk the repository uses",
+      "name": "space",
+      "run": [
+        "git",
+        "-C",
+        "{repo}",
+        "count-objects",
+        "-vH"
+      ]
+    }
+  ],
+  "examples": [
+    [
+      "what have I changed",
+      "status"
+    ],
+    [
+      "is everything committed in api",
+      "status"
+    ],
+    [
+      "git status",
+      "status"
+    ],
+    [
+      "which files changed the most",
+      "sizes"
+    ],
+    [
+      "show me the diff",
+      "diff"
+    ],
+    [
+      "what lines did I edit",
+      "diff"
+    ],
+    [
+      "last few commits",
+      "history"
+    ],
+    [
+      "git log for web",
+      "history"
+    ],
+    [
+      "what did I commit today",
+      "today"
+    ],
+    [
+      "anything I forgot to push",
+      "unpushed"
+    ],
+    [
+      "list branches",
+      "branches"
+    ],
+    [
+      "which branch am I on",
+      "branches"
+    ],
+    [
+      "what's stashed",
+      "stashes"
+    ],
+    [
+      "who works on this repo",
+      "authors"
+    ],
+    [
+      "latest tags",
+      "tags"
+    ],
+    [
+      "fetch",
+      "fetch"
+    ],
+    [
+      "pull the latest",
+      "pull"
+    ],
+    [
+      "update api",
+      "pull"
+    ],
+    [
+      "push my branch",
+      "push"
+    ],
+    [
+      "switch to main",
+      "switch"
+    ],
+    [
+      "go to the login branch",
+      "switch"
+    ],
+    [
+      "commit everything",
+      "none"
+    ],
+    [
+      "undo the last commit",
+      "none"
+    ],
+    [
+      "merge main",
+      "none"
+    ],
+    [
+      "rebase this",
+      "none"
+    ],
+    [
+      "make a new branch",
+      "none"
+    ],
+    [
+      "stash this",
+      "none"
+    ],
+    [
+      "open a pull request",
+      "none"
+    ],
+    [
+      "what did we do this week",
+      "week"
+    ],
+    [
+      "commits from the last week",
+      "week"
+    ],
+    [
+      "am I behind",
+      "behind"
+    ],
+    [
+      "anything new to pull",
+      "behind"
+    ],
+    [
+      "what's on this branch",
+      "ours"
+    ],
+    [
+      "commits not in main",
+      "ours"
+    ],
+    [
+      "what did the last commit do",
+      "latest"
+    ],
+    [
+      "what's staged",
+      "staged"
+    ],
+    [
+      "new files not added yet",
+      "untracked"
+    ],
+    [
+      "any merge conflicts",
+      "conflicts"
+    ],
+    [
+      "which branches can go",
+      "merged"
+    ],
+    [
+      "remote branches",
+      "remote"
+    ],
+    [
+      "list worktrees",
+      "worktrees"
+    ],
+    [
+      "how many commits does it have",
+      "total"
+    ],
+    [
+      "how big is the repo",
+      "space"
+    ],
+    [
+      "any uncommitted work",
+      "status"
+    ],
+    [
+      "files I haven't committed",
+      "status"
+    ],
+    [
+      "create a tag",
+      "none"
+    ],
+    [
+      "revert that commit",
+      "none"
+    ]
+  ],
+  "kind": "cli",
+  "lists": {
+    "branch": [
+      "git",
+      "-C",
+      "{repo}",
+      "for-each-ref",
+      "--format=%(refname:short)",
+      "refs/heads"
+    ]
+  },
+  "name": "git",
+  "names": [
+    "git",
+    "commits",
+    "branches",
+    "stashes",
+    "unpushed",
+    "uncommitted",
+    "worktrees",
+    "worktree",
+    "uncommitted",
+    "conflicts"
+  ],
+  "words": [
+    "git",
+    "commit",
+    "commits",
+    "committed",
+    "branch",
+    "branches",
+    "stash",
+    "stashes",
+    "unpushed",
+    "uncommitted",
+    "pushed",
+    "push",
+    "pull",
+    "fetch",
+    "repo",
+    "tags",
+    "staged",
+    "conflicts",
+    "worktree",
+    "worktrees",
+    "merged"
+  ]
+}

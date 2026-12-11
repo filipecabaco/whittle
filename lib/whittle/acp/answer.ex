@@ -1,0 +1,282 @@
+defmodule Whittle.ACP.Answer do
+  @moduledoc "Works out the answer to one message from an editor or app."
+  alias Whittle.{ACP, Jq, Kit, Runner, Screen}
+
+  @most 50
+
+  @doc "Sends `main` what to show along the way. `pending` is what was asked last time, if anything."
+  def give(%{prompt: prompt} = work, main) do
+    {words, files} = read(prompt)
+    say = &send(main, {:update, self(), &1})
+
+    case {words, work.pending} do
+      {"", _} -> say.(ACP.text("Ask for something, such as: which containers are running."))
+      {_, nil} -> ask(words, files, main)
+      {_, pending} -> chosen(words, files, pending, main)
+    end
+  end
+
+  defp say(main, words), do: send(main, {:update, self(), ACP.text(words)})
+
+  # What they typed, and the files they attached.
+  defp read(blocks) when is_list(blocks) do
+    words = for %{"type" => "text", "text" => t} when is_binary(t) <- blocks, do: t
+
+    files =
+      for %{"type" => "resource", "resource" => %{"text" => t} = r} when is_binary(t) <- blocks,
+          do: {Path.basename(r["uri"] || "file"), t}
+
+    {words |> Enum.join(" ") |> String.trim() |> String.slice(0, 4000), files}
+  end
+
+  defp read(_), do: {"", []}
+
+  # "Which one?" was the last thing said, so this may be which.
+  defp chosen(words, files, %{plan: plan, names: names}, main) do
+    said = String.downcase(words)
+
+    found =
+      case Enum.filter(names, &(String.downcase(&1) == said)) do
+        [] -> Enum.filter(names, &(said in (&1 |> String.downcase() |> String.split(~r/[\s\/]+/))))
+        exact -> exact
+      end
+
+    case found do
+      [name] ->
+        which = if plan[:choosing] == "repo", do: [repo: name, target: plan.target], else: [target: name, repo: plan.repo]
+
+        plan.request
+        |> Kit.plan([model: plan.kit["name"], command: plan.command["name"], count: plan.count] ++ which)
+        |> act(plan.request, [], main)
+
+      _ ->
+        ask(words, files, main)
+    end
+  end
+
+  # "/docker which are running" asks one model. Otherwise Whittle chooses.
+  defp ask(words, files, main) do
+    case Regex.run(~r/\A\/([a-z][a-z0-9-]*)\s*(.*)\z/s, words) do
+      [_, name, rest] ->
+        cond do
+          not ACP.named?(name) -> say(main, "Whittle has no model called #{name}.")
+          name == "jq" -> pick(rest, files, main)
+          String.trim(rest) == "" -> say(main, "Say what you want after /#{name}.")
+          Enum.any?(Kit.all(), &(&1["name"] == name)) -> rest |> Kit.plan(model: name) |> act(rest, files, main)
+          true -> write(rest, name, files, main)
+        end
+
+      nil ->
+        with {name, _} <- Enum.find(files, fn {_, t} -> match?({:ok, x} when is_list(x) or is_map(x), JSON.decode(t)) end),
+             nil <- Kit.claim(words) do
+          pick(words, for({n, _} = f <- files, n == name, do: f), main)
+        else
+          _ ->
+            case Kit.claim(words) do
+              nil ->
+                write(words, nil, files, main)
+
+              name ->
+                with {:none, _} <- Kit.plan(words, model: name) do
+                  write(words, nil, files, main)
+                else
+                  plan -> act(plan, words, files, main)
+                end
+            end
+        end
+    end
+  end
+
+  # Attached JSON goes straight to jq.
+  defp pick(_, [], main), do: say(main, "Attach some JSON, and say what to pick out of it.")
+
+  defp pick(words, [{name, text} | _], main) do
+    call(main, "Picking from #{name}", "jq", "read", words)
+
+    case Jq.ask(words, text, &System.cmd(&1, &2, stderr_to_stdout: true)) do
+      {:ok, filter, out} ->
+        done(main, "completed", "jq '#{filter}'")
+        say(main, shown(%{}, out |> Jq.shown()))
+
+      {:error, why} ->
+        failed(main, why)
+    end
+  end
+
+  defp write(words, model, files, main) do
+    data = with [{name, text} | _] <- files, do: "#{name} contains: #{String.slice(text, 0, 2000)}", else: (_ -> nil)
+    start()
+
+    case Runner.ask(words, model: model, data: data) do
+      {:ok, %{model: "shell-helper", answer: answer}} -> say(main, fenced(answer, "sh"))
+      {:ok, %{answer: answer}} -> say(main, plain(answer))
+      {:error, why} -> say(main, plain(why))
+    end
+  end
+
+  # It outlives this answer, so the model needn't load again for the next.
+  defp start do
+    if Process.whereis(Runner) == nil, do: GenServer.start(Runner, [], name: Runner)
+  end
+
+  ## Doing it
+
+  defp act({:ok, plan}, _, _, main), do: run(plan, main)
+
+  defp act({:ask, plan}, _, _, main) do
+    call(main, title(plan), plan.kit["name"], "execute", Kit.shown(plan), "pending")
+
+    options = [
+      %{optionId: "run", name: "Run it once", kind: "allow_once"},
+      %{optionId: "no", name: "Don't run it", kind: "reject_once"}
+    ]
+
+    tool = %{
+      toolCallId: id(),
+      title: title(plan),
+      kind: "execute",
+      status: "pending",
+      content: content(fenced(Kit.shown(plan), ""))
+    }
+
+    send(main, {:ask, self(), %{toolCall: tool, options: options}})
+
+    # Only a clear yes is one.
+    receive do
+      {:said, %{"outcome" => "selected", "optionId" => "run"}} ->
+        progress(main, "in_progress")
+        finish(plan, main)
+
+      {:said, _} ->
+        done(main, "failed", "Not run.")
+        say(main, "Nothing changed.")
+    end
+  end
+
+  defp act({:choose, plan, names}, _, _, main) do
+    # The next thing that's said may be one of these.
+    send(main, {:pending, self(), %{plan: plan, names: names}})
+    more = if length(names) > 20, do: "\n\nAnd #{length(names) - 20} more. You can name any of them.", else: ""
+    say(main, "Which one?\n\n" <> (names |> Enum.take(20) |> Enum.map_join("\n", &"- #{plain(&1)}")) <> more)
+  end
+
+  defp act({_, why}, _, _, main), do: say(main, plain(why))
+
+  defp run(plan, main) do
+    call(main, title(plan), plan.kit["name"], kind(plan), Kit.shown(plan))
+    finish(plan, main)
+  end
+
+  defp finish(plan, main) do
+    case Kit.go(plan) do
+      {:ok, out} ->
+        done(main, "completed", nil)
+        say(main, shown(plan.command, out))
+
+      {:error, why} ->
+        failed(main, why)
+    end
+  end
+
+  defp failed(main, why) do
+    done(main, "failed", why)
+    say(main, plain(why))
+  end
+
+  defp title(plan), do: "#{plan.kit["name"]}: #{plan.command["about"]}"
+
+  # Only a hint, for which picture to show.
+  defp kind(%{command: %{"change" => true}}), do: "execute"
+  defp kind(%{web: true}), do: "fetch"
+  defp kind(%{command: %{"search" => _}}), do: "search"
+  defp kind(_), do: "read"
+
+  ## Saying so
+
+  defp id, do: "call-" <> (self() |> :erlang.pid_to_list() |> to_string() |> String.replace(~r/\D+/, "-") |> String.trim("-"))
+
+  defp call(main, title, name, kind, shown, status \\ "in_progress") do
+    send(
+      main,
+      {:update, self(),
+       %{
+         sessionUpdate: "tool_call",
+         toolCallId: id(),
+         title: title,
+         name: name,
+         kind: kind,
+         status: status,
+         rawInput: %{command: shown}
+       }}
+    )
+  end
+
+  defp progress(main, status),
+    do: send(main, {:update, self(), %{sessionUpdate: "tool_call_update", toolCallId: id(), status: status}})
+
+  defp done(main, status, nil), do: progress(main, status)
+
+  defp done(main, status, words),
+    do:
+      send(
+        main,
+        {:update, self(),
+         %{sessionUpdate: "tool_call_update", toolCallId: id(), status: status, content: content(fenced(words, ""))}}
+      )
+
+  defp content(words), do: [%{type: "content", content: %{type: "text", text: words}}]
+
+  @doc "An answer as Markdown: a table if it's a list, or as it came."
+  def shown(command, out) do
+    case out != "Nothing to show." && Screen.table(command, out) do
+      {["name", "value"], rows} ->
+        Enum.map_join(rows, "\n", &"- **#{cell(&1["name"])}**: #{cell(&1["value"])}")
+
+      {fields, rows} ->
+        table(fields, rows)
+
+      _ ->
+        if command["run"] != nil or String.contains?(out, "\n") or String.length(out) > 200,
+          do: fenced(String.slice(out, 0, 8000), ""),
+          else: plain(out)
+    end
+  end
+
+  defp table(fields, rows) do
+    link = Enum.find(fields, &(&1 in ["url", "link"]))
+    title = Enum.find(fields, &(&1 in ["title", "name", "identifier"])) || hd(fields)
+    fields = Enum.reject(fields, &(&1 == link)) |> Enum.filter(fn f -> Enum.any?(rows, &(&1[f] not in [nil, ""])) end)
+
+    body =
+      for row <- Enum.take(rows, @most) do
+        "| " <>
+          Enum.map_join(fields, " | ", fn f -> if f == title, do: linked(cell(row[f]), row[link]), else: cell(row[f]) end) <> " |"
+      end
+
+    head = [
+      "| " <> Enum.map_join(fields, " | ", &(&1 |> String.replace(~r/[_-]/, " ") |> cell())) <> " |",
+      "|" <> String.duplicate(" --- |", length(fields))
+    ]
+
+    more = if length(rows) > @most, do: ["", "And #{length(rows) - @most} more."], else: []
+    Enum.join(head ++ body ++ more, "\n")
+  end
+
+  # Only to places already known to be fine.
+  defp linked(words, url) do
+    if is_binary(url) and url =~ ~r{\Ahttps://(github\.com|linear\.app)/[^\s()<>]*\z}, do: "[#{words}](#{url})", else: words
+  end
+
+  defp cell(nil), do: ""
+  defp cell(text), do: text |> String.replace(~r/\s+/, " ") |> String.slice(0, 100) |> plain()
+
+  # Titles and the like are other people's words, so none of it counts as
+  # Markdown. An image in one could otherwise tell its owner it was seen.
+  defp plain(text), do: Regex.replace(~r/([\\`*_\[\]()<>#|!~])/, text, "\\\\\\1")
+
+  defp fenced(text, language) do
+    longest = ~r/`+/ |> Regex.scan(text) |> List.flatten() |> Enum.map(&String.length/1) |> Enum.max(fn -> 0 end)
+    fence = String.duplicate("`", max(3, longest + 1))
+    "#{fence}#{language}\n#{text}\n#{fence}"
+  end
+end

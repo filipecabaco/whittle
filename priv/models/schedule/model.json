@@ -1,0 +1,27 @@
+{
+  "name": "schedule",
+  "kind": "cli",
+  "about": "reminders and things to do later, once or regularly",
+  "commands": [
+    {"name": "remind", "about": "remind me of something at a time", "own": "jobs", "change": true},
+    {"name": "look", "about": "look something up at a time, or regularly, and tell me", "own": "jobs", "change": true},
+    {"name": "list", "about": "what's scheduled", "own": "jobs", "columns": ["name", "value"]},
+    {"name": "cancel", "about": "cancel a reminder or scheduled job", "own": "jobs", "change": true}
+  ],
+  "examples": [
+    ["remind me to stretch in 20 minutes", "remind"],
+    ["remind me every friday at 4pm to send my hours", "remind"],
+    ["set a reminder for noon", "remind"],
+    ["every weekday at 9 tell me how many prs need my review", "look"],
+    ["check my battery every hour", "look"],
+    ["tell me at 6pm which containers are running", "look"],
+    ["my reminders", "list"],
+    ["what's scheduled", "list"],
+    ["cancel the stretch reminder", "cancel"],
+    ["stop the hourly battery check", "cancel"],
+    ["what's on my calendar", "none"],
+    ["book a meeting", "none"]
+  ],
+  "names": ["remind", "reminder", "reminders", "cron", "crontab", "scheduled"],
+  "words": ["remind", "reminder", "reminders", "cron", "schedule", "scheduled"]
+}

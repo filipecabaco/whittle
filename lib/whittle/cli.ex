@@ -1,0 +1,602 @@
+defmodule Whittle.CLI do
+  @moduledoc "The `whittle` command."
+  alias Whittle.{
+    ACP,
+    Cleaner,
+    Jq,
+    Kit,
+    Missed,
+    Models,
+    Practice,
+    Preflight,
+    Raycast,
+    Repos,
+    Router,
+    Runner,
+    Screen,
+    Service,
+    Share,
+    Shell,
+    Teacher,
+    Widgets
+  }
+
+  @default "shell-helper"
+
+  @help """
+  Whittle makes and runs micro models: small, offline, and good at one job.
+
+  Use
+    whittle route "REQUEST"       say which model would take it
+    whittle run "REQUEST"         answer a request (Whittle picks the model)
+        --model NAME              use this model
+        --file FILE               what the request is about, such as a JSON file
+        --json                    for other programs
+    whittle list                  show your models
+    whittle widget "REQUEST"      make a Raycast widget of anything Whittle can look up (--slot 1 to 4)
+    whittle do "REQUEST"          run a command: Docker, Kubernetes, Bluetooth, or this Mac
+    whittle jq "REQUEST" [FILE]   pick things out of JSON, from a file or | whittle jq
+    whittle folders FOLDER        say where your Git repositories are
+    whittle clean < FILE          hide private things in text
+    whittle serve                 let Pi and other programs use them
+    whittle acp                   for editors and apps that speak the Agent Client Protocol
+    whittle attach pi             add them to Pi
+    whittle attach raycast        add them to Raycast
+
+  Share
+    whittle add FILE              add a model someone made, or a GitHub repository of them
+    whittle remove NAME           remove one you added
+    whittle share NAME            save a model as a file to give someone
+
+  Build
+    whittle missed                show requests no model was right for
+    whittle teach NAME 1 2        have a model take requests 1 and 2 from now on
+    whittle new NAME 1 2          start building a model from them (--about "what it's for")
+    whittle forget 1 2            drop them
+    whittle practice [NAME]       have a larger model write examples (--count 500)
+    whittle teacher URL           say which larger model, such as http://localhost:8080/v1
+    whittle review [NAME]         check the examples
+    whittle test [NAME]           score a model, or the router: whittle test router
+    whittle train [NAME]          switched off for now
+
+  Set up
+    whittle setup                 install what runs the models
+    whittle check                 is the Mac ready for heavy work?
+  """
+
+  def main(argv) do
+    Logger.configure(level: :warning)
+    for app <- [:req, :bandit], do: {:ok, _} = Application.ensure_all_started(app)
+    if pwd = System.get_env("PWD"), do: File.cd(pwd)
+
+    case run(argv) do
+      :ok -> :ok
+      {:ok, message} -> IO.puts(message)
+      {:error, why} -> fail(why)
+    end
+  end
+
+  defp fail(why) do
+    IO.puts(:stderr, why)
+    System.halt(1)
+  end
+
+  defp run([]), do: run(["help"])
+  defp run([help]) when help in ["help", "--help", "-h"], do: IO.puts(@help)
+  defp run([version]) when version in ["version", "--version"], do: IO.puts(Application.spec(:whittle, :vsn))
+
+  defp run(["list"]) do
+    for m <- Models.all() do
+      examples = m["name"] |> Practice.load() |> Practice.kept() |> length()
+      trained = if Models.adapter(m), do: "trained", else: "not trained"
+      IO.puts("#{m["name"]}  (#{trained}, #{examples} examples#{last_score(m["name"])})\n  #{m["about"]}")
+    end
+
+    for m <- Models.drafts() do
+      IO.puts("#{m["name"]}  (being built, #{plural(length(Models.requests(m["name"])), "request")})\n  #{m["about"]}")
+    end
+
+    :ok
+  end
+
+  defp run(["run" | rest]) do
+    case OptionParser.parse(rest, strict: [model: :string, file: :string, json: :boolean]) do
+      {opts, [request], []} ->
+        # A model that runs commands may have one for it. If not, the others are asked.
+        case commanded(request, opts) do
+          nil -> answered(request, opts)
+          plan -> doing(plan, nil, opts[:json])
+        end
+
+      _ ->
+        {:error, ~s(Try: whittle run "REQUEST")}
+    end
+  end
+
+  defp run(["route", request]) do
+    {name, ranked} = Router.pick(Router.build(), request)
+    for {n, close} <- ranked, do: IO.puts(:stderr, "#{Float.round(close / 1, 2)}  #{n || "none"}")
+    {:ok, name || "none"}
+  end
+
+  defp run(["serve"]) do
+    case Service.start() do
+      :ok ->
+        IO.puts(
+          "Serving #{Models.all() |> Enum.map_join(", ", & &1["name"])} at http://127.0.0.1:#{Service.port()}. Press Ctrl-C twice to stop."
+        )
+
+        Process.sleep(:infinity)
+
+      {:error, {:shutdown, _}} ->
+        {:error, "Port #{Service.port()} is in use. Is Whittle already serving?"}
+
+      {:error, why} ->
+        {:error, "Couldn't start: #{if is_binary(why), do: why, else: inspect(why)}"}
+    end
+  end
+
+  defp run(["acp"]), do: ACP.serve()
+
+  defp run(["attach", "pi"]) do
+    file = Path.join([Models.home(), "pi", "whittle.ts"])
+    File.mkdir_p!(Path.dirname(file))
+    File.cp!(Path.join(Models.priv(), "pi/whittle.ts"), file)
+
+    {:ok,
+     "Start `whittle serve`, and then Pi with:\npi --extension #{file}\nTo have it every time, copy that file to Pi's own extensions folder."}
+  end
+
+  defp run(["teacher"]), do: {:ok, Whittle.Teacher.url() || "None yet. Try: whittle teacher http://localhost:8080/v1"}
+  defp run(["teacher", url]), do: Whittle.Teacher.use(url)
+
+  defp run(["attach", "raycast"]) do
+    Raycast.write()
+    System.cmd("open", [Raycast.link()], stderr_to_stdout: true)
+
+    {:ok,
+     "Raycast will ask to import Whittle. For the widget, then run Manage Widgets in Raycast.\nIf nothing opens, run Import Extension in Raycast and choose:\n#{Raycast.dir()}"}
+  end
+
+  defp run(["widget", "slots"]), do: {:ok, Widgets.all() |> Map.new(fn {slot, w} -> {slot, w["request"]} end) |> JSON.encode!()}
+  defp run(["widget", "draw", slot]), do: drawn(Widgets.draw(slot))
+
+  defp run(["widget", "clear", slot]) do
+    Widgets.clear(slot)
+    {:ok, "Cleared."}
+  end
+
+  defp run(["widget" | rest]) do
+    case OptionParser.parse(rest,
+           strict: [slot: :integer, json: :boolean, model: :string, command: :string, target: :string, repo: :string]
+         ) do
+      {opts, [request], []} ->
+        case Widgets.make(request, opts[:slot], Keyword.take(opts, [:model, :command, :target, :repo])) do
+          {:ok, slot, names} ->
+            message = "Whittle #{slot} now shows #{names |> List.wrap() |> Enum.join(", ")}."
+            {:ok, if(opts[:json], do: JSON.encode!(%{status: "done", message: message}), else: message)}
+
+          {:choose, plan, names} ->
+            doing({:choose, plan, names}, nil, opts[:json])
+
+          # What people ask for and can't have is what to add next.
+          {:error, "A widget can't show" <> _ = why} ->
+            Missed.add("Widget: #{request}")
+            {:error, why}
+
+          error ->
+            error
+        end
+
+      _ ->
+        {:error, ~s(Try: whittle widget "battery and disk")}
+    end
+  end
+
+  defp run(["do" | rest]) do
+    case OptionParser.parse(rest,
+           strict: [
+             model: :string,
+             command: :string,
+             target: :string,
+             repo: :string,
+             count: :integer,
+             yes: :boolean,
+             json: :boolean
+           ]
+         ) do
+      {opts, [request], []} -> request |> Kit.plan(opts) |> doing(opts[:yes], opts[:json])
+      _ -> {:error, ~s(Try: whittle do "which containers are running")}
+    end
+  end
+
+  defp run(["jq", request]), do: picked(request, IO.read(:stdio, :eof))
+
+  defp run(["jq", request, file]) do
+    case File.read(file) do
+      {:ok, text} -> picked(request, text)
+      _ -> {:error, "Can't read #{file}."}
+    end
+  end
+
+  defp run(["clean" | flags]) when flags in [[], ["--json"]] do
+    text = IO.read(:stdio, :eof)
+    result = Cleaner.clean(if(is_binary(text), do: text, else: ""))
+
+    if flags == ["--json"] do
+      {:ok, JSON.encode!(result)}
+    else
+      hidden = Enum.map_join(result.hidden, ", ", fn {kind, n} -> "#{n} #{String.downcase(kind)}" end)
+      IO.puts(:stderr, "Hidden: #{if hidden == "", do: "nothing", else: hidden}. #{result.warning} Check it before you share it.")
+      {:ok, result.text}
+    end
+  end
+
+  # launchd runs this, at the time that was asked for.
+  defp run(["job", "run", id]), do: Whittle.Jobs.run(id)
+
+  defp run(["missed"]) do
+    case Missed.groups() do
+      [] -> {:ok, "Nothing missed yet."}
+      groups -> {:ok, Enum.map_join(groups, "\n\n", &show_group/1)}
+    end
+  end
+
+  defp run(["missed", "--json"]), do: {:ok, JSON.encode!(Missed.groups())}
+
+  defp run(["teach", name | numbers]) do
+    with {:ok, ids} <- ids(numbers), {:ok, requests} <- Missed.teach(name, ids) do
+      case Models.get(name) do
+        {:ok, _} ->
+          router = Router.build()
+          taken = Enum.count(requests, &(elem(Router.pick(router, &1), 0) == name))
+
+          {:ok,
+           "#{name} now takes #{taken} of #{length(requests)}." <>
+             if(taken < length(requests), do: " Teach it a few more like the rest.", else: "")}
+
+        _ ->
+          {:ok, "Added to #{name}, which is still being built."}
+      end
+    end
+  end
+
+  defp run(["new", name | rest]) do
+    case OptionParser.parse(rest, strict: [about: :string]) do
+      {[about: about], numbers, []} ->
+        with {:ok, ids} <- ids(numbers), {:ok, count} <- Missed.start(name, about, ids) do
+          {:ok,
+           "Started #{name} from #{plural(count, "request")}. Next it needs tests and a way to check its answers. Nothing has been trained."}
+        end
+
+      _ ->
+        {:error, ~s(Try: whittle new git-helper 1 2 --about "Write one git command")}
+    end
+  end
+
+  defp run(["forget" | numbers]) do
+    with {:ok, ids} <- ids(numbers), do: Missed.forget(ids)
+  end
+
+  defp run(["list", "--json"]),
+    do: {:ok, (Models.all() ++ Models.drafts()) |> Enum.map(&Map.take(&1, ["name", "about", "draft", "kind"])) |> JSON.encode!()}
+
+  defp run(["practice" | rest]) do
+    case OptionParser.parse(rest, strict: [count: :integer]) do
+      {opts, names, []} ->
+        with {:ok, name} <- one_name(names), :ok <- safe(), :ok <- Teacher.ready(), :ok <- start_test_server() do
+          IO.puts("Press Ctrl-C twice to stop; everything written is saved.")
+          Practice.write(name, opts[:count] || 500, &say/1)
+        end
+
+      _ ->
+        {:error, "Try: whittle practice --count 500"}
+    end
+  end
+
+  defp run(["review" | names]) do
+    with {:ok, name} <- one_name(names) do
+      # A shuffle, so checking only a few is still a fair sample.
+      unchecked = name |> Practice.load() |> Enum.filter(&(&1["review"] == nil)) |> Enum.sort_by(&:erlang.phash2(&1["id"]))
+      review(name, unchecked, length(unchecked))
+    end
+  end
+
+  defp run(["test", "router"]) do
+    rows = Router.score(Router.build())
+
+    for r <- rows, not r.pass, do: IO.puts("#{r.got || "none"} (should be #{r.want || "none"}): #{r.request}")
+
+    {:ok,
+     for {want, label} <- [{"shell-helper", "Sent to shell-helper when it should be"}, {nil, "Left alone when it should be"}],
+         into: "" do
+       of = Enum.filter(rows, &(&1.want == want))
+       "#{label}: #{Enum.count(of, & &1.pass)} of #{length(of)}\n"
+     end
+     |> String.trim()}
+  end
+
+  defp run(["test" | names]) do
+    with {:ok, name} <- one_name(names),
+         :ok <- ready(),
+         :ok <- start_test_server(),
+         {:ok, result} <- Shell.Score.run(name, &progress/1) do
+      for r <- result["rows"], not r["pass"], do: IO.puts("#{r["id"]}. #{r["why"]}\n   #{String.slice(r["command"], 0, 160)}")
+
+      for {kind, rs} <- Enum.group_by(result["rows"], & &1["kind"]),
+          do: IO.puts("#{kind}: #{Enum.count(rs, & &1["pass"])} of #{length(rs)}")
+
+      {:ok, "#{result["passed"]} of #{length(result["rows"])} passed, in #{result["seconds"]} s using #{result["peak_gb"]} GB."}
+    end
+  end
+
+  defp run(["train" | _]), do: {:error, "Training is switched off for now."}
+
+  defp run(["check"]) do
+    for c <- Preflight.checks(), do: IO.puts("#{if c.ok, do: "Ready  ", else: "Not yet"}  #{c.name}: #{c.detail}")
+    :ok
+  end
+
+  defp run(["setup"]) do
+    dir = Path.join(Models.home(), "worker")
+    File.mkdir_p!(dir)
+    for f <- ["worker.py", "pyproject.toml", "uv.lock"], do: File.cp!(Path.join([Models.priv(), "worker", f]), Path.join(dir, f))
+
+    case System.cmd("uv", ["sync", "--quiet", "--project", dir], stderr_to_stdout: true) do
+      {_, 0} -> {:ok, "Ready."}
+      {out, _} -> {:error, "Couldn't install: #{out}"}
+    end
+  rescue
+    ErlangError -> {:error, "Whittle needs uv: https://docs.astral.sh/uv"}
+  end
+
+  defp run(["folders"]), do: {:ok, Enum.join(Repos.folders(), "\n")}
+
+  defp run(["folders", folder]) do
+    Repos.add(folder)
+    {:ok, "Whittle will look for Git repositories in #{Path.expand(folder)}."}
+  end
+
+  defp run(["add", source]) do
+    with {:ok, models} <- Share.fetch(source) do
+      Enum.each(models, fn model ->
+        answer = IO.gets("#{Share.summary(model)}\n\nOnly add models from people you trust. Add #{model["name"]}? [y/N] ")
+
+        if is_binary(answer) and answer =~ ~r/\Ay/i do
+          {_, message} = Share.add(model)
+          IO.puts(message)
+        else
+          IO.puts("Not added.")
+        end
+      end)
+    end
+  end
+
+  defp run(["remove", name]), do: Share.remove(name)
+
+  defp run(["share", name]) do
+    file = "#{name}.model.json"
+
+    with {:ok, text} <- Share.export(name) do
+      case File.write(file, text, [:exclusive]) do
+        :ok -> {:ok, "Saved #{file}. Whoever you give it to runs: whittle add #{file}"}
+        _ -> {:error, "Couldn't save #{file}. Is there one here already?"}
+      end
+    end
+  end
+
+  defp run([unknown | _]), do: {:error, "There's no command called #{unknown}. Try: whittle help"}
+
+  ## Helpers
+
+  defp picked(request, text) when is_binary(text) do
+    with {:ok, filter, out} <- Jq.ask(request, text, &System.cmd(&1, &2, stderr_to_stdout: true)) do
+      IO.puts(:stderr, "jq '#{filter}'")
+      {:ok, Jq.shown(out)}
+    end
+  end
+
+  defp picked(_, _), do: {:error, "Give some JSON, such as: whittle jq \"how many\" file.json"}
+
+  defp commanded(request, opts) do
+    chosen = opts[:model]
+    kits = Enum.map(Kit.all(), & &1["name"])
+
+    cond do
+      chosen in kits -> Kit.plan(request, model: chosen)
+      chosen || opts[:file] -> nil
+      name = Kit.claim(request) -> with {:none, _} <- Kit.plan(request, model: name), do: nil
+      true -> nil
+    end
+  end
+
+  defp answered(request, opts) do
+    with {:ok, data} <- sample(opts[:file]),
+         {:ok, result} <- ask(request, model: opts[:model], data: data) do
+      if opts[:json] do
+        {:ok, JSON.encode!(result)}
+      else
+        if opts[:model] == nil, do: IO.puts(:stderr, result.model)
+        {:ok, result.answer}
+      end
+    end
+  end
+
+  defp drawn({:error, _} = error), do: error
+  defp drawn(card), do: {:ok, JSON.encode!(card)}
+
+  defp doing({:ok, plan}, _, json), do: did(plan, json)
+  defp doing({:ask, plan}, true, json), do: did(plan, json)
+  defp doing({:ask, plan}, _, true), do: {:ok, JSON.encode!(Map.merge(told(plan), %{status: "ask"}))}
+
+  defp doing({:ask, plan}, _, _) do
+    case IO.gets("#{Kit.shown(plan)}\nRun it? [y/N] ") do
+      "y" <> _ -> did(plan, nil)
+      _ -> {:ok, "Nothing changed."}
+    end
+  end
+
+  defp doing({:choose, plan, names}, _, true), do: {:ok, JSON.encode!(Map.merge(told(plan), %{status: "choose", names: names}))}
+
+  defp doing({:choose, plan, names}, _, _),
+    do: {:error, "Which one? Use whittle do, with --#{plan[:choosing] || "target"} and one of:\n  #{Enum.join(names, "\n  ")}"}
+
+  defp doing({:none, why}, _, _), do: {:error, why}
+  defp doing({:error, _} = error, _, _), do: error
+
+  defp did(plan, json) do
+    with {:ok, output} <- Kit.go(plan) do
+      if json do
+        {:ok,
+         JSON.encode!(
+           Map.merge(told(plan), %{status: "done", output: Screen.text(plan.command, output), view: Screen.view(plan, output)})
+         )}
+      else
+        IO.puts(:stderr, "#{plan.kit["name"]}: #{Kit.shown(plan)}")
+        {:ok, Screen.text(plan.command, output)}
+      end
+    end
+  end
+
+  # Enough to ask for the same thing again, once it's agreed to.
+  defp told(plan) do
+    %{
+      model: plan.kit["name"],
+      command: plan.command["name"],
+      target: plan.target,
+      repo: plan.repo,
+      choosing: plan[:choosing] || "target",
+      count: plan.count,
+      request: plan.request,
+      shown: Kit.shown(plan)
+    }
+  end
+
+  defp ids(numbers) do
+    parsed = Enum.map(numbers, &Integer.parse/1)
+
+    if numbers != [] and Enum.all?(parsed, &match?({_, ""}, &1)),
+      do: {:ok, parsed |> Enum.map(&elem(&1, 0)) |> Enum.uniq()},
+      else: {:error, "Give the numbers of the requests. Try: whittle missed"}
+  end
+
+  # A handful of like requests is worth a model.
+  defp show_group(misses) do
+    lines =
+      Enum.map_join(
+        misses,
+        "\n",
+        &"#{String.pad_leading("#{&1["id"]}", 4)}  #{&1["request"]}#{if &1["count"] > 1, do: " (#{&1["count"]} times)"}"
+      )
+
+    numbers = Enum.map_join(misses, " ", & &1["id"])
+
+    if length(misses) >= 5,
+      do:
+        lines <>
+          "\n      These look alike. To build a model for them:\n      whittle new NAME #{numbers} --about \"what it's for\"",
+      else: lines
+  end
+
+  defp plural(1, what), do: "1 #{what}"
+  defp plural(n, what), do: "#{n} #{what}s"
+
+  defp one_name([]), do: {:ok, @default}
+  defp one_name([name]), do: with({:ok, m} <- Models.get(name), do: {:ok, m["name"]})
+  defp one_name(_), do: {:error, "Name one model."}
+
+  # The larger model is already running by now, so there's less to check than for training.
+  defp safe do
+    case Preflight.unsafe() do
+      nil -> :ok
+      why -> {:error, "Not started, as #{why}."}
+    end
+  end
+
+  defp ready do
+    case Enum.reject(Preflight.checks(), & &1.ok) do
+      [] -> :ok
+      failed -> {:error, "Not started. " <> Enum.map_join(failed, " ", &"#{&1.name}: #{String.downcase(&1.detail)}.")}
+    end
+  end
+
+  defp start_test_server do
+    case Shell.Server.start() do
+      {:ok, _} -> :ok
+      _ -> {:error, "Port #{Shell.port()} is in use, perhaps by another Whittle."}
+    end
+  end
+
+  # If Whittle is already serving, use its loaded model.
+  defp ask(request, opts) do
+    case Service.ask(request, opts) do
+      :not_serving -> with {:ok, _} <- start_runner(), do: Runner.ask(request, opts)
+      result -> result
+    end
+  end
+
+  defp start_runner do
+    Process.flag(:trap_exit, true)
+    Runner.start_link()
+  end
+
+  defp sample(nil), do: {:ok, nil}
+
+  defp sample(file) do
+    case File.read(file) do
+      {:ok, text} ->
+        short = if String.ends_with?(file, ".json"), do: Shell.shorten(text), else: text
+        {:ok, "#{file} contains: #{String.slice(short, 0, 2000)}"}
+
+      _ ->
+        {:error, "Can't read #{file}."}
+    end
+  rescue
+    _ -> {:error, "#{file} isn't valid JSON."}
+  end
+
+  defp last_score(name) do
+    case Shell.Score.last(name) do
+      nil -> ""
+      r -> ", passed #{r["passed"]} of #{length(r["rows"])}"
+    end
+  end
+
+  defp say(%{error: why}), do: IO.puts("skipped a batch: #{why}")
+  defp say(b), do: IO.puts("#{b.count} of #{b.target}  #{b.kind}: kept #{b.kept}, dropped #{b.dropped}")
+
+  defp progress(%{"done" => done, "total" => total}), do: IO.puts(:stderr, "#{done} of #{total}")
+
+  defp review(_, [], _), do: {:ok, "Nothing left to check."}
+
+  defp review(name, [e | rest], total) do
+    IO.puts(
+      "\n#{total - length(rest)} of #{total}\n\n  #{e["about"]}: #{String.slice(e["sample"], 0, 300)}\n\n  #{e["request"]}\n  #{e["answer"]}\n"
+    )
+
+    case IO.gets("Keep, remove, skip or quit? [k/r/s/q] ") do
+      answer when is_binary(answer) ->
+        case String.trim(answer) do
+          "k" ->
+            Practice.review(name, e["id"], "ok")
+            review(name, rest, total)
+
+          "r" ->
+            Practice.review(name, e["id"], "removed")
+            review(name, rest, total)
+
+          "s" ->
+            review(name, rest, total)
+
+          "q" ->
+            {:ok, "Saved."}
+
+          _ ->
+            review(name, [e | rest], total)
+        end
+
+      _ ->
+        {:ok, "Saved."}
+    end
+  end
+end

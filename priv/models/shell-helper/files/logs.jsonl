@@ -1,0 +1,5 @@
+{"level": "info", "service": "api", "ms": 12, "msg": "started"}
+{"level": "error", "service": "api", "ms": 320, "msg": "upstream timeout"}
+{"level": "warn", "service": "worker", "ms": 95, "msg": "retrying job 7"}
+{"level": "error", "service": "worker", "ms": 210, "msg": "job 7 failed"}
+{"level": "info", "service": "api", "ms": 45, "msg": "GET /users"}

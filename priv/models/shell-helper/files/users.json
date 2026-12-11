@@ -1,0 +1,7 @@
+[
+  {"id": 1, "name": "Ana Costa", "email": "ana@example.com", "role": "admin", "active": true, "age": 34, "address": {"city": "Porto", "country": "PT"}},
+  {"id": 2, "name": "Ben Ito", "email": "ben@example.com", "role": "editor", "active": false, "age": 27, "address": {"city": "Osaka", "country": "JP"}},
+  {"id": 3, "name": "Chi Wu", "email": "chi@work.example", "role": "viewer", "active": true, "age": 41, "address": {"city": null, "country": "TW"}},
+  {"id": 4, "name": "Dev Rao", "email": "dev@example.com", "role": "editor", "active": true, "age": 52, "address": {"city": "Pune", "country": "IN"}},
+  {"id": 5, "name": "Eva Lima", "email": "eva@work.example", "role": "viewer", "active": true, "age": 23, "address": {"city": "Lisbon", "country": "PT"}}
+]

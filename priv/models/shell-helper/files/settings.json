@@ -1,0 +1,1 @@
+{"theme": "dark", "editor": {"font": "Space Mono", "size": 14, "rulers": [80, 100]}, "features": {"sync": true, "beta": false, "ai": true}, "servers": {"dev": {"host": "dev.local", "port": 4000}, "prod": {"host": "app.example", "port": 443}}}

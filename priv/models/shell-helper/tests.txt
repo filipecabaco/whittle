@@ -1,0 +1,229 @@
+# Each test is a request (?) and one correct command (=). "@" says what the
+# request is about: files here, or paths on the test server.
+# Any command with the same result passes, not just the one written here.
+
+@ issues.json
+? Print the titles of all open issues, one per line, as plain text
+= jq -r '.[] | select(.state == "open") | .title' issues.json
+? How many issues are there?
+= jq 'length' issues.json
+? How many issues are closed?
+= jq '[.[] | select(.state == "closed")] | length' issues.json
+? Print the first issue
+= jq '.[0]' issues.json
+? Print the title of the last issue as plain text
+= jq -r '.[-1].title' issues.json
+? Make an array with only the number and title of each issue
+= jq '[.[] | {number, title}]' issues.json
+? Print the issue numbers labelled "bug", one per line
+= jq '.[] | select(.labels | index("bug")) | .number' issues.json
+? Print every label used, without repeats, sorted, as a JSON array
+= jq '[.[].labels[]] | unique' issues.json
+? Total number of comments across all issues
+= jq '[.[].comments] | add' issues.json
+? Title of the issue with the most comments, as plain text
+= jq -r 'max_by(.comments) | .title' issues.json
+? Give me all the issues sorted by created_at, oldest first
+= jq 'sort_by(.created_at)' issues.json
+? Issue numbers sorted by comments, most first, as a JSON array
+= jq 'sort_by(-.comments) | map(.number)' issues.json
+? Count issues per author, as one JSON object from login to count
+= jq 'group_by(.author.login) | map({(.[0].author.login): length}) | add' issues.json
+? Print the author logins without repeats, one per line, as plain text
+= jq -r '[.[].author.login] | unique | .[]' issues.json
+? Some issues have no milestone (null). Print their numbers, one per line
+= jq '.[] | select(.milestone == null) | .number' issues.json
+? Print a CSV of number,title,state with no header row
+= jq -r '.[] | [.number, .title, .state] | @csv' issues.json
+? Print tab-separated number and state for each issue
+= jq -r '.[] | [.number, .state] | @tsv' issues.json
+? Print each issue as "#101 Login button does nothing", one per line
+= jq -r '.[] | "#\(.number) \(.title)"' issues.json
+? Print the titles containing the word "search", ignoring case, as plain text
+= jq -r '.[] | select(.title | test("search"; "i")) | .title' issues.json
+? Numbers of the issues created in February 2026, one per line
+= jq '.[] | select(.created_at | startswith("2026-02")) | .number' issues.json
+? Make an object that maps each issue number (as a string) to its title
+= jq 'map({(.number | tostring): .title}) | add' issues.json
+
+@ users.json
+? Print the email of every active user, one per line, as plain text
+= jq -r '.[] | select(.active) | .email' users.json
+? Print the name of the user with id 3 as plain text
+= jq -r '.[] | select(.id == 3) | .name' users.json
+? Average age of the users
+= jq 'map(.age) | add / length' users.json
+? Print the cities, one per line, as plain text, using "unknown" where the city is missing
+= jq -r '.[] | .address.city // "unknown"' users.json
+? Give me the users without their email field
+= jq 'map(del(.email))' users.json
+? Names of the users aged 30 to 50, one per line, as plain text
+= jq -r '.[] | select(.age >= 30 and .age <= 50) | .name' users.json
+? Names of everyone who is an admin or an editor, as a JSON array
+= jq '[.[] | select(.role == "admin" or .role == "editor") | .name]' users.json
+? Count the users in each role, as an array of objects with "role" and "count"
+= jq 'group_by(.role) | map({role: .[0].role, count: length})' users.json
+? Print just the first names, one per line, as plain text
+= jq -r '.[].name | split(" ")[0]' users.json
+? Names of users whose email ends in work.example, as a JSON array
+= jq '[.[] | select(.email | endswith("work.example")) | .name]' users.json
+? Is every user active? Print true or false
+= jq 'all(.active)' users.json
+? Give me the list with every user set to inactive
+= jq 'map(.active = false)' users.json
+? Add one to everyone's age and print the new list
+= jq 'map(.age += 1)' users.json
+? Print a flat array with name and country for each user
+= jq 'map({name, country: .address.country})' users.json
+? Name of the youngest user, as plain text
+= jq -r 'min_by(.age).name' users.json
+? Print the names in upper case, one per line, as plain text
+= jq -r '.[].name | ascii_upcase' users.json
+? Print all the users, one per line, as compact JSON
+= jq -c '.[]' users.json
+
+@ orders.json
+? Print the ids of the pending orders, one per line, as plain text
+= jq -r '.orders[] | select(.status == "pending") | .id' orders.json
+? Print the total value (qty times price) of each order as an array of objects with "id" and "total". An order may have no items, so use 0
+= jq '.orders | map({id, total: ([.items[] | .qty * .price] | add // 0)})' orders.json
+? Total value of all the orders (qty times price, added up)
+= jq '[.orders[].items[] | .qty * .price] | add' orders.json
+? How many books were ordered in total? The sku is "book"
+= jq '[.orders[].items[] | select(.sku == "book") | .qty] | add' orders.json
+? Print the ids of the orders with no items, one per line, as plain text
+= jq -r '.orders[] | select(.items | length == 0) | .id' orders.json
+? List every sku ordered, without repeats, as a JSON array
+= jq '[.orders[].items[].sku] | unique' orders.json
+? Print one line per item with the order id and sku separated by a space, as plain text
+= jq -r '.orders[] | .id as $id | .items[] | "\($id) \(.sku)"' orders.json
+? Total quantity ordered for each sku, as one JSON object
+= jq '[.orders[].items[]] | group_by(.sku) | map({(.[0].sku): (map(.qty) | add)}) | add' orders.json
+
+@ logs.jsonl
+? This file has one JSON object per line. Print the messages of the errors, one per line, as plain text
+= jq -r 'select(.level == "error") | .msg' logs.jsonl
+? This file has one JSON object per line. Turn it into a single JSON array
+= jq -s '.' logs.jsonl
+? This file has one JSON object per line. What is the slowest time (ms)?
+= jq -s 'map(.ms) | max' logs.jsonl
+? This file has one JSON object per line. Count the lines per level, as one JSON object
+= jq -s 'group_by(.level) | map({(.[0].level): length}) | add' logs.jsonl
+? This file has one JSON object per line. Print the lines slower than 90 ms as compact JSON, one per line
+= jq -c 'select(.ms > 90)' logs.jsonl
+
+@ package.json
+? Print the version as plain text
+= jq -r '.version' package.json
+? Print the script names, sorted, one per line, as plain text
+= jq -r '.scripts | keys[]' package.json
+? List all dependencies, both kinds, as "name@version", one per line, as plain text, normal ones first
+= jq -r '(.dependencies, .devDependencies) | to_entries[] | "\(.key)@\(.value)"' package.json
+? Print the file with the version changed to 2.0.0
+= jq '.version = "2.0.0"' package.json
+? Does it have a dependency called "react"? Print true or false
+= jq '.dependencies | has("react")' package.json
+
+@ settings.json
+? Print the names of the features that are turned on, one per line, as plain text
+= jq -r '.features | to_entries[] | select(.value) | .key' settings.json
+? Print the production server as host:port, as plain text
+= jq -r '.servers.prod | "\(.host):\(.port)"' settings.json
+? Add 120 to the end of the editor rulers and print the whole file
+= jq '.editor.rulers += [120]' settings.json
+? Remove the beta feature and print the whole file
+= jq 'del(.features.beta)' settings.json
+
+@ /health
+? Get http://localhost:4747/health
+= curl -s http://localhost:4747/health
+? Print only the HTTP status code of http://localhost:4747/health
+= curl -s -o /dev/null -w '%{http_code}' http://localhost:4747/health
+? Print only the HTTP status code of http://localhost:4747/missing
+= curl -s -o /dev/null -w '%{http_code}' http://localhost:4747/missing
+? Fetch only the response headers of http://localhost:4747/health with a HEAD request
+= curl -sI http://localhost:4747/health
+? Get http://localhost:4747/old, which redirects, and follow the redirect
+= curl -sL http://localhost:4747/old
+? Download http://localhost:4747/report.csv and save it as report.csv
+= curl -s -o report.csv http://localhost:4747/report.csv
+? Download http://localhost:4747/report.csv and save it as march.csv
+= curl -s -o march.csv http://localhost:4747/report.csv
+? Get http://localhost:4747/health with the header X-Debug set to 1
+= curl -s -H 'X-Debug: 1' http://localhost:4747/health
+? Get http://localhost:4747/users with the bearer token abc123
+= curl -s -H 'Authorization: Bearer abc123' http://localhost:4747/users
+? Get http://localhost:4747/users using basic auth, user sam, password s3cret
+= curl -s -u sam:s3cret http://localhost:4747/users
+? Get http://localhost:4747/health pretending to be a browser, with the user agent "Mozilla/5.0"
+= curl -s -A 'Mozilla/5.0' http://localhost:4747/health
+? Get http://localhost:4747/users sending the cookie session=xyz
+= curl -s -b 'session=xyz' http://localhost:4747/users
+? Get http://localhost:4747/report.csv asking for the type text/csv with the Accept header
+= curl -s -H 'Accept: text/csv' http://localhost:4747/report.csv
+
+@ /users
+? Delete the user at http://localhost:4747/users/3
+= curl -s -X DELETE http://localhost:4747/users/3
+? Create a user by posting the JSON {"name": "Fay", "role": "viewer"} to http://localhost:4747/users
+= curl -s --json '{"name": "Fay", "role": "viewer"}' http://localhost:4747/users
+? Change the role of user 2 to admin: PATCH http://localhost:4747/users/2 with JSON {"role": "admin"}
+= curl -s -X PATCH --json '{"role": "admin"}' http://localhost:4747/users/2
+? PUT the JSON {"name": "Ana", "active": false} to http://localhost:4747/users/1
+= curl -s -X PUT --json '{"name": "Ana", "active": false}' http://localhost:4747/users/1
+? Post the form fields name=Fay and role=viewer to http://localhost:4747/users
+= curl -s -d 'name=Fay' -d 'role=viewer' http://localhost:4747/users
+? Search http://localhost:4747/users with the query parameters role=editor and page=2
+= curl -s 'http://localhost:4747/users?role=editor&page=2'
+? Search http://localhost:4747/users with the query parameter q set to "ana costa", properly encoded
+= curl -sG --data-urlencode 'q=ana costa' http://localhost:4747/users
+? Post an empty body to http://localhost:4747/users/3/activate
+= curl -s -X POST http://localhost:4747/users/3/activate
+? Post the JSON {"ok": true} to http://localhost:4747/users with the bearer token abc123
+= curl -s --json '{"ok": true}' -H 'Authorization: Bearer abc123' http://localhost:4747/users
+
+@ users.json
+? Post the contents of users.json as JSON to http://localhost:4747/import
+= curl -s --json @users.json http://localhost:4747/import
+? Upload users.json as a multipart form file, in the field "file", to http://localhost:4747/upload
+= curl -s -F 'file=@users.json' http://localhost:4747/upload
+? Upload users.json with a PUT request as the raw body to http://localhost:4747/files/users.json
+= curl -s -T users.json http://localhost:4747/files/users.json
+
+@ /health
+? Print the version from http://localhost:4747/health as plain text
+= curl -s http://localhost:4747/health | jq -r '.version'
+? Get http://localhost:4747/health and print true if its status is "ok", otherwise false
+= curl -s http://localhost:4747/health | jq '.status == "ok"'
+? Follow the redirect at http://localhost:4747/old and print the status field as plain text
+= curl -sL http://localhost:4747/old | jq -r '.status'
+
+@ /users
+? Get http://localhost:4747/users and count the users
+= curl -s http://localhost:4747/users | jq 'length'
+? Get http://localhost:4747/users and print the names, one per line, as plain text
+= curl -s http://localhost:4747/users | jq -r '.[].name'
+? Get http://localhost:4747/users with the bearer token abc123 and print the emails of the active ones, one per line, as plain text
+= curl -s -H 'Authorization: Bearer abc123' http://localhost:4747/users | jq -r '.[] | select(.active) | .email'
+? Get http://localhost:4747/users and count them by role, as one JSON object
+= curl -s http://localhost:4747/users | jq 'group_by(.role) | map({(.[0].role): length}) | add'
+? Get http://localhost:4747/users/4 and print the city as plain text
+= curl -s http://localhost:4747/users/4 | jq -r '.address.city'
+? Post the JSON {"name": "Fay"} to http://localhost:4747/users and print only the id from the reply, which looks like {"ok": true, "id": 42}
+= curl -s --json '{"name": "Fay"}' http://localhost:4747/users | jq '.id'
+
+@ /issues
+? Get http://localhost:4747/issues and print the titles of the open ones, one per line, as plain text
+= curl -s http://localhost:4747/issues | jq -r '.[] | select(.state == "open") | .title'
+? Get http://localhost:4747/issues?state=open and print the first title as plain text
+= curl -s 'http://localhost:4747/issues?state=open' | jq -r '.[0].title'
+? Get http://localhost:4747/issues and print CSV rows of number and author login, no header
+= curl -s http://localhost:4747/issues | jq -r '.[] | [.number, .author.login] | @csv'
+? Get http://localhost:4747/issues and give me the 2 with the most comments as an array, most first
+= curl -s http://localhost:4747/issues | jq 'sort_by(-.comments) | .[:2]'
+
+@ /orders
+? Get http://localhost:4747/orders and print the ids of the shipped orders, one per line, as plain text
+= curl -s http://localhost:4747/orders | jq -r '.orders[] | select(.status == "shipped") | .id'
+? Get http://localhost:4747/orders and print the customers without repeats as a JSON array
+= curl -s http://localhost:4747/orders | jq '[.orders[].customer] | unique'

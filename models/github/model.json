@@ -1,0 +1,627 @@
+{
+  "about": "GitHub pull requests, issues and workflow runs",
+  "commands": [
+    {
+      "about": "pull requests: mine, to review, or anyone's",
+      "key": [
+        "number"
+      ],
+      "name": "prs",
+      "rows": [
+        "pr"
+      ],
+      "search": "prs"
+    },
+    {
+      "about": "issues: mine or anyone's",
+      "key": [
+        "number"
+      ],
+      "name": "issues",
+      "rows": [
+        "issue"
+      ],
+      "search": "issues"
+    },
+    {
+      "about": "commits on GitHub",
+      "name": "commits",
+      "search": "commits"
+    },
+    {
+      "about": "repositories",
+      "name": "repos",
+      "search": "repos"
+    },
+    {
+      "about": "what one pull request says",
+      "name": "pr",
+      "run": [
+        "gh",
+        "pr",
+        "view",
+        "{id}",
+        "-R",
+        "{slug}"
+      ],
+      "target": "pr"
+    },
+    {
+      "about": "whether one pull request's checks pass",
+      "name": "checks",
+      "ok": [1,8],
+      "run": [
+        "gh",
+        "pr",
+        "checks",
+        "{id}",
+        "--json",
+        "name,state,workflow,link",
+        "-R",
+        "{slug}"
+      ],
+      "target": "pr"
+    },
+    {
+      "about": "files one pull request changes",
+      "name": "files",
+      "run": [
+        "gh",
+        "pr",
+        "diff",
+        "{id}",
+        "--name-only",
+        "-R",
+        "{slug}"
+      ],
+      "target": "pr"
+    },
+    {
+      "about": "recent workflow runs",
+      "name": "runs",
+      "run": [
+        "gh",
+        "run",
+        "list",
+        "-L",
+        "15",
+        "--json",
+        "displayTitle,workflowName,conclusion,status,headBranch,createdAt,url",
+        "-R",
+        "{slug}"
+      ]
+    },
+    {
+      "about": "workflow runs that failed",
+      "key": [
+        "databaseId"
+      ],
+      "name": "failed",
+      "rows": [
+        "failed"
+      ],
+      "run": [
+        "gh",
+        "run",
+        "list",
+        "--status=failure",
+        "-L",
+        "15",
+        "--json",
+        "databaseId,displayTitle,workflowName,conclusion,headBranch,createdAt,url",
+        "-R",
+        "{slug}"
+      ]
+    },
+    {
+      "about": "why a workflow run failed",
+      "name": "why",
+      "run": [
+        "gh",
+        "run",
+        "view",
+        "{id}",
+        "--log-failed",
+        "-R",
+        "{slug}"
+      ],
+      "target": "failed"
+    },
+    {
+      "about": "the workflows there are",
+      "name": "workflows",
+      "run": [
+        "gh",
+        "workflow",
+        "list",
+        "--json",
+        "name,state",
+        "-R",
+        "{slug}"
+      ]
+    },
+    {
+      "about": "releases",
+      "name": "releases",
+      "run": [
+        "gh",
+        "release",
+        "list",
+        "--json",
+        "name,tagName,isLatest,publishedAt",
+        "-R",
+        "{slug}"
+      ]
+    },
+    {
+      "about": "unread notifications",
+      "name": "notifications",
+      "run": [
+        "gh",
+        "api",
+        "notifications",
+        "--jq",
+        "[.[] | {title: .subject.title, repository: .repository.full_name, type: .subject.type, reason, updatedAt: .updated_at}]"
+      ]
+    },
+    {
+      "about": "run a failed run again",
+      "name": "rerun",
+      "run": [
+        "gh",
+        "run",
+        "rerun",
+        "{id}",
+        "--failed",
+        "-R",
+        "{slug}"
+      ],
+      "target": "failed"
+    },
+    {
+      "about": "start a workflow",
+      "name": "start",
+      "run": [
+        "gh",
+        "workflow",
+        "run",
+        "{id}",
+        "-R",
+        "{slug}"
+      ],
+      "target": "workflow"
+    },
+    {
+      "about": "the changed lines of one pull request",
+      "name": "diff",
+      "run": [
+        "gh",
+        "pr",
+        "diff",
+        "{id}",
+        "-R",
+        "{slug}"
+      ],
+      "target": "pr"
+    },
+    {
+      "about": "what people said on one pull request",
+      "name": "comments",
+      "run": [
+        "gh",
+        "pr",
+        "view",
+        "{id}",
+        "--comments",
+        "-R",
+        "{slug}"
+      ],
+      "target": "pr"
+    },
+    {
+      "about": "what one issue says",
+      "name": "issue",
+      "run": [
+        "gh",
+        "issue",
+        "view",
+        "{id}",
+        "-R",
+        "{slug}"
+      ],
+      "target": "issue"
+    },
+    {
+      "about": "workflow runs going on now",
+      "name": "running",
+      "run": [
+        "gh",
+        "run",
+        "list",
+        "--status=in_progress",
+        "-L",
+        "15",
+        "--json",
+        "databaseId,displayTitle,workflowName,status,headBranch,createdAt,url",
+        "-R",
+        "{slug}"
+      ]
+    },
+    {
+      "about": "stars, forks and other facts about a repository",
+      "name": "about",
+      "run": [
+        "gh",
+        "repo",
+        "view",
+        "{slug}",
+        "--json",
+        "nameWithOwner,description,stargazerCount,forkCount,visibility,licenseInfo,updatedAt"
+      ]
+    },
+    {
+      "about": "who contributes to a repository",
+      "name": "people",
+      "run": [
+        "gh",
+        "api",
+        "repos/{slug}/contributors",
+        "--jq",
+        "[.[] | {name: .login, commits: .contributions}]"
+      ]
+    },
+    {
+      "about": "security alerts",
+      "name": "alerts",
+      "run": [
+        "gh",
+        "api",
+        "repos/{slug}/dependabot/alerts",
+        "--jq",
+        "[.[] | select(.state == \"open\") | {title: .security_advisory.summary, package: .dependency.package.name, state: .security_advisory.severity, updatedAt: .updated_at, url: .html_url}]"
+      ]
+    },
+    {
+      "about": "labels",
+      "name": "labels",
+      "run": [
+        "gh",
+        "label",
+        "list",
+        "--json",
+        "name,description",
+        "-R",
+        "{slug}"
+      ]
+    },
+    {
+      "about": "my gists",
+      "name": "gists",
+      "run": [
+        "gh",
+        "gist",
+        "list"
+      ]
+    }
+  ],
+  "examples": [
+    [
+      "open prs in api",
+      "prs"
+    ],
+    [
+      "list pull requests",
+      "prs"
+    ],
+    [
+      "my open prs",
+      "prs"
+    ],
+    [
+      "what needs my review",
+      "prs"
+    ],
+    [
+      "prs waiting on me",
+      "prs"
+    ],
+    [
+      "how many prs do I have in acme",
+      "prs"
+    ],
+    [
+      "number of open prs I wrote in the acme organization",
+      "prs"
+    ],
+    [
+      "prs merged this week",
+      "prs"
+    ],
+    [
+      "draft prs",
+      "prs"
+    ],
+    [
+      "open issues in web",
+      "issues"
+    ],
+    [
+      "issues assigned to me",
+      "issues"
+    ],
+    [
+      "how many issues does acme have",
+      "issues"
+    ],
+    [
+      "what did I commit this week on github",
+      "commits"
+    ],
+    [
+      "how many commits did I make today",
+      "commits"
+    ],
+    [
+      "my github repos",
+      "repos"
+    ],
+    [
+      "repositories in acme",
+      "repos"
+    ],
+    [
+      "show pr 12",
+      "pr"
+    ],
+    [
+      "what is pull request 40 about",
+      "pr"
+    ],
+    [
+      "did pr 12 pass ci",
+      "checks"
+    ],
+    [
+      "are the checks green on 8",
+      "checks"
+    ],
+    [
+      "which files does pr 5 touch",
+      "files"
+    ],
+    [
+      "latest ci runs",
+      "runs"
+    ],
+    [
+      "is ci passing on api",
+      "runs"
+    ],
+    [
+      "what failed on ci",
+      "failed"
+    ],
+    [
+      "failed workflows",
+      "failed"
+    ],
+    [
+      "why did ci fail",
+      "why"
+    ],
+    [
+      "show the failing log",
+      "why"
+    ],
+    [
+      "list the workflows",
+      "workflows"
+    ],
+    [
+      "latest release",
+      "releases"
+    ],
+    [
+      "github notifications",
+      "notifications"
+    ],
+    [
+      "rerun the failed ci",
+      "rerun"
+    ],
+    [
+      "try the tests again",
+      "rerun"
+    ],
+    [
+      "start the deploy workflow",
+      "start"
+    ],
+    [
+      "kick off the nightly workflow",
+      "start"
+    ],
+    [
+      "merge pr 12",
+      "none"
+    ],
+    [
+      "close issue 4",
+      "none"
+    ],
+    [
+      "approve this pr",
+      "none"
+    ],
+    [
+      "comment on pr 3",
+      "none"
+    ],
+    [
+      "open a pull request",
+      "none"
+    ],
+    [
+      "create an issue",
+      "none"
+    ],
+    [
+      "cancel the run",
+      "none"
+    ],
+    [
+      "show the diff of pr 12",
+      "diff"
+    ],
+    [
+      "comments on pr 12",
+      "comments"
+    ],
+    [
+      "what did people say on 8",
+      "comments"
+    ],
+    [
+      "what is issue 4 about",
+      "issue"
+    ],
+    [
+      "is anything running on ci",
+      "running"
+    ],
+    [
+      "how many stars does api have",
+      "about"
+    ],
+    [
+      "tell me about the web repo",
+      "about"
+    ],
+    [
+      "who contributes to api",
+      "people"
+    ],
+    [
+      "any security alerts",
+      "alerts"
+    ],
+    [
+      "dependabot",
+      "alerts"
+    ],
+    [
+      "list labels",
+      "labels"
+    ],
+    [
+      "my gists",
+      "gists"
+    ],
+    [
+      "is ci green",
+      "runs"
+    ]
+  ],
+  "kind": "cli",
+  "lists": {
+    "failed": [
+      "gh",
+      "run",
+      "list",
+      "--status=failure",
+      "-L",
+      "15",
+      "--json",
+      "databaseId,workflowName,displayTitle",
+      "--jq",
+      ".[] | \"\\(.databaseId) \\(.workflowName): \\(.displayTitle)\"",
+      "-R",
+      "{slug}"
+    ],
+    "issue": [
+      "gh",
+      "issue",
+      "list",
+      "--json",
+      "number,title",
+      "--jq",
+      ".[] | \"\\(.number) \\(.title)\"",
+      "-R",
+      "{slug}"
+    ],
+    "pr": [
+      "gh",
+      "pr",
+      "list",
+      "--json",
+      "number,title",
+      "--jq",
+      ".[] | \"\\(.number) \\(.title)\"",
+      "-R",
+      "{slug}"
+    ],
+    "workflow": [
+      "gh",
+      "workflow",
+      "list",
+      "--json",
+      "id,name",
+      "--jq",
+      ".[] | \"\\(.id) \\(.name)\"",
+      "-R",
+      "{slug}"
+    ]
+  },
+  "name": "github",
+  "names": [
+    "github",
+    "pr",
+    "prs",
+    "ci",
+    "gist",
+    "gists",
+    "dependabot",
+    "commits",
+    "org",
+    "orgs",
+    "organization",
+    "organisation",
+    "issues",
+    "stars",
+    "pulls",
+    "repos",
+    "repositories"
+  ],
+  "words": [
+    "github",
+    "pr",
+    "prs",
+    "pull",
+    "request",
+    "requests",
+    "issue",
+    "issues",
+    "ci",
+    "workflow",
+    "workflows",
+    "actions",
+    "checks",
+    "release",
+    "releases",
+    "review",
+    "reviews",
+    "run",
+    "runs",
+    "notifications",
+    "org",
+    "organization",
+    "stars",
+    "forks",
+    "gist",
+    "gists",
+    "labels",
+    "dependabot",
+    "repos",
+    "repositories"
+  ]
+}

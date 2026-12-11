@@ -1,0 +1,644 @@
+{
+  "about": "Supabase projects, and Supabase running on this Mac",
+  "commands": [
+    {
+      "about": "hosted projects online",
+      "fields": [
+        "name",
+        "organization_slug",
+        "status",
+        "region",
+        "created_at",
+        "ref"
+      ],
+      "key": [
+        "ref",
+        "name"
+      ],
+      "name": "projects",
+      "narrow": [
+        "organization_slug",
+        "status",
+        "region"
+      ],
+      "rows": [
+        "project"
+      ],
+      "run": [
+        "supabase",
+        "--agent",
+        "no",
+        "projects",
+        "list",
+        "-o",
+        "json"
+      ],
+      "where": "online"
+    },
+    {
+      "about": "organizations",
+      "fields": [
+        "name",
+        "slug"
+      ],
+      "name": "orgs",
+      "run": [
+        "supabase",
+        "--agent",
+        "no",
+        "orgs",
+        "list",
+        "-o",
+        "json"
+      ],
+      "where": "online"
+    },
+    {
+      "about": "edge functions in a project",
+      "fields": [
+        "name",
+        "slug",
+        "status",
+        "version"
+      ],
+      "name": "functions",
+      "run": [
+        "supabase",
+        "--agent",
+        "no",
+        "functions",
+        "list",
+        "--project-ref",
+        "{ref}",
+        "-o",
+        "json"
+      ],
+      "target": "project",
+      "where": "online"
+    },
+    {
+      "about": "preview branches of a project",
+      "fields": [
+        "name",
+        "git_branch",
+        "preview_project_status",
+        "created_at"
+      ],
+      "name": "previews",
+      "run": [
+        "supabase",
+        "--agent",
+        "no",
+        "branches",
+        "list",
+        "--project-ref",
+        "{ref}",
+        "-o",
+        "json"
+      ],
+      "target": "project",
+      "where": "online"
+    },
+    {
+      "about": "backups of a project",
+      "fields": [
+        "inserted_at",
+        "status",
+        "is_physical_backup"
+      ],
+      "name": "backups",
+      "run": [
+        "supabase",
+        "--agent",
+        "no",
+        "backups",
+        "list",
+        "--project-ref",
+        "{ref}",
+        "-o",
+        "json"
+      ],
+      "target": "project",
+      "where": "online"
+    },
+    {
+      "about": "whether Supabase is running here, and its addresses",
+      "columns": [
+        "name",
+        "value"
+      ],
+      "name": "status",
+      "run": [
+        "supabase",
+        "--agent",
+        "no",
+        "--workdir",
+        "{repo}",
+        "status",
+        "-o",
+        "env"
+      ],
+      "where": "here"
+    },
+    {
+      "about": "migrations in the database on this Mac",
+      "name": "migrations",
+      "run": [
+        "supabase",
+        "--agent",
+        "no",
+        "--workdir",
+        "{repo}",
+        "migration",
+        "list",
+        "--local"
+      ],
+      "where": "here"
+    },
+    {
+      "about": "mistakes in database functions",
+      "name": "lint",
+      "run": [
+        "supabase",
+        "--agent",
+        "no",
+        "--workdir",
+        "{repo}",
+        "db",
+        "lint",
+        "--local"
+      ],
+      "where": "here"
+    },
+    {
+      "about": "security and speed advice",
+      "name": "advice",
+      "run": [
+        "supabase",
+        "--agent",
+        "no",
+        "--workdir",
+        "{repo}",
+        "db",
+        "advisors",
+        "--local"
+      ],
+      "where": "here"
+    },
+    {
+      "about": "database size and cache hit rate",
+      "name": "health",
+      "run": [
+        "supabase",
+        "--agent",
+        "no",
+        "--workdir",
+        "{repo}",
+        "inspect",
+        "db",
+        "db-stats",
+        "--local"
+      ],
+      "where": "here"
+    },
+    {
+      "about": "tables and their sizes",
+      "name": "tables",
+      "run": [
+        "supabase",
+        "--agent",
+        "no",
+        "--workdir",
+        "{repo}",
+        "inspect",
+        "db",
+        "table-stats",
+        "--local"
+      ],
+      "where": "here"
+    },
+    {
+      "about": "indexes and whether they're used",
+      "name": "indexes",
+      "run": [
+        "supabase",
+        "--agent",
+        "no",
+        "--workdir",
+        "{repo}",
+        "inspect",
+        "db",
+        "index-stats",
+        "--local"
+      ],
+      "where": "here"
+    },
+    {
+      "about": "slowest queries",
+      "name": "slow",
+      "run": [
+        "supabase",
+        "--agent",
+        "no",
+        "--workdir",
+        "{repo}",
+        "inspect",
+        "db",
+        "outliers",
+        "--local"
+      ],
+      "where": "here"
+    },
+    {
+      "about": "queries running for a long time",
+      "name": "running",
+      "run": [
+        "supabase",
+        "--agent",
+        "no",
+        "--workdir",
+        "{repo}",
+        "inspect",
+        "db",
+        "long-running-queries",
+        "--local"
+      ],
+      "where": "here"
+    },
+    {
+      "about": "database locks",
+      "name": "locks",
+      "run": [
+        "supabase",
+        "--agent",
+        "no",
+        "--workdir",
+        "{repo}",
+        "inspect",
+        "db",
+        "locks",
+        "--local"
+      ],
+      "where": "here"
+    },
+    {
+      "about": "versions of Supabase's parts",
+      "fields": [
+        "name",
+        "local",
+        "remote"
+      ],
+      "name": "versions",
+      "run": [
+        "supabase",
+        "--agent",
+        "no",
+        "services",
+        "-o",
+        "json"
+      ]
+    },
+    {
+      "about": "start Supabase on this Mac",
+      "name": "start",
+      "run": [
+        "supabase",
+        "--agent",
+        "no",
+        "--workdir",
+        "{repo}",
+        "start"
+      ],
+      "where": "here"
+    },
+    {
+      "about": "stop Supabase on this Mac",
+      "name": "stop",
+      "run": [
+        "supabase",
+        "--agent",
+        "no",
+        "--workdir",
+        "{repo}",
+        "stop"
+      ],
+      "where": "here"
+    },
+    {
+      "about": "apply new migrations here",
+      "name": "migrate",
+      "run": [
+        "supabase",
+        "--agent",
+        "no",
+        "--workdir",
+        "{repo}",
+        "migration",
+        "up",
+        "--local"
+      ],
+      "where": "here"
+    },
+    {
+      "about": "run the database tests",
+      "name": "test",
+      "run": [
+        "supabase",
+        "--agent",
+        "no",
+        "--workdir",
+        "{repo}",
+        "test",
+        "db",
+        "--local"
+      ],
+      "where": "here"
+    },
+    {
+      "about": "changes to the database not in a migration",
+      "name": "changes",
+      "run": [
+        "supabase",
+        "--agent",
+        "no",
+        "--workdir",
+        "{repo}",
+        "db",
+        "diff",
+        "--local"
+      ],
+      "where": "here"
+    },
+    {
+      "about": "Supabase projects running on this Mac",
+      "columns": [
+        "name",
+        "status"
+      ],
+      "empty": "No Supabase projects are running on this Mac.",
+      "name": "local",
+      "run": [
+        "docker",
+        "--host",
+        "{socket}",
+        "ps",
+        "--filter",
+        "name=supabase_db_",
+        "--format",
+        "{{.Names}}\\t{{.Status}}"
+      ],
+      "where": "here"
+    }
+  ],
+  "examples": [
+    [
+      "list my supabase projects",
+      "projects"
+    ],
+    [
+      "which supabase projects are paused",
+      "projects"
+    ],
+    [
+      "how many active projects in acme",
+      "projects"
+    ],
+    [
+      "my supabase orgs",
+      "orgs"
+    ],
+    [
+      "edge functions in shop",
+      "functions"
+    ],
+    [
+      "what functions are deployed",
+      "functions"
+    ],
+    [
+      "supabase preview branches",
+      "previews"
+    ],
+    [
+      "when was the last backup of shop",
+      "backups"
+    ],
+    [
+      "is supabase running",
+      "status"
+    ],
+    [
+      "supabase status in web",
+      "status"
+    ],
+    [
+      "local supabase url",
+      "status"
+    ],
+    [
+      "which migrations have run",
+      "migrations"
+    ],
+    [
+      "list migrations",
+      "migrations"
+    ],
+    [
+      "lint the database",
+      "lint"
+    ],
+    [
+      "check database functions for errors",
+      "lint"
+    ],
+    [
+      "supabase advisors",
+      "advice"
+    ],
+    [
+      "any security problems in the database",
+      "advice"
+    ],
+    [
+      "how big is the database",
+      "health"
+    ],
+    [
+      "cache hit rate",
+      "health"
+    ],
+    [
+      "biggest tables",
+      "tables"
+    ],
+    [
+      "how many rows are in each table",
+      "tables"
+    ],
+    [
+      "unused indexes",
+      "indexes"
+    ],
+    [
+      "slow queries",
+      "slow"
+    ],
+    [
+      "which queries take the most time",
+      "slow"
+    ],
+    [
+      "anything stuck running",
+      "running"
+    ],
+    [
+      "is anything locked",
+      "locks"
+    ],
+    [
+      "which version of postgrest",
+      "versions"
+    ],
+    [
+      "start supabase in web",
+      "start"
+    ],
+    [
+      "spin up supabase",
+      "start"
+    ],
+    [
+      "shut down supabase",
+      "stop"
+    ],
+    [
+      "run the migrations",
+      "migrate"
+    ],
+    [
+      "apply pending migrations",
+      "migrate"
+    ],
+    [
+      "run pgtap tests",
+      "test"
+    ],
+    [
+      "test the database",
+      "test"
+    ],
+    [
+      "what have I changed in the schema",
+      "changes"
+    ],
+    [
+      "diff the database",
+      "changes"
+    ],
+    [
+      "push the database",
+      "none"
+    ],
+    [
+      "reset the database",
+      "none"
+    ],
+    [
+      "deploy the function",
+      "none"
+    ],
+    [
+      "create a project",
+      "none"
+    ],
+    [
+      "show the service key",
+      "none"
+    ],
+    [
+      "pause the project",
+      "none"
+    ],
+    [
+      "make a new migration",
+      "none"
+    ],
+    [
+      "what port is the local database on",
+      "status"
+    ],
+    [
+      "did my migrations apply",
+      "migrations"
+    ],
+    [
+      "local supabase projects",
+      "local"
+    ],
+    [
+      "which supabase projects are running on my mac",
+      "local"
+    ],
+    [
+      "how many local projects",
+      "local"
+    ],
+    [
+      "is anything from supabase running here",
+      "local"
+    ],
+    [
+      "hosted projects",
+      "projects"
+    ],
+    [
+      "projects in the cloud",
+      "projects"
+    ],
+    [
+      "local migrations",
+      "migrations"
+    ]
+  ],
+  "holds": "supabase/config.toml",
+  "kind": "cli",
+  "lists": {
+    "project": [
+      "supabase",
+      "--agent",
+      "no",
+      "projects",
+      "list",
+      "-o",
+      "json"
+    ]
+  },
+  "name": "supabase",
+  "names": [
+    "supabase",
+    "migrations",
+    "migration",
+    "projects",
+    "orgs",
+    "previews"
+  ],
+  "off": "Supabase isn't running for that folder. Try: start supabase in it",
+  "words": [
+    "supabase",
+    "migration",
+    "migrations",
+    "edge",
+    "function",
+    "functions",
+    "project",
+    "projects",
+    "backups",
+    "backup",
+    "lint",
+    "advisors",
+    "tables",
+    "slow",
+    "queries",
+    "locks"
+  ]
+}

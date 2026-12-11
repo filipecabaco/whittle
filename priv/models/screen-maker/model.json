@@ -1,0 +1,42 @@
+{
+  "about": "Lay out an answer on screen, from a fixed set of parts",
+  "base": "mlx-community/Qwen3.5-0.8B-bf16",
+  "examples": [
+    [
+      "id=81\nsummary=Login fails on Safari\nstate=open\nproject=web\ncreated=2026-01-04T10:00:00Z",
+      "title=summary subtitle=id tag=state date=created group=project"
+    ],
+    [
+      "NAME=worker-1\nSTATUS=Up 3 hours\nCPU=2%",
+      "title=NAME subtitle=CPU tag=STATUS"
+    ],
+    [
+      "hash=ab12cd\nmessage=Fix the header\nwho=Ana\nwhen=2026-02-03T09:00:00Z",
+      "title=message subtitle=hash tag=who date=when"
+    ],
+    [
+      "path=lib/app.ex\nlines=120",
+      "title=path tag=lines"
+    ],
+    [
+      "SPACE=default\nJOB=backup\nSTATE=Done\nAGE=3d",
+      "title=JOB subtitle=AGE tag=STATE group=SPACE"
+    ],
+    [
+      "repo=acme/web\nid=9\ntitle=Add dark mode\nlocked=false\nchanged=2026-03-01T09:00:00Z",
+      "title=title subtitle=id tag=locked date=changed group=repo"
+    ],
+    [
+      "id=4\nheading=Fix typo\nperson=ana\nchanged=2026-03-01T09:00:00Z",
+      "title=heading subtitle=id tag=person date=changed"
+    ],
+    [
+      "SPACE=web\nSERVICE=api\nKIND=Public\nADDRESS=10.0.0.1",
+      "title=SERVICE subtitle=ADDRESS tag=KIND group=SPACE"
+    ]
+  ],
+  "instructions": "Choose how to show a list. You get its fields, each with an example. Reply with one line that says which field goes where, using only field names you were given:\ntitle: what each row is, in words\nsubtitle: a second thing that tells rows apart\ntag: its state or kind, in a word or two\ndate: when\ngroup: a field many rows share\nUse each field once. Leave out any that don't fit.",
+  "kind": "tool",
+  "name": "screen-maker",
+  "use": "whittle run, in Raycast"
+}
