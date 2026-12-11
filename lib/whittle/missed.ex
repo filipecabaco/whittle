@@ -83,14 +83,7 @@ defmodule Whittle.Missed do
     end
   end
 
-  defp save(misses) do
-    File.mkdir_p!(Path.dirname(file()))
-    new = file() <> ".#{System.unique_integer([:positive])}.new"
-    File.touch!(new)
-    File.chmod(new, 0o600)
-    File.write!(new, misses |> Enum.take(-@keep) |> Enum.map(&(JSON.encode!(&1) <> "\n")))
-    File.rename!(new, file())
-  end
+  defp save(misses), do: Models.write(file(), misses |> Enum.take(-@keep) |> Enum.map(&(JSON.encode!(&1) <> "\n")), private: true)
 
   defp file, do: Path.join(Models.home(), "missed.jsonl")
   defp normal(text), do: text |> String.downcase() |> String.replace(~r/[\W_]+/u, " ") |> String.trim()

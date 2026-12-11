@@ -3,16 +3,10 @@ defmodule Whittle.GlanceTest do
   alias Whittle.{Glance, Screen, Share, Widgets}
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "glance test #{System.unique_integer([:positive])}")
-    old = System.get_env("WHITTLE_HOME")
-    System.put_env("WHITTLE_HOME", dir)
+    Whittle.TestEnv.home("glance")
     {:ok, [model]} = Share.fetch(Path.join(File.cwd!(), "models/github/model.json"))
     Share.add(model)
-
-    on_exit(fn ->
-      if old, do: System.put_env("WHITTLE_HOME", old), else: System.delete_env("WHITTLE_HOME")
-      File.rm_rf!(dir)
-    end)
+    :ok
   end
 
   defp made(request, command, out),

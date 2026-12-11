@@ -2,16 +2,7 @@ defmodule Whittle.MakerTest do
   use ExUnit.Case
   alias Whittle.{Kit, Maker, Missed, Models, Share}
 
-  setup do
-    dir = Path.join(System.tmp_dir!(), "maker test #{System.unique_integer([:positive])}")
-    old = System.get_env("WHITTLE_HOME")
-    System.put_env("WHITTLE_HOME", dir)
-
-    on_exit(fn ->
-      if old, do: System.put_env("WHITTLE_HOME", old), else: System.delete_env("WHITTLE_HOME")
-      File.rm_rf!(dir)
-    end)
-  end
+  setup do: {:ok, dir: Whittle.TestEnv.home("maker")}
 
   @tests [
     ["recent releases please", "list"],

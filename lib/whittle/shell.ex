@@ -113,8 +113,7 @@ defmodule Whittle.Shell do
 
   @doc "Runs a command in a fresh folder holding `files`. Start `Server` first."
   def observe(command, files \\ nil) do
-    dir = "/private/tmp/whittle/#{System.pid()}-#{System.unique_integer([:positive])}"
-    File.mkdir_p!(dir)
+    dir = Whittle.Models.private_dir!("/private/tmp/whittle/#{System.pid()}-#{System.unique_integer([:positive])}")
 
     try do
       before = files || Map.new(File.ls!(dir("files")), &{&1, file(&1)})

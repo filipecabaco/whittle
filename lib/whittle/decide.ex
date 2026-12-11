@@ -178,19 +178,19 @@ defmodule Whittle.Decide do
     end
   end
 
-  @doc "What a model needs to run."
-  def needs(%{"name" => name}) when name in @programs, do: "none"
-  def needs(%{"pick" => "examples"}), do: "none"
-  def needs(model), do: model["size"] || "tiny"
+  # What a model needs to run.
+  defp needs(%{"name" => name}) when name in @programs, do: "none"
+  defp needs(%{"pick" => "examples"}), do: "none"
+  defp needs(model), do: model["size"] || "tiny"
 
-  @doc "What sort of thing a model does."
-  def group(%{"name" => name}) when name in @data, do: "data"
-  def group(%{"name" => name}) when name in @languages, do: "code"
-  def group(%{"name" => name}) when name in @here, do: "look-up"
-  def group(%{"kind" => "cli"}), do: "online"
-  def group(%{"kind" => "writer"}), do: "code"
-  def group(%{"kind" => "command"}), do: "code"
-  def group(_), do: "words"
+  # What sort of thing a model does.
+  defp group(%{"name" => name}) when name in @data, do: "data"
+  defp group(%{"name" => name}) when name in @languages, do: "code"
+  defp group(%{"name" => name}) when name in @here, do: "look-up"
+  defp group(%{"kind" => "cli"}), do: "online"
+  defp group(%{"kind" => "writer"}), do: "code"
+  defp group(%{"kind" => "command"}), do: "code"
+  defp group(_), do: "words"
 
   @doc "Every model that can answer, in its group, with those that need least first."
   def all do
@@ -224,6 +224,20 @@ defmodule Whittle.Decide do
 
   defp needed("none"), do: "no model"
   defp needed(size), do: "#{size} model"
+
+  @doc """
+  What `whittle route` and `whittle run` use: `pick/2`'s, or, when that leaves
+  it to a larger model, the one that says a few words if any would.
+  """
+  def choose(request, opts \\ []) do
+    d = pick(request, opts)
+
+    case d.model || words(request) do
+      nil -> d
+      name when name == d.model -> d
+      name -> Map.merge(of(name), %{model: name, why: "It's like what that's for."})
+    end
+  end
 
   @doc "The one that says a few words, if any would."
   def words(request) do

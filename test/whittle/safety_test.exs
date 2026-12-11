@@ -98,6 +98,14 @@ defmodule Whittle.SafetyTest do
     end
   end
 
+  test "the keys a model can't carry are hidden in what's noted and shared too" do
+    hex = String.duplicate("0a1b2c3d4e", 4)
+
+    for key <- ["sbp_" <> hex, "sb_secret_" <> hex, "npm_" <> hex, "hf_" <> hex, "lin_api_" <> hex, "lin_oauth_" <> hex] do
+      refute Whittle.Cleaner.clean("my key is #{key}", fn _ -> false end).text =~ hex, key
+    end
+  end
+
   test "agents can find the guide" do
     guide = Path.join(Models.priv(), "skills/whittle-model/SKILL.md")
     assert "---\nname: whittle-model\n" <> _ = File.read!(guide)

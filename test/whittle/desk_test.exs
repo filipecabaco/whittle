@@ -178,8 +178,9 @@ defmodule Whittle.DeskTest do
         {:ok, %{argv: ["git", "-C", "/work", "status"], command: %{"run" => ["git"]}, kit: %{"name" => "git"}}}
       end
 
-      assert %{do: "run", argv: ["git", "-C", "/work", "status"]} =
-               turn(%{"text" => "git status"}, claim: fn _ -> "git" end, plan: plan)
+      assert %{do: "run", argv: ["git" | args]} = turn(%{"text" => "git status"}, claim: fn _ -> "git" end, plan: plan)
+      assert args == Whittle.Share.git(["-C", "/work", "status"])
+      assert "core.fsmonitor=false" in args and "core.hooksPath=/dev/null" in args
     end
 
     test "a folder Pi can write to is never handed to a program unasked" do

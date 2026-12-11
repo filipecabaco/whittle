@@ -1,0 +1,65 @@
+# Product
+
+<!-- impeccable:product-schema 1 -->
+
+<!-- Written without an interview: the agent that wrote it had no way to ask the owner.
+     Lines marked (inferred) come from the repository and the owner's brief, not from the owner. -->
+
+## Platform
+
+web (the website in `site/`, built into `docs/`). The product itself is a macOS command-line tool.
+
+## Users
+
+Developers on Apple-silicon Macs who already use a coding agent (Claude Code, Pi, Zed or another ACP editor, yaah) and a local large model, and who are tired of spending a large model, or tokens, on small questions. (inferred from README, `whittle mcp` instructions and the integrations)
+
+## Product Purpose
+
+Whittle makes and runs micro models: small, offline models that each do one job. It answers what doesn't need a large model with a program, a 0.8B model or a 4B model on the Mac, and leaves the rest to the large model the person already runs. Success is a request answered by the smallest thing that gets it right, with nothing leaving the Mac.
+
+## Positioning
+
+It decides per request which size is enough, says why, and checks every answer in a harness before anyone sees it. It publishes its own misses: scores are from tasks someone else wrote where possible, and the docs say when a small model passed its checks and was still wrong.
+
+## Operating Context
+
+- Terminal first: `whittle route`, `whittle run`, `whittle do`, `whittle models`.
+- From other tools: `whittle mcp` (tools `small_model`, `local_agent`, `pick_model`, `list_models`), `whittle acp` (an agent for editors; Pi with the local large model takes what no small model does), `whittle attach pi`, `whittle attach raycast`.
+- Engines: MLX by default; llama.cpp, splash, or any OpenAI-style server on the Mac.
+- Sharing: a public index in `docs/index.json`; `whittle search`, `whittle add`, `whittle publish`.
+- Looking back: `whittle retro`.
+
+## Capabilities and Constraints
+
+- macOS on Apple silicon only.
+- Models run with the network off, in a sandbox. Code a model writes is tried in a lab with no network and none of the person's files.
+- A person agrees to anything that changes something, goes online, or connects an account. Another model can't agree for them.
+- Training is switched off for now (`whittle train`).
+- Installation is being redone separately. The install steps on the site and in the README are placeholders until then.
+- The repository is private and the site isn't live yet. It will be served by GitHub Pages from `docs/` at https://filipecabaco.github.io/whittle/.
+
+## Brand Commitments
+
+- Name: Whittle, written with a capital W in prose, `whittle` when it's the command.
+- Voice: short, plain words, no hype. Say what it does and with what numbers. No "seamless", "robust", "leverage", "empower", "unlock", "delve", and none of the words in `priv/voice.txt`.
+- Concrete data, not whimsy. Real models, real commands, real numbers from the repository. The owner rejected cute or mood features.
+- Visual taste (from the owner): current newer-startup developer-tool sites, with a point of view; not Carbon or GOV.UK, and not bland. Precise and readable.
+
+## Evidence on Hand
+
+- Built-in models and their scores: `priv/models/*/model.json`, shown by `whittle models` (`lib/whittle/decide.ex`).
+- Shared models: `docs/index.json`.
+- Measured numbers in README.md and the site: routing (15 of 20 right, 1 wrong, 18 of 20 left alone), code scores at 4B and 35B, the ladder experiment (tiny got 16, 8 and 9 right against medium's 20, 14 and 14).
+- Real command output, captured on 2026-12-11 from this repository: `whittle route` and `whittle run` for timezone, to-json, triage and plain.
+- No testimonials, users, customers, download counts or benchmarks beyond the above. Don't invent any.
+
+## Product Principles
+
+1. The least work that answers it. A program before a model, a small model before a large one.
+2. Measured, not promised. Every number comes from a run someone can repeat.
+3. Nothing leaves the Mac unless a person says so.
+4. Say what couldn't be checked.
+
+## Accessibility & Inclusion
+
+No product-specific standard was given. The site follows WCAG 2.2 AA: contrast, keyboard use, reduced motion. (inferred)

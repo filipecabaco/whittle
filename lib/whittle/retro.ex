@@ -24,9 +24,7 @@ defmodule Whittle.Retro do
   @doc "How each size of a model has done, as `%{size => %{passed, of, skipped}}`."
   def tally(name), do: Map.get(tallies(), name, %{})
 
-  defp tallies do
-    with {:ok, text} <- File.read(tally_file()), {:ok, %{} = t} <- JSON.decode(text), do: t, else: (_ -> %{})
-  end
+  defp tallies, do: Models.read_json(tally_file(), %{})
 
   @doc "Notes how one answer went. What couldn't be checked, or didn't run, says nothing about the model."
   def note(name, size, request, result) do
@@ -59,7 +57,7 @@ defmodule Whittle.Retro do
   defp count(name, size, fun) do
     all = tallies()
     now = get_in(all, [name, size]) || %{"passed" => 0, "of" => 0, "skipped" => 0}
-    write(tally_file(), JSON.encode!(Map.update(all, name, %{size => fun.(now)}, &Map.put(&1, size, fun.(now)))))
+    Models.write_json(tally_file(), Map.update(all, name, %{size => fun.(now)}, &Map.put(&1, size, fun.(now))))
   end
 
   # Keys, addresses and numbers. Names would need a model, and it stays on this Mac.
@@ -67,15 +65,8 @@ defmodule Whittle.Retro do
 
   defp trim do
     with {:ok, %{size: size}} when size > 600_000 <- File.stat(asked_file()) do
-      write(asked_file(), asked() |> Enum.take(-@kept) |> Enum.map(&[JSON.encode!(&1), "\n"]))
+      Models.write(asked_file(), asked() |> Enum.take(-@kept) |> Enum.map(&[JSON.encode!(&1), "\n"]))
     end
-  end
-
-  defp write(file, data) do
-    File.mkdir_p!(Path.dirname(file))
-    new = "#{file}.#{System.unique_integer([:positive])}.new"
-    File.write!(new, data)
-    File.rename!(new, file)
   end
 
   @doc "Every answer noted, oldest first."
@@ -323,8 +314,8 @@ defmodule Whittle.Retro do
 
   defp tuned_file(name), do: Path.join([Models.home(), "tuned", "#{name}.json"])
 
-  @doc "A model, with the change made."
-  def changed(model, change) do
+  # A model, with the change made.
+  defp changed(model, change) do
     model
     |> then(&if(is_list(change["ladder"]), do: Map.put(&1, "ladder", change["ladder"]), else: &1))
     |> then(
@@ -350,7 +341,7 @@ defmodule Whittle.Retro do
       |> Map.merge(%{"more_examples" => Enum.take(examples, -6), "more_instructions" => added})
       |> Map.reject(fn {k, v} -> k != "ladder" and v in ["", []] end)
 
-    write(tuned_file(name), JSON.encode!(all))
+    Models.write_json(tuned_file(name), all)
     :ok
   end
 
@@ -362,10 +353,9 @@ defmodule Whittle.Retro do
     end
   end
 
-  @doc "What's been changed in a model, if it's only words."
-  def saved(name) do
-    with {:ok, text} <- File.read(tuned_file(name)),
-         {:ok, %{} = c} <- JSON.decode(text),
+  # What's been changed in a model, if it's only words.
+  defp saved(name) do
+    with c = Models.read_json(tuned_file(name), %{}),
          [] <- Map.keys(c) -- ~w(ladder more_instructions more_examples),
          true <- words?(c["more_instructions"], c["more_examples"] || [], 1200, 6),
          true <- is_nil(c["ladder"]) or (is_list(c["ladder"]) and Enum.all?(c["ladder"], &is_binary/1)) do

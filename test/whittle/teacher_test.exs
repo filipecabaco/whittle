@@ -2,16 +2,7 @@ defmodule Whittle.TeacherTest do
   use ExUnit.Case
   alias Whittle.{Preflight, Teacher}
 
-  setup do
-    dir = Path.join(System.tmp_dir!(), "teacher test #{System.unique_integer([:positive])}")
-    old = System.get_env("WHITTLE_HOME")
-    System.put_env("WHITTLE_HOME", dir)
-
-    on_exit(fn ->
-      if old, do: System.put_env("WHITTLE_HOME", old), else: System.delete_env("WHITTLE_HOME")
-      File.rm_rf!(dir)
-    end)
-  end
+  setup do: {:ok, dir: Whittle.TestEnv.home("teacher")}
 
   defmodule Server do
     import Plug.Conn

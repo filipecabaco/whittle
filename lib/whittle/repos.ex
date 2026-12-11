@@ -2,12 +2,8 @@ defmodule Whittle.Repos do
   @moduledoc "The Git repositories on this Mac, in folders you've pointed Whittle at."
   alias Whittle.{Models, Share}
 
-  def folders, do: with({:ok, text} <- File.read(file()), {:ok, list} <- JSON.decode(text), do: list, else: (_ -> []))
-
-  def add(folder) do
-    File.mkdir_p!(Models.home())
-    File.write!(file(), JSON.encode!(Enum.uniq(folders() ++ [Path.expand(folder)])))
-  end
+  def folders, do: Models.read_json(file(), [])
+  def add(folder), do: Models.write_json(file(), Enum.uniq(folders() ++ [Path.expand(folder)]))
 
   @doc "Every repository, as {name, path}. The name is its path in the folder."
   def all(run, holds \\ nil)

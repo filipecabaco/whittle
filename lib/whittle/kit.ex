@@ -12,6 +12,7 @@ defmodule Whittle.Kit do
   # Never passed to a model, so it can't be talked into something like it.
   @never ~r/\b(delete|deleting|remove|erase|wipe|prune|purge|destroy|drop|uninstall|rm|exec|secrets?|passwords?|prod|production|staging)\b/i
   @most 1_000_000
+  @git Share.program("git")
   @counts ~w(zero one two three four five six seven eight nine ten)
 
   def all do
@@ -99,7 +100,8 @@ defmodule Whittle.Kit do
   def go(%{action: action}, _), do: Actions.run(action)
 
   def go(%{command: %{"read" => names}}, run) do
-    {:ok, names |> Enum.map_join("\n", &(Readings.read(&1, [], fn p, a -> elem(run.(p, a), 0) end) |> lines())) |> none()}
+    {:ok,
+     names |> Readings.each(&Readings.read(&1, [], fn p, a -> elem(run.(p, a), 0) end)) |> Enum.map_join("\n", &lines/1) |> none()}
   end
 
   def go(%{own: own, data: data, command: %{"name" => name}}, run), do: own.go(name, data, run)
@@ -718,6 +720,9 @@ defmodule Whittle.Kit do
   rescue
     _ -> {"#{Path.basename(program)} isn't installed.", 1}
   end
+
+  # Git, whatever the repository's own settings say. Repos runs it through here too.
+  defp run(@git, args), do: run({@git, Share.git_env()}, Share.git(args))
 
   # Supabase's tool leaves a folder wherever it's run, so that's somewhere of Whittle's own.
   defp run("supabase" = program, args) do

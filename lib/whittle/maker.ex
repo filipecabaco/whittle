@@ -350,8 +350,7 @@ defmodule Whittle.Maker do
   end
 
   # A test of words is what it should say, or what that should and shouldn't have in it.
-  @doc false
-  def said_right(text, test) do
+  defp said_right(text, test) do
     same = fn t -> t |> String.downcase() |> String.trim() |> String.trim_trailing(".") end
     has? = fn word -> String.contains?(String.downcase(text), String.downcase(word)) end
 

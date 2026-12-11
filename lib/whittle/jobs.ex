@@ -422,8 +422,7 @@ defmodule Whittle.Jobs do
 
   ## Keeping
 
-  def all,
-    do: with({:ok, text} <- File.read(file()), {:ok, list} when is_list(list) <- JSON.decode(text), do: list, else: (_ -> []))
+  def all, do: Models.read_json(file(), [])
 
   defp drop(id, run) do
     save(Enum.reject(all(), &(&1["id"] == id)))
@@ -431,10 +430,7 @@ defmodule Whittle.Jobs do
     run.(@launchctl, ["bootout", "#{domain(run)}/#{name(id)}"])
   end
 
-  defp save(jobs) do
-    File.mkdir_p!(Models.home())
-    File.write!(file(), JSON.encode!(jobs))
-  end
+  defp save(jobs), do: Models.write_json(file(), jobs)
 
   defp label(job), do: "#{job["what"]} (#{job["when"]["says"]})"
   defp id, do: :crypto.strong_rand_bytes(4) |> Base.encode16(case: :lower)
@@ -444,8 +440,8 @@ defmodule Whittle.Jobs do
   defp plist(id), do: Path.join(agents(), name(id) <> ".plist")
   defp file, do: Path.join(Models.home(), "jobs.json")
 
-  @doc "What launchd is told."
-  def property_list(%{"id" => id, "when" => at}) do
+  # What launchd is told.
+  defp property_list(%{"id" => id, "when" => at}) do
     start =
       case at do
         %{"seconds" => n} ->

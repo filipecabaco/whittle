@@ -81,7 +81,7 @@ defmodule Whittle.Widgets do
     cond do
       names == [] -> %{template: "empty"}
       "timer" in names -> %{template: "timer", endsAt: widget["ends_at"], duration: widget["duration"]}
-      true -> names |> Enum.map(&look(&1, widget, read)) |> arrange()
+      true -> names |> Readings.each(&look(&1, widget, read)) |> arrange()
     end
   end
 
@@ -147,15 +147,8 @@ defmodule Whittle.Widgets do
   defp slot(n) when n in @slots, do: {:ok, n}
   defp slot(_), do: {:error, "There are four widgets: 1 to 4."}
 
-  defp load do
-    with {:ok, text} <- File.read(file()), {:ok, %{} = widgets} <- JSON.decode(text), do: widgets, else: (_ -> %{})
-  end
-
-  defp save(widgets) do
-    File.mkdir_p!(Models.home())
-    File.write!(file() <> ".new", JSON.encode!(widgets))
-    File.rename!(file() <> ".new", file())
-  end
+  defp load, do: Models.read_json(file(), %{})
+  defp save(widgets), do: Models.write_json(file(), widgets)
 
   defp file, do: Path.join(Models.home(), "widgets.json")
 end

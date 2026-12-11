@@ -24,9 +24,6 @@ defmodule Whittle.Desk do
   @written ~r/\bemojis?\b|\b(names?|call)\b.*\b(project|app|bot|tool|database|service)\b|\b(jq|curl) (command|one-liner)\b|\bcommand\b.*\b(jq|curl)\b/i
   @words %{"clean" => "leak-guard", "widget" => "widget-maker"}
 
-  @doc "What sounds like work for a larger model."
-  def work, do: @work
-
   @doc "Whether a request is short and plain enough that a small model may be all it needs."
   def quick?(request) do
     length(String.split(request)) in 2..14 and String.length(request) <= 120 and
@@ -286,7 +283,7 @@ defmodule Whittle.Desk do
 
   defp ask(text, name) do
     # It stays, so the model needn't load again for the next.
-    if Process.whereis(Runner) == nil, do: GenServer.start(Runner, [], name: Runner)
+    Runner.started()
     Runner.ask(text, model: name)
   end
 
@@ -542,7 +539,7 @@ defmodule Whittle.Desk do
           {:large, "Only looking is done here."}
 
         {:ok, plan} ->
-          %{do: "run", argv: plan.argv}
+          %{do: "run", argv: safe(plan.argv)}
 
         {:ask, %{command: %{"name" => name}}} when name in ["push", "pull", "fetch"] ->
           stop("Pi is offline, so run this yourself: git #{name}")
@@ -560,6 +557,9 @@ defmodule Whittle.Desk do
       stop("Say which folder you're in.")
     end
   end
+
+  # Pi runs it, so what keeps the repository from running programs goes with it.
+  defp safe(["git" | args]), do: ["git" | Whittle.Share.git(args)]
 
   defp here(folder) do
     fn _program, args -> if List.last(args) == "--show-toplevel", do: {folder, 0}, else: {"", 1} end

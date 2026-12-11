@@ -22,15 +22,7 @@ defmodule Whittle.SkillsTest do
   """
 
   setup do
-    home = Path.join(System.tmp_dir!(), "whittle-skills-#{System.unique_integer([:positive])}")
-    old = System.get_env("WHITTLE_HOME")
-    System.put_env("WHITTLE_HOME", home)
-
-    on_exit(fn ->
-      File.rm_rf!(home)
-      if old, do: System.put_env("WHITTLE_HOME", old), else: System.delete_env("WHITTLE_HOME")
-    end)
-
+    home = Whittle.TestEnv.home("skills")
     from = Path.join(home, "from/borrow")
     File.mkdir_p!(from)
     File.write!(Path.join(from, "SKILL.md"), @skill)

@@ -1,0 +1,208 @@
+defmodule Whittle.EngineTest do
+  use ExUnit.Case, async: false
+  alias Whittle.{Engine, Models, Worker}
+
+  # Answers as an OpenAI-style server would, and tells the test what it was asked.
+  defmodule Fake do
+    @behaviour Plug
+    def init(test), do: test
+    def call(%{path_info: ["v1", "models"]} = conn, _), do: Plug.Conn.send_resp(conn, 200, ~s({"data":[]}))
+    def call(%{path_info: ["tokenize"]} = conn, _), do: Plug.Conn.send_resp(conn, 200, ~s({"tokens":[1]}))
+
+    def call(conn, test) do
+      {:ok, body, conn} = Plug.Conn.read_body(conn)
+      asked = JSON.decode!(body)
+      send(test, {:asked, asked})
+      # Like splash, it won't say how likely when told to be plain.
+      plain? = String.starts_with?(hd(asked["messages"])["content"], "Plain.")
+
+      reply =
+        if asked["logprobs"] && not plain? do
+          top = [%{token: "B", logprob: :math.log(0.6)}, %{token: " A", logprob: :math.log(0.2)}, %{token: "x", logprob: -1}]
+          %{choices: [%{message: %{content: "B"}, logprobs: %{content: [%{top_logprobs: top}]}}]}
+        else
+          %{choices: [%{message: %{content: "<think>hmm</think> said: " <> List.last(asked["messages"])["content"]}}]}
+        end
+
+      if asked["logprobs"] && plain?,
+        do: Plug.Conn.send_resp(conn, 400, ~s({"error":"no logprobs"})),
+        else: conn |> Plug.Conn.put_resp_content_type("application/json") |> Plug.Conn.send_resp(200, JSON.encode!(reply))
+    end
+  end
+
+  # Wants Whittle's key, as a server Whittle starts does.
+  defmodule Keyed do
+    @behaviour Plug
+    def init(test), do: test
+
+    def call(conn, test) do
+      send(test, {:key, Plug.Conn.get_req_header(conn, "authorization")})
+
+      cond do
+        Plug.Conn.get_req_header(conn, "authorization") != ["Bearer " <> Engine.key()] -> Plug.Conn.send_resp(conn, 401, "")
+        conn.path_info == ["tokenize"] -> Plug.Conn.send_resp(conn, 200, ~s({"tokens":[1]}))
+        true -> Fake.call(conn, test)
+      end
+    end
+  end
+
+  setup do
+    Whittle.TestEnv.home("engine")
+    {:ok, server} = Bandit.start_link(plug: {Fake, self()}, ip: {127, 0, 0, 1}, port: 0, startup_log: false)
+    {:ok, {_, port}} = ThousandIsland.listener_info(server)
+
+    {:ok, at: "http://127.0.0.1:#{port}/v1", port: port}
+  end
+
+  defp tiny, do: Models.base(%{"size" => "tiny"})
+
+  test "each size runs on MLX until it's moved, and back" do
+    assert Engine.said() =~ "tiny: MLX"
+    assert {:ok, _} = Engine.put("tiny", "llama.cpp", model: "org/m-GGUF:Q8_0")
+    assert Engine.said() =~ "tiny: llama.cpp with org/m-GGUF:Q8_0, at http://127.0.0.1:8091/v1"
+    assert ["llama-server", "-hf", "org/m-GGUF:Q8_0" | rest] = Engine.start(Engine.all()["tiny"])
+    assert "--offline" in rest and "127.0.0.1" in rest
+    assert {:ok, _} = Engine.put("tiny", "mlx")
+    assert Engine.all() == %{}
+  end
+
+  test "what it's given is checked" do
+    assert {:error, "Say which size" <> _} = Engine.put("huge", "mlx")
+    assert {:error, "Say which engine" <> _} = Engine.put("tiny", "nope")
+    assert {:error, "Say which model" <> _} = Engine.put("tiny", "splash")
+    assert {:error, "Give an address on this Mac" <> _} = Engine.put("tiny", "openai", at: "https://example.com/v1")
+  end
+
+  test "training, trained models and other bases stay on MLX", %{at: at} do
+    Engine.put("tiny", "openai", at: at)
+    assert {:server, _} = Engine.which("generate", %{model: tiny()})
+    assert :mlx = Engine.which("train", %{model: tiny()})
+    assert :mlx = Engine.which("generate", %{model: tiny(), adapter: "/some/adapter"})
+    assert :mlx = Engine.which("generate", %{model: "someone/else"})
+    assert :mlx = Engine.which("generate", %{model: Models.base(%{"size" => "medium"})})
+    assert {:error, "This needs MLX" <> _} = Worker.call(nil, "train", %{model: tiny()})
+  end
+
+  test "writing goes to the server, the likeliest word each time, without thoughts", %{at: at} do
+    Engine.put("tiny", "openai", at: at, model: "small-one")
+    fields = %{model: tiny(), instructions: "Be brief.", examples: [["hi", "hello"]], inputs: ["one", "two"], most: 9}
+
+    assert {:ok, %{"texts" => ["said: one", "said: two"]}} = Worker.call(nil, "generate", fields)
+    assert_received {:asked, %{"model" => "small-one", "temperature" => 0, "max_tokens" => 9, "messages" => messages}}
+
+    assert [%{"role" => "system", "content" => "Be brief."}, %{"content" => "hi"}, %{"content" => "hello"}, %{"content" => "one"}] =
+             messages
+  end
+
+  test "a label is picked by the likeliest letter", %{at: at} do
+    Engine.put("tiny", "openai", at: at)
+    labels = [%{"name" => "bug", "description" => "broken"}, %{"name" => "idea", "description" => "new"}]
+
+    fields = %{
+      model: tiny(),
+      instructions: "Sort it.",
+      labels: labels,
+      examples: [["it crashed", "bug"]],
+      inputs: ["add dark mode"]
+    }
+
+    assert {:ok, %{"results" => [%{"label" => "idea", "confidence" => 0.75}]}} = Worker.call(nil, "predict", fields)
+    assert_received {:asked, %{"max_tokens" => 1, "messages" => [%{"content" => system}, _, %{"content" => "A"}, _]}}
+    assert system =~ "A. bug: broken\nB. idea: new"
+  end
+
+  test "a server that won't say how likely is asked only once for many", %{at: at} do
+    Engine.put("tiny", "openai", at: at)
+    labels = [%{"name" => "bug", "description" => "broken"}, %{"name" => "idea", "description" => "new"}]
+    fields = %{model: tiny(), instructions: "Plain.", labels: labels, inputs: ["one", "two", "three"]}
+
+    assert {:ok, %{"results" => [_, _, _]}} = Worker.call(nil, "predict", fields)
+    assert_received {:asked, %{"logprobs" => true}}
+    refute_received {:asked, %{"logprobs" => true}}
+  end
+
+  test "a server that says nothing of how likely: what it said" do
+    assert {1, +0.0} = Engine.OpenAI.pick(%{"message" => %{"content" => "B"}}, ["A", "B"])
+  end
+
+  test "the servers Whittle starts get a key that only you can read, and never on the command line" do
+    Engine.put("tiny", "llama.cpp", model: "org/m-GGUF:Q8_0")
+    Engine.put("medium", "splash", model: "org/m-GGUF:Q4_K_M")
+    key = Engine.key()
+    assert byte_size(key) >= 32 and Engine.key() == key
+    file = Path.join(Models.home(), "engine-key")
+    assert Bitwise.band(File.stat!(file).mode, 0o777) == 0o600
+
+    for {size, name} <- [{"tiny", ~c"LLAMA_API_KEY"}, {"medium", ~c"SPLASH_API_KEY"}] do
+      engine = Engine.all()[size]
+      assert Engine.env(engine) == [{name, String.to_charlist(key)}]
+      refute Enum.any?(Engine.start(engine), &(&1 =~ key))
+      assert Engine.auth(engine) == [auth: {:bearer, key}]
+    end
+  end
+
+  test "a server at Whittle's port that answers without the key is sent nothing", %{port: port} do
+    for kind <- ["llama.cpp", "splash"] do
+      Engine.put("tiny", kind, model: "org/m-GGUF:Q8_0", port: port)
+      assert {:error, "Something else is already at" <> _} = Worker.call(nil, "generate", %{model: tiny(), inputs: ["secret"]})
+      refute_received {:asked, _}
+    end
+  end
+
+  test "one that wants the key, and only the right one, is used, and every request carries it" do
+    {:ok, server} = Bandit.start_link(plug: {Keyed, self()}, ip: {127, 0, 0, 1}, port: 0, startup_log: false)
+    {:ok, {_, port}} = ThousandIsland.listener_info(server)
+
+    for kind <- ["llama.cpp", "splash"] do
+      Engine.put("tiny", kind, model: "org/m-GGUF:Q8_0", port: port)
+      assert {:ok, %{"texts" => ["said: one"]}} = Worker.call(nil, "generate", %{model: tiny(), inputs: ["one"]})
+      assert_received {:asked, _}
+      right = "Bearer " <> Engine.key()
+      assert [[], ["Bearer " <> _ = wrong], [^right] | rest] = keys()
+      refute wrong == right
+      assert rest != [] and Enum.all?(rest, &(&1 == [right]))
+    end
+  end
+
+  defp keys do
+    receive do
+      {:key, key} -> [key | keys()]
+    after
+      0 -> []
+    end
+  end
+
+  test "a server you run can be given a key from a file", %{at: at} do
+    file = Path.join(Models.home(), "my-key")
+    Models.write(file, "abc\n", private: true)
+    assert {:error, "There's no file" <> _} = Engine.put("tiny", "openai", at: at, key_from: file <> "x")
+    assert {:ok, said} = Engine.put("tiny", "openai", at: at, key_from: file)
+    assert said =~ "with the key in"
+    assert Engine.auth(Engine.all()["tiny"]) == [auth: {:bearer, "abc"}]
+    assert Engine.auth(%{"kind" => "openai", "at" => at}) == []
+  end
+
+  test "nothing there, and nothing to start, says so" do
+    Engine.put("tiny", "openai", at: "http://127.0.0.1:9/v1")
+    assert {:error, "Nothing answers at" <> _} = Worker.call(nil, "generate", %{model: tiny(), inputs: ["x"]})
+  end
+
+  test "what's left of an earlier job isn't taken for the next one's answer" do
+    # Stands in for the model process: it answers each request with its own id.
+    script = ~S"""
+    while read -r l; do
+      id=$(echo "$l" | sed -E 's/.*"id":([0-9]+).*/\1/')
+      echo "{\"id\":$id,\"ok\":true,\"said\":\"mine\"}"
+    done
+    """
+
+    port = Port.open({:spawn_executable, "/bin/sh"}, [:binary, :exit_status, {:line, 10_000}, args: ["-c", script]])
+
+    # An answer to one that stopped, or took too long, comes in late.
+    send(self(), {port, {:data, {:eol, ~s({"id":1,"ok":true,"said":"someone else's"})}}})
+    send(self(), {port, {:data, {:eol, ~s({"id":1,"event":"progress"})}}})
+
+    assert {:ok, %{"said" => "mine"}} = Worker.call(port, "ping", %{}, fn e -> flunk("not this job's: #{inspect(e)}") end)
+    Port.close(port)
+  end
+end

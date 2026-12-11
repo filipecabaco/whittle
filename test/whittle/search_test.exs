@@ -3,15 +3,8 @@ defmodule Whittle.SearchTest do
   alias Whittle.{Kit, Screen, Search, Share}
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "search test #{System.unique_integer([:positive])}")
-    old = System.get_env("WHITTLE_HOME")
-    System.put_env("WHITTLE_HOME", dir)
+    dir = Whittle.TestEnv.home("search")
     Whittle.Repos.add(Path.join(dir, "code"))
-
-    on_exit(fn ->
-      if old, do: System.put_env("WHITTLE_HOME", old), else: System.delete_env("WHITTLE_HOME")
-      File.rm_rf!(dir)
-    end)
 
     run = fn program, args ->
       line = Enum.join([Path.basename(program) | args], " ")

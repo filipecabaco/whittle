@@ -2,18 +2,7 @@ defmodule Whittle.CurlTest do
   use ExUnit.Case
   alias Whittle.{Curl, Kit, Models, Share}
 
-  setup do
-    dir = Path.join(System.tmp_dir!(), "curl test #{System.unique_integer([:positive])}")
-    old = System.get_env("WHITTLE_HOME")
-    System.put_env("WHITTLE_HOME", dir)
-
-    on_exit(fn ->
-      if old, do: System.put_env("WHITTLE_HOME", old), else: System.delete_env("WHITTLE_HOME")
-      File.rm_rf!(dir)
-    end)
-
-    :ok
-  end
+  setup do: {:ok, dir: Whittle.TestEnv.home("curl")}
 
   # The web is made up here; jq is real.
   defp web(answer, key \\ nil) do

@@ -13,7 +13,7 @@ defmodule Whittle.Cleaner do
     {"KEY", ~r/-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\z)/s},
     {"SECRET", ~r/\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]*/},
     {"SECRET",
-     ~r/\b(?:sk|pk|rk)[-_][\w-]{16,}|\bgh[pousr]_\w{20,}|\bgithub_pat_\w{20,}|\bglpat-[\w-]{16,}|\bxox[a-z]-[\w-]{10,}|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bAIza[\w-]{30,}/},
+     ~r/\b(?:sk|pk|rk)[-_][\w-]{16,}|\bgh[pousr]_\w{20,}|\bgithub_pat_\w{20,}|\bglpat-[\w-]{16,}|\bxox[a-z]-[\w-]{10,}|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bAIza[\w-]{30,}|\blin_(?:api|oauth)_\w{16,}|\bsbp_\w{20,}|\bsb_secret_\w{10,}|\bhf_\w{20,}|\bnpm_\w{20,}/},
     {"SECRET",
      ~r/(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)["']?\s*[:=]\s*["']?\K[^\s"',;]{4,}/i},
     {"SECRET", ~r/\b(?:bearer|basic)\s+\K[\w.~+\/=-]{8,}/i},

@@ -1,8 +1,71 @@
 defmodule Whittle.Preflight do
-  @moduledoc "Checks that the Mac is in a fit state to train. Reads only; starts nothing."
+  @moduledoc """
+  What's set up for the small models, and whether the Mac is in a fit state for
+  heavy work. Each that isn't ready says what to do next. Reads only; starts nothing.
+  """
+  alias Whittle.{Engine, Lab, Setup, Teacher}
 
   @min_battery 50
   @min_memory 50
+
+  @doc """
+  What runs the models, and the optional pieces some models need. Each has an
+  `:id`, and `:next`, what to run if it isn't ready. `:find` finds a program, for tests.
+  """
+  def parts(opts \\ []) do
+    uv = Setup.uv(opts[:find] || (&System.find_executable/1))
+    mlx = Setup.mlx?()
+    labs = Enum.filter(Lab.all() -- ["json"], &Lab.ready?/1)
+    larger = Teacher.url()
+
+    [
+      part(:uv, "uv", uv != nil, uv || missing(:uv, "Not found"), "whittle setup"),
+      part(:mlx, "MLX", mlx, if(mlx, do: "Installed", else: missing(:mlx, "Not installed")), "whittle setup"),
+      base(:tiny),
+      base(:medium),
+      %{
+        part(
+          :labs,
+          "Code labs",
+          labs != [],
+          if(labs == [], do: "None set up", else: Enum.join(labs, ", ")),
+          "whittle setup react (or elixir, rust, sql, typescript)"
+        )
+        | optional: true
+      },
+      %{
+        part(:larger, "Larger model", larger != nil, larger || "None yet", "whittle teacher http://localhost:8080/v1")
+        | optional: true
+      }
+    ]
+  end
+
+  # A size another engine runs needs nothing downloaded.
+  defp base(id) do
+    size = Atom.to_string(id)
+    engine = Engine.all()[size]
+
+    detail =
+      cond do
+        engine -> "Runs on #{engine["kind"]}"
+        Setup.downloaded?(size) -> "Downloaded"
+        true -> missing(id, "Not downloaded")
+      end
+
+    part(id, "#{String.capitalize(size)} model", engine != nil or Setup.downloaded?(size), detail, "whittle setup #{size}")
+  end
+
+  defp missing(id, said), do: "#{said}, #{Setup.size(id)}"
+
+  defp part(id, name, ok, detail, next), do: %{id: id, name: name, ok: ok, detail: detail, next: next, optional: false}
+
+  @doc "One line for each, and what to do next for any that isn't ready, unless `next: false`."
+  def shown(rows, opts \\ []) do
+    Enum.map_join(rows, "\n", fn r ->
+      "  #{if r.ok, do: "Ready  ", else: "Not yet"}  #{r.name}: #{r.detail}" <>
+        if(r.ok or r.next == nil or opts[:next] == false, do: "", else: "\n           Next: #{r.next}")
+    end)
+  end
 
   def checks do
     {batt, _} = System.cmd("pmset", ["-g", "batt"])
@@ -14,15 +77,21 @@ defmodule Whittle.Preflight do
     memory = percent(~r/free percentage: (\d+)%/, mem)
 
     [
-      check("Plugged in", plugged, if(plugged, do: "On mains power", else: "Running on battery")),
+      check("Plugged in", plugged, if(plugged, do: "On mains power", else: "Running on battery"), "Plug the Mac in"),
       # No battery reading means a desktop Mac, which is fine.
-      check("Battery above #{@min_battery}%", battery == nil or battery >= @min_battery, show(battery, "charged")),
+      check(
+        "Battery above #{@min_battery}%",
+        battery == nil or battery >= @min_battery,
+        show(battery, "charged"),
+        "Charge it to #{@min_battery}%"
+      ),
       # No memory reading is not fine: we can't tell, so don't train.
-      check("Enough free memory", memory != nil and memory >= @min_memory, show(memory, "free")),
+      check("Enough free memory", memory != nil and memory >= @min_memory, show(memory, "free"), "Quit apps you aren't using"),
       check(
         "No other large model running",
         large(running) == nil,
-        if(name = large(running), do: "#{name} may be one", else: "None found")
+        if(name = large(running), do: "#{name} may be one", else: "None found"),
+        "Stop #{large(running)}"
       )
     ]
   end
@@ -60,7 +129,7 @@ defmodule Whittle.Preflight do
         do: name
   end
 
-  defp check(name, ok, detail), do: %{name: name, ok: ok, detail: detail}
+  defp check(name, ok, detail, next), do: %{name: name, ok: ok, detail: detail, next: next}
 
   defp percent(regex, text) do
     case Regex.run(regex, text) do

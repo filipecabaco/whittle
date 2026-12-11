@@ -3,17 +3,10 @@ defmodule Whittle.SupabaseTest do
   alias Whittle.{Kit, Output, Repos, Screen, Share}
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "supabase test #{System.unique_integer([:positive])}")
-    old = System.get_env("WHITTLE_HOME")
-    System.put_env("WHITTLE_HOME", dir)
+    dir = Whittle.TestEnv.home("supabase")
     Repos.add(Path.join(dir, "code"))
     {:ok, [model]} = Share.fetch(Path.join(File.cwd!(), "models/supabase/model.json"))
     Share.add(model)
-
-    on_exit(fn ->
-      if old, do: System.put_env("WHITTLE_HOME", old), else: System.delete_env("WHITTLE_HOME")
-      File.rm_rf!(dir)
-    end)
 
     {:ok, dir: dir, model: model}
   end

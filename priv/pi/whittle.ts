@@ -22,6 +22,7 @@ const TIMEOUT = 240_000;
 
 // Tells Whittle that an answer is Pi's, and not its agent's, which is in the same sandbox. It's
 // read once from whatever started Pi, before any agent runs, and is only ever held in here.
+// Whittle answers nothing without it, as anyone on this Mac can reach its address.
 const TOKEN = DESK ? ((globalThis as any)[Symbol.for("whittle")] ??= token()) : undefined;
 
 function token(): string | undefined {
@@ -204,7 +205,9 @@ export default function (pi: ExtensionAPI) {
   if (DESK) {
     // Whittle frees a large model nobody's using, so it's told when one is.
     pi.on("turn_start", async () => {
-      fetch(`${DESK}/here`, { method: "POST", body: JSON.stringify({ busy: true }) }).catch(() => {});
+      // Its token is its key: the sandbox can't read Whittle's own.
+      const headers = { "content-type": "application/json" };
+      fetch(`${DESK}/here`, { method: "POST", headers, body: JSON.stringify({ busy: true, token: TOKEN }) }).catch(() => {});
     });
 
     pi.on("input", async (event, ctx) => {

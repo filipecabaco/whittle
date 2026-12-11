@@ -13,13 +13,7 @@ defmodule Whittle.Practice do
     end
   end
 
-  # Written to one side first, so stopping can't leave half a file.
-  def save(name, examples) do
-    file = Models.work(name, "practice.jsonl")
-    File.mkdir_p!(Path.dirname(file))
-    File.write!(file <> ".new", Enum.map(examples, &(JSON.encode!(&1) <> "\n")))
-    File.rename!(file <> ".new", file)
-  end
+  def save(name, examples), do: Models.write(Models.work(name, "practice.jsonl"), Enum.map(examples, &(JSON.encode!(&1) <> "\n")))
 
   def kept(examples), do: Enum.reject(examples, &(&1["review"] == "removed"))
 

@@ -125,16 +125,7 @@ defmodule Whittle.Large do
   end
 
   # Any reply will do: one that wants a key is there all the same.
-  defp up?(s), do: (s.opts[:up] || (&answers?/1)).(s.opts[:url])
-
-  defp answers?(nil), do: false
-
-  defp answers?(url) do
-    case Req.get(url <> "/models", retry: false, redirect: false, receive_timeout: 2000, connect_options: [timeout: 500]) do
-      {:ok, %{status: status}} -> status < 500
-      _ -> false
-    end
-  end
+  defp up?(s), do: (s.opts[:up] || (&Whittle.Engine.answers?/1)).(s.opts[:url])
 
   defp last(said), do: said |> String.split("\n", trim: true) |> Enum.take(-5) |> Enum.join("\n")
   defp printable(text), do: text |> String.replace_invalid("") |> String.replace(~r/\e\[[0-9;?]*[A-Za-z]/, "")

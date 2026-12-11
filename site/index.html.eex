@@ -3,207 +3,352 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Whittle · small models for small jobs, on your Mac</title>
-  <meta name="description" content="Whittle answers what doesn't need a large model with small ones that run offline on your Mac, and leaves the rest to the large model you run.">
-  <link rel="stylesheet" href="style.css">
+  <title>Whittle: small models for small jobs, on your Mac</title>
+  <meta name="description" content="Whittle answers what doesn't need a large model with a program, a 0.8B model or a 4B model on your Mac, offline, and leaves the rest to the large model you run.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#F5EEDF" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#17130F" media="(prefers-color-scheme: dark)">
+  <link rel="canonical" href="https://filipecabaco.github.io/whittle/">
+  <link rel="icon" href="favicon.ico" sizes="32x32">
+  <link rel="icon" href="assets/brand/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/brand/apple-touch-icon.png">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Whittle">
+  <meta property="og:title" content="Whittle: small models for small jobs">
+  <meta property="og:description" content="A macOS command that answers small requests with small offline models, and leaves the rest to the large model you run.">
+  <meta property="og:url" content="https://filipecabaco.github.io/whittle/">
+  <meta property="og:image" content="https://filipecabaco.github.io/whittle/assets/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Whittle: a request is cut down to the smallest model that answers it.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="preload" href="assets/fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css?v=<%= @v %>">
+  <script>
+    // Before anything is drawn, so a chosen theme doesn't flash.
+    try { const t = localStorage.getItem("theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
+    document.documentElement.classList.add("js");
+  </script>
 </head>
 <body>
+  <a class="skip" href="#main">Skip to the page</a>
   <header class="nav">
-    <a class="brand" href="#top"><span class="mark" aria-hidden="true"></span>Whittle</a>
-    <nav>
-      <a href="#decides">How it decides</a>
+    <a class="brand" href="#top" aria-label="Whittle, back to the top">
+      <svg class="logo" viewBox="0 -2 81 19" aria-hidden="true"><path class="logo-mark" d="M0 0H10L17 7V17H0Z"/><path class="logo-chip" d="M11.6 -1.6H18.6V5.4Z"/><g transform="translate(24 0)"><path d="M0 5H2.6V14.4H4.6V8H7.2V14.4H9.2V5H11.8V14.4L9.2 17H2.6L0 14.4Z"/><path d="M13.3 2.6L15.9 0V17H13.3Z"/><path d="M15.9 5H19.3L21.9 7.6V17H19.3V7.6H15.9Z"/><path d="M23.4 5H26V17H23.4Z"/><path d="M24.7 0.2L26.3 1.8L24.7 3.4L23.1 1.8Z"/><path d="M28.7 2.6L31.3 0V14.4H33.9V17H31.3L28.7 14.4Z"/><path d="M36.6 2.6L39.2 0V14.4H41.8V17H39.2L36.6 14.4Z"/><path d="M27.5 5H41.8V7.6H27.5Z"/><path d="M43.3 2.6L45.9 0V17H43.3Z"/><path fill-rule="evenodd" d="M47.4 7.6L50 5H53.4L56 7.6V12H50V14.4H56V17H50L47.4 14.4Z M50 7.6H53.4V9.6H50Z"/></g></svg>
+    </a>
+    <nav aria-label="Sections">
+      <a href="#picks">How it picks</a>
       <a href="#models">Models</a>
-      <a href="#shared">Shared</a>
-      <a href="#numbers">Numbers</a>
-      <a href="#use">Use it</a>
-      <a class="gh" href="https://github.com/filipecabaco/whittle">GitHub</a>
+      <a href="#integrations">Integrations</a>
+      <a href="#engines">Engines</a>
+      <a href="#sharing">Sharing</a>
     </nav>
+    <div class="nav-end">
+      <button class="theme" type="button" aria-label="Switch between light and dark" title="Light or dark">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2a8 8 0 1 0 0 16z"/><path d="M10 2a8 8 0 0 1 0 16" fill="none"/></svg>
+      </button>
+      <a class="gh" href="https://github.com/filipecabaco/whittle">GitHub</a>
+    </div>
   </header>
 
-  <main id="top">
-    <section class="hero">
+  <main id="main">
+    <section class="hero" id="top">
       <div class="hero-copy">
-        <p class="eyebrow">Micro models · offline · macOS</p>
-        <h1>Small models<br>for small jobs.</h1>
-        <p class="lede">The time in San Francisco, your battery, text into JSON: most of what you ask an agent doesn't need a large model. Whittle answers it on your Mac, with a program, a 0.8B model or a 4B one, and hands the rest to whichever large model you run.</p>
+        <h1>Small models for small jobs.</h1>
+        <p class="lede">The time in Tokyo, which containers are up, text into JSON: most of what you ask an agent doesn't need a large model. Whittle answers it on your Mac with a program, a 0.8B model or a 4B one, offline, and leaves the rest to the large model you run.</p>
         <div class="cta">
-          <a class="button" href="#use">Get started</a>
-          <a class="button ghost" href="#shared">Browse shared models</a>
+          <a class="button" href="#install">Get started</a>
+          <a class="button quiet" href="#models">See the <%= @count %> models</a>
         </div>
+        <p class="fine">macOS on Apple silicon. Models run with the network off.</p>
       </div>
 
-      <figure class="term" aria-label="A terminal">
-        <div class="term-bar"><i></i><i></i><i></i><span>~</span></div>
-<pre><span class="p">$</span> whittle route "if I wanted to schedule a meeting at 12pm san francisco what time would I need to be UTC"
-<span class="dim">That's plainly what it asks. It needs no model.</span>
-<span class="ok">timezone</span>
-
-<span class="p">$</span> whittle run "what time is 12pm in san francisco in UTC"
-San Francisco: 12:00, Fri 11 Dec
-UTC: <span class="ok">20:00</span>, Fri 11 Dec
-Here: 20:00, Fri 11 Dec
-
-<span class="p">$</span> whittle route "refactor the parser so it streams"
-<span class="dim">It looks like work for a larger one. It needs a large model.</span>
-<span class="warn">none</span></pre>
-      </figure>
-    </section>
-
-    <section class="stats">
-      <div><b><%= @count %></b><span>models built in</span></div>
-      <div><b>4</b><span>sizes, from no model to large</span></div>
-      <div><b>~450 ms</b><span>to sort a request that isn't plain</span></div>
-      <div><b>No network</b><span>for the models while they run</span></div>
-    </section>
-
-    <section id="decides" class="block">
-      <div class="head">
-        <p class="eyebrow">How it decides</p>
-        <h2>The least work that answers it.</h2>
-        <p>Every model says what it needs. Rules settle what's plain from the words, however long the request. A short one that isn't plain is put to the 4B model. Anything else goes to the large one, because a wrong answer costs more than a slow one.</p>
-      </div>
-      <ol class="ladder">
-        <li><span class="size none">No model</span><h3>A program</h3><p><code>date</code> works out times around the world. Reminders and website checks are programs too.</p><p class="eg">"what time is 3pm in tokyo in lisbon"</p></li>
-        <li><span class="size tiny">Tiny · 0.8B</span><h3>Look-ups</h3><p>Picks one command from a fixed list: Docker, Kubernetes, Bluetooth, GitHub, this Mac.</p><p class="eg">"which docker containers are running"</p></li>
-        <li><span class="size medium">Medium · 4B</span><h3>A few words</h3><p>Sorts a message, rewrites a paragraph plainly, turns text into JSON.</p><p class="eg">"name and age as json from: Ana is 30"</p></li>
-        <li><span class="size large">Large · yours</span><h3>Real work</h3><p>Code, and anything that isn't clearly small. Whittle checks what it writes in a sandboxed lab.</p><p class="eg">"refactor the parser so it streams"</p></li>
-      </ol>
-    </section>
-
-    <section id="models" class="block">
-      <div class="head">
-        <p class="eyebrow">Built in</p>
-        <h2>Every model, by what it's for.</h2>
-        <p>Each runs inside a harness that checks every answer: JSON must parse, a command must be on its list, code must pass in a lab with no network and none of your files.</p>
-      </div>
-      <div class="groups">
-        <%= for g <- @groups do %>
-        <div class="group">
-          <h3><%= Site.h(g.about) %></h3>
-          <table>
-            <tbody>
-              <%= for m <- g.models do %>
-              <tr>
-                <td class="name"><code><%= Site.h(m.name) %></code></td>
-                <td><span class="size <%= m.needs %>"><%= Site.needs(m.needs) %></span></td>
-                <td class="about"><%= Site.h(m.about) %></td>
-                <td class="score"><%= if m.score do %><%= Site.h(m.score) %><small><%= if Site.blind?(m.name), do: "blind tasks", else: "own tests" %></small><% end %></td>
-              </tr>
-              <% end %>
-            </tbody>
-          </table>
+      <div class="bench" data-bench>
+        <p class="bench-title" id="bench-title">Six requests, as Whittle answered them</p>
+        <div class="asks" role="tablist" aria-labelledby="bench-title">
+          <%= for {e, i} <- Enum.with_index(@examples) do %>
+          <button class="ask" type="button" role="tab" id="ask-<%= i %>" aria-controls="take-<%= i %>" aria-selected="<%= i == 0 %>" tabindex="<%= if i == 0, do: 0, else: -1 %>" data-need="<%= e.needs %>"><%= Site.h(e.request) %></button>
+          <% end %>
         </div>
-        <% end %>
-      </div>
-    </section>
 
-    <section id="shared" class="block">
-      <div class="head">
-        <p class="eyebrow">Shared models</p>
-        <h2>Made by people, pinned by checksum.</h2>
-        <p>A model is one JSON file: words and checks, never code. Each stays in its author's GitHub repository. The index pins it to a commit and the file's SHA-256, so what you add is what was listed. Adding one shows every command it could run first.</p>
-      </div>
-      <div class="search">
-        <input id="q" type="search" placeholder="Search shared models" aria-label="Search shared models" autocomplete="off">
-        <span id="found"><%= length(@shared) %> shared</span>
-      </div>
-      <div id="gallery" class="gallery">
-        <%= for e <- @shared do %>
-        <article class="card" data-words="<%= Site.h(String.downcase("#{e["name"]} #{e["about"]}")) %>">
-          <div class="card-top"><code><%= Site.h(e["name"]) %></code><span class="kind"><%= Site.h(e["kind"]) %></span></div>
-          <p><%= Site.h(e["about"]) %></p>
-          <div class="card-foot">
-            <a href="https://github.com/<%= Site.h(e["repo"]) %>/blob/<%= Site.h(e["commit"]) %>/<%= Site.h(e["path"]) %>">by <%= Site.h(e["author"]) %> · <%= Site.h(String.slice(e["commit"], 0, 7)) %></a>
-            <button class="copy" data-copy="whittle add <%= Site.h(e["name"]) %>">whittle add <%= Site.h(e["name"]) %></button>
+        <ol class="rail" aria-label="The sizes Whittle can use, least work first">
+          <li class="rung" data-size="none"><span class="rung-name">Program</span><span class="rung-size">no model</span><span class="bar"><i></i></span><span class="rung-state"></span></li>
+          <li class="rung" data-size="tiny"><span class="rung-name">Tiny</span><span class="rung-size">0.8B</span><span class="bar"><i></i></span><span class="rung-state"></span></li>
+          <li class="rung" data-size="medium"><span class="rung-name">Medium</span><span class="rung-size">4B</span><span class="bar"><i></i></span><span class="rung-state"></span></li>
+          <li class="rung" data-size="large"><span class="rung-name">Large</span><span class="rung-size">yours</span><span class="bar"><i></i></span><span class="rung-state"></span></li>
+        </ol>
+
+        <div class="takes">
+          <%= for {e, i} <- Enum.with_index(@examples) do %>
+          <div class="take" role="tabpanel" id="take-<%= i %>" aria-labelledby="ask-<%= i %>" data-need="<%= e.needs %>"<%= if i > 0, do: " hidden" %>>
+            <p class="said"><span class="prompt" aria-hidden="true">$</span> whittle route "<%= Site.h(e.request) %>"</p>
+            <p class="why"><%= Site.h(e.why) %></p>
+            <p class="took"><span class="took-label">Taken by</span> <code><%= Site.h(e.model || "none") %></code> <span class="took-size"><%= Site.needs(e.needs) %></span></p>
+            <pre class="answer"><%= Site.h(e.answer) %></pre>
           </div>
-        </article>
-        <% end %>
-      </div>
-      <script id="shared-data" type="application/json"><%= @shared_json %></script>
-
-      <div class="steps">
-        <div><span>1</span><h3>Make one</h3><p><code>whittle make "answer questions about our releases"</code> has your large model write and score it. Or start from requests it missed: <code>whittle new</code>.</p></div>
-        <div><span>2</span><h3>Publish it</h3><p><code>whittle publish NAME</code> puts it in your public <code>whittle-models</code> repository with <code>gh</code>, asking before each step.</p></div>
-        <div><span>3</span><h3>Get it listed</h3><p>It opens a pull request adding it to the index, pinned to that commit. Once merged, anyone can <code>whittle add</code> it.</p></div>
+          <% end %>
+        </div>
       </div>
     </section>
 
-    <section id="numbers" class="block">
-      <div class="head">
-        <p class="eyebrow">Measured, not promised</p>
-        <h2>What we found.</h2>
-        <p>On tasks someone else wrote, so the person tuning couldn't fit them.</p>
+    <section id="picks" class="band cut">
+      <div class="wrap split">
+        <div class="head">
+          <h2>The least work that answers it.</h2>
+          <p>Every model says what it needs to run. <code>whittle route</code> says which would take a request, and why. It isn't a language model: it compares the request with the ones each model is known to handle.</p>
+        </div>
+        <ol class="rules">
+          <li><h3>Plain from the words</h3><p>Rules settle it, however long the request. "In plain words:", "as json", a time in another place.</p></li>
+          <li><h3>Short, but not plain</h3><p>The 4B model sorts it, in about half a second. It has to say the same twice.</p></li>
+          <li><h3>Anything else</h3><p>Left to the large model. A wrong answer costs more than a slow one.</p></li>
+        </ol>
       </div>
-      <div class="cards3">
-        <div class="panel">
-          <h3>Code needs the large model</h3>
-          <table class="nums">
-            <thead><tr><th></th><th>4B</th><th>35B</th></tr></thead>
+      <div class="wrap">
+        <div class="routing">
+          <p class="routing-big"><b>15</b> of 20</p>
+          <p>Of 40 requests nobody had tuned it on, 20 were for a small model: it sent 15 to the right one and 1 to the wrong one. Of the 20 that needed the large model, it left 18 alone. With rules alone it got 14 of 20.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="models" class="band">
+      <div class="wrap">
+        <div class="head">
+          <h2>Every model, by what it's for.</h2>
+          <p>Built in, least work first. Each runs inside a harness that checks every answer before you see it: JSON must parse, a command must be on its list, code must pass in a lab with no network and none of your files. Scores marked <em>blind</em> are from tasks someone else wrote.</p>
+        </div>
+        <div class="tally">
+          <%= for g <- @groups do %>
+          <div class="group">
+            <h3><%= Site.h(g.about) %></h3>
+            <table>
+              <colgroup><col class="c-name"><col class="c-needs"><col><col class="c-score"></colgroup>
+              <thead class="vh"><tr><th scope="col">Model</th><th scope="col">Needs</th><th scope="col">What it does</th><th scope="col">Score</th></tr></thead>
+              <tbody>
+                <%= for m <- g.models do %>
+                <tr>
+                  <th scope="row"><code><%= Site.h(m.name) %></code></th>
+                  <td class="needs"><span class="pips" data-size="<%= m.needs %>" aria-hidden="true"><i></i><i></i><i></i><i></i></span><%= Site.needs(m.needs) %></td>
+                  <td class="about"><%= Site.h(Site.sentence(m.about)) %></td>
+                  <td class="score"><%= if m.score do %><%= Site.h(m.score) %><small><%= if Site.blind?(m.name), do: "blind", else: "own tests" %></small><% end %></td>
+                </tr>
+                <% end %>
+              </tbody>
+            </table>
+          </div>
+          <% end %>
+        </div>
+      </div>
+    </section>
+
+    <section id="measured" class="band wood">
+      <div class="wrap">
+        <div class="head">
+          <h2>Measured, with the misses.</h2>
+          <p>On tasks someone else wrote, so nobody could tune for them.</p>
+        </div>
+        <div class="charts">
+          <figure class="chart">
+            <figcaption><h3>Code needs the large model</h3><p>Tasks passed, out of each set.</p></figcaption>
+            <table class="pairs">
+              <thead><tr><th scope="col"><span class="vh">Language</span></th><th scope="col">4B, medium</th><th scope="col">35B, large</th></tr></thead>
+              <tbody>
+                <%= for {lang, small, large, of} <- [{"Rust", 8, 20, 24}, {"Elixir", 0, 12, 24}, {"SQL", 6, 21, 24}, {"React", 13, 31, 38}] do %>
+                <tr>
+                  <th scope="row"><%= lang %></th>
+                  <td><span class="pair" data-tone="less" style="--v: <%= Float.round(small / of, 3) %>"><span class="vh">4B: </span><%= small %> of <%= of %></span></td>
+                  <td><span class="pair" data-tone="more" style="--v: <%= Float.round(large / of, 3) %>"><span class="vh">35B: </span><%= large %> of <%= of %></span></td>
+                </tr>
+                <% end %>
+              </tbody>
+            </table>
+          </figure>
+          <figure class="chart">
+            <figcaption><h3>Passing its checks isn't being right</h3><p>Tried first, the 0.8B model passed the checks, and was still wrong more often.</p></figcaption>
+            <table class="pairs">
+              <thead><tr><th scope="col"><span class="vh">Model</span></th><th scope="col">0.8B, tiny</th><th scope="col">4B, medium</th></tr></thead>
+              <tbody>
+                <%= for {name, small, medium, of} <- [{"triage", 16, 20, 20}, {"to-json", 8, 14, 16}, {"plain", 9, 14, 14}] do %>
+                <tr>
+                  <th scope="row"><code><%= name %></code></th>
+                  <td><span class="pair" data-tone="less" style="--v: <%= Float.round(small / of, 3) %>"><span class="vh">0.8B: </span><%= small %> of <%= of %></span></td>
+                  <td><span class="pair" data-tone="more" style="--v: <%= Float.round(medium / of, 3) %>"><span class="vh">4B: </span><%= medium %> of <%= of %></span></td>
+                </tr>
+                <% end %>
+              </tbody>
+            </table>
+            <p class="note">So no built-in model tries a smaller size first. <code>whittle retro</code> only offers one once the smaller size has given the same answers on 19 of 20 requests.</p>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section id="integrations" class="band">
+      <div class="wrap">
+        <div class="head">
+          <h2>In the tools you already use.</h2>
+          <p>Each hands Whittle what a small model can do, and keeps the rest where it was.</p>
+        </div>
+        <div class="list">
+          <article class="item">
+            <div class="item-name"><h3>MCP</h3><p>Claude Code and any agent that speaks the <a href="https://modelcontextprotocol.io">Model Context Protocol</a></p></div>
+            <div class="item-body">
+              <dl class="tools">
+                <dt><code>small_model</code></dt><dd>A small model answers. Whoever asks is another model, so it only looks: it changes nothing, goes nowhere online, and uses none of your accounts.</dd>
+                <dt><code>local_agent</code></dt><dd>A whole task in a folder: a small model if one does it, or else Pi with the local large model. It asks you first, through the agent's app, before it starts the large model or changes anything. An app that can't ask gets a no.</dd>
+                <dt><code>pick_model</code></dt><dd>Which model would take a request, and what it needs.</dd>
+                <dt><code>list_models</code></dt><dd>Every model.</dd>
+              </dl>
+              <pre class="code"><button class="copy" type="button" data-copy="claude mcp add --scope user whittle -- whittle mcp">Copy</button>claude mcp add --scope user whittle -- whittle mcp</pre>
+            </div>
+          </article>
+          <article class="item">
+            <div class="item-name"><h3>ACP</h3><p>Zed and any editor that speaks the <a href="https://agentclientprotocol.com">Agent Client Protocol</a></p></div>
+            <div class="item-body">
+              <p>Whittle as an agent. Each prompt goes to the smallest model that would do. With <a href="https://pi.dev">Pi</a> installed, the rest goes to Pi with the local large model, in the session's folder, with the app's MCP servers and folders. <code>/large</code> sends anything there. Changes come to you as permission requests.</p>
+              <pre class="code">"agent_servers": {"Whittle": {"type": "custom",
+  "command": "/full/path/to/whittle", "args": ["acp"]}}</pre>
+            </div>
+          </article>
+          <article class="item">
+            <div class="item-name"><h3>Pi</h3><p>The coding agent</p></div>
+            <div class="item-body">
+              <p><code>/small</code> has a small model do it, and Pi's own model isn't told. <code>/large</code> hands it to the large model. A tool lets Pi's model ask a small one. Beside a sandboxed Pi (<code>whittle serve --pi</code>), Whittle decides, and Pi asks you before anything changes.</p>
+              <pre class="code"><button class="copy" type="button" data-copy="whittle attach pi">Copy</button>whittle attach pi</pre>
+            </div>
+          </article>
+          <article class="item">
+            <div class="item-name"><h3>Raycast</h3><p>The launcher</p></div>
+            <div class="item-body">
+              <p>Ask Whittle, Run a Command, Missed Requests, Make a Widget and Clean Clipboard, plus a widget of recent answers and four you fill: <code>whittle widget "battery and disk"</code>. Faster while <code>whittle serve</code> runs.</p>
+              <pre class="code"><button class="copy" type="button" data-copy="whittle attach raycast">Copy</button>whittle attach raycast</pre>
+            </div>
+          </article>
+          <article class="item">
+            <div class="item-name"><h3>yaah</h3><p>The desktop app for agents</p></div>
+            <div class="item-body">
+              <p>yaah speaks ACP, so add <code>whittle acp</code> as an agent. Its MCP servers, such as its UI, go along to Pi. If Pi is sandboxed to a few ports on this Mac, an MCP server over HTTP needs one of them.</p>
+              <pre class="code">whittle acp</pre>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="engines" class="band cut">
+      <div class="wrap split">
+        <div class="head">
+          <h2>Run them on what you have.</h2>
+          <p>Small models run on MLX unless you say otherwise. <code>whittle engine</code> says what runs each size, and moves one. Trained models, and models made from something else, always run on MLX, the only one that trains.</p>
+        </div>
+        <div>
+          <table class="engines">
+            <thead><tr><th scope="col">Engine</th><th scope="col">Who starts it</th></tr></thead>
             <tbody>
-              <tr><td>Rust</td><td>8 / 24</td><td>20 / 24</td></tr>
-              <tr><td>Elixir</td><td>0 / 24</td><td>12 / 24</td></tr>
-              <tr><td>SQL</td><td>6 / 24</td><td>21 / 24</td></tr>
-              <tr><td>React</td><td>13 / 38</td><td>31 / 38</td></tr>
+              <tr><th scope="row">MLX</th><td>Whittle, through its own Python. The default.</td></tr>
+              <tr><th scope="row">llama.cpp</th><td>Whittle, when it's wanted: offline, in a sandbox that may only listen on this Mac. Stopped after 15 idle minutes.</td></tr>
+              <tr><th scope="row">splash</th><td>The same. It won't say how likely each answer is, so it still sorts, but sure of nothing.</td></tr>
+              <tr><th scope="row">openai</th><td>You: any OpenAI-style server on this Mac, such as Ollama, LM Studio or vLLM.</td></tr>
             </tbody>
           </table>
-        </div>
-        <div class="panel">
-          <h3>Routing</h3>
-          <p class="big">15 / 20</p>
-          <p>requests that a small model should take went to the right one, 1 went to the wrong one, and 18 of 20 that needed the large model were left to it. Before: 14 of 20, with rules alone.</p>
-        </div>
-        <div class="panel">
-          <h3>Passing checks isn't being right</h3>
-          <p>Tried first, the 0.8B model passed the checks for triage, to-json and plain, yet got 16, 8 and 9 right where the 4B got 20, 14 and 14. So a smaller size is only offered after it gives the same answers on 19 of 20 requests.</p>
+          <pre class="code">whittle engine tiny llama.cpp unsloth/Qwen3.5-0.8B-GGUF:Q8_0
+whittle engine medium splash unsloth/Qwen3.5-4B-GGUF:Q4_K_M
+whittle engine tiny openai --at http://localhost:11434/v1 --model qwen3.5:0.8b
+whittle engine tiny mlx</pre>
         </div>
       </div>
     </section>
 
-    <section id="use" class="block">
-      <div class="head">
-        <p class="eyebrow">Use it</p>
-        <h2>In the tools you already have.</h2>
+    <section id="asks" class="band">
+      <div class="wrap">
+        <div class="head">
+          <h2>What runs, and what asks first.</h2>
+          <p>A person agrees to changes, going online and connecting. Another model can't agree for them.</p>
+        </div>
+        <div class="asks-grid">
+          <div>
+            <h3>Runs straight away</h3>
+            <ul class="ticks">
+              <li>Looking: battery, disk, containers, pods, a time somewhere.</li>
+              <li>Answers in words or JSON, checked by the harness.</li>
+              <li>Code a model writes, tried in a lab with no network and none of your files.</li>
+            </ul>
+          </div>
+          <div>
+            <h3>Asks you first</h3>
+            <ul class="ticks">
+              <li>Anything that changes something, every time, unless Whittle knows it's harmless.</li>
+              <li>Through <code>local_agent</code>: <code>curl</code>, and any model you've added that runs commands, such as <code>git</code>, <code>github</code>, <code>linear</code> or <code>supabase</code>. They can go online, use your accounts or run programs in the folder. <code>mac</code>, <code>bluetooth</code>, <code>docker</code>, <code>k8s</code>, <code>timezone</code> and <code>schedule</code> only need this Mac.</li>
+              <li>Starting the large model for <code>local_agent</code>.</li>
+            </ul>
+          </div>
+          <div>
+            <h3>Where <code>local_agent</code> won't work</h3>
+            <ul class="ticks">
+              <li><code>/</code>, your home folder, or any folder above it.</li>
+              <li>Hidden folders in your home, such as <code>~/.ssh</code>, and <code>~/Library</code>.</li>
+              <li>Links are followed first, so the folder it shows you is where it works.</li>
+            </ul>
+          </div>
+        </div>
       </div>
-      <div class="uses">
-        <div class="use">
-          <h3>Claude Code and other MCP agents</h3>
-          <p>Hand small, look-only jobs to the small models. It changes nothing, goes nowhere online, and uses none of your accounts.</p>
-          <pre><button class="copy" data-copy="claude mcp add --scope user whittle -- whittle mcp">Copy</button>claude mcp add --scope user whittle -- whittle mcp</pre>
-        </div>
-        <div class="use">
-          <h3>Pi</h3>
-          <p><code>/small</code> for you, a tool for its model. Beside a sandboxed Pi, Whittle decides, and asks you before anything changes.</p>
-          <pre><button class="copy" data-copy="whittle attach pi">Copy</button>whittle attach pi</pre>
-        </div>
-        <div class="use">
-          <h3>Raycast</h3>
-          <p>A command to ask, and widgets of anything Whittle can look up.</p>
-          <pre><button class="copy" data-copy="whittle attach raycast">Copy</button>whittle attach raycast</pre>
-        </div>
-        <div class="use">
-          <h3>Zed and ACP editors</h3>
-          <p>Whittle as an agent. Changes arrive as permission requests.</p>
-          <pre>"agent_servers": {"Whittle": {"type": "custom",
-  "command": "/path/to/whittle", "args": ["acp"]}}</pre>
-        </div>
-      </div>
+    </section>
 
-      <div class="install">
-        <h3>Build it</h3>
-        <p>Whittle is packed into one file with <a href="https://github.com/filipecabaco/ampoule">Ampoule</a>. It needs macOS on Apple silicon, <a href="https://mise.jdx.dev">mise</a> and <a href="https://docs.astral.sh/uv">uv</a>.</p>
-        <pre><button class="copy" data-copy="git clone https://github.com/filipecabaco/whittle && cd whittle && mise exec -- ampoule release">Copy</button>git clone https://github.com/filipecabaco/whittle && cd whittle
-mise exec -- ampoule release
-whittle setup          <span class="dim"># what runs the models</span>
-whittle setup medium   <span class="dim"># the 4B model</span></pre>
+    <section id="sharing" class="band wood">
+      <div class="wrap">
+        <div class="head">
+          <h2>Shared models, pinned by checksum.</h2>
+          <p>A model is one JSON file: words and checks, never code. Each stays in its author's GitHub repository. The index pins it to a commit and the file's SHA-256, so what you add is what was listed. Adding one shows every command it could run first.</p>
+        </div>
+        <div class="search">
+          <label class="vh" for="q">Search shared models</label>
+          <input id="q" type="search" placeholder="Search shared models" autocomplete="off">
+          <span id="found" aria-live="polite"><%= length(@shared) %> shared</span>
+        </div>
+        <div id="gallery" class="gallery">
+          <%= for e <- @shared do %>
+          <article class="card" data-words="<%= Site.h(String.downcase("#{e["name"]} #{e["about"]}")) %>">
+            <div class="card-top"><code><%= Site.h(e["name"]) %></code><span class="kind"><%= Site.h(e["kind"]) %></span></div>
+            <p><%= Site.h(e["about"]) %></p>
+            <div class="card-foot">
+              <a href="https://github.com/<%= Site.h(e["repo"]) %>/blob/<%= Site.h(e["commit"]) %>/<%= Site.h(e["path"]) %>">by <%= Site.h(e["author"]) %> · <%= Site.h(String.slice(e["commit"], 0, 7)) %></a>
+              <button class="copy" type="button" data-copy="whittle add <%= Site.h(e["name"]) %>">whittle add <%= Site.h(e["name"]) %></button>
+            </div>
+          </article>
+          <% end %>
+        </div>
+        <p class="empty" id="none" hidden>No shared model matches that. Try fewer words.</p>
+        <script id="shared-data" type="application/json"><%= @shared_json %></script>
+
+        <ol class="steps">
+          <li><h3>Make one</h3><p><code>whittle make "answer questions about our releases"</code> has your large model write and score it. Or start from requests no model took: <code>whittle missed</code>, then <code>whittle new</code>.</p></li>
+          <li><h3>Publish it</h3><p><code>whittle publish NAME</code> puts it in your public <code>whittle-models</code> repository with <code>gh</code>, asking before each step.</p></li>
+          <li><h3>Get it listed</h3><p>It opens a pull request adding it to the index, pinned to that commit. Once merged, anyone can <code>whittle add</code> it.</p></li>
+        </ol>
+      </div>
+    </section>
+
+    <section id="install" class="band ink">
+      <div class="wrap split">
+        <div class="head">
+          <h2>Install it</h2>
+          <p>For macOS on Apple silicon. The script is short: <a href="install.sh">read it first</a>. It checks the download against its SHA-256, puts <code>whittle</code> in <code>~/.local/bin</code>, and changes nothing else. Then <code>whittle setup</code> shows what's missing, how big each part is, and asks before each download.</p>
+        </div>
+        <pre class="code"><button class="copy" type="button" data-copy="curl -fsSL https://filipecabaco.github.io/whittle/install.sh | sh">Copy</button>curl -fsSL https://filipecabaco.github.io/whittle/install.sh | sh
+whittle setup    <span class="dim"># MLX 400 MB, tiny 1.7 GB, medium 3 GB: each asked</span>
+whittle check    <span class="dim"># what's ready, and what to run next</span>
+whittle run "what time is it in tokyo"</pre>
       </div>
     </section>
   </main>
 
-  <footer>
-    <span><span class="mark" aria-hidden="true"></span>Whittle</span>
-    <span>Nothing is trained on what you ask. Models run with the network off.</span>
-    <a href="https://github.com/filipecabaco/whittle">GitHub</a>
+  <footer class="foot">
+    <div class="wrap foot-in">
+      <svg class="logo" viewBox="0 -2 81 19" role="img" aria-label="Whittle"><path class="logo-mark" d="M0 0H10L17 7V17H0Z"/><path class="logo-chip" d="M11.6 -1.6H18.6V5.4Z"/><g transform="translate(24 0)"><path d="M0 5H2.6V14.4H4.6V8H7.2V14.4H9.2V5H11.8V14.4L9.2 17H2.6L0 14.4Z"/><path d="M13.3 2.6L15.9 0V17H13.3Z"/><path d="M15.9 5H19.3L21.9 7.6V17H19.3V7.6H15.9Z"/><path d="M23.4 5H26V17H23.4Z"/><path d="M24.7 0.2L26.3 1.8L24.7 3.4L23.1 1.8Z"/><path d="M28.7 2.6L31.3 0V14.4H33.9V17H31.3L28.7 14.4Z"/><path d="M36.6 2.6L39.2 0V14.4H41.8V17H39.2L36.6 14.4Z"/><path d="M27.5 5H41.8V7.6H27.5Z"/><path d="M43.3 2.6L45.9 0V17H43.3Z"/><path fill-rule="evenodd" d="M47.4 7.6L50 5H53.4L56 7.6V12H50V14.4H56V17H50L47.4 14.4Z M50 7.6H53.4V9.6H50Z"/></g></svg>
+      <p>Nothing is trained on what you ask. Models run with the network off.</p>
+      <a href="https://github.com/filipecabaco/whittle">GitHub</a>
+    </div>
   </footer>
-  <script src="app.js"></script>
+  <script src="app.js?v=<%= @v %>"></script>
 </body>
 </html>

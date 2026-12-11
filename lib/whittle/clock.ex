@@ -98,14 +98,19 @@ defmodule Whittle.Clock do
   @zones for({zone, names} <- @others, name <- names, into: @cities, do: {name, zone})
   @shouted ~w(la et pt est ist)
   @words Map.keys(@zones) |> Enum.sort_by(&(-String.length(&1))) |> Enum.map_join("|", &Regex.escape/1)
-  @time "(?:at |by )?\\b(noon|midnight|(?:[01]?\\d|2[0-3]):[0-5]\\d(?:\\s?[ap]m)?|(?:1[0-2]|0?[1-9])\\s?[ap]m)\\b"
+  # Made once, as they are long.
+  @places Regex.compile!("(?<![\\w./-])(#{@words})(?![\\w/-]|\\.\\w)", "i")
+  @time Regex.compile!(
+          "(?:at |by )?\\b(noon|midnight|(?:[01]?\\d|2[0-3]):[0-5]\\d(?:\\s?[ap]m)?|(?:1[0-2]|0?[1-9])\\s?[ap]m)\\b",
+          "i"
+        )
   @days ~w(monday tuesday wednesday thursday friday saturday sunday)
 
   ## What's asked
 
   @doc "The places in a request, as `{name, zone}`, in order."
   def places(request) do
-    Regex.compile!("(?<![\\w./-])(#{@words})(?![\\w/-]|\\.\\w)", "i")
+    @places
     |> Regex.scan(request, capture: :first)
     |> List.flatten()
     # "LA" is a place, and "la" is usually not.
@@ -157,7 +162,7 @@ defmodule Whittle.Clock do
 
   # An hour and minute, such as 3pm or 15:00.
   defp time(request) do
-    case Regex.run(Regex.compile!(@time, "i"), request) do
+    case Regex.run(@time, request) do
       [_, said] -> {said, clock(String.downcase(said))}
       nil -> nil
     end
@@ -385,18 +390,10 @@ defmodule Whittle.Clock do
 
   ## Places kept
 
-  defp saved,
-    do:
-      with(
-        {:ok, text} <- File.read(file()),
-        {:ok, list} <- JSON.decode(text),
-        do: for([n, z] <- list, do: {n, z}),
-        else: (_ -> [])
-      )
+  defp saved, do: for([n, z] <- Models.read_json(file(), []), do: {n, z})
 
   defp keep(places, said) do
-    File.mkdir_p!(Models.home())
-    File.write!(file(), JSON.encode!(Enum.map(places, &Tuple.to_list/1)))
+    Models.write_json(file(), Enum.map(places, &Tuple.to_list/1))
     {:ok, said}
   end
 

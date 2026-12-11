@@ -142,11 +142,10 @@ defmodule Whittle.Glance do
 
   # The card comes back with text keys, as it would from a file.
   defp keep(slot, data, answer) do
-    File.mkdir_p!(Models.home())
-    File.write!(file(slot), JSON.encode!(data))
+    Models.write_json(file(slot), data)
     answer
   end
 
-  defp load(slot), do: with({:ok, text} <- File.read(file(slot)), {:ok, %{} = m} <- JSON.decode(text), do: m, else: (_ -> nil))
+  defp load(slot), do: Models.read_json(file(slot), %{})
   defp file(slot), do: Path.join(Models.home(), "widget-#{slot}.json")
 end

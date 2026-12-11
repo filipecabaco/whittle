@@ -2,18 +2,7 @@ defmodule Whittle.RaycastTest do
   use ExUnit.Case
   alias Whittle.Raycast
 
-  setup do
-    dir = Path.join(System.tmp_dir!(), "raycast test #{System.unique_integer([:positive])}")
-    old = System.get_env("WHITTLE_HOME")
-    System.put_env("WHITTLE_HOME", dir)
-
-    on_exit(fn ->
-      if old, do: System.put_env("WHITTLE_HOME", old), else: System.delete_env("WHITTLE_HOME")
-      File.rm_rf!(dir)
-    end)
-
-    {:ok, dir: Path.join(dir, "raycast")}
-  end
+  setup do: {:ok, dir: Path.join(Whittle.TestEnv.home("raycast"), "raycast")}
 
   test "writes everything the extension names, and clears the old commands", %{dir: dir} do
     File.mkdir_p!(dir)

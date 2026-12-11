@@ -264,6 +264,9 @@ defmodule Whittle.ACP.Answer do
 
   defp content(words), do: [%{type: "content", content: %{type: "text", text: words}}]
 
+  @doc "Words, as what a tool call shows."
+  def words(text), do: content(text)
+
   @doc "An answer as Markdown: a table if it's a list, or as it came."
   def shown(command, out) do
     case out != "Nothing to show." && Screen.table(command, out) do

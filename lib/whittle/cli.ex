@@ -22,6 +22,7 @@ defmodule Whittle.CLI do
     Runner,
     Screen,
     Service,
+    Setup,
     Share,
     Shell,
     Skills,
@@ -55,7 +56,7 @@ defmodule Whittle.CLI do
     whittle disconnect SITE       sign out of it
     whittle allowed               what Pi's always allowed to do (whittle allowed clear)
     whittle mcp                   for agents that speak the Model Context Protocol (whittle attach mcp)
-    whittle acp                   for editors and apps that speak the Agent Client Protocol
+    whittle acp                   for editors and apps that speak the Agent Client Protocol (with Pi, WHITTLE_PI)
     whittle attach pi             add them to Pi
     whittle attach raycast        add them to Raycast
 
@@ -84,16 +85,20 @@ defmodule Whittle.CLI do
     whittle harness [NAME]        show how a model's answers are checked and put right
     whittle practice [NAME]       have a larger model write examples (--count 500)
     whittle teacher URL           say which larger model, such as http://localhost:8080/v1
+    whittle engine                what runs each size: MLX, llama.cpp, splash, or a server you run
+    whittle engine SIZE KIND [MODEL] [--at URL] [--port N] [--key-from FILE]
+                                  such as: whittle engine tiny llama.cpp unsloth/Qwen3.5-0.8B-GGUF:Q8_0
     whittle review [NAME]         check the examples
     whittle test [NAME]           score a model, or the router: whittle test router
     whittle train [NAME]          switched off for now
 
   Set up
-    whittle setup                 install what runs the models
-    whittle setup medium          download what medium models are made from
+    whittle setup                 start here: says what's missing and sets it up, asking before each download
+        --yes                     agree to everything, for scripts and editors (or --uv, --tiny, --medium, --no-medium)
+    whittle setup medium          download what medium models are made from (also: tiny)
     whittle setup react           install what tries out React code (also: elixir, rust, sql, typescript)
     whittle tables FILE           say what your database's tables are, so queries can be tried
-    whittle check                 is the Mac ready for heavy work?
+    whittle check                 what's set up, what to run next, and is the Mac ready for heavy work?
   """
 
   def main(argv) do
@@ -134,9 +139,11 @@ defmodule Whittle.CLI do
   defp run(["run" | rest]) do
     case OptionParser.parse(rest, strict: [model: :string, file: :string, json: :boolean]) do
       {opts, [request], []} ->
+        name = run_model(request, opts)
+
         # A model that runs commands may have one for it. If not, the others are asked.
-        case commanded(request, opts) do
-          nil -> answered(request, opts)
+        case commanded(request, name, opts) do
+          nil -> answered(request, name, opts)
           plan -> doing(plan, nil, opts[:json])
         end
 
@@ -146,11 +153,7 @@ defmodule Whittle.CLI do
   end
 
   defp run(["route", request]) do
-    d = Decide.pick(request, sort: &Runner.sort/1)
-
-    name = d.model || Decide.words(request)
-    d = if name != d.model, do: Map.merge(Decide.of(name), %{model: name, why: "It's like what that's for."}), else: d
-
+    d = chosen(request)
     IO.puts(:stderr, "#{d.why} It needs #{if d.needs == "none", do: "no model", else: "a #{d.needs} model"}.")
     {:ok, d.model || "none"}
   end
@@ -203,6 +206,15 @@ defmodule Whittle.CLI do
 
     {:ok,
      "Start Pi with:\npi --extension #{file}\n\nThen try: /small what time is it in tokyo\nTo have it every time, copy that file to Pi's own extensions folder."}
+  end
+
+  defp run(["engine"]), do: {:ok, Whittle.Engine.said()}
+
+  defp run(["engine", size, kind | rest]) do
+    case OptionParser.parse(rest, strict: [at: :string, port: :integer, key_from: :string]) do
+      {opts, model, []} when length(model) <= 1 -> Whittle.Engine.put(size, kind, [model: List.first(model)] ++ opts)
+      _ -> {:error, "Try: whittle engine tiny llama.cpp unsloth/Qwen3.5-0.8B-GGUF:Q8_0"}
+    end
   end
 
   defp run(["teacher"]), do: {:ok, Whittle.Teacher.url() || "None yet. Try: whittle teacher http://localhost:8080/v1"}
@@ -391,35 +403,28 @@ defmodule Whittle.CLI do
   defp run(["train" | _]), do: {:error, "Training is switched off for now."}
 
   defp run(["check"]) do
-    for c <- Preflight.checks(), do: IO.puts("#{if c.ok, do: "Ready  ", else: "Not yet"}  #{c.name}: #{c.detail}")
-    :ok
+    {needed, optional} = Enum.split_with(Preflight.parts(), &(not &1.optional))
+
+    {:ok,
+     Enum.join(
+       [
+         "What runs the models\n" <> Preflight.shown(needed),
+         "For some models\n" <> Preflight.shown(optional),
+         "For heavy work, such as whittle practice and whittle test\n" <> Preflight.shown(Preflight.checks())
+       ],
+       "\n\n"
+     )}
   end
 
-  defp run(["setup"]) do
-    dir = Path.join(Models.home(), "worker")
-    File.mkdir_p!(dir)
-    for f <- ["worker.py", "pyproject.toml", "uv.lock"], do: File.cp!(Path.join([Models.priv(), "worker", f]), Path.join(dir, f))
-
-    case System.cmd("uv", ["sync", "--quiet", "--project", dir], stderr_to_stdout: true) do
-      {_, 0} -> {:ok, "Ready."}
-      {out, _} -> {:error, "Couldn't install: #{out}"}
-    end
-  rescue
-    ErlangError -> {:error, "Whittle needs uv: https://docs.astral.sh/uv"}
-  end
-
-  # What's downloaded can't run anything: it's only numbers and words.
-  defp run(["setup", "medium"]) do
-    dir = Path.join(Models.home(), "worker")
-
-    case System.cmd("uv", ["run", "--quiet", "--project", dir, "hf", "download", "--quiet", Models.base(%{"size" => "medium"})],
-           stderr_to_stdout: true
-         ) do
-      {_, 0} -> {:ok, "Medium models are ready."}
-      {out, _} -> {:error, "Couldn't download it: #{String.slice(out, 0, 500)}"}
+  defp run(["setup" | flags]) when flags == [] or hd(flags) |> binary_part(0, 1) == "-" do
+    case OptionParser.parse(flags, strict: [yes: :boolean, uv: :boolean, tiny: :boolean, medium: :boolean]) do
+      # Someone who isn't there can't be asked, so it's no.
+      {opts, [], []} -> Setup.start([ask: if(terminal?(), do: &yes?/1, else: fn _ -> false end)] ++ opts)
+      _ -> {:error, "Try: whittle setup --yes"}
     end
   end
 
+  defp run(["setup", size]) when size in ["tiny", "medium"], do: Setup.download(size)
   defp run(["setup", lab]), do: Lab.setup(lab)
 
   defp run(["retro"]) do
@@ -598,6 +603,9 @@ defmodule Whittle.CLI do
 
   defp yes?(question), do: match?("y" <> _, IO.gets(question))
 
+  # Run from an editor or a script, nobody's there to ask. Packed, this needs Ampoule 0.1.17 or later.
+  defp terminal?, do: :prim_tty.isatty(:stdin) == true
+
   defp tried(port, %{"kind" => "text"} = m, request), do: Whittle.Talk.write(port, m, request)
   defp tried(port, m, request), do: Whittle.Writer.write(port, m, request)
 
@@ -630,21 +638,37 @@ defmodule Whittle.CLI do
     end
   end
 
-  defp commanded(request, opts) do
-    chosen = opts[:model]
-    kits = Enum.map(Kit.all(), & &1["name"])
-
-    cond do
-      chosen in kits -> Kit.plan(request, model: chosen)
-      chosen || opts[:file] -> nil
-      name = Kit.claim(request) -> with {:none, _} <- Kit.plan(request, model: name), do: nil
-      true -> nil
-    end
+  @doc false
+  # Which model `run` hands a request to: --model, or else as `route` picks it.
+  # Looks are left for the runner to list.
+  def run_model(request, opts \\ []) do
+    opts[:model] || if(!Look.asked(request), do: chosen(request, opts[:sort]).model)
   end
 
-  defp answered(request, opts) do
+  # What run and route pick. A small model sorts what isn't plain: the one
+  # `whittle serve` has open, if it's running.
+  defp chosen(request, sort \\ nil) do
+    sort =
+      sort ||
+        fn r ->
+          case Service.sort(r) do
+            {:ok, name} -> name
+            :not_serving -> Runner.sort(r)
+          end
+        end
+
+    Decide.choose(request, sort: sort)
+  end
+
+  # With a file, it's data for a model that answers, not for one that runs commands.
+  defp commanded(request, name, opts) do
+    if name in Enum.map(Kit.all(), & &1["name"]) and (opts[:model] || !opts[:file]),
+      do: Kit.plan(request, model: name)
+  end
+
+  defp answered(request, name, opts) do
     with {:ok, data} <- sample(opts[:file]),
-         {:ok, result} <- ask(request, model: opts[:model], data: data) do
+         {:ok, result} <- ask(request, model: name, data: data) do
       if opts[:json] do
         {:ok, JSON.encode!(result)}
       else
@@ -837,7 +861,12 @@ defmodule Whittle.CLI do
 
   defp start_runner do
     Process.flag(:trap_exit, true)
-    Runner.start_link()
+
+    # Sorting may have started one already.
+    case Runner.start_link() do
+      {:error, {:already_started, pid}} -> {:ok, pid}
+      started -> started
+    end
   end
 
   defp sample(nil), do: {:ok, nil}

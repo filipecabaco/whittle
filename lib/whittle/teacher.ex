@@ -5,22 +5,18 @@ defmodule Whittle.Teacher do
   that runs on this Mac behind an OpenAI-style address, such as llama.cpp,
   Ollama, LM Studio or vLLM. You start it, and say where it is: `whittle teacher URL`.
   """
-  alias Whittle.Models
+  alias Whittle.{Engine, Engine.OpenAI, Models}
 
   @doc "Where it is, or nil."
-  def url, do: with({:ok, text} <- File.read(file()), {:ok, %{"url" => url}} <- JSON.decode(text), do: url, else: (_ -> nil))
+  def url, do: Models.read_json(file(), %{})["url"]
 
   @doc "Says where it is. What it's asked can be about your own work, so it must be on this Mac."
   def use(url) do
-    case URI.new(url) do
-      {:ok, %{scheme: scheme, host: host, userinfo: nil, query: nil}}
-      when scheme in ["http", "https"] and host in ["localhost", "127.0.0.1", "::1"] ->
-        File.mkdir_p!(Models.home())
-        File.write!(file(), JSON.encode!(%{url: String.trim_trailing(url, "/")}))
-        {:ok, "Practice examples will come from #{url}."}
-
-      _ ->
-        {:error, "Give an address on this Mac, such as http://localhost:8080/v1."}
+    if Engine.local?(url) do
+      Models.write_json(file(), %{url: String.trim_trailing(url, "/")})
+      {:ok, "Practice examples will come from #{url}."}
+    else
+      {:error, "Give an address on this Mac, such as http://localhost:8080/v1."}
     end
   end
 
@@ -46,26 +42,15 @@ defmodule Whittle.Teacher do
 
   def ask(messages, opts \\ []) do
     {:ok, [model | _]} = models()
-
-    body = %{
-      model: model,
-      messages: messages,
-      temperature: opts[:temperature] || 0,
-      max_tokens: opts[:most] || 3500,
-      # Models that can think first needn't. Others pay no attention to this.
-      chat_template_kwargs: %{enable_thinking: false}
-    }
-
-    reply = Req.post!(url() <> "/chat/completions", [json: body, receive_timeout: opts[:wait] || 180_000] ++ settings())
-    200 = reply.status
-    get_in(reply.body, ["choices", Access.at(0), "message", "content"])
+    body = %{model: model, messages: messages, temperature: opts[:temperature] || 0, max_tokens: opts[:most] || 3500}
+    {:ok, reply} = OpenAI.chat(url(), body, [receive_timeout: opts[:wait] || 180_000] ++ settings())
+    get_in(reply, ["choices", Access.at(0), "message", "content"])
   end
 
   @doc "Its answer, as a small model's would be. `fields` are what `Whittle.Harness.asking/2` was given."
   def answer(fields, request) do
     with :ok <- ready() do
-      said = for [a, b] <- fields[:examples] || [], m <- [%{role: "user", content: a}, %{role: "assistant", content: b}], do: m
-      messages = [%{role: "system", content: fields[:instructions] || ""} | said] ++ [%{role: "user", content: request}]
+      messages = OpenAI.messages(fields[:instructions], fields[:examples] || [], request)
 
       case ask(messages, most: max(fields[:most] || 200, 1000), wait: 110_000) do
         text when is_binary(text) -> {:ok, text}

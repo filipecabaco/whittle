@@ -141,8 +141,7 @@ defmodule Whittle.Lab do
   # Two steps, each with no more than it needs: one that makes a program, and one that runs it.
   defp rust(code, test) do
     [rustc, linker, sdk] = ready("rust")
-    work = "/private/tmp/whittle/lab-#{Base.encode16(:crypto.strong_rand_bytes(8))}"
-    File.mkdir_p!(work)
+    work = Models.private_dir!("/private/tmp/whittle/lab-#{Base.encode16(:crypto.strong_rand_bytes(8))}")
 
     try do
       tested =
@@ -378,5 +377,5 @@ defmodule Whittle.Lab do
     end
   end
 
-  def dir(lab), do: Path.join([Models.home(), "labs", lab])
+  defp dir(lab), do: Path.join([Models.home(), "labs", lab])
 end

@@ -39,6 +39,17 @@ defmodule Whittle.Share do
   @doc "Where a program is."
   def program(name), do: @programs[name] || name
 
+  # A repository's own settings can have Git run programs, and a folder may not
+  # be one you trust. These switch that off, whatever it says. With diff.external
+  # empty, a plain `git diff` fails instead of running something: use --no-ext-diff.
+  @git_safe ["-c", "core.fsmonitor=false", "-c", "core.pager=cat", "-c", "diff.external=", "-c", "core.hooksPath=/dev/null"]
+
+  @doc "Git's arguments, with what keeps a repository from running programs put first."
+  def git(args), do: @git_safe ++ args
+
+  @doc "What's added to Git's environment: no settings from outside your own."
+  def git_env, do: [{"GIT_CONFIG_NOSYSTEM", "1"}]
+
   ## Adding
 
   @doc "Models in a file, or in a GitHub repository such as `someone/their-models`."
@@ -61,9 +72,9 @@ defmodule Whittle.Share do
     File.mkdir_p!(Path.dirname(dir))
 
     # Links aren't made, so a file can't lead anywhere else.
-    args = ["-c", "core.symlinks=false", "clone", "--quiet", "--depth", "1", "--", "https://github.com/#{repo}", dir]
+    args = git(["-c", "core.symlinks=false", "clone", "--quiet", "--depth", "1", "--", "https://github.com/#{repo}", dir])
 
-    case run.(@programs["git"], args, stderr_to_stdout: true, env: [{"GIT_TERMINAL_PROMPT", "0"}]) do
+    case run.(@programs["git"], args, stderr_to_stdout: true, env: [{"GIT_TERMINAL_PROMPT", "0"} | git_env()]) do
       {_, 0} ->
         case Enum.flat_map(["model.json", "models/*/model.json"], &Path.wildcard(Path.join(dir, &1))) do
           [] -> {:error, "#{repo} has no models. They go in models/NAME/model.json."}
@@ -461,12 +472,8 @@ defmodule Whittle.Share do
   end
 
   defp hash(text), do: :crypto.hash(:sha256, text) |> Base.encode16(case: :lower)
-  defp agreed, do: with({:ok, text} <- File.read(file()), {:ok, %{} = m} <- JSON.decode(text), do: m, else: (_ -> %{}))
-
-  defp save(m) do
-    File.mkdir_p!(Models.home())
-    File.write!(file(), JSON.encode!(m))
-  end
+  defp agreed, do: Models.read_json(file(), %{})
+  defp save(m), do: Models.write_json(file(), m)
 
   defp file, do: Path.join(Models.home(), "added.json")
 

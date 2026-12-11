@@ -1,20 +1,56 @@
 defmodule Whittle.Runner do
   @moduledoc "Answers requests with micro models. Keeps one model process open once it's needed, and takes requests in turn."
   use GenServer
-  alias Whittle.{Decide, Harness, Look, Missed, Models, Router, Shell, Talk, Worker, Writer}
+  alias Whittle.{Decide, Harness, Look, Missed, Models, Shell, Talk, Worker, Writer}
 
   def start_link(opts \\ []), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 
   @doc """
-  Options: :model, to skip the router, and :data, a sample of what the request is about.
+  Options: :model, to skip picking one, and :data, a sample of what the request
+  is about. It's picked as `whittle route` picks, by `Whittle.Decide.choose/2`.
   The answer is only text; nothing here runs it.
   """
-  def ask(request, opts \\ []), do: GenServer.call(__MODULE__, {:ask, request, opts}, 120_000)
+  def ask(request, opts \\ []) do
+    cond do
+      opts[:model] ->
+        GenServer.call(__MODULE__, {:ask, request, opts}, 120_000)
+
+      text = Look.asked(request) ->
+        {:ok, %{model: "looks", answer: text}}
+
+      # In the caller, as sorting is a call to the runner itself.
+      name = Decide.choose(request, sort: &sort/1).model ->
+        GenServer.call(__MODULE__, {:ask, request, Keyword.put(opts, :model, name)}, 120_000)
+
+      true ->
+        missed(request)
+    end
+  end
+
+  @doc "Starts it, if it isn't already. It only opens a model process once one's needed."
+  def started do
+    if Process.whereis(__MODULE__) == nil, do: GenServer.start(__MODULE__, [], name: __MODULE__)
+    :ok
+  end
+
+  @doc """
+  Runs `fun` with the model process it keeps, as `Whittle.Worker.with/1` does
+  with one of its own, so the model needn't load again. One job at a time.
+  """
+  def with(fun) do
+    case GenServer.call(__MODULE__, {:with, fun}, :infinity) do
+      {:ran, result} -> result
+      {:raised, kind, reason, stack} -> :erlang.raise(kind, reason, stack)
+      error -> error
+    end
+  end
 
   @doc "Which model something's for, by asking a small one. Nil if that can't be done."
   def sort(request) do
-    if Process.whereis(__MODULE__) == nil, do: GenServer.start(__MODULE__, [], name: __MODULE__)
-    GenServer.call(__MODULE__, {:sort, request}, 6_000)
+    started()
+
+    # From a job it's running, it would only wait on itself.
+    if Process.whereis(__MODULE__) != self(), do: GenServer.call(__MODULE__, {:sort, request}, 6_000)
   catch
     :exit, _ -> nil
   end
@@ -22,14 +58,16 @@ defmodule Whittle.Runner do
   @impl true
   def init(_) do
     Process.flag(:trap_exit, true)
-    {:ok, fresh(%{port: nil, seen: nil})}
+    {:ok, %{port: nil}}
   end
 
   @impl true
-  def handle_call({:ask, request, opts}, from, s) do
-    case opts[:model] == nil && Look.asked(request) do
-      text when is_binary(text) -> {:reply, {:ok, %{model: "looks", answer: text}}, s}
-      _ -> pick(request, opts, from, fresh(s))
+  def handle_call({:ask, request, opts}, _, s) do
+    with {:ok, model} <- Models.get(opts[:model]),
+         {:ok, port} <- worker(s.port) do
+      {:reply, reply(opts[:model], answer(port, model, request, opts[:data])), %{s | port: port}}
+    else
+      error -> {:reply, error, s}
     end
   end
 
@@ -40,13 +78,20 @@ defmodule Whittle.Runner do
     end
   end
 
-  defp pick(request, opts, _, s) do
-    with {:ok, name} <- choose(s.router, request, opts),
-         {:ok, model} <- Models.get(name),
-         {:ok, port} <- worker(s.port) do
-      {:reply, reply(name, answer(port, model, request, opts[:data])), %{s | port: port}}
-    else
-      error -> {:reply, error, s}
+  def handle_call({:with, fun}, _, s) do
+    case worker(s.port) do
+      {:ok, port} ->
+        ran =
+          try do
+            {:ran, fun.(port)}
+          catch
+            kind, reason -> {:raised, kind, reason, __STACKTRACE__}
+          end
+
+        {:reply, ran, %{s | port: port}}
+
+      error ->
+        {:reply, error, s}
     end
   end
 
@@ -57,36 +102,15 @@ defmodule Whittle.Runner do
   @impl true
   def terminate(_, s), do: Worker.close(s.port)
 
-  # Started once something needs answering.
+  # Started once something needs answering, and again if it stopped while it was.
   defp worker(nil), do: Worker.open()
-  defp worker(port), do: {:ok, port}
+  defp worker(port), do: if(Port.info(port), do: {:ok, port}, else: Worker.open())
 
   defp reply(name, {:ok, answer}), do: {:ok, %{model: name, answer: answer}}
   defp reply(_, error), do: error
 
-  # The router is rebuilt when a model, or what's known about one, changes.
-  defp fresh(s) do
-    seen =
-      for file <- Path.wildcard(Path.join(Models.home(), "models/*/{model.json,requests.txt,practice.jsonl}")),
-          {:ok, stat} <- [File.stat(file)],
-          do: {file, stat.mtime, stat.size}
-
-    if seen == s.seen, do: s, else: Map.merge(s, %{router: Router.build(), seen: seen})
-  end
-
   defp input(request, nil), do: "Request: #{request}"
   defp input(request, data), do: "#{data}\n\nRequest: #{request}"
-
-  defp choose(router, request, opts) do
-    if opts[:model] do
-      {:ok, opts[:model]}
-    else
-      case Router.pick(router, Router.text(request, opts[:data])) do
-        {nil, _} -> missed(request)
-        {name, _} -> {:ok, name}
-      end
-    end
-  end
 
   # Failing to note it shouldn't hide the answer.
   defp missed(request) do

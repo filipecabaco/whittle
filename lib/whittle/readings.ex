@@ -50,8 +50,28 @@ defmodule Whittle.Readings do
     end
   end
 
-  def title("cpu"), do: "CPU"
-  def title(name) when name in @names, do: String.capitalize(name)
+  @doc """
+  `read` given each name, in order. Some take a while, so they're read side by
+  side. What goes wrong in one goes wrong here, as if read in turn.
+  """
+  def each(names, read) do
+    names
+    |> Task.async_stream(
+      fn name ->
+        try do
+          {:ok, read.(name)}
+        catch
+          kind, reason -> {:raised, kind, reason, __STACKTRACE__}
+        end
+      end,
+      timeout: :infinity,
+      max_concurrency: max(length(names), 1)
+    )
+    |> Enum.map(fn
+      {:ok, {:ok, reading}} -> reading
+      {:ok, {:raised, kind, reason, stack}} -> :erlang.raise(kind, reason, stack)
+    end)
+  end
 
   @doc "Reads one thing: `{:numbers, item}`, `{:list, items}` or `{:status, title, subtitle}`."
   def read(name, opts \\ [], run \\ &run/2)

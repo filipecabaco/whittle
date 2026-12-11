@@ -15,6 +15,12 @@ defmodule Whittle.Router do
 
   @doc "Learns the known requests. Build it once and keep it."
   def build(known \\ known(Models.all())) do
+    # Working out the cut takes a while, and the same requests come again and
+    # again, so a few are kept. Others that land in the same place replace them.
+    Models.remember({__MODULE__, :erlang.phash2(known, 8)}, known, fn -> built(known) end)
+  end
+
+  defp built(known) do
     texts = Enum.map(known, &elem(&1, 0))
     rarity = texts |> Enum.flat_map(&Map.keys(pieces(&1))) |> Enum.frequencies()
     weigh = %{rarity: rarity, count: length(texts)}

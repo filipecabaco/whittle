@@ -1,0 +1,187 @@
+defmodule Whittle.SetupTest do
+  use ExUnit.Case
+  alias Whittle.{Engine, Models, Preflight, Setup}
+
+  setup do: {:ok, home: Whittle.TestEnv.home("setup")}
+
+  # Does what uv would, without going anywhere, and says what it was asked.
+  defp uv(home, fail \\ nil) do
+    me = self()
+
+    fn args ->
+      send(me, {:uv, args})
+
+      cond do
+        fail && hd(args) == fail ->
+          {"no network", 1}
+
+        args == ["get"] ->
+          File.mkdir_p!(Path.join(home, "bin"))
+          File.write!(Path.join(home, "bin/uv"), "")
+          {"", 0}
+
+        hd(args) == "sync" ->
+          File.mkdir_p!(Path.join(home, "worker/.venv/bin"))
+          File.write!(Path.join(home, "worker/.venv/bin/python"), "")
+          {"", 0}
+
+        true ->
+          {"", 0}
+      end
+    end
+  end
+
+  defp asked(answers) do
+    me = self()
+
+    fn question ->
+      send(me, {:asked, question})
+      Enum.find_value(answers, false, fn {about, yes} -> question =~ about && yes end)
+    end
+  end
+
+  defp said(lines), do: fn line -> send(lines, {:said, line}) end
+
+  defp ran do
+    receive do
+      {:uv, ["sync" | _]} -> [:mlx | ran()]
+      {:uv, ["get"]} -> [:uv | ran()]
+      {:uv, ["run" | args]} -> [List.last(args) | ran()]
+    after
+      0 -> []
+    end
+  end
+
+  defp questions do
+    receive do
+      {:asked, q} -> [q | questions()]
+    after
+      0 -> []
+    end
+  end
+
+  test "with nobody there, nothing is asked, and only MLX, which was asked for, is installed", %{home: home} do
+    assert {:ok, tries} = Setup.start(run: uv(home), find: fn _ -> "/somewhere/uv" end, say: said(self()))
+    assert ran() == [:mlx]
+    assert Setup.mlx?()
+    assert tries =~ ~s(whittle run "what time is it in tokyo")
+    assert tries =~ "Not set up yet. When you want it:\n  whittle setup tiny\n  whittle setup medium"
+    assert tries =~ "whittle check"
+    refute tries =~ "turn this into json"
+    assert_received {:said, "What runs the models:\n" <> shown}
+    assert shown =~ "Not yet  MLX: Not installed, about 400 MB"
+    refute shown =~ "Next:"
+  end
+
+  test "uv is only got when someone says so, and nothing else can be done without it", %{home: home} do
+    assert {:ok, tries} = Setup.start(run: uv(home), find: fn _ -> nil end, ask: asked([]), say: said(self()))
+    assert ran() == []
+    assert [q] = questions()
+    assert q =~ "uv isn't here" and q =~ "about 20 MB" and q =~ Path.join(home, "bin")
+    assert tries =~ "whittle setup --uv"
+    refute tries =~ "whittle setup tiny"
+    refute Setup.mlx?()
+  end
+
+  test "each download is asked about first, saying how big it is and what it's for", %{home: home} do
+    assert {:ok, tries} =
+             Setup.start(
+               run: uv(home),
+               find: fn _ -> nil end,
+               ask: asked([{"uv isn't here", true}, {"medium", true}]),
+               say: said(self())
+             )
+
+    assert ran() == [:uv, :mlx, Models.base(%{"size" => "medium"})]
+    assert [uv, tiny, medium] = questions()
+    assert uv =~ "[y/N]"
+    assert tiny =~ "tiny model (about 1.7 GB)" and tiny =~ "pick a command"
+    assert medium =~ "medium model (about 3 GB)" and medium =~ "to-json"
+    assert Setup.uv(fn _ -> nil end) == Path.join(home, "bin/uv")
+    assert Setup.downloaded?("medium")
+    refute Setup.downloaded?("tiny")
+    assert tries =~ "turn this into json"
+    assert tries =~ "whittle setup tiny"
+    refute tries =~ "whittle setup medium"
+  end
+
+  test "--yes does it all without asking, and what's done isn't done again", %{home: home} do
+    never = fn q -> flunk("asked: #{q}") end
+    assert {:ok, tries} = Setup.start(run: uv(home), find: fn _ -> nil end, ask: never, yes: true, say: said(self()))
+    assert ran() == [:uv, :mlx, Models.base(%{"size" => "tiny"}), Models.base(%{"size" => "medium"})]
+    refute tries =~ "Not set up yet"
+
+    assert {:ok, _} = Setup.start(run: uv(home), find: fn _ -> nil end, ask: never, say: said(self()))
+    assert ran() == []
+  end
+
+  test "a flag says yes or no to one, whatever --yes says", %{home: home} do
+    assert {:ok, _} = Setup.start(run: uv(home), find: fn _ -> "/x/uv" end, yes: true, medium: false, say: said(self()))
+    assert ran() == [:mlx, Models.base(%{"size" => "tiny"})]
+  end
+
+  test "what goes wrong is said, and stops it", %{home: home} do
+    assert {:error, "Couldn't install MLX: no network"} =
+             Setup.start(run: uv(home, "sync"), find: fn _ -> "/x/uv" end, yes: true, say: said(self()))
+
+    assert ran() == [:mlx]
+    assert {:error, "Install MLX first. Run: whittle setup"} = Setup.download("medium", uv(home))
+  end
+
+  test "whittle check says what to run next for each that isn't ready", %{home: home} do
+    parts = Preflight.parts(find: fn _ -> nil end)
+    assert Enum.map(parts, & &1.id) == [:uv, :mlx, :tiny, :medium, :labs, :larger]
+    shown = Preflight.shown(parts)
+    assert shown =~ "Not yet  uv: Not found, about 20 MB\n           Next: whittle setup"
+    assert shown =~ "Not yet  Medium model: Not downloaded, about 3 GB\n           Next: whittle setup medium"
+    assert shown =~ "Next: whittle setup react"
+    assert shown =~ "Next: whittle teacher http://localhost:8080/v1"
+
+    # Another engine needs nothing downloaded.
+    Engine.put("medium", "openai", at: "http://localhost:11434/v1", model: "qwen3.5:4b")
+    assert {:ok, _} = Setup.mlx(uv(home))
+    shown = Preflight.shown(Preflight.parts(find: fn _ -> "/x/uv" end))
+    assert shown =~ "Ready    Medium model: Runs on openai"
+    assert shown =~ "Ready    MLX: Installed"
+    refute shown =~ "Next: whittle setup\n"
+  end
+
+  defmodule Releases do
+    import Plug.Conn
+    def init(opts), do: opts
+
+    def call(%{path_info: [file]} = conn, files) do
+      case files[file] do
+        nil -> send_resp(conn, 404, "")
+        body -> send_resp(conn, 200, body)
+      end
+    end
+  end
+
+  # uv.sh is Whittle's own, so the packed binary may run it, and the uv it gets.
+  test "uv is got from its release, only if it matches its SHA-256", %{home: home} do
+    tar = Path.join(home, "uv.tar.gz")
+    File.mkdir_p!(home)
+    :ok = :erl_tar.create(~c"#{tar}", [{~c"uv-aarch64-apple-darwin/uv", "#!/bin/sh\necho uv 9.9\n"}], [:compressed])
+    body = File.read!(tar)
+    name = "uv-aarch64-apple-darwin.tar.gz"
+    sum = :crypto.hash(:sha256, body) |> Base.encode16(case: :lower)
+
+    for {sha, ok} <- [{"#{String.duplicate("0", 64)}  #{name}\n", false}, {"#{sum}  #{name}\n", true}] do
+      files = %{name => body, "#{name}.sha256" => sha}
+      server = start_supervised!({Bandit, plug: {Releases, files}, port: 0, ip: :loopback, startup_log: false}, id: :releases)
+      {:ok, {_, port}} = ThousandIsland.listener_info(server)
+      Whittle.TestEnv.put(%{"WHITTLE_UV_URL" => "http://127.0.0.1:#{port}"})
+
+      if ok do
+        assert {:ok, "uv is in " <> _} = Setup.get_uv()
+        assert File.read!(Path.join(home, "bin/uv")) =~ "uv 9.9"
+      else
+        assert {:error, "Couldn't get uv: uv's SHA-256 didn't match" <> _} = Setup.get_uv()
+        refute File.exists?(Path.join(home, "bin/uv"))
+      end
+
+      stop_supervised!(:releases)
+    end
+  end
+end

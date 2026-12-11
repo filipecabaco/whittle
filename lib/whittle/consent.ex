@@ -16,6 +16,9 @@ defmodule Whittle.Consent do
   @doc "Notes a Pi's token, if it's whoever starts Pi saying so."
   def trust(key, token, server \\ __MODULE__), do: GenServer.call(server, {:trust, key, token})
 
+  @doc "Whether `key` is the one in `pi-key`, so it.s from whoever starts Pi."
+  def key?(key, server \\ __MODULE__), do: GenServer.call(server, {:key?, key})
+
   @doc "Whether something's from Pi itself, or somewhere else in its sandbox."
   def trusted?(token, server \\ __MODULE__), do: GenServer.call(server, {:trusted?, token})
 
@@ -26,9 +29,7 @@ defmodule Whittle.Consent do
   def allow(what, how, server \\ __MODULE__), do: GenServer.call(server, {:allow, what, how})
 
   @doc "What's always allowed."
-  def always(file \\ file()) do
-    with {:ok, text} <- File.read(file), {:ok, list} when is_list(list) <- JSON.decode(text), do: list, else: (_ -> [])
-  end
+  def always(file \\ file()), do: Models.read_json(file, [])
 
   def forget, do: File.rm(file())
 
@@ -52,13 +53,13 @@ defmodule Whittle.Consent do
       else: {:reply, false, s}
   end
 
+  def handle_call({:key?, key}, _, s), do: {:reply, same?(key, s.key), s}
   def handle_call({:trusted?, token}, _, s), do: {:reply, good?(token) and Enum.any?(s.tokens, &same?(&1, token)), s}
   def handle_call({:allowed?, what}, _, s), do: {:reply, what in s.now or what in always(s.file), s}
   def handle_call({:allow, what, :now}, _, s), do: {:reply, :ok, %{s | now: [what | s.now]}}
 
   def handle_call({:allow, what, :always}, _, s) do
-    File.mkdir_p!(Path.dirname(s.file))
-    File.write!(s.file, JSON.encode!(Enum.uniq(always(s.file) ++ [what])))
+    Models.write_json(s.file, Enum.uniq(always(s.file) ++ [what]))
     {:reply, :ok, s}
   end
 

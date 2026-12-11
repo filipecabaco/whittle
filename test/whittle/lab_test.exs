@@ -5,11 +5,7 @@ defmodule Whittle.LabTest do
   # It's slow to install, so these run once it has been: whittle setup react
   if not File.exists?(Path.expand("~/.whittle/labs/react/ready")), do: @moduletag(:skip)
 
-  setup do
-    old = System.get_env("WHITTLE_HOME")
-    System.put_env("WHITTLE_HOME", Path.expand("~/.whittle"))
-    on_exit(fn -> if(old, do: System.put_env("WHITTLE_HOME", old), else: System.delete_env("WHITTLE_HOME")) end)
-  end
+  setup do: Whittle.TestEnv.put(%{"WHITTLE_HOME" => Path.expand("~/.whittle")})
 
   test "code that works, and code that doesn't" do
     good = "export default function App() { return <p>Hi</p>; }"
@@ -109,11 +105,7 @@ for lab <- ~w(elixir rust sql typescript) do
       "sql" => "selec 1"
     }
 
-    setup do
-      old = System.get_env("WHITTLE_HOME")
-      System.put_env("WHITTLE_HOME", Path.expand("~/.whittle"))
-      on_exit(fn -> if(old, do: System.put_env("WHITTLE_HOME", old), else: System.delete_env("WHITTLE_HOME")) end)
-    end
+    setup do: Whittle.TestEnv.put(%{"WHITTLE_HOME" => Path.expand("~/.whittle")})
 
     test "#{lab}: what works, and what doesn't" do
       {code, yes, no} = @right[@lab]

@@ -4,32 +4,52 @@ defmodule Whittle.MCP do
   https://modelcontextprotocol.io. It starts `whittle mcp`, and they exchange
   lines of JSON.
 
-  Whoever's asking is another model, so it only ever looks. It's refused
-  whatever changes something, goes online, or uses your accounts: those are for
-  a person to ask for. See `Whittle.Desk`.
+  Whoever's asking is another model, so `small_model` only ever looks. It's
+  refused whatever changes something, goes online, or uses your accounts: those
+  are for a person to ask for. See `Whittle.Desk`.
+
+  `local_agent` takes a whole task, as `whittle acp` does: see
+  `Whittle.MCP.Agent`. What it'd change is put to the person, through the
+  client, and refused if the client can't ask them.
   """
-  alias Whittle.{Decide, Desk, Models, Runner}
+  alias Whittle.{ACP, Decide, Desk, MCP.Agent, Models, Runner}
 
   @versions ~w(2025-11-25 2025-06-18 2025-03-26 2024-11-05)
   @most 200_000
 
   @doc "Serves until the other end goes away."
   def serve do
-    # Only the protocol may go to stdout.
-    Logger.configure(level: :none)
-
-    IO.stream(:stdio, :line)
-    |> Enum.each(fn line ->
-      with %{} = reply <- handle(line), do: IO.write([JSON.encode!(reply), "\n"])
-    end)
+    ACP.listen()
+    # Small models share the Runner's model process, so one needn't load again each time.
+    Runner.started()
+    loop()
   end
+
+  defp loop do
+    receive do
+      {kind, line} when kind in [:line, :later] ->
+        with %{} = reply <- handle(line), do: write(reply)
+        loop()
+
+      :done ->
+        :ok
+
+      _ ->
+        loop()
+    end
+  end
+
+  defp write(message), do: IO.write([JSON.encode!(message), "\n"])
 
   @doc "The reply to one line, or nil if it needs none. `ask` is for tests."
   def handle(line, ask \\ &ask/1) do
     case JSON.decode(line) do
       {:ok, %{"method" => method, "id" => id} = m} when is_binary(method) ->
-        case reply(method, if(is_map(m["params"]), do: m["params"], else: %{}), ask) do
-          {:error, code, why} -> %{jsonrpc: "2.0", id: id, error: %{code: code, message: why}}
+        # The request's own id goes along, so a stop for it can be told apart.
+        params = Map.put(map(m["params"]), "_id", id)
+
+        case reply(method, params, ask) do
+          {:error, code, why} -> error(id, code, why)
           result -> %{jsonrpc: "2.0", id: id, result: result}
         end
 
@@ -38,28 +58,41 @@ defmodule Whittle.MCP do
         nil
 
       {:ok, _} ->
-        %{jsonrpc: "2.0", id: nil, error: %{code: -32600, message: "That isn't a request."}}
+        error(nil, -32600, "That isn't a request.")
 
       _ ->
-        if String.trim(line) != "", do: %{jsonrpc: "2.0", id: nil, error: %{code: -32700, message: "That isn't JSON."}}
+        if String.trim(line) != "", do: error(nil, -32700, "That isn't JSON.")
     end
   end
 
+  defp error(id, code, why), do: %{jsonrpc: "2.0", id: id, error: %{code: code, message: why}}
+  defp map(m) when is_map(m), do: m
+  defp map(_), do: %{}
+
   defp reply("initialize", params, _) do
+    # Whether the client can put a question to its person.
+    Process.put({__MODULE__, :elicit}, is_map(params["capabilities"]) and is_map(params["capabilities"]["elicitation"]))
+
     %{
       protocolVersion: if(params["protocolVersion"] in @versions, do: params["protocolVersion"], else: hd(@versions)),
       capabilities: %{tools: %{}},
       serverInfo: %{name: "whittle", version: to_string(Application.spec(:whittle, :vsn))},
       instructions:
-        "Small models on this Mac, which cost nothing to ask and send nothing anywhere. Before working out something they do, such as a time in another place, this Mac's battery or disk, what Docker is running, or turning text into JSON, ask with small_model. If it can't, do it yourself."
+        "Small models on this Mac, which cost nothing to ask and send nothing anywhere. Before working out something they do, such as a time in another place, this Mac's battery or disk, what Docker is running, or turning text into JSON, ask with small_model. If it can't, do it yourself. For a whole self-contained task in a folder (write a test, rename across files, summarise a folder), local_agent hands it to Whittle's agent on this Mac, so it costs you only the answer."
     }
   end
 
   defp reply("ping", _, _), do: %{}
   defp reply("tools/list", _, _), do: %{tools: tools()}
 
+  defp reply("tools/call", %{"name" => "local_agent"} = params, _) do
+    if Process.get({__MODULE__, :busy}),
+      do: wrong("The local agent is busy with another task."),
+      else: agent(params)
+  end
+
   defp reply("tools/call", %{"name" => name} = params, ask) do
-    call(name, if(is_map(params["arguments"]), do: params["arguments"], else: %{}), ask)
+    call(name, map(params["arguments"]), ask)
   rescue
     _ -> wrong("Whittle couldn't do that.")
   catch
@@ -67,6 +100,22 @@ defmodule Whittle.MCP do
   end
 
   defp reply(method, _, _), do: {:error, -32601, "Whittle doesn't do #{String.slice(method, 0, 50)}."}
+
+  # Only the call that took it lets it go, not one turned away meanwhile.
+  defp agent(params) do
+    Process.put({__MODULE__, :busy}, true)
+    token = get_in(params, ["_meta", "progressToken"])
+    io = %{elicit: &elicit/1, progress: &progress(token, &1), line: &meanwhile(&1, params)}
+
+    case Agent.run(map(params["arguments"]), io) do
+      {:ok, text, data} -> right(if(text == "", do: "Done.", else: text), data)
+      {:error, why} -> wrong(why)
+    end
+  rescue
+    _ -> wrong("Whittle couldn't do that.")
+  after
+    Process.delete({__MODULE__, :busy})
+  end
 
   ## Tools
 
@@ -92,6 +141,27 @@ defmodule Whittle.MCP do
         annotations: safe
       },
       %{
+        name: "local_agent",
+        title: "Hand a task to the local agent",
+        description:
+          "Hands a whole, self-contained task to Whittle's agent on this Mac, so you spend no tokens on it beyond the answer: a small model if one does it, or else Pi with the local large model, working in `folder`. It can read and change files there, and asks the person you're working for before it starts the large model or changes anything else. Good for: writing a test, a rename across files, summarising a folder, drafting a doc. Not for work that needs what you know from this conversation: say all it needs in `task`. Returns what it said and what it did.",
+        inputSchema: %{
+          type: "object",
+          properties: %{
+            task: %{type: "string", description: "The whole task, with everything it needs to know."},
+            folder: %{type: "string", description: "The full path of the folder to work in, usually the project."},
+            folders: %{type: "array", items: %{type: "string"}, description: "Other folders it may need, as full paths."},
+            model: %{
+              type: "string",
+              enum: ["large" | names()],
+              description: "A small model to use, or large for Pi. Leave out to have Whittle pick."
+            }
+          },
+          required: ["task", "folder"]
+        },
+        annotations: %{readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false}
+      },
+      %{
         name: "pick_model",
         title: "Which model would do",
         description:
@@ -107,6 +177,67 @@ defmodule Whittle.MCP do
         annotations: safe
       }
     ]
+  end
+
+  # Puts a question to the client's person, if it can. Whatever else it says meanwhile waits.
+  defp elicit(message) do
+    if Process.get({__MODULE__, :elicit}) do
+      id = "whittle-ask-#{System.unique_integer([:positive])}"
+      go = %{type: "boolean", title: "Go ahead", default: false}
+
+      write(%{
+        jsonrpc: "2.0",
+        id: id,
+        method: "elicitation/create",
+        params: %{message: plain_words(message), requestedSchema: %{type: "object", properties: %{go: go}, required: ["go"]}}
+      })
+
+      answered(id, [])
+    else
+      false
+    end
+  end
+
+  # Part of it may be a model's, so nothing in it can hide or redraw what the person reads.
+  defp plain_words(message),
+    do: message |> String.replace(~r/\p{Cf}|(?![\n\t])\p{Cc}/u, "") |> String.replace(~r/\n{3,}/, "\n\n") |> String.slice(0, 2000)
+
+  defp answered(id, kept) do
+    receive do
+      {:line, line} ->
+        case JSON.decode(line) do
+          {:ok, %{"id" => ^id} = m} when not is_map_key(m, "method") ->
+            for l <- Enum.reverse(kept), do: send(self(), {:later, l})
+            match?(%{"result" => %{"action" => "accept", "content" => %{"go" => true}}}, m)
+
+          _ ->
+            answered(id, [line | kept])
+        end
+
+      :done ->
+        for l <- Enum.reverse(kept), do: send(self(), {:later, l})
+        send(self(), :done)
+        false
+    end
+  end
+
+  defp progress(nil, _), do: :ok
+
+  defp progress(token, said) do
+    n = Process.put({__MODULE__, :step}, (Process.get({__MODULE__, :step}) || 0) + 1) || 0
+    write(%{jsonrpc: "2.0", method: "notifications/progress", params: %{progressToken: token, progress: n + 1, message: said}})
+  end
+
+  # While the agent works: a stop for this call cancels it, and anything else is answered.
+  defp meanwhile(line, call) do
+    case JSON.decode(line) do
+      {:ok, %{"method" => "notifications/cancelled", "params" => %{"requestId" => _} = p}} ->
+        if p["requestId"] == call["_id"], do: :cancel, else: :ok
+
+      _ ->
+        with %{} = reply <- handle(line), do: write(reply)
+        :ok
+    end
   end
 
   defp names, do: for(g <- Decide.all(), m <- g.models, m.name not in ["widget-maker", "screen-maker"], do: m.name)

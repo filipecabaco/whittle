@@ -34,6 +34,14 @@ defmodule Whittle.MissedTest do
     assert requests() == ["Keep me"]
   end
 
+  test "a model changed on disk is seen at once, even at the same size" do
+    :ok = Models.start("wombat", "Frobnicate it slowly")
+    assert [%{"about" => "Frobnicate it slowly"}] = Models.drafts()
+    file = Models.work("wombat", "model.json")
+    File.write!(file, String.replace(File.read!(file), "slowly", "warmly"))
+    assert [%{"about" => "Frobnicate it warmly"}] = Models.drafts()
+  end
+
   test "a new model can't answer, or affect the others, until it's built" do
     for r <- ["undo my last git commit", "show the git log", "push this git branch"], do: Missed.add(r)
     before = Router.build()

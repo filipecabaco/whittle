@@ -64,8 +64,8 @@ defmodule Whittle.Index do
   @doc "The address of a listed model's file, at the commit it's pinned to."
   def address(e), do: "https://raw.githubusercontent.com/#{e["repo"]}/#{e["commit"]}/#{e["path"]}"
 
-  @doc "A listed model's text, if it's what was listed."
-  def download(e, get \\ &get/1) do
+  # A listed model's text, if it's what was listed.
+  defp download(e, get) do
     with {:ok, text} <- get.(address(e)) do
       if sha256(text) == e["sha256"],
         do: {:ok, text},

@@ -58,8 +58,7 @@ defmodule Whittle.Actions do
 
     case cmd.("/usr/bin/perl", ["-e", @detach | args]) do
       {pid, 0} ->
-        File.mkdir_p!(Models.home())
-        File.write!(awake_file(), JSON.encode!(%{pid: String.trim(pid), command: Enum.join(args, " ")}))
+        Models.write_json(awake_file(), %{pid: String.trim(pid), command: Enum.join(args, " ")})
         {:ok, "Staying awake for #{length_of(minutes)}."}
 
       _ ->

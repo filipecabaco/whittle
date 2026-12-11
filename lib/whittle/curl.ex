@@ -15,8 +15,6 @@ defmodule Whittle.Curl do
   @host ~S"(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}"
   @said_key ~r/\b(?:with|using)\s+(?:my|the)\s+(?:key|token|login)\b/i
 
-  def program, do: @curl
-
   ## From a request
 
   @doc "The address in a request, or nil."
@@ -212,8 +210,8 @@ defmodule Whittle.Curl do
     end
   end
 
-  @doc "What's to be sent, as JSON or nil, and the request without it."
-  def data(request) do
+  # What's to be sent, as JSON or nil, and the request without it.
+  defp data(request) do
     case json(request) do
       {said, body} -> {body, String.replace(request, said, " ", global: false)}
       nil -> pairs(request)

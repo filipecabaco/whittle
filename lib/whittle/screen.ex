@@ -214,8 +214,8 @@ defmodule Whittle.Screen do
     plan |> remembered(fields, fn -> pick.(fields, hd(rows)) end) |> checked(fields, rows)
   end
 
-  @doc "A layout with only what suits the rows. There's always a title."
-  def checked(layout, fields, rows) do
+  # A layout with only what suits the rows. There's always a title.
+  defp checked(layout, fields, rows) do
     named = fn pattern, part -> Enum.filter(fields, &(&1 =~ pattern and suits?(part, &1, rows))) end
 
     # Some names leave no doubt. A field the model put elsewhere may then be spare.
@@ -294,12 +294,8 @@ defmodule Whittle.Screen do
     end
   end
 
-  defp load, do: with({:ok, text} <- File.read(file()), {:ok, %{} = m} <- JSON.decode(text), do: m, else: (_ -> %{}))
-
-  defp save(m) do
-    File.mkdir_p!(Models.home())
-    File.write!(file(), JSON.encode!(m))
-  end
+  defp load, do: Models.read_json(file(), %{})
+  defp save(m), do: Models.write_json(file(), m)
 
   defp file, do: Path.join(Models.home(), "screens.json")
 

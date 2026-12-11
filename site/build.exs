@@ -15,8 +15,61 @@ defmodule Site do
   def blind?(name), do: name in @blind
 
   def needs("none"), do: "No model"
-  def needs(size), do: size |> String.capitalize()
+  def needs(size), do: String.capitalize(size)
+
+  # Some models say what they're for in lower case. The page starts each with a capital.
+  def sentence(nil), do: ""
+  def sentence(<<first::utf8, rest::binary>>), do: String.upcase(<<first::utf8>>) <> rest
 end
+
+# What Whittle said, copied from runs of this repository on 11 December 2026:
+# `whittle route` for the why, and for the answer `whittle run` (`--model NAME`
+# for the medium ones) or the command `whittle do` picks. Change them only by
+# running them again.
+examples = [
+  %{
+    request: "what time is 3pm in tokyo in lisbon",
+    model: "timezone",
+    needs: "none",
+    why: "That's plainly what it asks. It needs no model.",
+    answer: "Tokyo: 15:00, Sat 12 Dec\nLisbon: 06:00, Sat 12 Dec\nHere: 06:00, Sat 12 Dec"
+  },
+  %{
+    request: "which docker containers are running",
+    model: "docker",
+    needs: "tiny",
+    why: "It's like what that's for. It needs a tiny model.",
+    answer: "It picks one command from its list, and runs it straight away, as it only looks:\ndocker ps --format 'table {{.Names}}\\t{{.Status}}\\t{{.Ports}}'"
+  },
+  %{
+    request: "name and age as json from: Ana is 30 and lives in Porto",
+    model: "to-json",
+    needs: "medium",
+    why: "That's plainly what it asks. It needs a medium model.",
+    answer: ~s({"name": "Ana", "age": 30})
+  },
+  %{
+    request: "triage: the export button crashes the app when the file is over 2 GB",
+    model: "triage",
+    needs: "medium",
+    why: "That's plainly what it asks. It needs a medium model.",
+    answer: "bug"
+  },
+  %{
+    request: "in plain words: the endpoint is idempotent, so retries are safe",
+    model: "plain",
+    needs: "medium",
+    why: "That's plainly what it asks. It needs a medium model.",
+    answer: "If you try the request again, it will not cause errors."
+  },
+  %{
+    request: "refactor the parser so it streams",
+    model: nil,
+    needs: "large",
+    why: "It looks like work for a larger one. It needs a large model.",
+    answer: "No small model takes it. It's left to the large model you run, such as Pi through whittle acp."
+  }
+]
 
 groups = Whittle.Decide.all()
 {:ok, shared} = Whittle.Index.parse(File.read!("docs/index.json"))
@@ -24,13 +77,25 @@ count = groups |> Enum.flat_map(& &1.models) |> length()
 
 html =
   EEx.eval_file("site/index.html.eex",
-    assigns: [groups: groups, shared: shared, count: count, shared_json: shared |> JSON.encode!() |> String.replace("<", "\\u003c")],
+    assigns: [
+      groups: groups,
+      shared: shared,
+      count: count,
+      examples: examples,
+      # Changes when the CSS or script does, so a browser doesn't keep an old copy.
+      v: :crypto.hash(:sha256, File.read!("site/style.css") <> File.read!("site/app.js")) |> Base.encode16(case: :lower) |> binary_part(0, 8),
+      shared_json: shared |> JSON.encode!() |> String.replace("<", "\\u003c")
+    ],
     engine: EEx.SmartEngine
   )
 
 File.write!("docs/index.html", html)
 File.cp!("site/style.css", "docs/style.css")
 File.cp!("site/app.js", "docs/app.js")
+# Fonts, the logo and the social card. Nothing on the page comes from anywhere else.
+File.rm_rf!("docs/assets")
+File.cp_r!("site/assets", "docs/assets")
+File.cp!("site/assets/brand/favicon.ico", "docs/favicon.ico")
 # GitHub Pages shouldn't run it through Jekyll.
 File.write!("docs/.nojekyll", "")
 File.rm_rf!(home)

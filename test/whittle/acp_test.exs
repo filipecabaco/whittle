@@ -4,15 +4,8 @@ defmodule Whittle.ACPTest do
   alias Whittle.ACP.Answer
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "acp test #{System.unique_integer([:positive])}")
-    old = System.get_env("WHITTLE_HOME")
-    System.put_env("WHITTLE_HOME", dir)
+    dir = Whittle.TestEnv.home("acp")
     Process.flag(:trap_exit, true)
-
-    on_exit(fn ->
-      if old, do: System.put_env("WHITTLE_HOME", old), else: System.delete_env("WHITTLE_HOME")
-      File.rm_rf!(dir)
-    end)
 
     {:ok, dir: dir}
   end

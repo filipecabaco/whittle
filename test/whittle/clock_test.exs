@@ -2,18 +2,7 @@ defmodule Whittle.ClockTest do
   use ExUnit.Case
   alias Whittle.{Clock, Kit}
 
-  setup do
-    dir = Path.join(System.tmp_dir!(), "clock test #{System.unique_integer([:positive])}")
-    old = System.get_env("WHITTLE_HOME")
-    System.put_env("WHITTLE_HOME", dir)
-
-    on_exit(fn ->
-      if old, do: System.put_env("WHITTLE_HOME", old), else: System.delete_env("WHITTLE_HOME")
-      File.rm_rf!(dir)
-    end)
-
-    :ok
-  end
+  setup do: {:ok, dir: Whittle.TestEnv.home("clock")}
 
   # The Mac's own date, with the time stopped at noon in Lisbon on Friday 11 December 2026.
   defp run("/usr/bin/readlink", _), do: {"/var/db/timezone/zoneinfo/Europe/Lisbon\n", 0}

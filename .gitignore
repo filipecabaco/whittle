@@ -13,3 +13,13 @@ erl_crash.dump
 !/.claude/
 /.claude/*
 !/.claude/skills/
+
+# Built by site/build.exs, here and in CI. docs/index.json and docs/install.sh are sources.
+/docs/index.html
+/docs/style.css
+/docs/app.js
+/docs/assets/
+/docs/favicon.ico
+/docs/.nojekyll
+# Notes and screenshots from design reviews.
+/.impeccable/review/

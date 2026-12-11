@@ -10,7 +10,7 @@ exports.default = function Recent() {
   const refresh = () => setItems(recent());
 
   useEffect(() => {
-    fetch("http://127.0.0.1:4748/models", { signal: AbortSignal.timeout(1000) }).then(
+    fetch("http://127.0.0.1:4748/status", { signal: AbortSignal.timeout(1000) }).then(
       () => setStatus("Whittle is running"),
       () => setStatus("Whittle will start when you ask"),
     );

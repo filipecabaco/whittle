@@ -1,0 +1,128 @@
+# Tests every push and pull request. On main, once they pass, it also puts the
+# website on GitHub Pages and, when mix.exs has a version with no release yet,
+# packs Whittle into one file and releases it with its SHA-256. So releasing is
+# changing the version in mix.exs: nothing is tagged by hand.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    # Apple silicon, as that's all Whittle runs on, and the tests use its sandbox.
+    runs-on: macos-15
+    steps:
+      # node24, checked for v7.0.1 on 2026-12-11.
+      - uses: actions/checkout@v7
+
+      # node24, checked for v5.6.0 on 2026-12-11. Only Erlang and Elixir: Ampoule is for releases.
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: erlang elixir
+
+      - name: Get what it depends on
+        run: |
+          mix local.hex --force
+          mix local.rebar --force
+          mix deps.get
+
+      - name: Check
+        run: |
+          mix format --check-formatted
+          mix compile --force --warnings-as-errors
+
+      - name: Test
+        run: mix test
+        env:
+          MIX_ENV: test
+
+  site:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: erlang elixir
+
+      - name: Build the website into docs/
+        run: |
+          mix local.hex --force
+          mix local.rebar --force
+          mix deps.get
+          mix run --no-start site/build.exs
+
+      # Composite, and its upload-artifact v7.0.0 is node24, checked for v5.0.0 on 2026-12-11.
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: docs
+
+      # node24, checked for v5.0.1 on 2026-12-11.
+      - id: deploy
+        uses: actions/deploy-pages@v5
+
+  release:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Is this version released?
+        id: version
+        run: |
+          version=$(sed -n 's/^ *version: "\(.*\)",$/\1/p' mix.exs)
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "v$version is out already. Change the version in mix.exs to release."
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Erlang, Elixir and Ampoule, from mise.toml.
+      - if: steps.version.outputs.new == 'true'
+        uses: jdx/mise-action@v5
+
+      - name: Build
+        if: steps.version.outputs.new == 'true'
+        env:
+          MIX_ENV: prod
+        run: |
+          mix local.hex --force
+          mix local.rebar --force
+          mix deps.get --only prod
+          mix compile --warnings-as-errors
+          ampoule release
+          _build/prod/ampoule/whittle-aarch64-darwin version
+          cd _build/prod/ampoule && shasum -a 256 whittle-aarch64-darwin | tee whittle-aarch64-darwin.sha256
+
+      - name: Release it
+        if: steps.version.outputs.new == 'true'
+        run: |
+          gh release create "${{ steps.version.outputs.tag }}" \
+            _build/prod/ampoule/whittle-aarch64-darwin \
+            _build/prod/ampoule/whittle-aarch64-darwin.sha256 \
+            --target "$GITHUB_SHA" --generate-notes --title "Whittle ${{ steps.version.outputs.tag }}"
