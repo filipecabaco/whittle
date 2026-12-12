@@ -576,6 +576,7 @@ defmodule Whittle.CLI do
       end)
 
       if said = Decider.changed(), do: IO.puts(said)
+      :ok
     end
   end
 
