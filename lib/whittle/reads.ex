@@ -13,15 +13,18 @@ defmodule Whittle.Reads do
   It's only asked when the rules can't tell, as they're exact on what they know,
   and only once it's on: one with `"on": false` is kept to be scored, and not
   used. It's switched on once it does at least as well as the rules alone on its
-  model's tests.json, and nothing it read was let through wrongly.
+  model's tests.json, and nothing it read was let through wrongly. `whittle
+  train NAME` teaches it an adapter, and scores it so: one that passes switches
+  it on on this Mac, with the adapter (see `Whittle.Reads.Adapter`).
   """
   alias Whittle.{Models, Worker}
+  alias Whittle.Reads.Adapter
 
   @most_examples 40
   @most_words 4000
 
   @doc "What a model says about reading, or nil if it doesn't read, or that's off."
-  def of(%{"reads" => %{"on" => false}}), do: nil
+  def of(%{"reads" => %{"on" => false}} = model), do: if(Adapter.on?(model), do: drafted(model))
   def of(model), do: drafted(model)
 
   @doc "The same, whether it's on or not, to score it."
@@ -67,10 +70,16 @@ defmodule Whittle.Reads do
   It's asked twice, the second time with its examples the other way round, and
   only an answer it gives both times is taken: a small model that isn't sure
   often says something different the second time.
+
+  With an adapter `whittle train` taught it, it's asked with that and without
+  the examples, which it was taught from, as it was taught. `adapter: false`
+  asks it without, to score it.
   """
-  def ask(kit, input) do
+  def ask(kit, input, opts \\ []) do
+    adapter = if Keyword.get(opts, :adapter, true), do: Adapter.of(kit)
+
     with %{} = reads <- drafted(kit) || {:error, "It doesn't read requests."},
-         {:ok, [first, second]} <- Worker.with(&both(&1, kit, reads, input)),
+         {:ok, [first, second]} <- Worker.with(&both(&1, kit, reads, input, adapter)),
          {:ok, said} <- json(first),
          {:ok, ^said} <- json(second) do
       {:ok, said}
@@ -80,18 +89,31 @@ defmodule Whittle.Reads do
     end
   end
 
-  defp both(port, kit, reads, input) do
-    fields = %{model: Models.base(kit), instructions: reads.instructions, examples: reads.examples, inputs: [input], most: 160}
-
-    again = %{
-      fields
-      | instructions: reads.instructions <> "\nRead the request twice before answering.",
-        examples: Enum.reverse(reads.examples)
-    }
+  defp both(port, kit, reads, input, adapter) do
+    [fields, again] = prompts(Models.base(kit), reads, adapter)
+    fields = Map.merge(fields, %{inputs: [input], most: 160})
+    again = Map.merge(again, %{inputs: [input], most: 160})
 
     with {:ok, %{"texts" => [first]}} <- Worker.call(port, "generate", fields),
          {:ok, %{"texts" => [second]}} <- Worker.call(port, "generate", again),
          do: {:ok, [first, second]}
+  end
+
+  @doc """
+  The two ways it's asked, as the worker is sent them, without the input. An
+  adapter is taught with these too, so it's asked as it was taught.
+  """
+  def prompts(base, reads, adapter \\ nil) do
+    examples = if adapter, do: [], else: reads.examples
+    first = %{model: base, instructions: reads.instructions, examples: examples}
+
+    second = %{
+      first
+      | instructions: reads.instructions <> "\nRead the request twice before answering.",
+        examples: Enum.reverse(examples)
+    }
+
+    if adapter, do: Enum.map([first, second], &Map.put(&1, :adapter, adapter)), else: [first, second]
   end
 
   @doc "The one JSON object in what a model said, or `{:error, why}`."

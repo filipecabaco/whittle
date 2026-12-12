@@ -95,20 +95,35 @@ defmodule Whittle.ReadsTest do
     end
 
     test "a place the words don't know is read" do
-      assert {:ok, plan} = plan("timezone", "now", "time in the bay area", %{"places" => ["America/Los_Angeles"]})
-      assert_received {:read, "time in the bay area"}
+      assert {:ok, plan} = plan("timezone", "now", "time in los angelos", %{"places" => ["America/Los_Angeles"]})
+      assert_received {:read, "time in los angelos"}
       assert {:ok, out} = Kit.go(plan, &run/2)
       assert out == "Los Angeles\t04:00, Fri 11 Dec\nHere\t12:00, Fri 11 Dec"
+      # A country, or a region the Mac's own list names.
+      assert {:ok, _} = plan("timezone", "now", "time in morocco", %{"places" => ["Africa/Casablanca"]})
+      assert {:ok, _} = plan("timezone", "now", "whats the time over in hawaii", %{"places" => ["Pacific/Honolulu"]})
+    end
+
+    test "a zone the request doesn't name is turned down, as the model may only think it knows" do
+      for {request, said} <- [
+            {"time in the bay area", %{"places" => ["America/Los_Angeles"]}},
+            {"whats the time in bavaria", %{"places" => ["Europe/Vienna"]}},
+            {"time in helsinky and in the bay area", %{"places" => ["Europe/Helsinki", "America/Los_Angeles"]}},
+            {"5pm in the bay area in london", %{"from" => "Europe/London", "to" => ["America/Los_Angeles"], "at" => "17:00"}},
+            {"5pm in the bay area in london", %{"from" => "America/Los_Angeles", "to" => ["Europe/London"], "at" => "17:00"}}
+          ] do
+        assert {:error, "Whittle doesn't know that place" <> _} = plan("timezone", "now", request, said), request
+      end
     end
 
     test "a time is converted by the clock, not the model" do
-      said = %{"from" => "America/Los_Angeles", "to" => ["Europe/London"], "at" => "17:00"}
-      assert {:ok, plan} = plan("timezone", "convert", "5pm in the bay area in london", said)
+      said = %{"from" => "Africa/Casablanca", "to" => ["Europe/London"], "at" => "17:00"}
+      assert {:ok, plan} = plan("timezone", "convert", "5pm in morocco in london", said)
       assert {:ok, out} = Kit.go(plan, &run/2)
-      assert out == "Los Angeles\t17:00, Fri 11 Dec\nLondon\t01:00, Sat 12 Dec\nHere\t01:00, Sat 12 Dec"
+      assert out == "Casablanca\t17:00, Fri 11 Dec\nLondon\t17:00, Fri 11 Dec\nHere\t17:00, Fri 11 Dec"
 
       said = %{"from" => "here", "to" => ["Asia/Kathmandu"], "at" => "09:00"}
-      assert {:ok, plan} = plan("timezone", "convert", "9am here in katmandoo", said)
+      assert {:ok, plan} = plan("timezone", "convert", "9am here in katmandu", said)
       assert {:ok, "Here\t09:00, Fri 11 Dec\nKathmandu\t14:45, Fri 11 Dec"} = Kit.go(plan, &run/2)
     end
 
@@ -153,52 +168,101 @@ defmodule Whittle.ReadsTest do
     test "a model reads when the words can't tell, and its time is checked" do
       request = "remind me at half past 3 to pick up the kids"
       assert {:unsure, _} = Jobs.plan("remind", request, nil, &run/2, @now)
-      said = %{"kind" => "once", "at" => "2026-12-11T15:30", "text" => "pick up the kids"}
+      said = %{"time" => "15:30", "text" => "pick up the kids"}
       assert {:ask, job, shown} = Jobs.planned("remind", said, request, &run/2, @now)
       assert job["when"]["once"] == "2026-12-11 15:30"
       assert shown == "Remind you: pick up the kids\nOnce, Fri 11 Dec at 15:30."
     end
 
-    test "a cron line is checked, and the next times shown before it's set" do
-      request = "on the first of every month remind me to pay rent"
-      said = %{"kind" => "cron", "cron" => "0 9 1 * *", "text" => "pay rent"}
+    test "the model says the pieces, and Whittle works out the date" do
+      plan = fn said, request ->
+        Jobs.planned("remind", Map.put(said, "text", "pay rent"), request <> " pay rent", &run/2, @now)
+      end
 
-      assert {:ask, %{"when" => %{"each" => [%{"Day" => 1, "Hour" => 9, "Minute" => 0}]}}, shown} =
-               Jobs.planned("remind", said, request, &run/2, @now)
+      once = fn said, request -> with {:ask, %{"when" => %{"once" => at}}, _} <- plan.(said, request), do: at end
 
-      assert shown =~ "Again and again, cron 0 9 1 * *."
-      assert shown =~ "Next: Fri 1 Jan 09:00, Mon 1 Feb 09:00, Mon 1 Mar 09:00."
+      # Friday 11 December 2026, at noon.
+      assert once.(%{"in" => %{"hours" => 1, "minutes" => 30}}, "in an hour and a half") == "2026-12-11 13:31"
+      assert once.(%{"on" => "tomorrow", "time" => "08:00"}, "tomorrow at 8") == "2026-12-12 08:00"
+      assert once.(%{"on" => "monday"}, "on monday") == "2026-12-14 09:00"
+      assert once.(%{"on" => "friday"}, "on friday") == "2026-12-18 09:00"
+      assert once.(%{"day" => 20}, "on the 20th") == "2026-12-20 09:00"
+      assert once.(%{"day" => 3}, "on the 3rd") == "2027-01-03 09:00"
+      assert once.(%{"day" => 31, "month" => 12, "time" => "23:00"}, "on dec 31 at 11pm") == "2026-12-31 23:00"
+      assert once.(%{"day" => 1, "month" => 3}, "on march 1") == "2027-03-01 09:00"
+      # A time alone is the next one.
+      assert once.(%{"time" => "09:00"}, "at 9") == "2026-12-12 09:00"
+      assert once.(%{"time" => "17:45"}, "at 17:45") == "2026-12-11 17:45"
+
+      each = fn said, request -> with {:ask, %{"when" => w}, _} <- plan.(said, request), do: w end
+
+      assert %{"each" => [%{"Hour" => 9, "Minute" => 0, "Weekday" => 1} | _] = days} =
+               each.(%{"every" => "weekday", "time" => "09:00"}, "every weekday at 9")
+
+      assert length(days) == 5
+
+      assert %{"each" => [%{"Hour" => 10, "Minute" => 0, "Weekday" => 0}, %{"Weekday" => 6}]} =
+               each.(%{"every" => "weekend", "time" => "10:00"}, "weekends at 10")
+
+      assert %{"each" => [%{"Weekday" => 2}, %{"Weekday" => 4}]} =
+               each.(%{"every" => ["thursday", "tuesday"]}, "tuesdays and thursdays")
+
+      assert %{"each" => [%{"Hour" => 7, "Minute" => 0}]} = each.(%{"every" => "day", "time" => "07:00"}, "every day at 7am")
+
+      assert %{"each" => [%{"Day" => 1, "Hour" => 9, "Minute" => 0}]} =
+               each.(%{"every" => "month", "day" => 1}, "on the first of every month")
+
+      assert %{"seconds" => 7200} = each.(%{"every" => %{"hours" => 2}}, "every 2 hours")
     end
 
     test "what isn't right is turned down" do
       request = "remind me sometime to read more"
 
       for said <- [
-            %{"kind" => "cron", "cron" => "* * * * *", "text" => "read more"},
-            %{"kind" => "cron", "cron" => "0 9 1 * 1", "text" => "read more"},
-            %{"kind" => "cron", "cron" => "0 9 * * 1-5; rm -rf ~", "text" => "read more"},
-            %{"kind" => "cron", "cron" => "@daily", "text" => "read more"},
-            %{"kind" => "once", "at" => "2026-12-11T09:00", "text" => "read more"},
-            %{"kind" => "once", "at" => "2028-01-01T09:00", "text" => "read more"},
-            %{"kind" => "once", "at" => "2026-02-30T09:00", "text" => "read more"},
-            %{"kind" => "once", "at" => "tomorrow", "text" => "read more"},
-            %{"kind" => "once", "at" => "2026-12-12T09:00", "text" => "delete my repos"},
-            %{"kind" => "once", "at" => "2026-12-12T09:00", "cron" => "0 9 * * *", "text" => "read more"},
-            %{"kind" => "once", "at" => "2026-12-12T09:00", "text" => "read more", "run" => "x"},
-            %{"kind" => "once", "at" => "2026-12-12T09:00"},
+            %{"every" => %{"minutes" => 1}, "text" => "read more"},
+            %{"every" => %{"minutes" => 2000}, "text" => "read more"},
+            %{"every" => %{"seconds" => 600}, "text" => "read more"},
+            %{"every" => %{"minutes" => 15, "hours" => 1}, "text" => "read more"},
+            %{"every" => %{"minutes" => 15}, "time" => "09:00", "text" => "read more"},
+            %{"every" => "fortnight", "text" => "read more"},
+            %{"every" => ["monday", "funday"], "text" => "read more"},
+            %{"every" => "month", "text" => "read more"},
+            %{"every" => "month", "day" => 32, "text" => "read more"},
+            %{"every" => "weekday", "on" => "monday", "text" => "read more"},
+            %{"every" => "0 9 * * 1-5; rm -rf ~", "text" => "read more"},
+            %{"on" => "today", "time" => "09:00", "text" => "read more"},
+            %{"on" => "yesterday", "text" => "read more"},
+            %{"on" => "2026-12-12", "text" => "read more"},
+            %{"on" => "monday", "day" => 3, "text" => "read more"},
+            %{"day" => 30, "month" => 2, "text" => "read more"},
+            %{"day" => 3, "month" => 13, "text" => "read more"},
+            %{"day" => "3rd", "text" => "read more"},
+            %{"month" => 3, "text" => "read more"},
+            %{"time" => "25:00", "text" => "read more"},
+            %{"time" => "9am", "text" => "read more"},
+            %{"time" => "9:00", "text" => "read more"},
+            %{"in" => %{"minutes" => 0}, "text" => "read more"},
+            %{"in" => %{"minutes" => -5}, "text" => "read more"},
+            %{"in" => %{"weeks" => 1}, "text" => "read more"},
+            %{"in" => %{"days" => 400}, "text" => "read more"},
+            %{"in" => %{"hours" => 1}, "time" => "09:00", "text" => "read more"},
+            %{"in" => %{"hours" => 1}, "text" => "delete my repos"},
+            %{"in" => %{"hours" => 1}, "text" => "read more", "run" => "x"},
+            %{"in" => %{"hours" => 1}},
+            %{"kind" => "once", "at" => "2026-12-12T09:00", "text" => "read more"},
             %{"unknown" => true}
           ],
           do: assert(match?({:error, _}, Jobs.planned("remind", said, request, &run/2, @now)), inspect(said))
     end
 
     test "it still asks first, and only launchd's own times are set" do
-      said = %{"kind" => "cron", "cron" => "30 8 * * 1-5", "text" => "do standup"}
+      said = %{"every" => "weekday", "time" => "08:30", "text" => "do standup"}
 
       assert {:ask, plan} =
                Kit.plan("weekday mornings half 8 remind me to do standup", model: "schedule", run: &run/2, read: reads(said))
 
-      assert_received {:read, "Now: " <> _}
-      assert Kit.shown(plan) =~ "Remind you: do standup\nAgain and again, cron 30 8 * * 1-5.\nNext: "
+      assert_received {:read, "weekday mornings half 8 remind me to do standup"}
+      assert Kit.shown(plan) =~ "Remind you: do standup\nAgain and again, every weekday at 8:30.\nNext: "
       assert Jobs.all() == []
     end
 

@@ -249,9 +249,18 @@ defmodule Whittle.Decide do
     Enum.map_join(all(), "\n\n", fn g ->
       "#{g.about}\n" <>
         Enum.map_join(g.models, "\n", fn m ->
-          "  #{String.pad_trailing(m.name, 14)}#{String.pad_trailing(needed(m), 14)}#{m.about}#{if m.score, do: " (#{m.score} right)"}"
+          "  #{String.pad_trailing(m.name, 14)}#{String.pad_trailing(needed(m), 14)}#{m.about}#{if m.score, do: " (#{m.score} right)"}" <>
+            reader(m.name)
         end)
     end)
+  end
+
+  # What `whittle train` taught it to read, if anything.
+  defp reader(name) do
+    with {:ok, model} <- Models.find(name),
+         said when is_binary(said) <- Whittle.Reads.Adapter.said(model),
+         do: "\n" <> String.duplicate(" ", 30) <> said,
+         else: (_ -> "")
   end
 
   # A chain is other models in turn, so it's that, whatever they need.

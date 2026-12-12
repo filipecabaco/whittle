@@ -41,7 +41,7 @@ defmodule Whittle.Preflight do
         )
         | optional: true
       }
-    ] ++ [loaded(), serving(), decider(), memory(), mcp_web()] ++ labs()
+    ] ++ [loaded(), serving(), decider(), memory(), mcp_web()] ++ labs() ++ readers()
   end
 
   # Whether agents using whittle mcp may fetch web pages. Off until the person turns it on.
@@ -102,6 +102,22 @@ defmodule Whittle.Preflight do
       {0, _} -> part(:models, "Models", false, "None added. Whittle has none of its own", "whittle setup")
       {n, 0} -> part(:models, "Models", true, "#{n} added", nil)
       {n, missing} -> part(:models, "Models", true, "#{n} added, #{missing} of the starter set not", nil)
+    end
+  end
+
+  # Each model with a tiny model that reads requests, and whether it's been taught to.
+  defp readers do
+    for m <- Models.all(), Whittle.Reads.drafted(m) do
+      name = "#{m["name"]}'s reader"
+      on = Whittle.Reads.of(m) != nil
+
+      %{
+        case Whittle.Reads.Adapter.said(m) do
+          nil -> part(:reader, name, on, if(on, do: "On, untrained", else: "Kept off, untrained"), "whittle train #{m["name"]}")
+          said -> part(:reader, name, on, String.capitalize(said), if(on, do: nil, else: "whittle train #{m["name"]} --write"))
+        end
+        | optional: true
+      }
     end
   end
 

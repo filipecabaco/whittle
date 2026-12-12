@@ -108,6 +108,9 @@ defmodule Whittle.Clock do
 
   ## What's asked
 
+  @doc "Every place the words know, by name, such as \"new york\" => \"America/New_York\"."
+  def known, do: @zones
+
   @doc "The places in a request, as `{name, zone}`, in order."
   def places(request) do
     @places
@@ -141,6 +144,11 @@ defmodule Whittle.Clock do
       request =~ ~r/\b(time ?zones?|world clock|my (places|clocks|times)|times? (everywhere|around))\b/i -> "places"
       true -> nil
     end
+  end
+
+  @doc "The time of day a request says, as HH:MM, or nil."
+  def said_time(request) do
+    with {_, {h, m}} <- time(request), do: :io_lib.format("~2..0B:~2..0B", [h, m]) |> to_string()
   end
 
   # An hour and minute, such as 3pm or 15:00.
@@ -248,8 +256,10 @@ defmodule Whittle.Clock do
   @doc """
   The plan for what a model read a request as, checked as strictly as the words
   are: `{"places": [ZONE]}`, or `{"from": ZONE, "to": [ZONE], "at": "HH:MM"}` to
-  convert a time, where a zone is an IANA name this Mac has, or "here". Anything
-  else, or a zone it doesn't have, is turned down with `{:error, why}`.
+  convert a time, where a zone is an IANA name this Mac has, or "here". Each
+  zone must be one the request names, as the Mac's own list knows it: see
+  `grounded?/2`. Anything else, or a zone it doesn't have, is turned down with
+  `{:error, why}`.
   """
   def planned(command, said, request, run) do
     case {command, said} do
@@ -257,7 +267,12 @@ defmodule Whittle.Clock do
         with {:ok, hm} <- hour_minute(at),
              {:ok, from} <- one_zone(from),
              {:ok, to} <- zones(List.wrap(said["to"] || [])),
-             [] <- Map.keys(said) -- ["from", "to", "at"] do
+             [] <- Map.keys(said) -- ["from", "to", "at"],
+             # The time the request says, and places it names.
+             ^at <- said_time(request),
+             true <- Enum.all?([from | to], &named?(&1, request)),
+             # Somewhere to itself is nothing asked.
+             true <- from not in to and to != [] do
           to = Enum.reject(to, &(&1 == :here))
           {:ok, %{from: from, to: to -- [from], at: hm, request: request}}
         else
@@ -265,25 +280,92 @@ defmodule Whittle.Clock do
         end
 
       {_, %{"places" => list} = said} when is_list(list) and map_size(said) == 1 ->
-        case zones(list) do
-          {:ok, places} ->
-            places = places |> Enum.reject(&(&1 == :here)) |> Enum.uniq()
+        with {:ok, places} <- zones(list), true <- Enum.all?(places, &named?(&1, request)) do
+          places = places |> Enum.reject(&(&1 == :here)) |> Enum.uniq()
 
-            cond do
-              places == [] and command in ["save", "forget", "difference"] -> {:error, "Say where, such as Tokyo or New York."}
-              places == [] and command == "now" -> {:error, unknown()}
-              command == "convert" -> {:error, "Say what time, such as 3pm in Tokyo."}
-              true -> plan_with(command, places, request, run)
-            end
-
-          _ ->
-            {:error, unknown()}
+          cond do
+            places == [] and command in ["save", "forget", "difference"] -> {:error, "Say where, such as Tokyo or New York."}
+            places == [] and command == "now" -> {:error, unknown()}
+            command == "convert" -> {:error, "Say what time, such as 3pm in Tokyo."}
+            true -> plan_with(command, places, request, run)
+          end
+        else
+          _ -> {:error, unknown()}
         end
 
       _ ->
         {:error, unknown()}
     end
   end
+
+  # Every word a zone goes by on this Mac: its city, its country, and what its list says of it,
+  # such as Hawaii for Pacific/Honolulu, and the words Whittle knows for it.
+  @generic ~w(most areas area of the and west east north south central eastern western northern southern mountain pacific
+              atlantic time zone island islands river coast border except see) |> MapSet.new()
+  @countries "/usr/share/zoneinfo/iso3166.tab"
+             |> File.read!()
+             |> String.split("\n")
+             |> Enum.reject(&(&1 == "" or String.starts_with?(&1, "#")))
+             |> Map.new(&(&1 |> String.split("\t") |> List.to_tuple()))
+  @grounds "/usr/share/zoneinfo/zone.tab"
+           |> File.read!()
+           |> String.split("\n")
+           |> Enum.reject(&(&1 == "" or String.starts_with?(&1, "#")))
+           |> Enum.map(&String.split(&1, "\t"))
+           |> Enum.reduce(%{}, fn [code, _, zone | comment], acc ->
+             said =
+               comment
+               |> Enum.join(" ")
+               |> String.split(~r/\s+-\s+|[,;\/()]|\bexcept\b/)
+               |> Kernel.++([@countries[code] || ""])
+               |> Enum.map(&(&1 |> String.downcase() |> String.replace(~r/[^a-z ]/, " ") |> String.split() |> Enum.join(" ")))
+               |> Enum.reject(&(&1 == "" or String.length(&1) < 4 or MapSet.member?(@generic, &1)))
+
+             Map.update(acc, zone, said, &(&1 ++ said))
+           end)
+  @aliases Enum.group_by(@zones, &elem(&1, 1), &elem(&1, 0))
+
+  @doc """
+  Whether `request` names `zone`: its city, its country, or a region the Mac's
+  zone list gives it, as said or misspelt a little. So a model that knows a
+  place only by a name the request doesn't say, or swaps two places, is turned
+  down rather than trusted.
+  """
+  def grounded?(zone, request) do
+    words = Regex.scan(~r/[a-z]+/, String.downcase(request)) |> List.flatten()
+    city = zone |> String.split("/") |> List.last() |> String.downcase() |> String.replace("_", " ")
+    names = Enum.uniq([city | @grounds[zone] || []] ++ (@aliases[zone] || []))
+
+    Enum.any?(names, fn name ->
+      n = length(String.split(name))
+      said = words |> Enum.chunk_every(n, 1, :discard) |> Enum.map(&Enum.join(&1, " "))
+      Enum.any?(said, &(&1 == name or edits(&1, name) <= slack(name)))
+    end)
+  end
+
+  # A letter or two wrong, by how long the name is: none for four letters or fewer.
+  defp slack(name), do: if(String.length(name) <= 4, do: 0, else: if(String.length(name) <= 10, do: 1, else: 2))
+
+  @doc false
+  def edits(a, b) do
+    {a, b} = {String.to_charlist(a), String.to_charlist(b)}
+
+    b
+    |> Enum.reduce(Enum.to_list(0..length(a)), fn cb, [first | _] = prev ->
+      {row, _} =
+        a
+        |> Enum.zip(Enum.zip(prev, tl(prev)))
+        |> Enum.reduce({[first + 1], first}, fn {ca, {diag, up}}, {[left | _] = acc, _} ->
+          {[Enum.min([left + 1, up + 1, diag + if(ca == cb, do: 0, else: 1)]) | acc], up}
+        end)
+
+      Enum.reverse(row)
+    end)
+    |> List.last()
+  end
+
+  defp named?(:here, request), do: request =~ ~r/\b(here|my|me|i|local|mine)\b/i
+  defp named?({_, zone}, request), do: grounded?(zone, request)
 
   defp zones(list) do
     Enum.reduce_while(list, {:ok, []}, fn z, {:ok, acc} ->

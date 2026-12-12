@@ -101,6 +101,11 @@ defmodule Whittle.CLI do
     whittle practice [NAME]       have the large model write examples (--count 500)
     whittle review [NAME]         check the examples
     whittle test [NAME]           score a model, or the router: whittle test router
+    whittle train NAME            teach the tiny model that reads a request for schedule, timezone or curl,
+                                  scored on its tests.json, and switched on only if it passes
+        --from FOLDER/            its model.json and tests.json from here (as models/NAME/), not as added
+        --write                   write what it's taught from again
+        --score                   score what it was taught again, without teaching it, as when checks change
 
   Settings
     whittle engine                what runs tiny and medium (mlx, llama.cpp, splash or openai)
@@ -416,6 +421,26 @@ defmodule Whittle.CLI do
           do: IO.puts("#{kind}: #{Enum.count(rs, & &1["pass"])} of #{length(rs)}")
 
       {:ok, "#{result["passed"]} of #{length(result["rows"])} passed, in #{result["seconds"]} s using #{result["peak_gb"]} GB."}
+    end
+  end
+
+  defp run(["train" | rest]) do
+    case OptionParser.parse(rest, strict: [from: :string, write: :boolean, score: :boolean]) do
+      {opts, [name], []} ->
+        with {:ok, kit, tests} <- trainee(name, opts[:from]), :ok <- if(opts[:score], do: :ok, else: ready()) do
+          IO.puts("Press Ctrl-C to stop; nothing half taught is kept.")
+          say = &IO.puts/1
+
+          result =
+            if opts[:score],
+              do: Whittle.Reads.Train.rescore(kit, tests, say: say),
+              else: Whittle.Reads.Train.run(kit, tests, say: say, write: opts[:write])
+
+          with {:ok, result} <- result, do: {:ok, "\n" <> Whittle.Reads.Train.said(name, result)}
+        end
+
+      _ ->
+        {:error, "Try: whittle train NAME, or whittle train NAME --from models/NAME/"}
     end
   end
 
@@ -1214,6 +1239,28 @@ defmodule Whittle.CLI do
     case Preflight.unsafe() do
       nil -> :ok
       why -> {:error, "Not started, as #{why}."}
+    end
+  end
+
+  # A model to train, and its tests: as added, or from a folder like models/NAME/.
+  defp trainee(name, nil) do
+    with {:ok, kit} <- Models.get(name) do
+      case Models.read_json(Path.join(kit["dir"], "tests.json"), []) do
+        [_ | _] = tests -> {:ok, kit, tests}
+        _ -> {:error, "#{name} was added without its tests.json. Try: whittle train #{name} --from models/#{name}/"}
+      end
+    end
+  end
+
+  defp trainee(name, folder) do
+    with {:ok, text} <- File.read(Path.join(folder, "model.json")),
+         {:ok, %{"name" => ^name} = kit} <- Share.check(text),
+         [_ | _] = tests <- Models.read_json(Path.join(folder, "tests.json"), []) do
+      {:ok, kit, tests}
+    else
+      {:ok, %{}} -> {:error, "The model in #{folder} isn't called #{name}."}
+      {:error, why} when is_binary(why) -> {:error, why}
+      _ -> {:error, "#{folder} needs the model's model.json and tests.json."}
     end
   end
 

@@ -1,4 +1,5 @@
-"""Whittle's model worker: trains and runs small classifiers with MLX.
+"""Whittle's model worker: runs small models with MLX, and trains them: classifiers, and
+adapters that teach a tiny model to read requests into JSON (`tune`).
 
 Speaks JSON lines: one request per line on stdin, one or more replies on stdout,
 each carrying the request's "id". Started and supervised by Whittle.Worker, and
@@ -28,6 +29,7 @@ import mlx.nn as nn  # noqa: E402
 import mlx.optimizers as optim  # noqa: E402
 from mlx.utils import tree_flatten  # noqa: E402
 from mlx_lm import generate as mlx_generate, load  # noqa: E402
+from mlx_lm.tuner.trainer import grad_checkpoint  # noqa: E402
 from mlx_lm.tuner.utils import linear_to_lora_layers  # noqa: E402
 
 LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -212,6 +214,134 @@ def train(request):
     reply(request["id"], ok=True, accuracy=round(best, 4), best_epoch=best_epoch, adapter=str(out), peak_gb=peak_gb)
 
 
+# A small adapter for reading requests into JSON: the top 8 layers, low rank, as there are a few
+# hundred rows. Qwen3.5's linear attention has no fused kernel to learn through, so each step
+# steps through the tokens one by one: more layers or longer prompts cost time and memory fast.
+TUNE = {"rank": 8, "scale": 20.0, "dropout": 0.0, "layers": 8, "iters": 400, "batch_size": 4, "learning_rate": 1e-4}
+
+
+def tune_rows(tokenizer, rows):
+    """Each row as (tokens, where its answer starts), its prompt exactly as `generate` makes it."""
+    out = []
+    for row in rows:
+        examples = row.get("examples", [])
+        prompt = encode(tokenizer, row["instructions"], row["input"], examples)
+        answer = tokenizer.encode(row["answer"] + "<|im_end|>", add_special_tokens=False)
+        out.append((list(prompt) + answer, len(prompt)))
+    return out
+
+
+def logits_at(model, batch, where):
+    """The next-token scores at the positions in `where` only: a whole row's would take
+    gigabytes, with a vocabulary of a quarter of a million."""
+    lm = getattr(model, "language_model", model)
+    hidden = lm.model(batch)
+    picked = mx.take_along_axis(hidden, where[:, :, None], axis=1)
+    return lm.lm_head(picked) if hasattr(lm, "lm_head") else lm.model.embed_tokens.as_linear(picked)
+
+
+def answer_loss(model, batch, starts, ends):
+    """Cross-entropy on the answer's tokens only, so it learns to answer, not to echo the prompt."""
+    width = int(mx.max(ends - starts).item())
+    offsets = mx.arange(width)[None, :]
+    mask = offsets < (ends - starts)[:, None]
+    targets_at = mx.minimum(starts[:, None] + offsets, batch.shape[1] - 1)
+    logits = logits_at(model, batch, targets_at - 1).astype(mx.float32)
+    targets = mx.take_along_axis(batch, targets_at, axis=1)
+    ce = nn.losses.cross_entropy(logits, targets) * mask
+    return ce.sum() / mask.sum()
+
+
+def tune_batch(chunk):
+    width = 1 + PAD_TO * ((max(len(t) for t, _ in chunk) + PAD_TO - 1) // PAD_TO)
+    batch = mx.array([t + [0] * (width - len(t)) for t, _ in chunk])
+    return batch, mx.array([s for _, s in chunk]), mx.array([len(t) for t, _ in chunk])
+
+
+def tune(request):
+    """LoRA on a small model, so it writes `answer` for each row. Its adapter goes to `out`,
+    as `get_model` loads it, from the step with the lowest loss on `valid`."""
+    loaded.update(key=None, model=None, tokenizer=None)
+    mx.clear_cache()
+    mx.reset_peak_memory()
+    p = {**TUNE, **{k: request[k] for k in TUNE if k in request}}
+    seed = request.get("seed", 7)
+    rng = random.Random(seed)
+    mx.random.seed(seed)
+
+    model, tokenizer = load(request["model"])
+    lora = {"rank": p["rank"], "scale": p["scale"], "dropout": p["dropout"]}
+    layers = min(p["layers"], len(model.layers))
+    model.freeze()
+    linear_to_lora_layers(model, layers, lora)
+    model.train()
+    # What each layer works out is worked out again going back, rather than kept for every token.
+    if not getattr(type(model.layers[0]), "_checkpointed", False):
+        grad_checkpoint(model.layers[0])
+        type(model.layers[0])._checkpointed = True
+
+    train_rows, valid_rows = tune_rows(tokenizer, request["train"]), tune_rows(tokenizer, request.get("valid", []))
+    batch_size = max(1, min(p["batch_size"], len(train_rows)))
+    total = p["iters"]
+    warmup = max(1, total // 10)
+    peak = p["learning_rate"]
+    schedule = optim.join_schedules(
+        [optim.linear_schedule(0.0, peak, warmup), optim.cosine_decay(peak, max(1, total - warmup), peak * 0.1)], [warmup]
+    )
+    optimizer = optim.AdamW(learning_rate=schedule, weight_decay=0.01)
+    step_fn = nn.value_and_grad(model, answer_loss)
+
+    def valid_loss():
+        if not valid_rows:
+            return None
+        model.eval()
+        losses = []
+        for start in range(0, len(valid_rows), batch_size):
+            batch, starts, ends = tune_batch(valid_rows[start : start + batch_size])
+            loss = answer_loss(model, batch, starts, ends)
+            mx.eval(loss)
+            losses.append(loss.item())
+        model.train()
+        return sum(losses) / len(losses)
+
+    out = Path(request["out"])
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "adapter_config.json").write_text(
+        json.dumps({"model": request["model"], "num_layers": layers, "lora_parameters": lora, "fine_tune_type": "lora", **p})
+    )
+
+    def save():
+        mx.save_safetensors(str(out / "adapters.safetensors"), dict(tree_flatten(model.trainable_parameters())))
+
+    every = request.get("eval_every", 50)
+    order, at = [], 0
+    best, best_step, started = None, 0, time.time()
+    for step in range(1, total + 1):
+        if at + batch_size > len(order):
+            order, at = list(range(len(train_rows))), 0
+            rng.shuffle(order)
+        batch, starts, ends = tune_batch([train_rows[i] for i in order[at : at + batch_size]])
+        at += batch_size
+        loss, grads = step_fn(model, batch, starts, ends)
+        grads, _ = optim.clip_grad_norm(grads, 1.0)
+        optimizer.update(model, grads)
+        mx.eval(model.parameters(), optimizer.state, loss)
+        if step % 10 == 0 or step == total:
+            reply(request["id"], event="step", step=step, total=total, loss=round(loss.item(), 4), seconds=round(time.time() - started, 1))
+        if step % every == 0 or step == total:
+            score = valid_loss()
+            reply(request["id"], event="valid", step=step, total=total, loss=None if score is None else round(score, 4))
+            # Keep the best, not the last: a few hundred rows are learnt by heart quickly.
+            if score is None or best is None or score < best:
+                best, best_step = score, step
+                save()
+
+    peak_gb = round(mx.get_peak_memory() / 1e9, 2)
+    del model, optimizer
+    mx.clear_cache()
+    reply(request["id"], ok=True, adapter=str(out), valid_loss=best, best_step=best_step, seconds=round(time.time() - started, 1), peak_gb=peak_gb)
+
+
 def generate(request):
     """Writes a reply to each input. Always takes the likeliest word, so runs repeat exactly."""
     model, tokenizer = get_model(request["model"], request.get("adapter"))
@@ -262,7 +392,7 @@ def embed(request):
     reply(request["id"], ok=True, vectors=vectors)
 
 
-OPS = {"embed": embed, "generate": generate, "predict": predict, "train": train, "ping": lambda request: reply(request["id"], ok=True)}
+OPS = {"embed": embed, "generate": generate, "predict": predict, "train": train, "tune": tune, "ping": lambda request: reply(request["id"], ok=True)}
 
 
 def main():

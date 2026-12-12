@@ -89,47 +89,71 @@
   "reads": {
     "examples": [
       [
-        "Now: Wednesday 2026-03-04 15:00\nremind me to stretch in 10 minutes",
-        "{\"kind\": \"once\", \"at\": \"2026-03-04T15:10\", \"text\": \"stretch\"}"
+        "remind me to stretch in 10 minutes",
+        "{\"in\": {\"minutes\": 10}, \"text\": \"stretch\"}"
       ],
       [
-        "Now: Wednesday 2026-03-04 15:00\nremind me tomorrow at 7 to go running",
-        "{\"kind\": \"once\", \"at\": \"2026-03-05T07:00\", \"text\": \"go running\"}"
+        "in an hour and a half remind me to check the oven",
+        "{\"in\": {\"hours\": 1, \"minutes\": 30}, \"text\": \"check the oven\"}"
       ],
       [
-        "Now: Wednesday 2026-03-04 15:00\nremind me on saturday to buy flowers",
-        "{\"kind\": \"once\", \"at\": \"2026-03-07T09:00\", \"text\": \"buy flowers\"}"
+        "remind me tomorrow at 7 to go running",
+        "{\"on\": \"tomorrow\", \"time\": \"07:00\", \"text\": \"go running\"}"
       ],
       [
-        "Now: Wednesday 2026-03-04 15:00\nremind me at quarter to 6 to leave",
-        "{\"kind\": \"once\", \"at\": \"2026-03-04T17:45\", \"text\": \"leave\"}"
+        "remind me on saturday to buy flowers",
+        "{\"on\": \"saturday\", \"text\": \"buy flowers\"}"
       ],
       [
-        "Now: Wednesday 2026-03-04 15:00\nevery weekday at 10 remind me to check the build",
-        "{\"kind\": \"cron\", \"cron\": \"0 10 * * 1-5\", \"text\": \"check the build\"}"
+        "remind me thursday evening to call dad",
+        "{\"on\": \"thursday\", \"time\": \"18:00\", \"text\": \"call dad\"}"
       ],
       [
-        "Now: Wednesday 2026-03-04 15:00\nremind me every tuesday and thursday at 6pm to go to the gym",
-        "{\"kind\": \"cron\", \"cron\": \"0 18 * * 2,4\", \"text\": \"go to the gym\"}"
+        "remind me at quarter to 6 to leave",
+        "{\"time\": \"17:45\", \"text\": \"leave\"}"
       ],
       [
-        "Now: Wednesday 2026-03-04 15:00\nremind me every 15 minutes to drink water",
-        "{\"kind\": \"cron\", \"cron\": \"*/15 * * * *\", \"text\": \"drink water\"}"
+        "ping me tonight at 10 to lock up",
+        "{\"on\": \"today\", \"time\": \"22:00\", \"text\": \"lock up\"}"
       ],
       [
-        "Now: Wednesday 2026-03-04 15:00\non the 10th of each month remind me about the electricity bill",
-        "{\"kind\": \"cron\", \"cron\": \"0 9 10 * *\", \"text\": \"the electricity bill\"}"
+        "remind me on the 3rd to pay the gas bill",
+        "{\"day\": 3, \"text\": \"pay the gas bill\"}"
       ],
       [
-        "Now: Wednesday 2026-03-04 15:00\nremind me to water the cactus",
+        "remind me on march 14 at noon about the conference",
+        "{\"day\": 14, \"month\": 3, \"time\": \"12:00\", \"text\": \"the conference\"}"
+      ],
+      [
+        "every weekday at 10 remind me to check the build",
+        "{\"every\": \"weekday\", \"time\": \"10:00\", \"text\": \"check the build\"}"
+      ],
+      [
+        "remind me every tuesday and thursday at 6pm to go to the gym",
+        "{\"every\": [\"tuesday\", \"thursday\"], \"time\": \"18:00\", \"text\": \"go to the gym\"}"
+      ],
+      [
+        "each morning remind me to meditate",
+        "{\"every\": \"day\", \"time\": \"09:00\", \"text\": \"meditate\"}"
+      ],
+      [
+        "remind me every 15 minutes to drink water",
+        "{\"every\": {\"minutes\": 15}, \"text\": \"drink water\"}"
+      ],
+      [
+        "on the 10th of each month remind me about the electricity bill",
+        "{\"every\": \"month\", \"day\": 10, \"text\": \"the electricity bill\"}"
+      ],
+      [
+        "remind me to water the cactus",
         "{\"unknown\": true}"
       ],
       [
-        "Now: Wednesday 2026-03-04 15:00\nremind me last week to call",
+        "remind me last week to call",
         "{\"unknown\": true}"
       ]
     ],
-    "instructions": "You read a request to be reminded, and reply with one line of JSON and nothing else. The first line says when it is now.\nOnce: {\"kind\": \"once\", \"at\": \"YYYY-MM-DDTHH:MM\", \"text\": \"...\"}. Again and again: {\"kind\": \"cron\", \"cron\": \"MIN HOUR DAY MONTH WEEKDAY\", \"text\": \"...\"}, where weekday 0 is Sunday.\n\"text\" is what to be reminded of, in the request's own words, without \"remind me to\". Morning is 9:00, evening 18:00, and a day with no time is 9:00.\nIf it doesn't say when, or the time has passed, reply {\"unknown\": true}.",
+    "instructions": "You read a request to be reminded, and reply with one line of JSON and nothing else. Say only the pieces the request gives: Whittle works out the date.\nOnce, after a while: {\"in\": {\"days\": 0, \"hours\": 0, \"minutes\": 0}, \"text\": \"...\"}, with only the units said.\nOnce, on a day: {\"on\": \"today\", \"time\": \"HH:MM\", \"text\": \"...\"}, where on is today, tomorrow or a day's name, such as monday. On a date: {\"day\": 20, \"month\": 12, ...}, without month if it isn't said. With only a time, leave out on.\nAgain and again: {\"every\": \"day\", \"time\": \"HH:MM\", \"text\": \"...\"}, where every is day, weekday, weekend, a day's name or a list of them. On a day of each month: {\"every\": \"month\", \"day\": 1, ...}. Every so often: {\"every\": {\"minutes\": 15}, \"text\": \"...\"}, or hours.\ntime is in 24 hours: morning is 09:00, evening 18:00, and leave it out if no time is said. \"text\" is what to be reminded of, in the request's own words, without \"remind me to\".\nIf it doesn't say when, or the time has passed, reply {\"unknown\": true}.",
     "on": false
   },
   "route": {
