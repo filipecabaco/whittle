@@ -174,6 +174,47 @@ defmodule Whittle.ReadsTest do
       assert shown == "Remind you: pick up the kids\nOnce, Fri 11 Dec at 15:30."
     end
 
+    test "what the words only partly understood is the model's to read, and never a guess" do
+      request = "on the 20th at 9am remind me to pay rent"
+      said = %{"day" => 20, "time" => "09:00", "text" => "pay rent"}
+      assert {:ask, plan} = Kit.plan(request, model: "schedule", run: &run/2, read: reads(said))
+      assert_received {:read, ^request}
+      assert Kit.shown(plan) == "Remind you: pay rent\nOnce, Sun 20 Dec at 09:00."
+
+      # It can't leave out what it was told, add what it wasn't, or keep when in the text.
+      for bad <- [
+            %{"day" => 20, "text" => "pay rent"},
+            %{"time" => "09:00", "text" => "pay rent"},
+            %{"on" => "sunday", "time" => "09:00", "text" => "pay rent"},
+            %{"every" => "month", "day" => 20, "time" => "09:00", "text" => "pay rent"},
+            %{"day" => 20, "time" => "09:00", "text" => "on the 20th remind me to pay rent"},
+            %{"day" => 20, "month" => 1, "time" => "09:00", "text" => "pay rent"}
+          ],
+          do: assert(match?({:error, _}, Jobs.planned("remind", bad, request, &run/2, @now)), inspect(bad))
+
+      assert {:error, _} =
+               Jobs.planned(
+                 "remind",
+                 %{"on" => "today", "text" => "take the bins out"},
+                 "nudge me tonight to take the bins out",
+                 &run/2,
+                 @now
+               )
+
+      assert {:error, _} =
+               Jobs.planned(
+                 "remind",
+                 %{"in" => %{"minutes" => 20}, "text" => "check the oven"},
+                 "ping me tomorrow to check the oven",
+                 &run/2,
+                 @now
+               )
+
+      # And if it can't tell, neither can Whittle.
+      assert {:error, "Whittle couldn't tell when" <> _} =
+               Kit.plan(request, model: "schedule", run: &run/2, read: fn _, _ -> {:error, "The model wasn't sure."} end)
+    end
+
     test "the model says the pieces, and Whittle works out the date" do
       plan = fn said, request ->
         Jobs.planned("remind", Map.put(said, "text", "pay rent"), request <> " pay rent", &run/2, @now)

@@ -61,6 +61,57 @@ defmodule Whittle.JobsTest do
         do: assert({_, {:error, _}} = {request, when_(request)})
   end
 
+  test "the words only settle it when every word about when was used" do
+    for {request, want} <- [
+          {"remind me tmrw at 8 to call mum", {"2026-12-12 08:00", "remind me to call mum"}},
+          {"remind me at 9pm tonite to lock the door", {"2026-12-11 21:00", "remind me to lock the door"}},
+          {"remind me tomorrow evening to pack", {"2026-12-12 18:00", "remind me to pack"}},
+          {"remind me on monday morning to renew the passport", {"2026-12-14 09:00", "remind me to renew the passport"}},
+          {"remind me in an hour and a half to take the bread out", {"2026-12-11 13:31", "remind me to take the bread out"}},
+          {"ping me in 20 mins to check the oven", {"2026-12-11 12:21", "ping me to check the oven"}},
+          {"remind me in 2 hrs to stretch", {"2026-12-11 14:01", "remind me to stretch"}},
+          {"remind me at 5pm to take 2 pills", {"2026-12-11 17:00", "remind me to take 2 pills"}}
+        ],
+        do: assert({request, when_(request)} == {request, want})
+
+    # Some of it is understood, and the rest isn't, so it's for a model to read.
+    for request <- [
+          "on the 20th at 9am remind me to pay rent",
+          "remind me on dec 31 at 11pm to call grandma",
+          "weekends at 10am remind me to water the plants",
+          "every sunday evening remind me to plan the week",
+          "remind me at 3pm on friday or saturday to call",
+          "remind me last night to stretch",
+          "remind me at 9 next week to call",
+          "remind me on 3 january at 9 and 5 february",
+          "every 2 hours on weekdays remind me to stretch"
+        ],
+        do: assert(match?({:unsure, _}, Jobs.at(request, @now)), request)
+  end
+
+  test "what to be reminded of is the request without when, or the asking" do
+    for {request, what} <- [
+          {"on the 20th at 9am remind me to pay rent", nil},
+          {"ping me in 20 mins to check the oven", "check the oven"},
+          {"remind me tmrw at 8 to call mum", "call mum"},
+          {"nudge me tonight to take the bins out", "take the bins out"},
+          {"every weekday at 9 remind me to stand up", "stand up"},
+          {"set a reminder for noon to eat lunch please", "eat lunch"},
+          {"in 10 minutes, remind me about the call", "the call"},
+          {"can you remind me tomorrow to water the plants", "water the plants"}
+        ] do
+      case Jobs.plan("remind", request, nil, &run/2, @now) do
+        {:ask, job, _} -> assert {request, job["what"]} == {request, what}
+        {:unsure, _} -> assert {request, nil} == {request, what}
+      end
+    end
+
+    assert Jobs.hint("ping me in 20 mins to check the oven") == "remind"
+    assert Jobs.hint("nudge me tomorrow to call mum") == "remind"
+    assert {:ask, plan} = plan("ping me in 20 mins to check the oven")
+    assert Kit.shown(plan) =~ ~r/\ARemind you: check the oven\nOnce, \w+ \d+ \w+ at \d\d:\d\d\.\z/
+  end
+
   test "asks first, and then launchd has it", %{agents: agents} do
     assert {:ask, plan} = plan("remind me in 20 minutes to delete <the> \"branch\" & rest")
     assert Kit.shown(plan) =~ ~s(Remind you: delete <the> "branch" & rest\nOnce, )
@@ -130,6 +181,9 @@ defmodule Whittle.JobsTest do
     for {request, name} <- [
           {"remind me in 5 minutes to eat", "schedule"},
           {"remind me to check docker at 5pm", "schedule"},
+          {"ping me in 20 mins to check the oven", "schedule"},
+          {"nudge me tmrw to call mum", "schedule"},
+          {"ping me every other day to water the plants", "schedule"},
           {"every weekday at 9 tell me how many prs I have", "schedule"},
           {"my reminders", "schedule"},
           {"what's scheduled", "schedule"},

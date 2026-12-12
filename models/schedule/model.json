@@ -171,16 +171,23 @@
           "notify me",
           "set a reminder",
           "set an alarm",
-          "reminder"
+          "reminder",
+          "alert me",
+          "poke me",
+          "buzz me"
         ],
         [
           "{time}",
           "tomorrow",
+          "tmrw",
           "tonight",
+          "tonite",
           "minutes",
-          "minute",
+          "mins",
+          "min",
           "hours",
-          "hour",
+          "hrs",
+          "weekend",
           "noon",
           "midnight",
           "morning",
@@ -224,12 +231,20 @@
           "every tuesday",
           "every wednesday",
           "every thursday",
-          "every friday"
+          "every friday",
+          "every saturday",
+          "every sunday",
+          "every weekend",
+          "every night",
+          "every month",
+          "every other day"
         ],
         [
           "tell me",
           "notify me",
           "remind me",
+          "ping me",
+          "nudge me",
           "let me know",
           "show me"
         ]

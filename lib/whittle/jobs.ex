@@ -13,7 +13,7 @@ defmodule Whittle.Jobs do
   @days ~w(sunday monday tuesday wednesday thursday friday saturday)
   @months ~w(jan feb mar apr may jun jul aug sep oct nov dec)
   @clock "(noon|midnight|\\d{1,2}(?::\\d\\d)?\\s?(?:[ap]m)?)"
-  @units %{"minute" => 1, "min" => 1, "hour" => 60, "day" => 1440, "week" => 10_080}
+  @units %{"minute" => 1, "min" => 1, "hour" => 60, "hr" => 60, "day" => 1440, "week" => 10_080}
   @most 30
 
   ## What's asked
@@ -23,19 +23,53 @@ defmodule Whittle.Jobs do
     cond do
       request =~ ~r/\A\W*(please\s+)?(cancel|stop|forget|remove|clear|delete)\b/i -> "cancel"
       request =~ ~r/\b(my|any|what|which|list|show)\b.*\b(reminders?|scheduled|schedules?|cron ?jobs?|alarms?)\b/i -> "list"
-      request =~ ~r/\bremind\b|\breminder\b|\balarm\b/i -> "remind"
+      request =~ ~r/\bremind\b|\breminder\b|\balarm\b|\b(ping|nudge|poke|buzz|alert) me\b/i -> "remind"
       match?({:ok, _, _}, at(request, NaiveDateTime.local_now())) -> "look"
       true -> nil
     end
   end
 
-  @doc "When, as `{:ok, when, the rest of the request}` or `{:error, why}`. `when` is kept as plain JSON."
+  @doc """
+  When, as `{:ok, when, the rest of the request}`, or `{:error, why}`, or
+  `{:unsure, why}` when the words only partly say it. `when` is kept as plain JSON.
+
+  The words only settle it when every word about when was used: one left over,
+  such as "the 20th" in "on the 20th at 9am", means they didn't understand it all.
+  """
   def at(request, now) do
     Enum.find_value(
       [&cron/2, &again/2, &after_while/2, &once/2],
       {:error, "Say when, such as: in 20 minutes, tomorrow at 9, or every weekday at 9."},
       fn f -> f.(request, now) end
     )
+  end
+
+  # Only if nothing about when is left over. Otherwise it's for a model to read.
+  defp settle(rest, settled) do
+    if timeish?(rest),
+      do: {:unsure, "Whittle couldn't tell when. Say when, such as: on 20 December at 9, in 20 minutes, or every weekday at 9."},
+      else: settled.()
+  end
+
+  @doc "Whether some words say anything about when: a day, a date, a time of day, or how long or how often."
+  def timeish?(text) do
+    days = Enum.join(@days, "|")
+
+    many =
+      "\\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|few|couple(?: of)?|half an?|several"
+
+    [
+      ~r/\b(?:#{days})s?\b|\b(?:mon|tues?|weds?|thu|thur|thurs|fri)\b/i,
+      ~r/\b(?:jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec|january|february|march|april|june|july|august|september|october|november|december)\b|\bmay\s+\d|\d(?:st|nd|rd|th)?\s+(?:of\s+)?may\b/i,
+      ~r/\b\d{1,2}(?:st|nd|rd|th)\b|\bthe\s+(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|\w+teenth|twentieth|thirtieth|twenty[- ]?(?:first|second|third|\w+th)|thirty[- ]?first|last)\b/i,
+      ~r/\b(?:today|tonight|tonite|tomorrow|tmrw|tmr|tmw|tomorow|tommorow|tommorrow|2moro|2morrow|yesterday|weekends?|weekdays?|fortnight)\b/i,
+      ~r/\b(?:mornings?|afternoons?|evenings?|nights?|noon|midday|midnight|lunchtime|eod)\b/i,
+      ~r/\b\d{1,2}(?:[:.]\d\d)?\s?(?:am|pm|a\.m\.|p\.m\.)(?!\w)|\b\d{1,2}:\d\d\b|\bo'?clock\b|\b(?:half|quarter)\s+(?:past|to)\b|\bhalf\s+\d|\b(?:at|by|until|till)\s+\d/i,
+      ~r/\b(?:#{many})\s*(?:secs?|seconds?|mins?|minutes?|hrs?|hours?|days?|wks?|weeks?|months?|years?)\b|\b\d+\s*[mhdw]\b|\band a half\b/i,
+      ~r/\b(?:next|this|last|coming|following)\s+(?:week|month|year|weekend)\b|\b(?:every|each|daily|nightly|weekly|biweekly|fortnightly|monthly|hourly|yearly|annually|later|soon|sometime|someday|ago|asap|last)\b|\bin\s+\d/i,
+      ~r/\b\d{4}-\d\d-\d\d\b|\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/
+    ]
+    |> Enum.any?(&Regex.match?(&1, text))
   end
 
   # "0 9 * * 1-5": only what launchd can do without thousands of entries.
@@ -64,7 +98,8 @@ defmodule Whittle.Jobs do
           {:error, "That's more often than Whittle does things. Every 5 minutes is the most."}
 
         true ->
-          {:ok, %{"each" => combine(lists), "says" => "cron #{said}"}, cut(request, said)}
+          rest = cut(request, said)
+          settle(rest, fn -> {:ok, %{"each" => combine(lists), "says" => "cron #{said}"}, rest} end)
       end
     end
   end
@@ -98,9 +133,13 @@ defmodule Whittle.Jobs do
       m = Regex.run(~r/\bevery\s+(\d+)?\s*(minute|min|hour)s?\b/i, request) ->
         minutes = if(Enum.at(m, 1) == "", do: 1, else: String.to_integer(Enum.at(m, 1))) * @units[String.downcase(Enum.at(m, 2))]
 
-        if minutes in 5..1440,
-          do: {:ok, %{"seconds" => minutes * 60, "says" => "every #{long(minutes)}"}, cut(request, hd(m))},
-          else: {:error, "From every 5 minutes to every day."}
+        rest = cut(request, hd(m))
+
+        settle(rest, fn ->
+          if minutes in 5..1440,
+            do: {:ok, %{"seconds" => minutes * 60, "says" => "every #{long(minutes)}"}, rest},
+            else: {:error, "From every 5 minutes to every day."}
+        end)
 
       m =
           Regex.run(
@@ -123,7 +162,8 @@ defmodule Whittle.Jobs do
             do: [%{"Hour" => h, "Minute" => min}],
             else: for(d <- days, do: %{"Hour" => h, "Minute" => min, "Weekday" => d})
 
-        {:ok, %{"each" => each, "says" => "#{what} at #{h}:#{pad(min)}"}, request |> cut(said) |> cut(hd(m))}
+        rest = request |> cut(said) |> cut(hd(m))
+        settle(rest, fn -> {:ok, %{"each" => each, "says" => "#{what} at #{h}:#{pad(min)}"}, rest} end)
 
       true ->
         nil
@@ -131,8 +171,8 @@ defmodule Whittle.Jobs do
   end
 
   defp after_while(request, now) do
-    case Regex.run(~r/\bin\s+(an?|half an|\d+)\s+(min|minute|hour|day|week)s?\b/i, request) do
-      [said, n, unit] ->
+    case Regex.run(~r/\bin\s+(an?|half an|\d+)\s*(min|minute|hour|hr|day|week)s?(\s+and\s+a\s+half)?\b/i, request) do
+      [said, n, unit | half] ->
         one = @units[String.downcase(unit)]
 
         minutes =
@@ -142,9 +182,12 @@ defmodule Whittle.Jobs do
             n -> String.to_integer(n) * one
           end
 
+        minutes = if half in [[], [""]], do: minutes, else: minutes + div(one, 2)
+
         # launchd works in whole minutes, so it's never early.
         later = NaiveDateTime.add(now, minutes * 60 + 59)
-        if minutes > 0, do: single(later, now, cut(request, said)), else: {:error, "That's now."}
+        rest = cut(request, said)
+        settle(rest, fn -> if minutes > 0, do: single(later, now, rest), else: {:error, "That's now."} end)
 
       nil ->
         nil
@@ -153,7 +196,15 @@ defmodule Whittle.Jobs do
 
   defp once(request, now) do
     today = NaiveDateTime.to_date(now)
-    day = Regex.run(~r/\b(?:on\s+|next\s+|this\s+)?(today|tonight|tomorrow|#{Enum.join(@days, "|")})\b/i, request)
+
+    day =
+      Regex.run(
+        ~r/\b(?:on\s+|next\s+|this\s+)?(today|tonight|tonite|tomorrow|tmrw|tmr|tomorow|tommorow|tommorrow|2moro|2morrow|#{Enum.join(@days, "|")})\b/i,
+        request
+      )
+
+    # In the morning or evening of that day.
+    part = Regex.run(~r/\b(?:in\s+the\s+|this\s+)?(morning|evening|night)\b/i, request)
 
     dated =
       Regex.run(
@@ -166,25 +217,44 @@ defmodule Whittle.Jobs do
     date =
       cond do
         dated -> date(dated, today)
-        day -> named(String.downcase(Enum.at(day, 1)), today)
+        day -> named(day_name(Enum.at(day, 1)), today)
         true -> today
       end
 
+    # When it isn't said: tonight at 8 pm, an evening at 6 pm, or else 9 am.
+    late = if(day && day_name(Enum.at(day, 1)) == "tonight", do: "night", else: part && String.downcase(Enum.at(part, 1)))
+    default = %{"night" => 20, "evening" => 18}[late] || 9
+
     cond do
-      day == nil and dated == nil and h == nil ->
+      day == nil and dated == nil and h == nil and part == nil ->
         nil
 
       date == nil ->
         {:error, "That isn't a date."}
 
       true ->
-        {h, m} = {h || if(day && hd(day) =~ ~r/tonight/i, do: 20, else: 9), m || 0}
-        # "Tonight at 8" is in the evening.
-        h = if day != nil and hd(day) =~ ~r/tonight/i and h < 12, do: h + 12, else: h
-        at = NaiveDateTime.new!(date, Time.new!(h, m, 0))
-        at = if NaiveDateTime.compare(at, now) == :lt and day == nil and dated == nil, do: NaiveDateTime.add(at, 86_400), else: at
-        rest = request |> cut(said) |> cut(day && hd(day)) |> cut(dated && hd(dated))
-        single(at, now, rest)
+        rest = request |> cut(said) |> cut(day && hd(day)) |> cut(dated && hd(dated)) |> cut(part && hd(part))
+
+        settle(rest, fn ->
+          {h, m} = {h || default, m || 0}
+          # "Tonight at 8" is in the evening.
+          h = if late in ["night", "evening"] and h < 12, do: h + 12, else: h
+          at = NaiveDateTime.new!(date, Time.new!(h, m, 0))
+
+          at =
+            if NaiveDateTime.compare(at, now) == :lt and day == nil and dated == nil and
+                 not (part != nil and hd(part) =~ ~r/this/i), do: NaiveDateTime.add(at, 86_400), else: at
+
+          single(at, now, rest)
+        end)
+    end
+  end
+
+  defp day_name(said) do
+    case String.downcase(said) do
+      "tonite" -> "tonight"
+      t when t in ~w(tmrw tmr tomorow tommorow tommorrow 2moro 2morrow) -> "tomorrow"
+      day -> day
     end
   end
 
@@ -289,7 +359,8 @@ defmodule Whittle.Jobs do
   def plan(command, request, _, run, now) do
     case at(request, now) do
       {:ok, at, rest} -> with {:ok, what} <- what(command, rest, run), do: job(command, at, what, now)
-      # Nothing it knows says when, which a model may read: see `planned/5`.
+      # Nothing it knows says when, or not all of it, which a model may read: see `planned/5`.
+      {:unsure, why} -> {:unsure, why}
       {:error, "Say when" <> _ = why} -> {:unsure, why}
       error -> error
     end
@@ -343,6 +414,8 @@ defmodule Whittle.Jobs do
     with :ok <-
            if(Map.keys(said) -- ~w(in on day month time every text) == [], do: :ok, else: {:error, "Whittle couldn't tell when."}),
          :ok <- if(Whittle.Reads.grounded?(text, request), do: :ok, else: {:error, "Whittle couldn't tell what to say."}),
+         :ok <- if(timeish?(text), do: {:error, "Whittle couldn't tell what to say."}, else: :ok),
+         :ok <- covered(said, request),
          {:ok, at} <- read_when(Map.delete(said, "text"), now),
          {:ok, what} <- what(command, text, run) do
       job(command, at, what, now)
@@ -351,6 +424,50 @@ defmodule Whittle.Jobs do
 
   def planned(_, _, _, _, _),
     do: {:error, "Whittle couldn't tell when. Say when, such as: in 20 minutes, tomorrow at 9, or every weekday at 9."}
+
+  # Each kind of thing the request says about when has a piece the model said, and
+  # each piece was said in the request, so it can't leave out "the 20th" or make
+  # a reminder repeat that was only once.
+  defp covered(said, request) do
+    days = Enum.join(@days, "|")
+    every = is_map_key(said, "every")
+    later = is_map(said["in"]) or is_map(said["every"])
+
+    says = fn pattern -> Regex.match?(pattern, request) end
+
+    checks = [
+      {says.(
+         ~r/\d(?:[:.]\d\d)?\s?(?:am|pm)\b|\b\d{1,2}:\d\d\b|\b(?:at|by)\s+\d|\b(?:noon|midday|midnight|afternoon|evening|tonight|tonite|night)\b|o'?clock|\b(?:half|quarter)\s+(?:past|to)\b|\bhalf\s+\d/i
+       ), is_map_key(said, "time") or later},
+      {says.(
+         ~r/\b\d{1,2}(?:st|nd|rd|th)\b|\b(?:jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\.?\s+\d|\d(?:st|nd|rd|th)?\s+(?:of\s+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i
+       ), is_map_key(said, "day")},
+      {says.(~r/\b(?:#{days})\b/i), is_map_key(said, "on") or every},
+      {says.(~r/\b(?:today|tonight|tonite|tomorrow|tmrw|tmr|tomorow|tommorow|tommorrow|2moro|2morrow)\b/i),
+       is_map_key(said, "on")},
+      {says.(~r/\bin\s+(?:an?|half|\d+|one|two|three|four|five|six|seven|eight|nine|ten|few|couple)\b/i),
+       is_map_key(said, "in") or every},
+      {says.(
+         ~r/\b(?:every|each|daily|nightly|weekly|monthly|hourly)\b|\b(?:weekends|weekdays|mornings|evenings|nights|(?:#{days})s)\b/i
+       ), every},
+      # And the other way round.
+      {every,
+       says.(
+         ~r/\b(?:every|each|daily|nightly|weekly|monthly|hourly)\b|\b(?:weekends?|weekdays?|mornings|evenings|nights|(?:#{days})s)\b/i
+       )},
+      {is_map_key(said, "in"), says.(~r/\bin\b/i)},
+      {is_map_key(said, "month"), says.(~r/\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i)},
+      {is_map_key(said, "day"), says.(~r/\d|\b(?:first|second|third|\w+th|twenty|thirty|last)\b/i)},
+      {is_binary(said["on"]) and said["on"] in @days,
+       is_binary(said["on"]) and says.(~r/\b#{String.slice(to_string(said["on"]), 0, 3)}/i)},
+      {said["on"] == "tomorrow", says.(~r/\b(?:tomorrow|tmrw|tmr|tomorow|tommorow|tommorrow|2moro|2morrow)\b/i)},
+      {said["on"] == "today", says.(~r/\b(?:today|tonight|tonite|this|later)\b/i)}
+    ]
+
+    if Enum.all?(checks, fn {said?, has?} -> not said? or has? end),
+      do: :ok,
+      else: {:error, "Whittle couldn't tell when. Say when, such as: on 20 December at 9, in 20 minutes, or every weekday at 9."}
+  end
 
   @often %{"minutes" => 1, "hours" => 60}
 
@@ -524,12 +641,19 @@ defmodule Whittle.Jobs do
     end)
   end
 
+  # The asking, wherever it's said, isn't what to be reminded of: nor are the
+  # little words left next to it once when was taken out.
   defp what("remind", rest, _) do
     text =
       rest
-      |> String.replace(~r/\A\W*(please\s+|can you\s+)?(remind me|set (a|an) (reminder|alarm)|reminder|alarm)\b/i, "")
-      |> String.trim()
-      |> String.replace(~r/\A(to|that|about|for)\b/i, "")
+      |> String.replace(
+        ~r/(?:\b(?:please|pls|can you|could you|would you)\s+)?\b(?:remind me|ping me|nudge me|poke me|buzz me|alert me|set (?:a|an) (?:reminder|alarm)|reminder|alarm)\b/i,
+        " ",
+        global: false
+      )
+      |> tidy()
+      |> String.replace(~r/\A(?:(?:to|that|about|for|of|and|then)\b[\s,]*)+/i, "")
+      |> String.replace(~r/(?:[\s,]+(?:please|pls|thanks|on|at|and))+\z/i, "")
       |> tidy()
 
     {:ok, if(text == "", do: "Time's up", else: text |> String.slice(0, 200))}

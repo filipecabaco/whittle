@@ -24,5 +24,21 @@
   ["every sunday at 6pm remind me to put the bins out", "{\"kind\": \"cron\", \"cron\": \"0 18 * * 0\", \"text\": \"put the bins out\"}"],
   ["remind me at noon on friday to book the flights", "{\"kind\": \"once\", \"at\": \"2026-12-18T12:00\", \"text\": \"book the flights\"}"],
   ["remind me on the 20th to send the invoice", "{\"kind\": \"once\", \"at\": \"2026-12-20T09:00\", \"text\": \"send the invoice\"}"],
-  ["remind me yesterday to stretch", "none"]
+  ["remind me yesterday to stretch", "none"],
+  ["on the 20th at 9am remind me to pay rent", "{\"kind\": \"once\", \"at\": \"2026-12-20T09:00\", \"text\": \"pay rent\"}"],
+  ["ping me in 20 mins to check the oven", "{\"kind\": \"once\", \"at\": \"2026-12-12T10:20\", \"text\": \"check the oven\"}"],
+  ["nudge me tonight to take the bins out", "{\"kind\": \"once\", \"at\": \"2026-12-12T20:00\", \"text\": \"take the bins out\"}"],
+  ["ping me on the 15th at noon to renew the car tax", "{\"kind\": \"once\", \"at\": \"2026-12-15T12:00\", \"text\": \"renew the car tax\"}"],
+  ["remind me on friday the 18th to collect the parcel", "{\"kind\": \"once\", \"at\": \"2026-12-18T09:00\", \"text\": \"collect the parcel\"}"],
+  ["remind me in 2 hrs to stretch", "{\"kind\": \"once\", \"at\": \"2026-12-12T12:00\", \"text\": \"stretch\"}"],
+  ["remind me next month to renew insurance", "none"],
+  ["remind me every other day to water the plants", "none"],
+  ["remind me on january 5 at 8am to book the dentist", "{\"kind\": \"once\", \"at\": \"2027-01-05T08:00\", \"text\": \"book the dentist\"}"],
+  ["remind me this evening to call the plumber", "{\"kind\": \"once\", \"at\": \"2026-12-12T18:00\", \"text\": \"call the plumber\"}"],
+  ["ping me at 3pm tmrw to send the report", "{\"kind\": \"once\", \"at\": \"2026-12-13T15:00\", \"text\": \"send the report\"}"],
+  ["remind me last night to stretch", "none"],
+  ["remind me at 5pm on the 24th to wrap gifts", "{\"kind\": \"once\", \"at\": \"2026-12-24T17:00\", \"text\": \"wrap gifts\"}"],
+  ["remind me in 90 minutes to check the laundry", "{\"kind\": \"once\", \"at\": \"2026-12-12T11:30\", \"text\": \"check the laundry\"}"],
+  ["every sunday evening remind me to plan the week", "{\"kind\": \"cron\", \"cron\": \"0 18 * * 0\", \"text\": \"plan the week\"}"],
+  ["remind me to pay rent on the 1st of every month", "{\"kind\": \"cron\", \"cron\": \"0 9 1 * *\", \"text\": \"pay rent\"}"]
 ]
