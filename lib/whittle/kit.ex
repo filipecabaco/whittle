@@ -101,7 +101,7 @@ defmodule Whittle.Kit do
   @doc "What will be run, as text."
   def shown(plan), do: plan[:shown] || "Whittle: #{plan.command["about"]}"
 
-  @doc "Runs a plan."
+  @doc "Runs a plan. One with `raw: true` gives what the program gave, not laid out to read."
   def go(plan, run \\ &run/2)
   def go(%{action: action}, _), do: Actions.run(action)
 
@@ -125,12 +125,16 @@ defmodule Whittle.Kit do
     # Some programs use these numbers for bad news, such as a failed check.
     fine = plan.command["ok"] || []
     says = if plan[:counted], do: plan.says
+    raw = plan[:raw] == true
     {out, code} = run.(Share.program(program), args)
     out = Output.tidy(out, program, plan.command, plan.request)
 
     case {out, if(out != "" and code in fine, do: 0, else: code)} do
       {out, 0} when says != nil ->
         {:ok, "#{says}\t#{String.trim(out)}"}
+
+      {out, 0} when raw ->
+        with {:ok, out} <- chain(plan.command, out, run), do: {:ok, out |> String.trim() |> String.slice(0, @most)}
 
       {out, 0} ->
         with {:ok, out} <- chain(plan.command, out, run),
@@ -143,6 +147,10 @@ defmodule Whittle.Kit do
 
   # What came back from the web, picked apart if it's JSON.
   defp came(%{command: %{"curl" => "save"}}, _, _), do: {:ok, "Saved in Downloads."}
+
+  # As it came, for another program or the next step of a chain.
+  defp came(%{command: %{"curl" => kind}, raw: true}, out, _) when kind in ["get", "send"],
+    do: {:ok, out |> String.trim() |> String.slice(0, @most)}
 
   defp came(%{command: %{"curl" => kind}} = plan, out, run) do
     out = Curl.tidy(kind, out, Date.utc_today())
@@ -158,7 +166,10 @@ defmodule Whittle.Kit do
   end
 
   defp came(plan, out, run) do
-    with {:ok, out} <- chain(plan.command, out, run), do: {:ok, out |> Output.tidy("curl", plan.command, plan.request) |> none()}
+    with {:ok, out} <- chain(plan.command, out, run) do
+      out = Output.tidy(out, "curl", plan.command, plan.request)
+      {:ok, if(plan[:raw], do: String.trim(out), else: none(out))}
+    end
   end
 
   # A second program, which picks out what matters.

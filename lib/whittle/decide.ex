@@ -11,7 +11,7 @@ defmodule Whittle.Decide do
   only looks alike must be short. Anything else is for the larger one, as a
   wrong answer costs more than a slow one.
   """
-  alias Whittle.{Capabilities, Decider.Rules, Harness, Kit, Models, Plainly, Router}
+  alias Whittle.{Capabilities, Chain, Decider.Rules, Harness, Kit, Models, Plainly, Router}
 
   @groups [
     {"look-up", "Look something up on this Mac"},
@@ -103,7 +103,7 @@ defmodule Whittle.Decide do
   def offered do
     for(
       %{"route" => %{"about" => about, "examples" => [_ | _] = said}} = m <- Models.all(),
-      m["kind"] != "cli" or m["name"] in Enum.map(Kit.all(), & &1["name"]),
+      usable?(m),
       do: {m["name"], about, said}
     ) ++ [@none]
   end
@@ -203,6 +203,7 @@ defmodule Whittle.Decide do
 
   # What a model needs to run.
   defp needs(%{"pick" => "examples"}), do: "none"
+  defp needs(%{"kind" => "chain"} = m), do: Chain.needs(m, &of(&1)[:needs])
 
   # A program works these out, and a model's only asked if it can't.
   defp needs(model), do: if(Capabilities.settled?(model), do: "none", else: model["size"] || "tiny")
@@ -212,11 +213,12 @@ defmodule Whittle.Decide do
   defp group(%{"kind" => "cli"}), do: "online"
   defp group(%{"kind" => "writer"}), do: "code"
   defp group(%{"kind" => "command"}), do: "code"
+  defp group(%{"kind" => "chain"}), do: "data"
   defp group(_), do: "words"
 
   @doc "Every model that can answer, in its group, with those that need least first."
   def all do
-    models = for m <- Models.all(), m["kind"] != "cli" or m["name"] in Enum.map(Kit.all(), & &1["name"]), do: m
+    models = for m <- Models.all(), usable?(m), do: m
 
     for {group, about} <- @groups do
       list =
@@ -230,6 +232,10 @@ defmodule Whittle.Decide do
     end
     |> Enum.reject(&(&1.models == []))
   end
+
+  # Only those added as they were agreed to, and a chain whose steps all are.
+  defp usable?(%{"kind" => "cli"} = m), do: m["name"] in Enum.map(Kit.all(), & &1["name"])
+  defp usable?(m), do: Chain.offered?(m)
 
   defp score(%{"score" => [passed, of]}), do: "#{passed} of #{of}"
   defp score(_), do: nil

@@ -5,20 +5,24 @@ defmodule Whittle.Desk do
   online, uses an account or runs Git is refused, as nobody is there to agree to
   it. The person can ask Whittle for those themselves.
   """
-  alias Whittle.{Capabilities, Cleaner, Connect, Jq, Kit, Models, Runner, Screen}
+  alias Whittle.{Capabilities, Chain, Cleaner, Connect, Jq, Kit, Models, Runner, Screen}
 
   @doc """
   The small model called `name`'s answer to `text`, as `{:ok, text}` or `{:error,
-  why}`. `data` is what the models for Whittle's jq and cleaner take apart.
-  Options are for tests.
+  why}`. `data` is what the models for Whittle's jq and cleaner take apart, and
+  what a chain's first step is about. Each step of a chain is looked at as it
+  would be alone, so one that changes something or goes online is refused.
+  `raw: true` leaves an answer as it came, not laid out to read. Other
+  options are for tests.
   """
   def look(text, name, data \\ nil, opts \\ []) do
     opts = Keyword.merge([get: &Models.get/1, plan: &Kit.plan/2, go: &Kit.go/1, ask: &ask/2, needed: &needed/1], opts)
 
     case opts[:get].(name) do
-      {:ok, %{"kind" => "tool", "own" => "jq"}} -> pick(text, data || "")
+      {:ok, %{"kind" => "tool", "own" => "jq"}} -> pick(text, data || "", opts[:raw])
       {:ok, %{"kind" => "tool", "own" => "clean"}} -> clean(data || text)
       {:ok, %{"kind" => "cli"} = m} -> kit(m, text, opts)
+      {:ok, %{"kind" => "chain"} = m} -> chain(m, text, data, opts)
       {:ok, _} -> with({:ok, %{answer: answer}} <- opts[:ask].(text, name), do: {:ok, answer})
       _ -> {:error, "No small model does that."}
     end
@@ -32,12 +36,30 @@ defmodule Whittle.Desk do
     Runner.ask(text, model: name)
   end
 
-  defp pick(text, data) do
+  defp pick(text, data, raw) do
     case Jq.ask(text, data, &System.cmd(&1, &2, stderr_to_stdout: true)) do
-      {:ok, _, out} -> {:ok, out |> Jq.shown() |> String.slice(0, 20_000)}
+      {:ok, _, out} -> {:ok, if(raw, do: String.trim(out), else: out |> Jq.shown() |> String.slice(0, 20_000))}
       error -> error
     end
   end
+
+  # Each step is asked of its model as small_model would ask it, told what the one before gave.
+  defp chain(m, text, data, opts) do
+    step = fn s ->
+      {text, data} =
+        if s.data == nil or jq_or_clean?(s.model, opts), do: {s.request, s.data}, else: {"#{s.request}\n\n#{s.data}", nil}
+
+      look(text, s.model, data, Keyword.put(opts, :raw, not s.last))
+    end
+
+    case Chain.run(m, text, data, %{step: step}) do
+      {:declined, _} -> changes(text)
+      other -> other
+    end
+  end
+
+  defp jq_or_clean?(name, opts),
+    do: match?({:ok, %{"kind" => "tool", "own" => own}} when own in ["jq", "clean"], opts[:get].(name))
 
   defp clean(data) do
     found = Cleaner.clean(String.slice(data, 0, 100_000))
@@ -89,7 +111,8 @@ defmodule Whittle.Desk do
   defp go(plan, text, opts), do: if(inside?(plan), do: changes(text), else: went(plan, opts))
 
   defp went(plan, opts) do
-    with {:ok, out} <- opts[:go].(plan), do: {:ok, Screen.text(plan.command, out)}
+    with {:ok, out} <- opts[:go].(Map.put(plan, :raw, opts[:raw] == true)),
+         do: {:ok, if(opts[:raw], do: out, else: Screen.text(plan.command, out))}
   end
 
   defp changes(text), do: {:error, "That changes something, so only the person can ask. #{yourself(text)}"}

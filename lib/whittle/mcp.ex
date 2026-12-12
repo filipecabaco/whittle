@@ -137,7 +137,11 @@ defmodule Whittle.MCP do
           properties: %{
             request: request,
             model: %{type: "string", enum: names(), description: "Which one. Leave out to have Whittle pick."},
-            data: %{type: "string", description: "What it's about, such as JSON to pick from, or text to rewrite."}
+            data: %{
+              type: "string",
+              description:
+                "What it's about, such as JSON to pick from, text to rewrite, or what another small_model call answered, to have one model work on another's answer."
+            }
           },
           required: ["request"]
         },
@@ -286,12 +290,14 @@ defmodule Whittle.MCP do
     end
   end
 
-  # These take something apart, and the rest are told it.
+  # These take something apart, or pass it on, and the rest are told it.
   defp said(request, model, data) do
-    if data == nil or model in [Capabilities.name("jq"), Capabilities.name("clean")],
+    if data == nil or model in [Capabilities.name("jq"), Capabilities.name("clean")] or chain?(model),
       do: {request, model, data},
       else: {"#{request}\n\n#{data}", model, nil}
   end
+
+  defp chain?(name), do: match?({:ok, %{"kind" => "chain"}}, Models.find(name))
 
   defp ask({text, model, data}), do: Desk.look(text, model, data)
 

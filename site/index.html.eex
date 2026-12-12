@@ -161,7 +161,7 @@
       <div class="wrap split">
         <div class="head">
           <h2>Make, test and share one.</h2>
-          <p>An agent is a folder. Only <code>model.json</code> is required: what it's for, its instructions or commands, its harness and its <code>route</code>. One that writes code brings a lab that tries what it writes, its own skills and its tests.</p>
+          <p>An agent is a folder. Only <code>model.json</code> is required: what it's for, its instructions or commands, its harness and its <code>route</code>. One that writes code brings a lab that tries what it writes, its own skills and its tests. A chain, <code>"kind": "chain"</code>, is only <code>steps</code>: other models by name, each with what to ask it, each about what the one before gave.</p>
         </div>
         <pre class="code">models/NAME/
   model.json   what it's for, its harness, its route, "lab" and "needs"

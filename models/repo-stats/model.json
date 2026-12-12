@@ -1,0 +1,44 @@
+{
+  "about": "Stars, forks, open issues and last push of a public GitHub repository, with no account",
+  "examples": [
+    [
+      "repo stats for filipecabaco/whittle",
+      "its name, stars, forks, open issues and last push"
+    ],
+    [
+      "how many stars and forks does elixir-lang/elixir have",
+      "its name, stars, forks, open issues and last push"
+    ]
+  ],
+  "kind": "chain",
+  "name": "repo-stats",
+  "route": {
+    "about": "stars, forks and open issues of a public GitHub repository named as owner/name",
+    "examples": [
+      "repo stats for filipecabaco/whittle",
+      "stars and forks of elixir-lang/elixir",
+      "github stats for phoenixframework/phoenix"
+    ],
+    "group": "online",
+    "plainly": [
+      [
+        [
+          "repo stats",
+          "repository stats",
+          "github stats",
+          "stars and forks"
+        ]
+      ]
+    ]
+  },
+  "steps": [
+    {
+      "model": "curl",
+      "request": "get https://api.github.com/repos/{repo}"
+    },
+    {
+      "model": "jq",
+      "request": "full_name, stargazers_count, forks_count, open_issues_count and pushed_at"
+    }
+  ]
+}

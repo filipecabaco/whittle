@@ -8,7 +8,7 @@ defmodule Whittle.Decider do
       model, taught on this Mac the models you have (`whittle decider teach`).
       Whittle starts `laya-serve` when a decision needs it, as it starts its
       own engines (see `Whittle.Engine`): offline, at its own address on this
-      Mac, with a key of its own, and stopped after 15 idle minutes. It's only
+      Mac, with a key of its own, and stopped after an hour unused. It's only
       switched on once it scores at least as well as the medium model, with
       the rules, on the same requests: alone, or in a cascade, where it
       decides only what it's sure of and the medium model the rest.

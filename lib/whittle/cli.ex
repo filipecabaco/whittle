@@ -3,6 +3,7 @@ defmodule Whittle.CLI do
   alias Whittle.{
     ACP,
     Capabilities,
+    Chain,
     Cleaner,
     Connect,
     Decide,
@@ -54,6 +55,8 @@ defmodule Whittle.CLI do
         --yes                     run a command that changes something without asking first
         --command NAME            which of the model's commands (and --target, --repo, --count N for what on)
         --json                    for other programs
+        --raw                     print what the model gave as it came, such as the JSON curl got, to pipe on:
+                                  whittle run "get URL" --raw | whittle run "the stars" --file -
     whittle list                  show your models, by what they're for and what they need
     whittle show NAME             what a model is for, some examples, how its answers are checked, and its score
     whittle widget "REQUEST"      fill one of four widgets apps show, with anything Whittle can look up (--slot 1 to 4)
@@ -74,6 +77,8 @@ defmodule Whittle.CLI do
     whittle remove NAME           remove one you added
     whittle share NAME            save a model as a file, or a folder with its lab, to give someone
     whittle publish NAME          share it with everyone, from your GitHub, and ask for it to be listed
+                                  A chain is a model that's other models in turn, each about what the one
+                                  before gave: "kind": "chain" with "steps" (see whittle guide)
 
   Build
     whittle make "WHAT IT'S FOR"   have the large model build a small one
@@ -97,7 +102,9 @@ defmodule Whittle.CLI do
     whittle engine                what runs tiny and medium (mlx, llama.cpp, splash or openai)
     whittle engine SIZE KIND [MODEL] [--at URL] [--port N] [--key-from FILE]
                                   such as: whittle engine tiny llama.cpp unsloth/Qwen3.5-0.8B-GGUF:Q8_0
-    whittle large                 the large models, which take what no small one does and write examples
+    whittle engine stop           stop the model servers Whittle started, which otherwise stay loaded
+    whittle engine idle MINUTES   how long a model server stays loaded unused (60 at first)
+    whittle large               the large models, which take what no small one does and write examples
     whittle large add NAME KIND MODEL [--at URL] [--port N] [--key-from FILE]
                                   KIND is mlx, llama.cpp, splash or openai, such as:
                                   whittle large add qwen mlx mlx-community/Qwen3.5-9B-MLX-4bit
@@ -166,6 +173,7 @@ defmodule Whittle.CLI do
              model: :string,
              file: :string,
              json: :boolean,
+             raw: :boolean,
              why: :boolean,
              yes: :boolean,
              command: :string,
@@ -180,7 +188,7 @@ defmodule Whittle.CLI do
           cond do
             opts[:why] -> why(request, text, opts)
             # What a command runs on, once it's settled, is only for a model that runs commands.
-            Enum.any?(@settled, &opts[&1]) -> request |> Kit.plan(opts) |> doing(opts[:yes], opts[:json])
+            Enum.any?(@settled, &opts[&1]) -> request |> Kit.plan(opts) |> raw(opts) |> doing(opts[:yes], opts[:json])
             jq = Capabilities.name("jq") -> jq(request, text, jq, opts)
             true -> running(request, text, opts)
           end
@@ -210,6 +218,15 @@ defmodule Whittle.CLI do
   defp run(["attach", "mcp"]), do: {:ok, Whittle.MCP.attach(System.find_executable("whittle") || "whittle")}
 
   defp run(["engine"]), do: {:ok, Whittle.Engine.said()}
+
+  defp run(["engine", "stop"]) do
+    case Whittle.Engine.halt_all() do
+      [] -> {:ok, "No model server Whittle started is running."}
+      ports -> {:ok, "Stopped the model servers at #{Enum.map_join(ports, ", ", &"port #{&1}")}."}
+    end
+  end
+
+  defp run(["engine", "idle", minutes]), do: Whittle.Engine.idle(minutes)
 
   defp run(["engine", size, kind | rest]) do
     case OptionParser.parse(rest, strict: [at: :string, port: :integer, key_from: :string]) do
@@ -618,6 +635,7 @@ defmodule Whittle.CLI do
         end
       end)
 
+      offer_steps(models)
       if said = Decider.changed(), do: IO.puts(said)
       :ok
     end
@@ -677,6 +695,26 @@ defmodule Whittle.CLI do
   defp run([unknown | _]), do: {:error, "There's no command called #{unknown}. Try: whittle help"}
 
   ## Helpers
+
+  # A chain needs the models it names. Those missing are offered, each asked about as it's added.
+  defp offer_steps(models) do
+    missing =
+      for %{"kind" => "chain"} = m <- models,
+          match?({:ok, _}, Models.find(m["name"])),
+          name <- Chain.missing(m),
+          uniq: true,
+          do: name
+
+    if missing != [] do
+      names = Enum.join(missing, ", ")
+
+      if yes?(
+           "\nIt uses #{names}, which #{if length(missing) == 1, do: "isn't", else: "aren't"} added. Add #{if length(missing) == 1, do: "it", else: "them"} from the shared models? [y/N] "
+         ),
+         do: Enum.each(missing, &run(["add", &1])),
+         else: IO.puts("It won't run until they're added: whittle add #{Enum.join(missing, " ")}")
+    end
+  end
 
   # Once what the decider chooses between has changed, one line says so. Only said, never asked.
   defp decider_note(said), do: Enum.join([said | List.wrap(Decider.changed())], "\n")
@@ -749,19 +787,21 @@ defmodule Whittle.CLI do
   # JSON is for the jq model, when there is one.
   defp jq(request, text, jq, opts) do
     cond do
-      opts[:model] in [nil, jq] and json?(text) -> picked(request, text, jq, opts[:json])
+      opts[:model] in [nil, jq] and json?(text) -> picked(request, text, jq, opts)
       opts[:model] == jq -> {:error, ~s(#{jq} needs JSON. Try: whittle run "how many" --file data.json)}
       true -> running(request, text, opts)
     end
   end
 
-  defp picked(request, text, jq, json) do
+  defp picked(request, text, jq, opts) do
     with {:ok, filter, out} <- Jq.ask(request, text, &System.cmd(&1, &2, stderr_to_stdout: true)) do
-      if json do
-        {:ok, JSON.encode!(%{model: jq, filter: filter, answer: Jq.shown(out)})}
+      answer = if opts[:raw], do: String.trim(out), else: Jq.shown(out)
+
+      if opts[:json] do
+        {:ok, JSON.encode!(%{model: jq, filter: filter, answer: answer})}
       else
         IO.puts(:stderr, "jq '#{filter}'")
-        {:ok, Jq.shown(out)}
+        {:ok, answer}
       end
     end
   end
@@ -776,10 +816,36 @@ defmodule Whittle.CLI do
     end
   end
 
+  # Where it really is first, as only that may be readable: /tmp is /private/tmp on a Mac.
   defp given(file) do
-    case File.read(file) do
-      {:ok, text} -> {:ok, text}
-      _ -> {:error, "Can't read #{file}."}
+    case Enum.find_value(Enum.uniq([real(file), file]), &with({:ok, text} <- File.read(&1), do: {:ok, text}, else: (_ -> nil))) do
+      {:ok, text} ->
+        {:ok, text}
+
+      nil ->
+        {:error,
+         "Can't read #{file}. Whittle only reads files in the folder it's run from. Run it there, or pipe the file in with --file -"}
+    end
+  end
+
+  # Links on a Mac that Whittle's sandbox may not see as links.
+  @firm %{"tmp" => "/private/tmp", "var" => "/private/var", "etc" => "/private/etc"}
+
+  @doc false
+  # A path with every link in it followed, as far as can be seen.
+  def real(path), do: real(Path.split(Path.expand(path)), "/", 40)
+
+  defp real(parts, at, 0), do: Path.join([at | parts])
+  defp real([], at, _), do: at
+  defp real(["/" | rest], _, n), do: real(rest, "/", n)
+
+  defp real([part | rest], at, n) do
+    here = Path.join(at, part)
+
+    case :file.read_link_all(here) do
+      {:ok, to} -> real(Path.split(Path.expand(to_string(to), at)) ++ rest, "/", n - 1)
+      _ when at == "/" and is_map_key(@firm, part) -> real(Path.split(@firm[part]) ++ rest, "/", n - 1)
+      _ -> real(rest, here, n)
     end
   end
 
@@ -790,9 +856,42 @@ defmodule Whittle.CLI do
     name = run_model(request, opts)
 
     # A model that runs commands may have one for it. If not, the others are asked.
-    case commanded(request, name, opts) do
-      nil -> answered(request, name, text, opts)
-      plan -> doing(plan, opts[:yes], opts[:json])
+    case {Models.find(name || ""), commanded(request, name, opts)} do
+      {{:ok, %{"kind" => "chain"} = m}, _} -> chained(m, request, text, opts)
+      {{:ok, %{"kind" => "tool", "own" => "clean"}}, _} when is_binary(text) -> cleaned(name, text, opts)
+      {_, nil} -> answered(request, name, text, opts)
+      {_, plan} -> plan |> raw(opts) |> doing(opts[:yes], opts[:json])
+    end
+  end
+
+  defp raw({ok, plan}, opts) when ok in [:ok, :ask], do: {ok, Map.put(plan, :raw, opts[:raw] == true)}
+  defp raw({:choose, plan, names}, opts), do: {:choose, Map.put(plan, :raw, opts[:raw] == true), names}
+  defp raw(other, _), do: other
+
+  # What's piped in is what the leak guard hides things in.
+  defp cleaned(name, text, opts) do
+    found = Cleaner.clean(text)
+    if opts[:json], do: {:ok, JSON.encode!(%{model: name, answer: found.text})}, else: {:ok, found.text}
+  end
+
+  # Each step as it would run alone, asking before a change unless --yes said to go ahead.
+  defp chained(m, request, text, opts) do
+    io = %{
+      go: fn plan -> with :ok <- connected(plan, opts[:json]), do: Kit.go(plan) end,
+      ask: &ask/2,
+      agree: fn shown -> opts[:yes] == true or (!opts[:json] and yes?("#{shown}\nRun it? [y/N] ")) end,
+      say: &IO.puts(:stderr, &1),
+      raw: opts[:raw] == true
+    }
+
+    json = opts[:json] == true
+
+    case Chain.run(m, request, text, io) do
+      {:ok, out} when json -> {:ok, JSON.encode!(%{model: m["name"], status: "done", answer: out})}
+      {:ok, out} -> {:ok, out}
+      {:declined, s} when json -> {:ok, JSON.encode!(Map.merge(s, %{model: m["name"], status: "ask"}))}
+      {:declined, _} -> {:ok, "Nothing changed."}
+      error -> error
     end
   end
 
@@ -1020,14 +1119,13 @@ defmodule Whittle.CLI do
 
   defp did(plan, json) do
     with :ok <- connected(plan, json), {:ok, output} <- Kit.go(plan) do
+      text = if plan[:raw], do: output, else: Screen.text(plan.command, output)
+
       if json do
-        {:ok,
-         JSON.encode!(
-           Map.merge(told(plan), %{status: "done", output: Screen.text(plan.command, output), view: Screen.view(plan, output)})
-         )}
+        {:ok, JSON.encode!(Map.merge(told(plan), %{status: "done", output: text, view: Screen.view(plan, output)}))}
       else
         IO.puts(:stderr, "#{plan.kit["name"]}: #{Kit.shown(plan)}")
-        {:ok, Screen.text(plan.command, output)}
+        {:ok, text}
       end
     end
   end

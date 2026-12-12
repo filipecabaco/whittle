@@ -131,6 +131,10 @@ Whittle has no models of its own, so what routes a request to a model is in its 
 
 A `text` model may also have `requests`, a few more it takes, for the router to learn from, and `score`, how many of its tests were right of how many, such as `[14, 14]`.
 
+## A chain
+
+When a job is two models one after the other, such as getting some JSON and picking from it, make a chain rather than a new model. It's `"kind": "chain"` with `about`, a `route`, and `steps`, 2 to 6 of them, each `{"model": NAME, "request": "what to ask it"}`. Each step is about what the one before gave, as `--file` would give it. In a request, `{request}` is what was asked, `{repo}` an owner/name said in it, and `{data}` a line of what the step before gave. It names nothing else: no commands, and no other chain. Each step runs as that model would alone, so one that changes something asks first. Its tests are a request and `{"has": [...]}`, what the answer must have.
+
 ## Working for Whittle
 
 A few models are only words that a part of Whittle asks, such as which field of some JSON a request means. They're `"kind": "tool"`, or `"kind": "command"` for the one that writes jq and curl commands, and say which part with `"own"`: `jq`, `clean`, `screen` or `widget` for a tool, and `shell` for a command. Whittle finds the one that's been added by that, not by its name. A tool says how it's used, in `use`, and has `instructions`, `examples`, and for jq `field` and `fields`, or for clean `labels`. It runs nothing itself.

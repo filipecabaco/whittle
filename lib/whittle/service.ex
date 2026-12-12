@@ -83,7 +83,9 @@ defmodule Whittle.Service do
     do:
       json(conn, 200, %{
         models:
-          Whittle.Models.all() |> Enum.reject(&(&1["kind"] in ["tool", "cli"])) |> Enum.map(&Map.take(&1, ["name", "about"]))
+          Whittle.Models.all()
+          |> Enum.reject(&(&1["kind"] in ["tool", "cli", "chain"]))
+          |> Enum.map(&Map.take(&1, ["name", "about"]))
       })
 
   defp route(conn, "POST", ["ask"]) do

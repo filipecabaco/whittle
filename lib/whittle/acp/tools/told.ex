@@ -97,7 +97,7 @@ defmodule Whittle.ACP.Tools.Told do
 
   defp about("small_model"),
     do:
-      {"Hands a narrow job to one of Whittle's small models on this Mac, such as a time in another place, this Mac's battery or disk, what Docker is running, picking out of JSON, or hiding private things in text. They only look: anything that would change something or go online is refused. model names one; leave it out to have Whittle pick. data is what it's about.",
+      {"Hands a narrow job to one of Whittle's small models on this Mac, such as a time in another place, this Mac's battery or disk, what Docker is running, picking out of JSON, or hiding private things in text. They only look: anything that would change something or go online is refused. model names one; leave it out to have Whittle pick. data is what it's about, such as JSON to pick from, or what another small_model call answered, to pass one model's answer to the next.",
        %{request: @string, model: @string, data: @string}, ["request"]}
 
   defp about("task"),

@@ -124,7 +124,7 @@ defmodule Whittle.TeacherTest do
 
   test "only one large model Whittle starts runs at a time, and a server you run is never stopped" do
     fake_mlx()
-    [a, b] = for _ <- 1..2, do: free_port()
+    [a, b] = ports()
     {:ok, _} = Teacher.add("one", "mlx", model: "m", port: a)
     {:ok, _} = Teacher.add("two", "mlx", model: "m", port: b)
     {:ok, _} = Teacher.add("yours", "openai", at: serve(Server, :yours))
@@ -134,12 +134,11 @@ defmodule Whittle.TeacherTest do
     assert :ok = Teacher.ready("yours")
     assert :ok = Teacher.ready("two")
     assert Served.running() == ["http://127.0.0.1:#{b}/v1"]
-    assert eventually(fn -> Engine.listening(a) == [] end)
+    assert Engine.listening(a) == []
     assert Engine.listening(b) != []
     assert :ok = Teacher.ready("yours")
     assert :ok = Teacher.ready("two")
     assert Teacher.said() =~ "two: mlx with m, at http://127.0.0.1:#{b}/v1 (running)"
-    GenServer.stop(Served)
   end
 
   # Stands in for mlx_lm.server: an HTTP server, started as serve.sh would be.
@@ -152,14 +151,100 @@ defmodule Whittle.TeacherTest do
     on_exit(fn -> Application.put_env(:whittle, :serve_sh, "/usr/bin/false") end)
   end
 
+  # Free ports, with whatever a test leaves kept at them stopped after it.
+  defp ports do
+    ports = for _ <- 1..2, do: free_port()
+
+    on_exit(fn ->
+      Enum.each(ports, &Engine.halt/1)
+      if pid = Process.whereis(Served), do: GenServer.stop(pid)
+    end)
+
+    ports
+  end
+
+  # Another Whittle of yours: it keeps one as Served does, but isn't this one.
+  defp another_whittle(port, idle \\ 3600) do
+    File.mkdir_p!(Path.dirname(Engine.log(port)))
+
+    {:ok, keeper} =
+      Whittle.Host.keep(Engine.serve_sh(), ["#{port}", Engine.python(), "-m", "mlx_lm.server"], idle, Engine.log(port))
+
+    keeper
+  end
+
+  test "a server outlives the Whittle that started it, and the next one uses it as it is" do
+    fake_mlx()
+    [a, _] = ports()
+    {:ok, _} = Teacher.add("one", "mlx", model: "m", port: a)
+
+    assert :ok = Teacher.ready("one")
+    [server] = Engine.listening(a)
+    # As if that Whittle ended: nothing of it is left but the server.
+    GenServer.stop(Served)
+    assert Served.running() == ["http://127.0.0.1:#{a}/v1"]
+    assert :ok = Teacher.ready("one")
+    assert Engine.listening(a) == [server]
+    assert [%{port: ^a, idle: 3600, left: left}] = Engine.kept()
+    assert left > 3500
+
+    assert [%{detail: "one (stays 60 more unused minutes). Stop them with: whittle engine stop"}] =
+             for(%{id: :loaded} = p <- Preflight.parts(), do: p)
+
+    assert Engine.halt_all() == [a]
+    assert Engine.listening(a) == [] and Engine.kept() == []
+    assert [%{detail: "None. " <> _}] = for(%{id: :loaded} = p <- Preflight.parts(), do: p)
+  end
+
+  test "a server stops itself once it's been unused for its idle time, whatever Whittle is running" do
+    fake_mlx()
+    [a, _] = ports()
+    {:ok, _} = Teacher.add("one", "mlx", model: "m", port: a)
+    another_whittle(a, 3)
+    assert eventually(fn -> Engine.own(Teacher.engine("one")) == :ours end)
+
+    # Each use keeps it a while longer: here, a request it logs.
+    for _ <- 1..3 do
+      Process.sleep(1500)
+      assert Engine.answers?("http://127.0.0.1:#{a}/v1")
+    end
+
+    assert Engine.listening(a) != []
+    assert eventually(fn -> Engine.kept() == [] end, 100)
+    assert Engine.listening(a) == []
+    assert File.read!(Engine.log(a)) =~ "whittle: unused for 3 seconds, so stopped"
+  end
+
+  test "another large model isn't started while the one loaded is answering, past a while" do
+    fake_mlx()
+    [a, b] = ports()
+    {:ok, _} = Teacher.add("one", "mlx", model: "m", port: a)
+    {:ok, _} = Teacher.add("two", "mlx", model: "m", port: b)
+    Application.put_env(:whittle, :busy_wait, 1500)
+    on_exit(fn -> Application.delete_env(:whittle, :busy_wait) end)
+
+    assert :ok = Teacher.ready("one")
+    # Someone's request, still being answered.
+    {:ok, asking} = :gen_tcp.connect({127, 0, 0, 1}, a, [:binary, active: false])
+    assert eventually(fn -> Engine.busy?(a) end)
+    assert {:error, "The large model isn't ready. one is still answering another request" <> _} = Teacher.ready("two")
+    assert Engine.listening(a) != [] and Engine.listening(b) == []
+
+    # Once it's answered, it makes way.
+    :gen_tcp.close(asking)
+    assert eventually(fn -> not Engine.busy?(a) end)
+    assert :ok = Teacher.ready("two")
+    assert Engine.listening(a) == []
+    assert Served.running() == ["http://127.0.0.1:#{b}/v1"]
+  end
+
   test "one another Whittle of yours started is used, shown running, and stopped for another, or when removed" do
     fake_mlx()
-    [a, b] = for _ <- 1..2, do: free_port()
+    [a, b] = ports()
     {:ok, _} = Teacher.add("one", "mlx", model: "m", port: a)
     {:ok, _} = Teacher.add("two", "mlx", model: "m", port: b)
 
-    # Another Whittle: started as Served starts one, but not this one's.
-    other = Whittle.Host.open(Engine.serve_sh(), ["#{a}", Engine.python(), "-m", "mlx_lm.server"], port: [:stderr_to_stdout])
+    another_whittle(a)
     assert eventually(fn -> Engine.listening(a) != [] and Engine.own(Teacher.engine("one")) == :ours end)
     assert Engine.launched(a) != [] and Engine.launched(b) == []
     assert Teacher.said() =~ "one: mlx with m, at http://127.0.0.1:#{a}/v1 (default, running)"
@@ -169,21 +254,19 @@ defmodule Whittle.TeacherTest do
 
     # Starting another stops it, wherever it was started.
     assert :ok = Teacher.ready("two")
-    assert_receive {^other, {:exit_status, _}}, 20_000
-    assert Engine.listening(a) == []
+    assert Engine.listening(a) == [] and Engine.launched(a) == []
     assert Served.running() == ["http://127.0.0.1:#{b}/v1"]
 
     assert {:ok, "Removed two."} = Teacher.remove("two")
     assert Served.running() == []
-    assert eventually(fn -> Engine.listening(b) == [] end)
+    assert Engine.listening(b) == []
     assert {:ok, "Removed one. There's no large model now. Add one with: whittle large add" <> _} = Teacher.remove("one")
     assert Teacher.default() == nil
-    GenServer.stop(Served)
   end
 
   test "two asks at once for different large models load one, then the other, and leave one running" do
     fake_mlx()
-    [a, b] = for _ <- 1..2, do: free_port()
+    [a, b] = ports()
     {:ok, _} = Teacher.add("one", "mlx", model: "m", port: a)
     {:ok, _} = Teacher.add("two", "mlx", model: "m", port: b)
 
@@ -192,9 +275,25 @@ defmodule Whittle.TeacherTest do
     assert [url] = Served.running()
     port = if url =~ ":#{a}/", do: a, else: b
     gone = if port == a, do: b, else: a
-    assert eventually(fn -> Engine.listening(gone) == [] end)
+    assert Engine.listening(gone) == []
     assert Engine.listening(port) != []
-    GenServer.stop(Served)
+  end
+
+  test "a server that fails to start leaves nothing behind, and says why" do
+    {:ok, _} = Teacher.add("one", "mlx", model: "m", port: hd(ports()))
+    engine = Teacher.engine("one")
+    script = Path.join(Models.home(), "serve.sh")
+    File.write!(script, "#!/bin/sh\necho 'no such model' >&2\nexit 1\n")
+    File.chmod!(script, 0o755)
+    Application.put_env(:whittle, :serve_sh, script)
+    on_exit(fn -> Application.put_env(:whittle, :serve_sh, "/usr/bin/false") end)
+
+    assert {:error, "The model server stopped: no such model"} = Served.ready(engine)
+    assert Engine.launched(engine["port"]) == []
+
+    File.write!(script, "#!/bin/sh\nexit 127\n")
+    assert {:error, "http://127.0.0.1:" <> said} = Served.ready(engine)
+    assert said =~ "needs a program that isn't installed. Run: whittle setup"
   end
 
   test "names are short and lowercase, and ports never clash" do

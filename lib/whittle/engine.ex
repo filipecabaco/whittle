@@ -7,8 +7,10 @@ defmodule Whittle.Engine do
 
     * `llama.cpp`, `splash` or `mlx` (`mlx_lm.server`, in Whittle's own
       Python): Whittle starts the server when it's wanted, offline and reaching
-      nothing but its own address on this Mac, and stops it after 15 idle
-      minutes. `model` is what the server is told to load.
+      nothing but its own address on this Mac. It isn't tied to the Whittle that
+      started it: any Whittle of yours uses it, and it stops itself once it's
+      been unused for an hour (`whittle engine idle MINUTES`), or with
+      `whittle engine stop`. `model` is what the server is told to load.
     * `openai`: any server already running behind an OpenAI-style address on
       this Mac, such as Ollama, LM Studio or vLLM. If it wants a key, `--key-from
       FILE` says where it's kept.
@@ -23,8 +25,8 @@ defmodule Whittle.Engine do
   line, where `ps` shows it to everyone. Every request carries it, and a server
   at that address that answers without it isn't used. `mlx_lm.server` takes no
   key, so it's owned by process instead: it's used only if what listens at its
-  port was started by a Whittle of yours, through `priv/until_closed.sh` and
-  `serve.sh` with that port. Another user can't pass for you, and you are
+  port was started by a Whittle of yours, through `priv/keep.sh` and `serve.sh`
+  with that port. Another user can't pass for you, and you are
   already trusted with everything Whittle has.
 
   The decider (`Whittle.Decider`) is started the same way: `laya-serve`, in
@@ -34,6 +36,8 @@ defmodule Whittle.Engine do
 
   @kinds ~w(mlx llama.cpp splash openai)
   @ports %{"tiny" => 8091, "medium" => 8092}
+  # How long a server Whittle starts stays loaded with nobody using it.
+  @idle_minutes 60
 
   @doc "Each small size that doesn't run on MLX, and what it runs on."
   def all, do: Map.take(stored(), Map.keys(@ports))
@@ -73,6 +77,12 @@ defmodule Whittle.Engine do
     large = for {name, %{} = e} <- Whittle.Teacher.all(), {:large, name} != except, do: e
     decider = for %{} = e <- [Whittle.Decider.engine()], except != :decider, do: e
     for e <- sizes ++ large ++ decider, !opts[:started] or start(e) != nil, port = port(e), do: port
+  end
+
+  @doc "Those Whittle starts, each with what it's called: `{\"tiny\", engine}`, a large model's name, or `{\"the decider\", engine}`."
+  def started do
+    decider = for %{} = e <- [Whittle.Decider.engine()], do: {"the decider", e}
+    for {_, e} = named <- Enum.sort(all()) ++ Enum.sort(Whittle.Teacher.all()) ++ decider, start(e) != nil, do: named
   end
 
   @doc """
@@ -132,7 +142,28 @@ defmodule Whittle.Engine do
   @doc "Says what runs each size."
   def said do
     all = all()
-    Enum.map_join(Map.keys(@ports), "\n", fn size -> "#{size}: #{if e = all[size], do: describe(e), else: "MLX"}" end)
+
+    Enum.map_join(Map.keys(@ports), "\n", fn size -> "#{size}: #{if e = all[size], do: describe(e), else: "MLX"}" end) <>
+      "\nA model server Whittle starts stops after #{idle()} unused minutes."
+  end
+
+  @doc "How many unused minutes a server Whittle starts stays loaded for."
+  def idle do
+    case stored()["idle"] do
+      n when is_integer(n) and n > 0 -> n
+      _ -> @idle_minutes
+    end
+  end
+
+  @doc "Sets `idle/0`, for the servers started from now on."
+  def idle(minutes) do
+    case Integer.parse(to_string(minutes)) do
+      {n, ""} when n in 1..1440 ->
+        save(Map.put(stored(), "idle", n), "A model server Whittle starts from now on stops after #{n} unused minutes.")
+
+      _ ->
+        {:error, "Give the minutes, from 1 to 1440, such as: whittle engine idle 60"}
+    end
   end
 
   @doc "What runs it, in words."
@@ -368,21 +399,68 @@ defmodule Whittle.Engine do
   end
 
   @doc """
-  Your processes, in any Whittle, that started a model server at `port`:
-  `until_closed.sh` running `serve.sh PORT`. The server is their child while it
-  loads and runs. Each packed Whittle has its own `priv/` folder, so where
-  `until_closed.sh` is doesn't matter, only that it's what runs, as
-  `Whittle.Host` starts it, with Whittle's `serve.sh` and that port.
+  Your processes, from any Whittle, that keep a model server at `port`:
+  `keep.sh` running `serve.sh PORT`. The server is their child while it loads
+  and runs. Each packed Whittle has its own `priv/` folder, so where `keep.sh`
+  is doesn't matter, only that it's what runs, as `Whittle.Host.keep/5` starts
+  it, with Whittle's `serve.sh` and that port.
   """
   def launched(port, table \\ processes()) do
-    me = "#{File.stat!(System.user_home!()).uid}"
-    launcher = launcher(port)
-    for {pid, p} <- table, p.uid == me, p.command =~ launcher, do: pid
+    for {pid, _, ^port} <- keepers(table), do: pid
   end
 
-  defp launcher(port) do
+  # Yours keeping a model server: `{pid, idle seconds, port}` each.
+  defp keepers(table) do
+    # Who runs this Whittle, as ps says. (Packed, the home folder's owner can read as 0.)
+    me = with(%{uid: uid} <- table[String.to_integer(System.pid())], do: uid, else: (_ -> nil))
     serve = Regex.escape(Whittle.Host.in_priv(serve_sh()))
-    ~r{\A/bin/(?:ba)?sh /.*/priv/until_closed\.sh none #{serve} #{port} }
+    keep = ~r{\A/bin/(?:ba)?sh /.*/priv/(?:[^/ ]+/)?keep\.sh (\d+) #{serve} (\d+) }
+
+    for {pid, %{uid: ^me, command: command}} <- table,
+        [_, idle, port] <- [Regex.run(keep, command)],
+        do: {pid, String.to_integer(idle), String.to_integer(port)}
+  end
+
+  @doc """
+  The model servers any Whittle of yours keeps now, by port: `%{port:, idle:,
+  left:}`, `idle` the unused seconds it stops after, `left` how many of them
+  are left (nil if its log isn't in this Whittle's home).
+  """
+  def kept(table \\ processes()) do
+    for {_, idle, port} <- keepers(table) do
+      left =
+        case File.stat(log(port), time: :posix) do
+          {:ok, %{mtime: at}} -> max(idle - (System.os_time(:second) - at), 0)
+          _ -> nil
+        end
+
+      %{port: port, idle: idle, left: left}
+    end
+    |> Enum.uniq_by(& &1.port)
+    |> Enum.sort_by(& &1.port)
+  end
+
+  @doc "Where what a model server at `port` says goes. When it last changed says when it was last used."
+  def log(port), do: Path.join([Models.home(), "servers", "#{port}.log"])
+
+  @doc "Counts as a use of the server at `port`, so it stays loaded longer."
+  def used(port), do: File.touch(log(port))
+
+  @doc """
+  Whether the model server at `port` is answering someone now: it has a
+  connection open. mlx_lm.server closes each after its answer, and the others
+  close an unused one within seconds.
+  """
+  def busy?(port) do
+    case listening(port) do
+      [] ->
+        false
+
+      pids ->
+        args = ["-nP", "-a", "-p", Enum.join(pids, ","), "-iTCP:#{port}", "-sTCP:ESTABLISHED", "-t"]
+        {out, _} = System.cmd("/usr/sbin/lsof", args, stderr_to_stdout: true)
+        String.trim(out) != ""
+    end
   end
 
   @doc "What starts a model server. Tests put something harmless here, so no real one is started."
@@ -390,23 +468,55 @@ defmodule Whittle.Engine do
 
   @doc """
   Stops the model server any Whittle of yours started at `port`, loaded or
-  loading. Its `until_closed.sh` ends then, and the Whittle that started it
-  sees it stop. Says which processes were told to.
+  loading, and waits for it to go. Its `keep.sh` ends then. Says which
+  processes were told to.
   """
   def halt(port) do
     table = processes()
     launchers = launched(port, table)
-    launcher = launcher(port)
 
-    # until_closed.sh's watcher is a launcher too: what it runs isn't the server.
-    for {pid, p} <- table,
-        p.ppid in launchers,
-        table[p.ppid].ppid not in launchers,
-        not (p.command =~ launcher) do
-      # It leads its own process group, so whatever it started goes too.
-      System.cmd("/bin/kill", ["-TERM", "--", "-#{pid}"], stderr_to_stdout: true)
-      pid
+    # keep.sh's watcher is a keeper too: what it runs isn't the server.
+    servers =
+      for {pid, p} <- table,
+          p.ppid in launchers,
+          table[p.ppid].ppid not in launchers,
+          pid not in launchers do
+        pid
+      end
+
+    # Each leads its own process group, so whatever it started goes too.
+    signal("TERM", servers)
+
+    unless gone?(port, 15_000) do
+      signal("KILL", servers ++ launchers)
+      gone?(port, 2_000)
     end
+
+    servers
+  end
+
+  defp signal(_, []), do: :ok
+  defp signal(sig, pids), do: System.cmd("/bin/kill", ["-#{sig}", "--" | Enum.map(pids, &"-#{&1}")], stderr_to_stdout: true)
+
+  defp gone?(port, wait) do
+    cond do
+      launched(port) == [] ->
+        true
+
+      wait <= 0 ->
+        false
+
+      true ->
+        Process.sleep(200)
+        gone?(port, wait - 200)
+    end
+  end
+
+  @doc "Stops every model server a Whittle of yours keeps. Says which ports they were at."
+  def halt_all do
+    ports = for %{port: port} <- kept(), do: port
+    Enum.each(ports, &halt/1)
+    ports
   end
 
   @doc """

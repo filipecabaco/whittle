@@ -209,20 +209,24 @@ defmodule Whittle.EngineTest do
   test "a model server another Whittle of yours started is known by what started it, wherever its priv is" do
     me = "#{File.stat!(System.user_home!()).uid}"
     serve = Whittle.Host.in_priv(Engine.serve_sh())
-    launcher = &"/bin/bash /var/folders/x/T/ampoule-#{&1}/whittle/priv/until_closed.sh none #{serve} 8093 /py -m mlx_lm.server"
+    launcher = &"/bin/bash /var/folders/x/T/ampoule-#{&1}/whittle/priv/keep.sh 3600 #{serve} 8093 /py -m mlx_lm.server"
 
     table = %{
-      # Two Whittles, each with priv in a folder of its own.
+      # Two Whittles, each with priv in a folder of its own, one as Ampoule packs it.
       10 => %{ppid: 1, uid: me, command: launcher.(111)},
-      11 => %{ppid: 1, uid: me, command: launcher.(222)},
+      11 => %{ppid: 1, uid: me, command: String.replace(launcher.(222), "/whittle/priv/", "/.ampoule/priv/whittle-0.1.0/")},
       # Someone else's, another port, and one that only mentions it.
       12 => %{ppid: 1, uid: "0", command: launcher.(333)},
       13 => %{ppid: 1, uid: me, command: String.replace(launcher.(444), " 8093 ", " 8094 ")},
       14 => %{ppid: 1, uid: me, command: "grep " <> launcher.(555)},
-      15 => %{ppid: 1, uid: me, command: "/bin/bash /tmp/until_closed.sh none #{serve} 8093 x"}
+      15 => %{ppid: 1, uid: me, command: "/bin/bash /tmp/keep.sh 3600 #{serve} 8093 x"},
+      16 => %{ppid: 1, uid: me, command: "/bin/bash /x/priv/until_closed.sh none #{serve} 8093 x"},
+      # This Whittle, which says who "you" are.
+      String.to_integer(System.pid()) => %{ppid: 1, uid: me, command: "beam.smp"}
     }
 
     assert Enum.sort(Engine.launched(8093, table)) == [10, 11]
+    assert [%{port: 8093, idle: 3600}, %{port: 8094, idle: 3600}] = Engine.kept(table)
   end
 
   test "mlx is told the cache its model was downloaded to, even when Whittle's is another" do
@@ -250,17 +254,12 @@ defmodule Whittle.EngineTest do
     assert Engine.hub(model) == Engine.hub()
   end
 
-  test "a request a model server logs counts as use, whoever sent it" do
-    port = Port.open({:spawn_executable, "/bin/cat"}, [:binary])
-    on_exit(fn -> Whittle.Host.close(port) end)
-    long_ago = System.monotonic_time(:millisecond) - 3_600_000
-    s = %{"http://127.0.0.1:8093/v1" => %{port: port, used: long_ago, large: true}}
-
-    {:noreply, same} = Engine.Served.handle_info({port, {:data, "INFO loading\n"}}, s)
-    assert same == s
-
-    said = ~s(127.0.0.1 - - [12/Dec/2026 10:00:00] "POST /v1/chat/completions HTTP/1.1" 200 -\n)
-    {:noreply, used} = Engine.Served.handle_info({port, {:data, said}}, s)
-    assert used["http://127.0.0.1:8093/v1"].used > long_ago
+  test "how long a model server stays loaded unused is one setting, in minutes" do
+    assert Engine.idle() == 60
+    assert {:ok, _} = Engine.idle("15")
+    assert Engine.idle() == 15
+    assert Engine.said() =~ "stops after 15 unused minutes"
+    assert {:error, "Give the minutes" <> _} = Engine.idle("0")
+    assert {:error, _} = Engine.idle("soon")
   end
 end

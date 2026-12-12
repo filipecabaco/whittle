@@ -128,6 +128,9 @@ defmodule Whittle.Runner do
   defp answer(_, %{"kind" => "cli"}, request, _),
     do: {:error, "Run it with: whittle run \"#{request}\""}
 
+  defp answer(_, %{"kind" => "chain"}, request, _),
+    do: {:error, "It's a chain of models. Run it with: whittle run \"#{request}\""}
+
   defp answer(_, %{"kind" => "tool"} = model, _, _), do: {:error, "Use #{model["name"]} with: #{model["use"]}"}
   defp answer(port, %{"kind" => "text"} = model, request, _), do: Talk.say(port, model, request)
 

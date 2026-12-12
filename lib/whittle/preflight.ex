@@ -41,7 +41,26 @@ defmodule Whittle.Preflight do
         )
         | optional: true
       }
-    ] ++ [decider(), memory()] ++ labs()
+    ] ++ [loaded(), decider(), memory()] ++ labs()
+  end
+
+  # The model servers loaded now, by any Whittle of yours, and how long each stays unused.
+  defp loaded do
+    names = for {name, e} <- Engine.started(), into: %{}, do: {e["port"], name}
+
+    detail =
+      case Engine.kept() do
+        [] ->
+          "None"
+
+        kept ->
+          Enum.map_join(kept, ", ", fn k ->
+            stays = if k.left, do: "#{div(k.left + 59, 60)} more", else: "#{div(k.idle, 60)}"
+            "#{names[k.port] || "port #{k.port}"} (stays #{stays} unused minutes)"
+          end)
+      end
+
+    %{part(:loaded, "Loaded now", true, detail <> ". Stop them with: whittle engine stop", nil) | optional: true}
   end
 
   # Without its embedding model, the shared memory is searched by words only.

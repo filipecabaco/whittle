@@ -52,7 +52,7 @@ defmodule Whittle.Index do
       files?(e["files"]) and
       is_binary(e["name"]) and e["name"] =~ ~r/\A[a-z][a-z0-9-]{0,39}\z/ and
       is_binary(e["about"]) and String.length(e["about"]) in 1..200 and
-      e["kind"] in ~w(text writer cli tool command) and
+      e["kind"] in ~w(text writer cli tool command chain) and
       is_binary(e["repo"]) and e["repo"] =~ ~r|\A[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\z| and
       not String.contains?(e["repo"], "..") and
       is_binary(e["path"]) and e["path"] =~ ~r|\A(models/[a-z][a-z0-9-]{0,39}/)?model\.json\z| and

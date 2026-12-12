@@ -249,7 +249,7 @@ defmodule Whittle.SetupTest do
 
   test "whittle check says what to run next for each that isn't ready", %{home: home} do
     parts = Preflight.parts(find: fn _ -> nil end)
-    assert Enum.map(parts, & &1.id) == [:uv, :mlx, :tiny, :medium, :models, :large, :decider, :memory]
+    assert Enum.map(parts, & &1.id) == [:uv, :mlx, :tiny, :medium, :models, :large, :loaded, :decider, :memory]
     shown = Preflight.shown(parts)
     assert shown =~ "Not yet  uv: Not found, about 20 MB\n           Next: whittle setup"
     assert shown =~ "Not yet  Medium model: Not downloaded, about 3 GB\n           Next: whittle setup medium"

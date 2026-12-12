@@ -13,7 +13,7 @@ defmodule Whittle.Share do
   only done once someone's said yes in a terminal. What's agreed to is every
   file in it, so a change to any means adding it again.
   """
-  alias Whittle.{Capabilities, Curl, Folder, Harness, Jq, Lab, Models, Plainly}
+  alias Whittle.{Capabilities, Chain, Curl, Folder, Harness, Jq, Lab, Models, Plainly}
 
   @programs %{
     "git" => "/usr/bin/git",
@@ -164,6 +164,9 @@ defmodule Whittle.Share do
 
         "command" ->
           {:ok, Map.take(m, ~w(name kind about own examples route requests))}
+
+        "chain" ->
+          {:ok, Map.take(m, ~w(name kind about examples steps route requests))}
       end
     else
       {:error, why} when is_binary(why) -> {:error, why}
@@ -185,7 +188,7 @@ defmodule Whittle.Share do
       m["name"] in ["none", "router"] ->
         {:error, "A model can't be called #{m["name"]}."}
 
-      not is_binary(m["about"]) or not examples?(m["examples"] || if(m["kind"] in ["writer", "command"], do: [])) ->
+      not is_binary(m["about"]) or not examples?(m["examples"] || if(m["kind"] in ["writer", "command", "chain"], do: [])) ->
         {:error, "That isn't a Whittle model."}
 
       why = Capabilities.wrong_model(m) ->
@@ -216,6 +219,9 @@ defmodule Whittle.Share do
 
       m["kind"] == "command" ->
         :ok
+
+      m["kind"] == "chain" ->
+        if why = Chain.wrong(m), do: {:error, "The #{m["name"]} model #{why}."}, else: :ok
 
       m["kind"] == "cli" and is_list(m["commands"]) and words?(m["words"]) and words?(m["names"]) and holds?(m["holds"]) and
         key?(m["key"]) and m["pick"] in [nil, "examples"] and
@@ -539,6 +545,8 @@ defmodule Whittle.Share do
     end
   end
 
+  defp summed(%{"kind" => "chain"} = m), do: Chain.said(m)
+
   defp summed(%{"kind" => kind} = m) when kind in ["tool", "command"] do
     Enum.join(["#{m["name"]}: #{m["about"]}", Capabilities.said_model(m), "Only writes text. It runs nothing."], "\n  ")
   end
@@ -715,7 +723,7 @@ defmodule Whittle.Share do
   """
   def export(name) do
     with {:ok, m} <- Models.find(name) do
-      if m["kind"] in ["cli", "text", "writer", "tool", "command"] do
+      if m["kind"] in ["cli", "text", "writer", "tool", "command", "chain"] do
         m = if(m["kind"] == "writer", do: Map.put(m, "notes", Whittle.Writer.notes(m)), else: m)
         # Whoever gets it may not have what its harness is linked to.
         m = if(m["harness"], do: m |> Harness.flat() |> Map.update!("harness", &Map.delete(&1, "missing")), else: m)
