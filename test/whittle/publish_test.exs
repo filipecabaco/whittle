@@ -118,9 +118,19 @@ defmodule Whittle.PublishTest do
              Publish.run("linear", fn _ -> true end, fn _ -> :ok end, private)
   end
 
-  test "what's built in, or a draft, can't be published, and gh must be signed in" do
-    assert {:error, _} = Publish.run("triage", fn _ -> true end, fn _ -> :ok end, gh("someone"))
-    assert {:error, _} = Publish.run("mac", fn _ -> true end, fn _ -> :ok end, gh("someone"))
+  test "one that's listed by someone else, or a draft, can't be published, and gh must be signed in" do
+    # The starter set is shared like any model, so its names are taken in the index.
+    {:ok, list} = Index.all()
+    taken = Index.format(%{"models" => Enum.filter(list, &(&1["name"] == "triage"))})
+
+    listed =
+      gh("someone", fn
+        ["api", "repos/filipecabaco/whittle/contents/docs/index.json" <> _, "--jq", ".content"] -> {Base.encode64(taken), 0}
+        _ -> nil
+      end)
+
+    assert {:error, "There's already a shared model called triage, by filipecabaco" <> _} =
+             Publish.run("triage", fn _ -> true end, fn _ -> :ok end, listed)
 
     assert {:error, "gh isn't signed in" <> _} =
              Publish.run(

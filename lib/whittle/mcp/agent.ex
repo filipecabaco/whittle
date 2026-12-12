@@ -11,10 +11,7 @@ defmodule Whittle.MCP.Agent do
   The rest goes to the large model, which is given the task's words and nothing
   else: no folder, no tools. It only answers, so there's nothing to ask first.
   """
-  alias Whittle.{ACP, Decide, Kit, Runner, Teacher}
-
-  # Models that run commands, yet need nothing but this Mac, and nothing of the folder's.
-  @offline ~w(mac bluetooth docker k8s timezone schedule)
+  alias Whittle.{ACP, Capabilities, Decide, Kit, Runner, Teacher}
 
   @doc """
   Runs one task. `io` has `:elicit`, given a message and returning whether the
@@ -61,7 +58,13 @@ defmodule Whittle.MCP.Agent do
   defp model(name, _, _) when is_binary(name), do: {:ok, name}
   defp model(_, _, _), do: {:error, "Say which model by its name, or leave it out."}
 
-  defp kit?(model), do: model not in @offline and Enum.any?(Kit.all(), &(&1["name"] == model))
+  # Models that run commands, unless they need nothing but this Mac, and nothing of the folder's.
+  defp kit?(model) do
+    case Enum.find(Kit.all(), &(&1["name"] == model)) do
+      nil -> false
+      kit -> not Capabilities.local?(kit)
+    end
+  end
 
   @doc """
   The folder as it really is, with links followed, if the agent may work there:

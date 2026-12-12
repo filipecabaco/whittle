@@ -1,0 +1,141 @@
+{
+  "about": "the time here or in other places",
+  "commands": [
+    {
+      "about": "what time it is here or somewhere else",
+      "columns": [
+        "name",
+        "value"
+      ],
+      "name": "now",
+      "own": "clock"
+    },
+    {
+      "about": "a time somewhere, in another place's time",
+      "columns": [
+        "name",
+        "value"
+      ],
+      "name": "convert",
+      "own": "clock"
+    },
+    {
+      "about": "how many hours ahead or behind a place is",
+      "columns": [
+        "name",
+        "value"
+      ],
+      "name": "difference",
+      "own": "clock"
+    },
+    {
+      "about": "when working hours overlap, for a meeting",
+      "columns": [
+        "name",
+        "value"
+      ],
+      "name": "meet",
+      "own": "clock"
+    },
+    {
+      "about": "the time in all the places I keep track of",
+      "columns": [
+        "name",
+        "value"
+      ],
+      "name": "places",
+      "own": "clock"
+    },
+    {
+      "about": "keep track of a place",
+      "name": "save",
+      "own": "clock"
+    },
+    {
+      "about": "stop keeping track of a place",
+      "name": "forget",
+      "own": "clock"
+    }
+  ],
+  "examples": [
+    [
+      "what time is it in tokyo",
+      "now"
+    ],
+    [
+      "is it late in sydney",
+      "now"
+    ],
+    [
+      "3pm london in new york",
+      "convert"
+    ],
+    [
+      "if it's 9am in berlin what is it here",
+      "convert"
+    ],
+    [
+      "how far ahead is singapore",
+      "difference"
+    ],
+    [
+      "hours between lisbon and denver",
+      "difference"
+    ],
+    [
+      "when can I meet someone in seattle",
+      "meet"
+    ],
+    [
+      "working hours overlap with india",
+      "meet"
+    ],
+    [
+      "world clock",
+      "places"
+    ],
+    [
+      "my timezones",
+      "places"
+    ],
+    [
+      "keep track of the time in paris",
+      "save"
+    ],
+    [
+      "add madrid to my world clock",
+      "save"
+    ],
+    [
+      "stop tracking paris",
+      "forget"
+    ],
+    [
+      "set an alarm",
+      "none"
+    ],
+    [
+      "weather in tokyo",
+      "none"
+    ]
+  ],
+  "kind": "cli",
+  "name": "timezone",
+  "names": [
+    "timezone",
+    "timezones"
+  ],
+  "route": {
+    "about": "the time now, here or somewhere else, a time in another place, or when people in different places could meet",
+    "examples": [
+      "what's the hour in oslo right now",
+      "would 8 in the morning in lima be too early for a chat",
+      "waht tiem is it"
+    ],
+    "group": "look-up"
+  },
+  "words": [
+    "timezone",
+    "timezones"
+  ]
+}

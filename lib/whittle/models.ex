@@ -2,8 +2,9 @@ defmodule Whittle.Models do
   @moduledoc """
   The micro models. Each is a folder: model.json says what it's for.
 
-  Built-in ones are in priv/models. What you add, and everything written while
-  building a model, is in ~/.whittle/models (or WHITTLE_HOME).
+  Whittle has none of its own. Every model is added, as any shared one is (see
+  `Whittle.Share`), and kept in ~/.whittle/models (or WHITTLE_HOME), with
+  everything written while building one. `whittle setup` offers a starter set.
   """
 
   def home, do: System.get_env("WHITTLE_HOME") || Path.expand("~/.whittle")
@@ -17,7 +18,7 @@ defmodule Whittle.Models do
   # again when what's in them has changed.
   defp every do
     files =
-      for dir <- [Path.join(priv(), "models"), Path.join(home(), "models")],
+      for dir <- [Path.join(home(), "models")],
           name <- names(dir),
           do: Path.join([dir, name, "model.json"])
 
@@ -80,11 +81,20 @@ defmodule Whittle.Models do
   @doc "Where a model's practice examples and results are kept."
   def work(name, file), do: Path.join([home(), "models", name, file])
 
-  @doc "Requests the model handles, one to a line in requests.txt. The router learns from these."
+  @doc """
+  Requests the model handles: those in its model.json, and yours, one to a line
+  in requests.txt beside it. The router learns from these.
+  """
   def requests(name) do
-    [Path.join([priv(), "models", name, "requests.txt"]), work(name, "requests.txt")]
-    |> Enum.filter(&File.exists?/1)
-    |> Enum.flat_map(&(&1 |> File.read!() |> String.split("\n", trim: true)))
+    said = with {:ok, %{"requests" => list}} when is_list(list) <- find(name), do: list, else: (_ -> [])
+
+    yours =
+      case File.read(work(name, "requests.txt")) do
+        {:ok, text} -> String.split(text, "\n", trim: true)
+        _ -> []
+      end
+
+    said ++ yours
   end
 
   @doc "Adds requests the model should take."

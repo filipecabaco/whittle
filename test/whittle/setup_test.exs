@@ -1,8 +1,8 @@
 defmodule Whittle.SetupTest do
   use ExUnit.Case
-  alias Whittle.{Engine, Models, Preflight, Setup}
+  alias Whittle.{Engine, Models, Preflight, Setup, Share}
 
-  setup do: {:ok, home: Whittle.TestEnv.home("setup")}
+  setup do: {:ok, home: Whittle.TestEnv.home("setup", models: [])}
 
   # Does what uv would, without going anywhere, and says what it was asked.
   defp uv(home, fail \\ nil) do
@@ -64,8 +64,10 @@ defmodule Whittle.SetupTest do
     assert {:ok, tries} = Setup.start(run: uv(home), find: fn _ -> "/somewhere/uv" end, say: said(self()))
     assert ran() == [:mlx]
     assert Setup.mlx?()
-    assert tries =~ ~s(whittle run "what time is it in tokyo")
-    assert tries =~ "Not set up yet. When you want it:\n  whittle setup tiny\n  whittle setup medium"
+    # No model's been added, so there's nothing to try that one would take.
+    refute tries =~ ~s(whittle run "what time is it in tokyo")
+    assert Models.all() == []
+    assert tries =~ "Not set up yet. When you want it:\n  whittle setup tiny\n  whittle setup medium\n  whittle setup --models"
     assert tries =~ "whittle check"
     refute tries =~ "turn this into json"
     assert_received {:said, "What runs the models:\n" <> shown}
@@ -88,12 +90,13 @@ defmodule Whittle.SetupTest do
              Setup.start(
                run: uv(home),
                find: fn _ -> nil end,
-               ask: asked([{"uv isn't here", true}, {"medium", true}]),
+               ask: asked([{"uv isn't here", true}, {"medium", true}, {"starter set", true}]),
                say: said(self())
              )
 
     assert ran() == [:uv, :mlx, Models.base(%{"size" => "medium"})]
-    assert [uv, tiny, medium] = questions()
+    assert [uv, tiny, medium, models] = questions()
+    assert models =~ "starter set" and models =~ "to-json" and models =~ "[y/N]"
     assert uv =~ "[y/N]"
     assert tiny =~ "tiny model (about 1.7 GB)" and tiny =~ "pick a command"
     assert medium =~ "medium model (about 3 GB)" and medium =~ "to-json"
@@ -110,10 +113,61 @@ defmodule Whittle.SetupTest do
     assert {:ok, tries} = Setup.start(run: uv(home), find: fn _ -> nil end, ask: never, yes: true, say: said(self()))
     assert ran() == [:uv, :mlx, Models.base(%{"size" => "tiny"}), Models.base(%{"size" => "medium"})]
     refute tries =~ "Not set up yet"
+    assert tries =~ ~s(whittle run "what time is it in tokyo")
+    assert Enum.sort(Enum.map(Models.all(), & &1["name"])) == Setup.starter()
 
     assert {:ok, _} = Setup.start(run: uv(home), find: fn _ -> nil end, ask: never, say: said(self()))
     assert ran() == []
   end
+
+  test "with no models, check says so, and setup offers the starter set from the index, shown as any added one is" do
+    shown = Preflight.shown(Preflight.parts(find: fn _ -> "/x/uv" end))
+    assert shown =~ "Not yet  Models: None added. Whittle has none of its own\n           Next: whittle setup"
+
+    assert {:ok, _} =
+             Setup.start(run: uv(home()), find: fn _ -> "/x/uv" end, ask: asked([{"starter set", true}]), say: said(self()))
+
+    assert_received {:said, "docker: Docker containers and OrbStack on this Mac\n" <> _}
+    assert_received {:said, "Added 17 of the starter set."}
+    assert Setup.missing() == []
+    assert "docker" in Enum.map(Whittle.Kit.all(), & &1["name"])
+    assert Preflight.shown(Preflight.parts(find: fn _ -> "/x/uv" end)) =~ "Ready    Models: 17 added"
+  end
+
+  test "someone upgrading, who had the models Whittle came with, is offered them again" do
+    Whittle.TestEnv.models("git")
+    assert Preflight.shown(Preflight.parts(find: fn _ -> "/x/uv" end)) =~ "Ready    Models: 1 added, 17 of the starter set not"
+    assert {:ok, tries} = Setup.start(run: uv(home()), find: fn _ -> "/x/uv" end, ask: asked([]), say: said(self()))
+    assert [q] = Enum.filter(questions(), &(&1 =~ "Add the starter set"))
+    assert q =~ "bluetooth, curl, docker"
+    assert tries =~ "whittle setup --models"
+  end
+
+  # A lab runs code on this Mac, so --yes never agrees to one: only someone who's there can.
+  test "a starter model with a lab is asked about on its own, and --yes never adds it" do
+    lab = fn
+      "namer" -> Share.fetch("models/elixir/")
+      name -> Share.fetch(name)
+    end
+
+    never = fn q -> if q =~ "lab", do: false, else: flunk("asked: #{q}") end
+
+    assert {:ok, _} =
+             Setup.start(run: uv(home()), find: fn _ -> "/x/uv" end, yes: true, ask: never, fetch: lab, say: said(self()))
+
+    assert_received {:said, "Not added: elixir has a lab" <> _}
+    refute "elixir" in Enum.map(Models.all(), & &1["name"])
+    assert Setup.missing() == ["namer"]
+
+    labbed = fn q -> q =~ "elixir has a lab, which runs code on this Mac. Add it, and let its lab run?" end
+
+    assert {:ok, _} =
+             Setup.start(run: uv(home()), find: fn _ -> "/x/uv" end, yes: true, ask: labbed, fetch: lab, say: said(self()))
+
+    assert "elixir" in Enum.map(Models.all(), & &1["name"])
+  end
+
+  defp home, do: Models.home()
 
   test "a flag says yes or no to one, whatever --yes says", %{home: home} do
     assert {:ok, _} = Setup.start(run: uv(home), find: fn _ -> "/x/uv" end, yes: true, medium: false, say: said(self()))
@@ -130,7 +184,7 @@ defmodule Whittle.SetupTest do
 
   test "whittle check says what to run next for each that isn't ready", %{home: home} do
     parts = Preflight.parts(find: fn _ -> nil end)
-    assert Enum.map(parts, & &1.id) == [:uv, :mlx, :tiny, :medium, :large]
+    assert Enum.map(parts, & &1.id) == [:uv, :mlx, :tiny, :medium, :models, :large]
     shown = Preflight.shown(parts)
     assert shown =~ "Not yet  uv: Not found, about 20 MB\n           Next: whittle setup"
     assert shown =~ "Not yet  Medium model: Not downloaded, about 3 GB\n           Next: whittle setup medium"
@@ -142,7 +196,7 @@ defmodule Whittle.SetupTest do
     shown = Preflight.shown(Preflight.parts(find: fn _ -> "/x/uv" end))
     assert shown =~ "Ready    Medium model: Runs on openai"
     assert shown =~ "Ready    MLX: Installed"
-    refute shown =~ "Next: whittle setup\n"
+    refute shown =~ "Installed\n           Next:"
   end
 
   # It downloads no large model: it only offers one that's already downloaded.

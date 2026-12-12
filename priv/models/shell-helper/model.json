@@ -1,6 +1,0 @@
-{
-  "name": "shell-helper",
-  "about": "Write one shell command that uses jq or curl: reading, filtering or reshaping JSON, or calling an HTTP API",
-  "kind": "command",
-  "base": "mlx-community/Qwen3.5-0.8B-bf16"
-}

@@ -77,7 +77,7 @@ defmodule Whittle.LadderTest do
     assert Ladder.at(model("plain"), "medium")["rung"] == nil
   end
 
-  test "the models it comes with that have one can use it" do
+  test "the models in the starter set that have one can use it" do
     for m <- Models.all(), m["ladder"], do: assert(Ladder.wrong(m) == nil, m["name"])
   end
 end

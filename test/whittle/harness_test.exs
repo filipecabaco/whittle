@@ -258,9 +258,9 @@ defmodule Whittle.HarnessTest do
     assert Harness.of(%{"kind" => "text", "harness" => %{"check" => ~w(private agree json)}}).check == ~w(line json agree private)
   end
 
-  test "every check is used by a model Whittle comes with or shares" do
+  test "every check is used by a model that's shared" do
     models =
-      (Path.wildcard(Path.join(Models.priv(), "models/*/model.json")) ++ Path.wildcard("models/*/model.json"))
+      Path.wildcard("models/*/model.json")
       |> Enum.map(&(&1 |> File.read!() |> JSON.decode!()))
 
     for m <- models, do: assert(Harness.wrong(m["harness"], m["kind"]) == nil)

@@ -12,7 +12,7 @@ defmodule Whittle.MCP do
   `Whittle.MCP.Agent`. What a small model would change is put to the person,
   through the client, and refused if the client can't ask them.
   """
-  alias Whittle.{ACP, Decide, Desk, MCP.Agent, Models, Runner, Teacher}
+  alias Whittle.{ACP, Capabilities, Decide, Desk, MCP.Agent, Models, Runner, Teacher}
 
   @versions ~w(2025-11-25 2025-06-18 2025-03-26 2024-11-05)
   @most 200_000
@@ -240,7 +240,11 @@ defmodule Whittle.MCP do
     end
   end
 
-  defp names, do: for(g <- Decide.all(), m <- g.models, m.name not in ["widget-maker", "screen-maker"], do: m.name)
+  # Those only Whittle asks, such as for Raycast, aren't offered.
+  defp names do
+    inside = for m <- Models.all(), Capabilities.internal?(m), do: m["name"]
+    for g <- Decide.all(), m <- g.models, m.name not in inside, do: m.name
+  end
 
   defp call("list_models", _, _), do: right(Decide.said(), %{groups: Decide.all()})
 
@@ -279,8 +283,11 @@ defmodule Whittle.MCP do
   end
 
   # These take something apart, and the rest are told it.
-  defp said(request, model, data) when model in ["jq", "leak-guard"] or data == nil, do: {request, model, data}
-  defp said(request, model, data), do: {"#{request}\n\n#{data}", model, nil}
+  defp said(request, model, data) do
+    if data == nil or model in [Capabilities.name("jq"), Capabilities.name("clean")],
+      do: {request, model, data},
+      else: {"#{request}\n\n#{data}", model, nil}
+  end
 
   defp ask({text, model, data}), do: Desk.look(text, model, data)
 

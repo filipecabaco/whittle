@@ -2,6 +2,7 @@ defmodule Whittle.CLI do
   @moduledoc "The `whittle` command."
   alias Whittle.{
     ACP,
+    Capabilities,
     Cleaner,
     Connect,
     Decide,
@@ -29,7 +30,6 @@ defmodule Whittle.CLI do
     Worker
   }
 
-  @default "shell-helper"
   @settled [:command, :target, :repo, :count]
 
   # What retro's own words are for, so a model named like one isn't mistaken for it.
@@ -42,12 +42,13 @@ defmodule Whittle.CLI do
   }
 
   @help """
-  Whittle makes and runs micro models: small, offline, and good at one job.
+  Whittle makes and runs micro models: small, offline, and good at one job. It has none
+  of its own: whittle setup offers a starter set, and whittle add adds any other.
 
   Use
-    whittle run "REQUEST"         answer a request, or run a command: Docker, Kubernetes, Bluetooth, this Mac
+    whittle run "REQUEST"         answer a request, or run a command with a model you've added
         --model NAME              use this model
-        --file FILE               what the request is about. JSON goes to jq (--file - reads it from stdin)
+        --file FILE               what the request is about. JSON goes to the jq model (--file - reads it from stdin)
         --why                     say which model would take it, and why, without running it
         --yes                     run a command that changes something without asking first
         --command NAME            which of the model's commands (and --target, --repo, --count N for what on)
@@ -104,8 +105,10 @@ defmodule Whittle.CLI do
     whittle folders FOLDER        say where your Git repositories are
 
   Set up
-    whittle setup                 start here: says what's missing and sets it up, asking before each download
-        --yes                     agree to everything, for scripts and editors (or --uv, --tiny, --medium, --no-medium)
+    whittle setup                 start here: says what's missing and sets it up, asking before each download,
+                                  and offers the starter models, from the shared index
+        --yes                     agree to everything but a lab, for scripts and editors
+                                  (or --uv, --tiny, --medium, --models, --no-medium)
     whittle setup medium          download what medium models are made from (also: tiny)
     whittle setup NAME            install what a model's lab uses, from its lockfile
     whittle check                 what's set up, what to run next, and is the Mac ready for heavy work?
@@ -138,7 +141,9 @@ defmodule Whittle.CLI do
           do:
             "  #{String.pad_trailing(m["name"], 14)}#{plural(length(Models.requests(m["name"])), "request")} so far  #{m["about"]}"
 
-    {:ok, Enum.join([Decide.said() | if(drafts == [], do: [], else: ["Being built\n" <> Enum.join(drafts, "\n")])], "\n\n")}
+    # Whittle has none of its own.
+    said = if Decide.all() == [], do: "No models have been added. To add the starter set: whittle setup", else: Decide.said()
+    {:ok, Enum.join([said | if(drafts == [], do: [], else: ["Being built\n" <> Enum.join(drafts, "\n")])], "\n\n")}
   end
 
   defp run(["run" | rest]) do
@@ -162,8 +167,7 @@ defmodule Whittle.CLI do
             opts[:why] -> why(request, text, opts)
             # What a command runs on, once it's settled, is only for a model that runs commands.
             Enum.any?(@settled, &opts[&1]) -> request |> Kit.plan(opts) |> doing(opts[:yes], opts[:json])
-            opts[:model] in [nil, "jq"] and json?(text) -> picked(request, text, opts[:json])
-            opts[:model] == "jq" -> {:error, ~s(jq needs JSON. Try: whittle run "how many" --file data.json)}
+            jq = Capabilities.name("jq") -> jq(request, text, jq, opts)
             true -> running(request, text, opts)
           end
         end
@@ -174,7 +178,7 @@ defmodule Whittle.CLI do
   end
 
   defp run(["show", name]), do: with({:ok, m} <- Models.find(name), do: {:ok, shown(m)})
-  defp run(["show" | _]), do: {:error, "Say which model, such as: whittle show jq. To see them all: whittle list"}
+  defp run(["show" | _]), do: {:error, "Say which model, such as: whittle show NAME. To see them all: whittle list"}
 
   defp run(["serve"]), do: serve()
 
@@ -321,7 +325,10 @@ defmodule Whittle.CLI do
     for r <- rows, not r.pass, do: IO.puts("#{r.got || "none"} (should be #{r.want || "none"}): #{r.request}")
 
     {:ok,
-     for {want, label} <- [{"shell-helper", "Sent to shell-helper when it should be"}, {nil, "Left alone when it should be"}],
+     for {want, label} <- [
+           {Router.shell(), "Sent to #{Router.shell() || "the shell model"} when it should be"},
+           {nil, "Left alone when it should be"}
+         ],
          into: "" do
        of = Enum.filter(rows, &(&1.want == want))
        "#{label}: #{Enum.count(of, & &1.pass)} of #{length(of)}\n"
@@ -344,11 +351,13 @@ defmodule Whittle.CLI do
   end
 
   defp run(["check"]) do
-    {needed, optional} = Enum.split_with(Preflight.parts(), &(not &1.optional))
+    {models, parts} = Enum.split_with(Preflight.parts(), &(&1.id == :models))
+    {needed, optional} = Enum.split_with(parts, &(not &1.optional))
 
     {:ok,
      Enum.join(
        [
+         "Models\n" <> Preflight.shown(models),
          "What runs the models\n" <> Preflight.shown(needed),
          "Optional\n" <> Preflight.shown(optional),
          "For heavy work, such as whittle practice and whittle test\n" <> Preflight.shown(Preflight.checks())
@@ -358,7 +367,7 @@ defmodule Whittle.CLI do
   end
 
   defp run(["setup" | flags]) when flags == [] or hd(flags) |> binary_part(0, 1) == "-" do
-    case OptionParser.parse(flags, strict: [yes: :boolean, uv: :boolean, tiny: :boolean, medium: :boolean]) do
+    case OptionParser.parse(flags, strict: [yes: :boolean, uv: :boolean, tiny: :boolean, medium: :boolean, models: :boolean]) do
       # Someone who isn't there can't be asked, so it's no.
       {opts, [], []} -> Setup.start([ask: if(terminal?(), do: &yes?/1, else: fn _ -> false end)] ++ opts)
       _ -> {:error, "Try: whittle setup --yes"}
@@ -630,11 +639,19 @@ defmodule Whittle.CLI do
   defp tried(port, %{"kind" => "text"} = m, request), do: Whittle.Talk.write(port, m, request)
   defp tried(port, m, request), do: Whittle.Writer.write(port, m, request)
 
-  # JSON is for the jq model.
-  defp picked(request, text, json) do
+  # JSON is for the jq model, when there is one.
+  defp jq(request, text, jq, opts) do
+    cond do
+      opts[:model] in [nil, jq] and json?(text) -> picked(request, text, jq, opts[:json])
+      opts[:model] == jq -> {:error, ~s(#{jq} needs JSON. Try: whittle run "how many" --file data.json)}
+      true -> running(request, text, opts)
+    end
+  end
+
+  defp picked(request, text, jq, json) do
     with {:ok, filter, out} <- Jq.ask(request, text, &System.cmd(&1, &2, stderr_to_stdout: true)) do
       if json do
-        {:ok, JSON.encode!(%{model: "jq", filter: filter, answer: Jq.shown(out)})}
+        {:ok, JSON.encode!(%{model: jq, filter: filter, answer: Jq.shown(out)})}
       else
         IO.puts(:stderr, "jq '#{filter}'")
         {:ok, Jq.shown(out)}
@@ -676,10 +693,17 @@ defmodule Whittle.CLI do
   defp why(request, text, opts) do
     d =
       cond do
-        opts[:model] -> Map.merge(Decide.of(opts[:model]), %{model: opts[:model], why: "It was named."})
-        json?(text) -> Map.merge(Decide.of("jq"), %{model: "jq", why: "It's about JSON, which jq picks from."})
-        Look.asked(request) -> %{model: nil, needs: "none", why: "It asks about the looks, which Whittle lists itself."}
-        true -> chosen(request)
+        opts[:model] ->
+          Map.merge(Decide.of(opts[:model]), %{model: opts[:model], why: "It was named."})
+
+        (jq = Capabilities.name("jq")) && json?(text) ->
+          Map.merge(Decide.of(jq), %{model: jq, why: "It's about JSON, which #{jq} picks from."})
+
+        Look.asked(request) ->
+          %{model: nil, needs: "none", why: "It asks about the looks, which Whittle lists itself."}
+
+        true ->
+          chosen(request)
       end
 
     if opts[:json] do
@@ -957,7 +981,8 @@ defmodule Whittle.CLI do
   defp plural(1, what), do: "1 #{what}"
   defp plural(n, what), do: "#{n} #{what}s"
 
-  defp one_name([]), do: {:ok, @default}
+  # The one that writes shell commands is the one practice and tests are for, unless another's named.
+  defp one_name([]), do: if(name = Capabilities.name("shell"), do: {:ok, name}, else: {:error, "Name one model."})
   defp one_name([name]), do: with({:ok, m} <- Models.get(name), do: {:ok, m["name"]})
   defp one_name(_), do: {:error, "Name one model."}
 

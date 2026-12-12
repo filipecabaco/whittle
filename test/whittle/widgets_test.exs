@@ -2,10 +2,8 @@ defmodule Whittle.WidgetsTest do
   use ExUnit.Case
   alias Whittle.{Cleaner, Models, Readings, Talk, Widgets}
 
-  setup do
-    File.rm_rf!(Models.home())
-    on_exit(fn -> File.rm_rf!(Models.home()) end)
-  end
+  # A home of its own, with the starter set.
+  setup do: Whittle.TestEnv.home("widgets") && :ok
 
   describe "making" do
     test "fills empty slots in turn, or the one asked for" do

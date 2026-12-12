@@ -157,9 +157,9 @@ defmodule Whittle.Cleaner do
   defp real?(_, _), do: true
 
   defp judge(asked) do
-    with {:ok, model} <- Models.get("leak-guard"),
+    with %{} = model <- Whittle.Capabilities.model("clean") || {:error, "No model that hides private things has been added."},
          fields = %{
-           model: model["base"],
+           model: Models.base(model),
            adapter: Models.adapter(model),
            instructions: model["instructions"],
            labels: model["labels"],

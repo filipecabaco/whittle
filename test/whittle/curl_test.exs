@@ -174,7 +174,11 @@ defmodule Whittle.CurlTest do
     assert {:error, _} = check(%{run: ["curl", url], then: ["jq", "env"]})
     assert {:error, _} = check(%{run: ["curl", url], then: ["sh", "x"]})
     assert {:error, _} = check(%{run: ["curl", url]}, %{key: "X: y\nZ: "})
-    assert {:error, _} = check(%{curl: "send"})
+    # Whittle's own curl only does what it knows to, and says itself which of those only look.
+    assert {:error, _} = check(%{curl: "delete"})
+    assert {:error, _} = check(%{curl: "get", run: ["curl", url]})
+    assert look.(%{curl: "up", change: true})
+    refute look.(%{curl: "send"})
     {:ok, m} = check(%{run: ["curl", url]}, %{key: "Authorization: "})
     assert Share.summary(m) =~ "the key you've saved for acme.com"
   end

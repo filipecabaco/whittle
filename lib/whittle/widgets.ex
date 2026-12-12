@@ -25,7 +25,7 @@ defmodule Whittle.Widgets do
     kit = opts[:model] || Kit.claim(request)
 
     cond do
-      opts[:model] == nil and read != [] and (kit in [nil, "mac"] or (length(read) > 1 and request =~ ~r/\band\b|[,+&]/i)) ->
+      opts[:model] == nil and read != [] and (mac?(kit) or (length(read) > 1 and request =~ ~r/\band\b|[,+&]/i)) ->
         {:ok, reading(request, read), read}
 
       kit ->
@@ -35,6 +35,10 @@ defmodule Whittle.Widgets do
         otherwise(request, read)
     end
   end
+
+  # None, or the one that reads and controls this Mac.
+  defp mac?(nil), do: true
+  defp mac?(kit), do: Whittle.Capabilities.uses?(Enum.find(Kit.all(), &(&1["name"] == kit)), "actions")
 
   defp otherwise(request, [_ | _] = read), do: {:ok, reading(request, read), read}
 
@@ -118,7 +122,7 @@ defmodule Whittle.Widgets do
   end
 
   defp ask_model(request) do
-    with {:ok, model} <- Models.get("widget-maker"),
+    with %{} = model <- Whittle.Capabilities.model("widget"),
          model = Map.update!(model, "instructions", &String.replace(&1, "LIST", Readings.about())),
          {:ok, reply} <- Worker.with(&Talk.say(&1, model, request)) do
       reply

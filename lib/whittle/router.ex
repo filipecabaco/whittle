@@ -87,7 +87,7 @@ defmodule Whittle.Router do
   @doc "Each model's own tests should reach it, and the rest should reach none."
   def score(router) do
     cases =
-      Enum.map(Shell.tests(), &{text(&1.request, &1.about), "shell-helper"}) ++ Enum.map(lines("router_tests.txt"), &{&1, nil})
+      Enum.map(Shell.tests(), &{text(&1.request, &1.about), shell()}) ++ Enum.map(lines("tests.txt"), &{&1, nil})
 
     for {request, want} <- cases do
       {got, _} = pick(router, request)
@@ -97,10 +97,13 @@ defmodule Whittle.Router do
 
   ## Known requests
 
+  @doc "The model that writes shell commands, if one's been added."
+  def shell, do: Whittle.Capabilities.name("shell")
+
   @doc "What models say they handle, and their checked practice requests."
   def known(models) do
     for(m <- models, m["kind"] not in ["tool", "cli"], text <- requests(m), do: {text, m["name"]}) ++
-      Enum.map(lines("router_none.txt"), &{&1, nil})
+      Enum.map(lines("none.txt"), &{&1, nil})
   end
 
   defp requests(%{"name" => name}) do
@@ -109,7 +112,7 @@ defmodule Whittle.Router do
   end
 
   defp lines(file) do
-    [Models.priv(), "models", file]
+    [Models.priv(), "router", file]
     |> Path.join()
     |> File.read!()
     |> String.split("\n", trim: true)

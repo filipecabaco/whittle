@@ -114,8 +114,8 @@
     <section id="models" class="band">
       <div class="wrap">
         <div class="head">
-          <h2>Every model, by what it's for.</h2>
-          <p>Built in, least work first. Each runs inside a harness that checks every answer before you see it: JSON must parse, and a command must be on its list. Scores are from each model's own tests.</p>
+          <h2>The starter set, by what it's for.</h2>
+          <p>Whittle has no models of its own. <code>whittle setup</code> offers these, from the shared models below, and adds them as <code>whittle add</code> adds any. Least work first. Each runs inside a harness that checks every answer before you see it: JSON must parse, and a command must be on its list. Scores are from each model's own tests.</p>
         </div>
         <div class="tally">
           <%= for g <- @groups do %>
@@ -162,7 +162,7 @@
                 <% end %>
               </tbody>
             </table>
-            <p class="note">So no built-in model tries a smaller size first. <code>whittle retro</code> only offers one once the smaller size has given the same answers on 19 of 20 requests.</p>
+            <p class="note">So no model in the starter set tries a smaller size first. <code>whittle retro</code> only offers one once the smaller size has given the same answers on 19 of 20 requests.</p>
           </figure>
         </div>
       </div>
@@ -309,10 +309,10 @@ whittle large add qwen mlx mlx-community/Qwen3.5-9B-MLX-4bit</pre>
       <div class="wrap split">
         <div class="head">
           <h2>Install it</h2>
-          <p>For macOS on Apple silicon. The script is short: <a href="install.sh">read it first</a>. It checks the download against its SHA-256, puts <code>whittle</code> in <code>~/.local/bin</code>, and changes nothing else. Then <code>whittle setup</code> shows what's missing, how big each part is, and asks before each download.</p>
+          <p>For macOS on Apple silicon. The script is short: <a href="install.sh">read it first</a>. It checks the download against its SHA-256, puts <code>whittle</code> in <code>~/.local/bin</code>, and changes nothing else. Then <code>whittle setup</code> shows what's missing, how big each part is, and asks before each download, and before adding the starter set of models.</p>
         </div>
         <pre class="code"><button class="copy" type="button" data-copy="curl -fsSL https://filipecabaco.github.io/whittle/install.sh | sh">Copy</button>curl -fsSL https://filipecabaco.github.io/whittle/install.sh | sh
-whittle setup    <span class="dim"># MLX 400 MB, tiny 1.7 GB, medium 3 GB: each asked</span>
+whittle setup    <span class="dim"># MLX 400 MB, tiny 1.7 GB, medium 3 GB, the starter set: each asked</span>
 whittle check    <span class="dim"># what's ready, and what to run next</span>
 whittle run "what time is it in tokyo"</pre>
       </div>

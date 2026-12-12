@@ -2,10 +2,8 @@ defmodule Whittle.MissedTest do
   use ExUnit.Case
   alias Whittle.{Missed, Models, Router}
 
-  setup do
-    File.rm_rf!(Models.home())
-    on_exit(fn -> File.rm_rf!(Models.home()) end)
-  end
+  # A home of its own, with the starter set.
+  setup do: Whittle.TestEnv.home("missed") && :ok
 
   defp requests, do: Enum.map(Missed.load(), & &1["request"])
 

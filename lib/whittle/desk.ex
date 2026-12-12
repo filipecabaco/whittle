@@ -5,10 +5,7 @@ defmodule Whittle.Desk do
   online, uses an account or runs Git is refused, as nobody is there to agree to
   it. The person can ask Whittle for those themselves.
   """
-  alias Whittle.{Cleaner, Connect, Jq, Kit, Models, Runner, Screen}
-
-  # These need nothing but this Mac.
-  @on_this_mac ~w(mac bluetooth docker k8s timezone schedule)
+  alias Whittle.{Capabilities, Cleaner, Connect, Jq, Kit, Models, Runner, Screen}
 
   # Work for a large model, whatever else it mentions.
   @work ~r/\b(fix|implement|write|draft|refactor|edit|tests?|debug|explain|cod(e|ing)|files?|functions?|class|modules?|bugs?|why|should|(?<!my )review|docs?|document|readme|design|plan|change|add|create|make|update|build|install|remove|rename|compare|summari[sz]e|help|improve|how (to|do|does|can|would|could|should)|(this|the|our|my) (project|app|library|codebase)|and then|script|dockerfile|compose|yaml|manifest)\b/i
@@ -21,16 +18,17 @@ defmodule Whittle.Desk do
 
   @doc """
   The small model called `name`'s answer to `text`, as `{:ok, text}` or `{:error,
-  why}`. `data` is what jq and leak-guard take apart. Options are for tests.
+  why}`. `data` is what the models for Whittle's jq and cleaner take apart.
+  Options are for tests.
   """
   def look(text, name, data \\ nil, opts \\ []) do
     opts = Keyword.merge([get: &Models.get/1, plan: &Kit.plan/2, go: &Kit.go/1, ask: &ask/2, needed: &needed/1], opts)
 
-    case {name, opts[:get].(name)} do
-      {"jq", _} -> pick(text, data || "")
-      {"leak-guard", _} -> clean(data || text)
-      {_, {:ok, %{"kind" => "cli"}}} -> kit(name, text, opts)
-      {_, {:ok, _}} -> with({:ok, %{answer: answer}} <- opts[:ask].(text, name), do: {:ok, answer})
+    case opts[:get].(name) do
+      {:ok, %{"kind" => "tool", "own" => "jq"}} -> pick(text, data || "")
+      {:ok, %{"kind" => "tool", "own" => "clean"}} -> clean(data || text)
+      {:ok, %{"kind" => "cli"} = m} -> kit(m, text, opts)
+      {:ok, _} -> with({:ok, %{answer: answer}} <- opts[:ask].(text, name), do: {:ok, answer})
       _ -> {:error, "No small model does that."}
     end
   end
@@ -58,26 +56,27 @@ defmodule Whittle.Desk do
 
   ## Those that run commands
 
-  defp kit(name, text, opts) do
+  defp kit(%{"name" => name} = m, text, opts) do
     host = opts[:needed].(name)
 
     cond do
       # A repository's own settings can have Git run programs.
-      name == "git" -> person(text)
-      name == "curl" -> {:error, "Only the person can have that fetched. #{yourself(text)}"}
-      not near?(name, text) -> online(text)
+      Capabilities.runs?(m, "git") -> person(text)
+      Capabilities.uses?(m, "curl") -> {:error, "Only the person can have that fetched. #{yourself(text)}"}
+      not near?(m, text) -> online(text)
       host -> {:error, "That uses the person's #{Connect.name(host)} account. #{yourself(text)}"}
-      true -> planned(name, text, opts)
+      true -> planned(m, text, opts)
     end
   end
 
-  # Supabase on this Mac isn't online.
-  defp near?(name, text), do: name in @on_this_mac or (name == "supabase" and text =~ ~r/\blocal(ly)?\b/i)
+  # What needs nothing but this Mac. Supabase on this Mac isn't online either.
+  defp near?(m, text), do: Capabilities.local?(m) or (supabase?(m) and text =~ ~r/\blocal(ly)?\b/i)
+  defp supabase?(m), do: Capabilities.runs?(m, "supabase")
 
-  defp planned(name, text, opts) do
+  defp planned(%{"name" => name} = m, text, opts) do
     case opts[:plan].(text, model: name, look: true) do
       {:ok, %{key: key}} when key != nil -> {:error, "That uses the person's saved key for #{key}. #{yourself(text)}"}
-      {:ok, plan} -> if name == "supabase" and online?(plan), do: online(text), else: go(plan, text, opts)
+      {:ok, plan} -> if supabase?(m) and online?(plan), do: online(text), else: go(plan, text, opts)
       {:ask, _} -> changes(text)
       {:choose, _, names} -> {:error, "It could be any of these, so say which: #{names |> Enum.take(30) |> Enum.join(", ")}"}
       {_, why} -> {:error, why}

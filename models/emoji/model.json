@@ -1,0 +1,36 @@
+{
+  "about": "Tell a moment in three emoji",
+  "examples": [
+    [
+      "I missed my train",
+      "🏃💨🚆"
+    ],
+    [
+      "pizza and a movie",
+      "🍕🍿🎬"
+    ],
+    [
+      "the server is on fire",
+      "🖥️🔥😱"
+    ]
+  ],
+  "instructions": "Reply with exactly three emoji that tell the story. Emoji only.",
+  "kind": "text",
+  "name": "emoji",
+  "only": "emoji",
+  "requests": [
+    "Emoji for a rainy birthday",
+    "Give me three emoji for a beach day",
+    "Which emoji say I need coffee?",
+    "Put this into emoji: my cat sat on the keyboard",
+    "Tell it in emoji: the demo worked",
+    "Emojis for shipping on a Friday"
+  ],
+  "route": {
+    "about": "showing something as emoji",
+    "examples": [
+      "sum up my holiday in emoji"
+    ],
+    "group": "words"
+  }
+}

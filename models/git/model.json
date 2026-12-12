@@ -576,6 +576,7 @@
     "uncommitted",
     "conflicts"
   ],
+  "route": { "group": "look-up" },
   "words": [
     "git",
     "commit",

@@ -4,7 +4,7 @@ defmodule Whittle.SafetyTest do
   use ExUnit.Case, async: true
   alias Whittle.{Login, Models, Share}
 
-  @files Path.wildcard("priv/models/*/model.json") ++ Path.wildcard("models/*/model.json")
+  @files Path.wildcard("models/*/model.json")
   defp made_up(start), do: start <> String.duplicate("a1B2", 9)
 
   defp model(more),

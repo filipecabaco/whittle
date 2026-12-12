@@ -23,8 +23,11 @@ defmodule Whittle.Index do
   @doc "Where the list is. `WHITTLE_INDEX` can say somewhere else."
   def url, do: System.get_env("WHITTLE_INDEX") || "https://raw.githubusercontent.com/#{@upstream}/main/#{@path}"
 
+  # What gets an address. Tests have it read this repository's own models/, so nothing goes online.
+  defp getter, do: Application.get_env(:whittle, :index_get, &get/1)
+
   @doc "Every model listed. `get` is given an address and returns `{:ok, text}`."
-  def all(get \\ &get/1) do
+  def all(get \\ getter()) do
     with {:ok, text} <- get.(url()), {:ok, list} <- parse(text), do: {:ok, list}
   end
 
@@ -49,7 +52,7 @@ defmodule Whittle.Index do
       files?(e["files"]) and
       is_binary(e["name"]) and e["name"] =~ ~r/\A[a-z][a-z0-9-]{0,39}\z/ and
       is_binary(e["about"]) and String.length(e["about"]) in 1..200 and
-      e["kind"] in ~w(text writer cli) and
+      e["kind"] in ~w(text writer cli tool command) and
       is_binary(e["repo"]) and e["repo"] =~ ~r|\A[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\z| and
       not String.contains?(e["repo"], "..") and
       is_binary(e["path"]) and e["path"] =~ ~r|\A(models/[a-z][a-z0-9-]{0,39}/)?model\.json\z| and
@@ -109,7 +112,7 @@ defmodule Whittle.Index do
   end
 
   @doc "A listed model, as its model.json to add, in a folder with the rest of it, and where it's from."
-  def fetch(name, get \\ &get/1) do
+  def fetch(name, get \\ getter()) do
     with {:ok, list} <- all(get),
          %{} = e <-
            Enum.find(list, &(&1["name"] == name)) || {:error, "There's no shared model called #{name}. Try: whittle search"},

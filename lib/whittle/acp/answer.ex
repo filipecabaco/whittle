@@ -167,7 +167,7 @@ defmodule Whittle.ACP.Answer do
       [_, name, rest] ->
         cond do
           not ACP.named?(name) -> say(main, "Whittle has no model called #{name}.")
-          name == "jq" -> pick(rest, files, main)
+          name == Whittle.Capabilities.name("jq") -> pick(rest, files, main)
           String.trim(rest) == "" -> say(main, "Say what you want after /#{name}.")
           Enum.any?(Kit.all(), &(&1["name"] == name)) -> rest |> Kit.plan(model: name) |> act(rest, files, main)
           true -> write(rest, name, files, main)
@@ -215,14 +215,19 @@ defmodule Whittle.ACP.Answer do
     start()
 
     case Runner.ask(words, model: model, data: data) do
-      {:ok, %{model: "shell-helper", answer: answer}} -> say(main, fenced(answer, "sh"))
-      # What a writer writes is meant to look as it wrote it.
-      {:ok, %{model: name, answer: answer}} -> say(main, if(writer?(name), do: answer, else: plain(answer)))
+      # What a writer writes is meant to look as it wrote it, and a command is one to run.
+      {:ok, %{model: name, answer: answer}} -> say(main, shaped(name, answer))
       {:error, why} -> say(main, plain(why))
     end
   end
 
-  defp writer?(name), do: match?({:ok, %{"kind" => "writer"}}, Models.get(name))
+  defp shaped(name, answer) do
+    case Models.get(name) do
+      {:ok, %{"kind" => "command"}} -> fenced(answer, "sh")
+      {:ok, %{"kind" => "writer"}} -> answer
+      _ -> plain(answer)
+    end
+  end
 
   # It outlives this answer, so the model needn't load again for the next.
   defp start do

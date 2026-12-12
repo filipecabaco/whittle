@@ -20,7 +20,8 @@ defmodule Whittle.Shell do
   def instructions, do: String.trim(@instructions)
 
   def file(name), do: File.read!(Path.join(dir("files"), name))
-  defp dir(name), do: Path.join([:code.priv_dir(:whittle), "models/shell-helper", name])
+  # Its tests, and the files they're about, are Whittle's own: any model for it is marked by them.
+  defp dir(name), do: Path.join([:code.priv_dir(:whittle), "shell", name])
 
   ## Tests
 

@@ -580,7 +580,7 @@ defmodule Whittle.ACPToolsTest do
     assert asked(seen, "session/request_permission") == [] and asked(seen, "terminal/create") == []
     assert [curl, github, nope] = tool_said(last_large())
     assert curl =~ "Only the person can have that fetched"
-    # github is a shared model, not built in, so it isn't here to ask. Desk's tests
+    # github hasn't been added here, so it isn't here to ask. Desk's tests
     # cover it being refused as online when it is.
     assert github =~ "There's no small model called github"
     assert nope =~ "There's no small model called nope"

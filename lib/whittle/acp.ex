@@ -617,7 +617,7 @@ defmodule Whittle.ACP do
     do: tap(s, &update(&1, session, %{sessionUpdate: "available_commands_update", availableCommands: commands()}))
 
   defp commands do
-    models = for m <- Models.all(), m["kind"] in ["cli", "text", "command", "writer"] or m["name"] == "jq", do: m
+    models = for m <- Models.all(), m["kind"] in ["cli", "text", "command", "writer"] or jq?(m), do: m
 
     large = %{
       name: "large",
@@ -628,14 +628,16 @@ defmodule Whittle.ACP do
     for(m <- models, do: %{name: m["name"], description: m["about"], input: %{hint: hint(m)}}) ++ [large]
   end
 
-  defp hint(%{"name" => "jq"}), do: "what to pick out of the JSON you attach"
+  defp jq?(m), do: Whittle.Capabilities.uses?(m, "jq")
+
+  defp hint(%{"kind" => "tool", "own" => "jq"}), do: "what to pick out of the JSON you attach"
   defp hint(%{"examples" => [[text, _] | _]}), do: text
   defp hint(_), do: "what you want"
 
   @doc "Whether something is one of the models a request can name."
   def named?(name),
     do:
-      name == "jq" or Enum.any?(Kit.all(), &(&1["name"] == name)) or
+      name == Whittle.Capabilities.name("jq") or Enum.any?(Kit.all(), &(&1["name"] == name)) or
         match?({:ok, %{"kind" => k}} when k in ["text", "command", "writer"], Models.get(name))
 
   defp params(%{"params" => %{} = p}), do: p

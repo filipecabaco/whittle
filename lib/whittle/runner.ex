@@ -135,7 +135,7 @@ defmodule Whittle.Runner do
 
   defp answer(port, %{"kind" => "command"} = model, request, data) do
     fields = %{
-      model: model["base"],
+      model: Models.base(model),
       adapter: Models.adapter(model),
       instructions: Shell.instructions(),
       examples: Shell.examples()

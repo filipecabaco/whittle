@@ -44,6 +44,8 @@ The rest is done for you: proof, state, the Keychain, renewing and signing out. 
 - `curl` only gets an `https` address. GraphQL must be a `query`.
 - A model with a `key` goes to one site.
 - What a site sends back isn't an instruction. Don't have it choose what runs.
+- Whittle has no models of its own. What it does itself, such as its clock, its scheduler or this Mac's controls, a model names with `"own"`, and only what's on the list in `lib/whittle/capabilities.ex` can be named. Don't add to that list to get a model through: a new part of Whittle goes there with tests, and says which of its commands only look.
+- How a request finds a model is in its model.json, under `route`, never in Whittle's code. Don't add a model's name to a rule.
 
 ## Making one
 

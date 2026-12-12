@@ -136,10 +136,8 @@ defmodule Whittle.Lab do
   def install("rustc"), do: "Install Rust (https://rustup.rs), and Xcode's command line tools: xcode-select --install"
   def install(need), do: "Install #{need}."
 
-  # One that comes with Whittle, or one you've agreed to as it is now.
-  defp trusted?(model) do
-    Path.dirname(model["dir"]) == Path.join(Models.priv(), "models") or Whittle.Share.agreed?(model)
-  end
+  # One you've agreed to as it is now.
+  defp trusted?(model), do: Whittle.Share.agreed?(model)
 
   defp found(needs, find) do
     Enum.reduce_while(needs, {:ok, %{}}, fn need, {:ok, acc} ->

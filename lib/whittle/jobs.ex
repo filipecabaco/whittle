@@ -331,16 +331,17 @@ defmodule Whittle.Jobs do
       nil ->
         {:error, "Whittle has nothing that looks that up: #{text}"}
 
-      "schedule" ->
-        {:error, "Say what to look up."}
-
       name ->
-        case Kit.plan(text, model: name, look: true, run: run) do
-          {:ok, _} -> {:ok, text}
-          {:choose, _, _} -> {:error, "That could be one of several. Say which."}
-          {:ask, _} -> {:error, "A scheduled job only looks. It can't change things."}
-          {_, why} -> {:error, why}
-        end
+        if name == Whittle.Capabilities.name("jobs"), do: {:error, "Say what to look up."}, else: looked(name, text, run)
+    end
+  end
+
+  defp looked(name, text, run) do
+    case Kit.plan(text, model: name, look: true, run: run) do
+      {:ok, _} -> {:ok, text}
+      {:choose, _, _} -> {:error, "That could be one of several. Say which."}
+      {:ask, _} -> {:error, "A scheduled job only looks. It can't change things."}
+      {_, why} -> {:error, why}
     end
   end
 

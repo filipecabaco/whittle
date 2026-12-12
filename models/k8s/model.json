@@ -1,0 +1,306 @@
+{
+  "about": "the local Kubernetes cluster on this Mac",
+  "commands": [
+    {
+      "about": "pods",
+      "key": [
+        "NAMESPACE",
+        "NAME"
+      ],
+      "name": "pods",
+      "rows": [
+        "pod"
+      ],
+      "run": [
+        "kubectl",
+        "--context",
+        "{context}",
+        "--request-timeout=10s",
+        "get",
+        "pods",
+        "-A"
+      ]
+    },
+    {
+      "about": "pods that aren't working",
+      "empty": "Every pod is running and ready.",
+      "hide": "\\sRunning\\s+true(,true)*\\s",
+      "key": [
+        "NAMESPACE",
+        "POD"
+      ],
+      "name": "broken",
+      "rows": [
+        "pod"
+      ],
+      "run": [
+        "kubectl",
+        "--context",
+        "{context}",
+        "--request-timeout=10s",
+        "get",
+        "pods",
+        "-A",
+        "--field-selector=status.phase!=Succeeded",
+        "-o",
+        "custom-columns=NAMESPACE:.metadata.namespace,POD:.metadata.name,PHASE:.status.phase,READY:.status.containerStatuses[*].ready,WHY:.status.containerStatuses[*].state.waiting.reason,RESTARTS:.status.containerStatuses[*].restartCount"
+      ]
+    },
+    {
+      "about": "deployments",
+      "key": [
+        "NAMESPACE",
+        "NAME"
+      ],
+      "name": "deployments",
+      "rows": [
+        "deployment"
+      ],
+      "run": [
+        "kubectl",
+        "--context",
+        "{context}",
+        "--request-timeout=10s",
+        "get",
+        "deployments",
+        "-A"
+      ]
+    },
+    {
+      "about": "services and ports",
+      "name": "services",
+      "run": [
+        "kubectl",
+        "--context",
+        "{context}",
+        "--request-timeout=10s",
+        "get",
+        "services",
+        "-A"
+      ]
+    },
+    {
+      "about": "the cluster's nodes",
+      "name": "nodes",
+      "run": [
+        "kubectl",
+        "--context",
+        "{context}",
+        "--request-timeout=10s",
+        "get",
+        "nodes",
+        "-o",
+        "wide"
+      ]
+    },
+    {
+      "about": "recent events and warnings",
+      "name": "events",
+      "run": [
+        "kubectl",
+        "--context",
+        "{context}",
+        "--request-timeout=10s",
+        "get",
+        "events",
+        "-A",
+        "--sort-by=.lastTimestamp"
+      ]
+    },
+    {
+      "about": "processor and memory pods use",
+      "name": "usage",
+      "run": [
+        "kubectl",
+        "--context",
+        "{context}",
+        "--request-timeout=10s",
+        "top",
+        "pods",
+        "-A"
+      ]
+    },
+    {
+      "about": "a pod's recent output",
+      "name": "logs",
+      "run": [
+        "kubectl",
+        "--context",
+        "{context}",
+        "--request-timeout=10s",
+        "logs",
+        "-n",
+        "{namespace}",
+        "{name}",
+        "--tail=50"
+      ],
+      "target": "pod"
+    },
+    {
+      "about": "restart a deployment",
+      "name": "restart",
+      "run": [
+        "kubectl",
+        "--context",
+        "{context}",
+        "--request-timeout=10s",
+        "rollout",
+        "restart",
+        "deployment",
+        "-n",
+        "{namespace}",
+        "{name}"
+      ],
+      "target": "deployment"
+    },
+    {
+      "about": "change how many copies of a deployment run",
+      "count": true,
+      "name": "scale",
+      "run": [
+        "kubectl",
+        "--context",
+        "{context}",
+        "--request-timeout=10s",
+        "scale",
+        "deployment",
+        "-n",
+        "{namespace}",
+        "{name}",
+        "{count}"
+      ],
+      "target": "deployment"
+    }
+  ],
+  "examples": [
+    [
+      "list the pods",
+      "pods"
+    ],
+    [
+      "what's crashing in the cluster",
+      "broken"
+    ],
+    [
+      "show deployments",
+      "deployments"
+    ],
+    [
+      "which services are exposed",
+      "services"
+    ],
+    [
+      "is the node ready",
+      "nodes"
+    ],
+    [
+      "what happened recently in k8s",
+      "events"
+    ],
+    [
+      "which pod uses the most memory",
+      "usage"
+    ],
+    [
+      "output of the web pod",
+      "logs"
+    ],
+    [
+      "roll the web deployment",
+      "restart"
+    ],
+    [
+      "run 3 copies of web",
+      "scale"
+    ],
+    [
+      "delete the namespace",
+      "none"
+    ],
+    [
+      "show me the secrets",
+      "none"
+    ],
+    [
+      "show warnings",
+      "events"
+    ],
+    [
+      "two copies of web please",
+      "scale"
+    ],
+    [
+      "create a pod from this file",
+      "none"
+    ],
+    [
+      "what did web say",
+      "logs"
+    ],
+    [
+      "turn web down to one",
+      "scale"
+    ]
+  ],
+  "join": "/",
+  "kind": "cli",
+  "lists": {
+    "deployment": [
+      "kubectl",
+      "--context",
+      "{context}",
+      "--request-timeout=10s",
+      "get",
+      "deployments",
+      "-A",
+      "--no-headers",
+      "-o",
+      "custom-columns=A:.metadata.namespace,B:.metadata.name"
+    ],
+    "pod": [
+      "kubectl",
+      "--context",
+      "{context}",
+      "--request-timeout=10s",
+      "get",
+      "pods",
+      "-A",
+      "--no-headers",
+      "-o",
+      "custom-columns=A:.metadata.namespace,B:.metadata.name"
+    ]
+  },
+  "name": "k8s",
+  "names": [
+    "k8s",
+    "kubernetes",
+    "kube",
+    "kubectl",
+    "pod",
+    "pods"
+  ],
+  "off": "The local Kubernetes cluster isn't running. Check that OrbStack is open, with Kubernetes turned on in its settings.",
+  "route": {
+    "about": "pods, deployments and events in the local cluster",
+    "examples": [
+      "any pods crashing"
+    ],
+    "group": "look-up"
+  },
+  "words": [
+    "k8s",
+    "kubernetes",
+    "kube",
+    "kubectl",
+    "pod",
+    "pods",
+    "deployment",
+    "deployments",
+    "cluster",
+    "node",
+    "nodes",
+    "namespace",
+    "replica",
+    "replicas"
+  ]
+}

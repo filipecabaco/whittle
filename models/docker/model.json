@@ -1,0 +1,291 @@
+{
+  "about": "Docker containers and OrbStack on this Mac",
+  "commands": [
+    {
+      "about": "running containers",
+      "key": [
+        "NAMES"
+      ],
+      "name": "list",
+      "rows": [
+        "any",
+        "running"
+      ],
+      "run": [
+        "docker",
+        "--host",
+        "{socket}",
+        "ps",
+        "--format",
+        "table {{.Names}}\\t{{.Status}}\\t{{.Ports}}"
+      ]
+    },
+    {
+      "about": "every container, including stopped ones",
+      "key": [
+        "NAMES"
+      ],
+      "name": "all",
+      "rows": [
+        "any"
+      ],
+      "run": [
+        "docker",
+        "--host",
+        "{socket}",
+        "ps",
+        "-a",
+        "--format",
+        "table {{.Names}}\\t{{.Status}}\\t{{.Image}}"
+      ]
+    },
+    {
+      "about": "downloaded images",
+      "name": "images",
+      "run": [
+        "docker",
+        "--host",
+        "{socket}",
+        "images"
+      ]
+    },
+    {
+      "about": "processor and memory each container uses",
+      "key": [
+        "NAME"
+      ],
+      "name": "usage",
+      "rows": [
+        "any",
+        "running"
+      ],
+      "run": [
+        "docker",
+        "--host",
+        "{socket}",
+        "stats",
+        "--no-stream",
+        "--format",
+        "table {{.Name}}\\t{{.CPUPerc}}\\t{{.MemUsage}}"
+      ]
+    },
+    {
+      "about": "disk space Docker uses",
+      "name": "space",
+      "run": [
+        "docker",
+        "--host",
+        "{socket}",
+        "system",
+        "df"
+      ]
+    },
+    {
+      "about": "a container's recent output",
+      "name": "logs",
+      "run": [
+        "docker",
+        "--host",
+        "{socket}",
+        "logs",
+        "--tail",
+        "50",
+        "{target}"
+      ],
+      "target": "any"
+    },
+    {
+      "about": "start a container",
+      "name": "start",
+      "run": [
+        "docker",
+        "--host",
+        "{socket}",
+        "start",
+        "{target}"
+      ],
+      "target": "any"
+    },
+    {
+      "about": "stop a container",
+      "name": "stop",
+      "run": [
+        "docker",
+        "--host",
+        "{socket}",
+        "stop",
+        "{target}"
+      ],
+      "target": "running"
+    },
+    {
+      "about": "restart a container",
+      "name": "restart",
+      "run": [
+        "docker",
+        "--host",
+        "{socket}",
+        "restart",
+        "{target}"
+      ],
+      "target": "any"
+    },
+    {
+      "about": "whether OrbStack is running",
+      "name": "status",
+      "run": [
+        "orb",
+        "status"
+      ]
+    },
+    {
+      "about": "OrbStack Linux machines",
+      "name": "machines",
+      "run": [
+        "orb",
+        "list"
+      ]
+    },
+    {
+      "about": "start OrbStack itself",
+      "name": "open",
+      "run": [
+        "orb",
+        "start"
+      ]
+    },
+    {
+      "about": "stop OrbStack itself",
+      "name": "quit",
+      "run": [
+        "orb",
+        "stop"
+      ]
+    }
+  ],
+  "examples": [
+    [
+      "what containers are up",
+      "list"
+    ],
+    [
+      "show me stopped containers as well",
+      "all"
+    ],
+    [
+      "how much RAM is redis eating",
+      "usage"
+    ],
+    [
+      "why did the web container crash",
+      "logs"
+    ],
+    [
+      "bring the db container down",
+      "stop"
+    ],
+    [
+      "fire up the cache container",
+      "start"
+    ],
+    [
+      "bounce the worker container",
+      "restart"
+    ],
+    [
+      "boot up OrbStack",
+      "open"
+    ],
+    [
+      "shut OrbStack down",
+      "quit"
+    ],
+    [
+      "is OrbStack on",
+      "status"
+    ],
+    [
+      "how big is Docker getting",
+      "space"
+    ],
+    [
+      "which images do I have",
+      "images"
+    ],
+    [
+      "my linux VMs",
+      "machines"
+    ],
+    [
+      "remove all containers",
+      "none"
+    ],
+    [
+      "what's the weather",
+      "none"
+    ],
+    [
+      "kill the web container",
+      "stop"
+    ],
+    [
+      "log into the web container",
+      "none"
+    ],
+    [
+      "install alpine",
+      "none"
+    ],
+    [
+      "turn the cache on again",
+      "start"
+    ],
+    [
+      "every container, even dead ones",
+      "all"
+    ]
+  ],
+  "kind": "cli",
+  "lists": {
+    "any": [
+      "docker",
+      "--host",
+      "{socket}",
+      "ps",
+      "-a",
+      "--format",
+      "{{.Names}}"
+    ],
+    "running": [
+      "docker",
+      "--host",
+      "{socket}",
+      "ps",
+      "--format",
+      "{{.Names}}"
+    ]
+  },
+  "name": "docker",
+  "names": [
+    "docker",
+    "container",
+    "containers",
+    "orbstack"
+  ],
+  "off": "Docker isn't running. Try: start OrbStack",
+  "route": {
+    "about": "containers and images running on this computer",
+    "examples": [
+      "is the redis container up"
+    ],
+    "group": "look-up"
+  },
+  "words": [
+    "docker",
+    "container",
+    "containers",
+    "orbstack",
+    "image",
+    "images"
+  ]
+}

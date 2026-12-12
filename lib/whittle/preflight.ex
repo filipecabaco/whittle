@@ -1,7 +1,8 @@
 defmodule Whittle.Preflight do
   @moduledoc """
-  What's set up for the small models, and whether the Mac is in a fit state for
-  heavy work. Each that isn't ready says what to do next. Reads only; starts nothing.
+  What's set up for the small models, which models have been added, and whether
+  the Mac is in a fit state for heavy work. Each that isn't ready says what to do
+  next. Reads only; starts nothing.
   """
   alias Whittle.{Engine, Lab, Models, Raycast, Setup, Teacher}
 
@@ -29,6 +30,7 @@ defmodule Whittle.Preflight do
       part(:mlx, "MLX", mlx, if(mlx, do: "Installed", else: missing(:mlx, "Not installed")), "whittle setup"),
       base(:tiny),
       base(:medium),
+      models(),
       %{
         part(
           :large,
@@ -40,6 +42,15 @@ defmodule Whittle.Preflight do
         | optional: true
       }
     ] ++ raycast(Raycast.state()) ++ labs()
+  end
+
+  # Whittle has none of its own, so until some are added there's nothing to run.
+  defp models do
+    case {length(Models.all()), length(Setup.missing())} do
+      {0, _} -> part(:models, "Models", false, "None added. Whittle has none of its own", "whittle setup")
+      {n, 0} -> part(:models, "Models", true, "#{n} added", nil)
+      {n, missing} -> part(:models, "Models", true, "#{n} added, #{missing} of the starter set not", nil)
+    end
   end
 
   # Each model with a lab, which tries what it writes. Until it can run, that goes unchecked.

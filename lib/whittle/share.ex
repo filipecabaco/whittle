@@ -6,13 +6,14 @@ defmodule Whittle.Share do
   command it has. It can only use the programs below. Looking is only what
   Whittle itself knows to be looking; every other command asks first, whatever
   the model says. If its file changes later, it stops working until it's added again.
+  What of Whittle's own it can use, such as its clock, is in `Whittle.Capabilities`.
 
   A model can be a folder, with a lab that runs what it writes, its own skills
   and tests: see `Whittle.Folder`. Adding one shows what its lab runs, and is
   only done once someone's said yes in a terminal. What's agreed to is every
   file in it, so a change to any means adding it again.
   """
-  alias Whittle.{Curl, Folder, Harness, Jq, Lab, Models}
+  alias Whittle.{Capabilities, Curl, Folder, Harness, Jq, Lab, Models}
 
   @programs %{
     "git" => "/usr/bin/git",
@@ -143,20 +144,26 @@ defmodule Whittle.Share do
                 do:
                   c
                   |> Map.take(
-                    ~w(name about run read target count hide empty ok columns rows key search fields narrow send then when where)
+                    ~w(name about run read own curl target count hide empty ok columns rows key search fields narrow send then when where)
                   )
                   |> Map.put("change", not looking?(c))
 
           {:ok,
            m
-           |> Map.take(~w(name kind about examples off lists join holds key pick harness))
+           |> Map.take(~w(name kind about examples off lists join holds key pick harness route))
            |> Map.merge(%{"commands" => commands, "words" => m["words"] || [], "names" => m["names"] || []})}
 
         "text" ->
-          {:ok, Map.take(m, ~w(name kind about examples instructions only size ladder harness))}
+          {:ok, Map.take(m, ~w(name kind about examples instructions only size ladder harness route score requests))}
 
         "writer" ->
-          {:ok, Map.take(m, ~w(name kind about examples instructions size ladder notes harness lab needs))}
+          {:ok, Map.take(m, ~w(name kind about examples instructions size ladder notes harness lab needs route score))}
+
+        "tool" ->
+          {:ok, Map.take(m, ~w(name kind about own use examples instructions labels field fields route))}
+
+        "command" ->
+          {:ok, Map.take(m, ~w(name kind about own examples route requests))}
       end
     else
       {:error, why} when is_binary(why) -> {:error, why}
@@ -175,11 +182,17 @@ defmodule Whittle.Share do
       not (is_binary(m["name"]) and m["name"] =~ ~r/\A[a-z][a-z0-9-]{0,39}\z/) ->
         {:error, "That model needs a short name like git-helper."}
 
-      m["name"] in ["none", "router"] or built_in?(m["name"]) ->
-        {:error, "Whittle already comes with a model called #{m["name"]}."}
+      m["name"] in ["none", "router"] ->
+        {:error, "A model can't be called #{m["name"]}."}
 
-      not is_binary(m["about"]) or not examples?(m["examples"] || if(m["kind"] == "writer", do: [])) ->
+      not is_binary(m["about"]) or not examples?(m["examples"] || if(m["kind"] in ["writer", "command"], do: [])) ->
         {:error, "That isn't a Whittle model."}
+
+      why = Capabilities.wrong_model(m) ->
+        {:error, "The #{m["name"]} model #{why}."}
+
+      why = route_wrong(m) ->
+        {:error, "The #{m["name"]} model #{why}."}
 
       why = Whittle.Ladder.wrong(m) ->
         {:error, "The #{m["name"]} model #{why}."}
@@ -195,6 +208,13 @@ defmodule Whittle.Share do
 
       m["kind"] == "text" and is_binary(m["instructions"]) and m["size"] in [nil | Models.sizes()] and
           m["only"] in [nil, "emoji", "text"] ->
+        :ok
+
+      m["kind"] == "tool" and is_binary(m["use"]) and (m["instructions"] == nil or is_binary(m["instructions"])) and
+        (m["field"] == nil or is_binary(m["field"])) and (m["fields"] == nil or examples?(m["fields"])) and labels?(m["labels"]) ->
+        :ok
+
+      m["kind"] == "command" ->
         :ok
 
       m["kind"] == "cli" and is_list(m["commands"]) and words?(m["words"]) and words?(m["names"]) and holds?(m["holds"]) and
@@ -240,7 +260,50 @@ defmodule Whittle.Share do
     end
   end
 
-  defp built_in?(name), do: File.exists?(Path.join([Models.priv(), "models", name]))
+  @groups ~w(look-up online words data code)
+
+  # How a request finds it: its group, what the sorter's told, and words that leave no doubt.
+  # Its requests and score are only ever shown, or learned from.
+  defp route_wrong(m) do
+    r = m["route"]
+
+    cond do
+      not (m["score"] == nil or match?([a, b] when is_integer(a) and is_integer(b) and a >= 0 and a <= b, m["score"])) ->
+        "has a score that isn't two numbers, how many were right of how many"
+
+      not (m["requests"] == nil or (words?(m["requests"]) and length(m["requests"]) <= 200)) ->
+        "has requests that aren't a list of lines"
+
+      r == nil ->
+        nil
+
+      not is_map(r) or Map.keys(r) -- ~w(group about examples asks) != [] ->
+        "has a route Whittle doesn't know. It can have: group, about, examples and asks"
+
+      r["group"] not in [nil | @groups] ->
+        "has a route to a group Whittle doesn't have. There's: #{Enum.join(@groups, ", ")}"
+
+      not (r["about"] == nil or (is_binary(r["about"]) and String.length(r["about"]) in 1..200)) ->
+        "has a route whose about isn't a short line"
+
+      not (r["examples"] == nil or (words?(r["examples"]) and length(r["examples"]) <= 10)) ->
+        "has route examples that aren't a few requests"
+
+      not (r["asks"] == nil or
+               (is_list(r["asks"]) and length(r["asks"]) <= 20 and
+                  Enum.all?(r["asks"], &(is_binary(&1) and &1 =~ ~r/\A[a-z][a-z -]{1,59}\z/)))) ->
+        "has route asks that aren't a few plain words each"
+
+      true ->
+        nil
+    end
+  end
+
+  defp labels?(nil), do: true
+
+  defp labels?(list),
+    do: is_list(list) and Enum.all?(list, &(is_map(&1) and is_binary(&1["name"]) and is_binary(&1["description"])))
+
   # A file that a folder must have in it, such as supabase/config.toml.
   defp holds?(nil), do: true
   defp holds?(path), do: is_binary(path) and path =~ ~r{\A[a-z][a-z/._-]*\z} and not (path =~ "..")
@@ -283,6 +346,9 @@ defmodule Whittle.Share do
   # What's only ever read by a model that writes can be in lines. What's run can't.
   defp written(%{"kind" => "writer"} = m),
     do: Map.new(m, fn {k, v} -> {k, if(k in ~w(instructions examples notes harness tests), do: lines(v), else: v)} end)
+
+  defp written(%{"kind" => "tool"} = m),
+    do: Map.new(m, fn {k, v} -> {k, if(k in ~w(instructions examples field fields), do: lines(v), else: v)} end)
 
   defp written(m), do: m
   defp lines(x) when is_binary(x), do: String.replace(x, ["\n", "\t"], " ")
@@ -327,6 +393,9 @@ defmodule Whittle.Share do
       not Enum.all?([c["columns"], c["rows"], c["key"], c["fields"], c["narrow"], c["when"]], &words?/1) ->
         "has a badly written command"
 
+      c["own"] != nil or c["curl"] != nil ->
+        Capabilities.wrong(c)
+
       c["search"] ->
         if (c["search"] not in Whittle.Search.kinds() or c["run"]) || c["read"], do: "searches for something Whittle doesn't know"
 
@@ -369,6 +438,8 @@ defmodule Whittle.Share do
 
   ## Looking
 
+  defp looking?(%{"own" => _} = c), do: Capabilities.looks?(c)
+  defp looking?(%{"curl" => _} = c), do: Capabilities.looks?(c)
   defp looking?(%{"read" => list}) when is_list(list), do: true
   defp looking?(%{"search" => _} = c), do: !c["run"]
   defp looking?(%{"run" => ["curl" | _]} = c), do: Curl.look?(c)
@@ -443,12 +514,24 @@ defmodule Whittle.Share do
   def read?(["supabase", "--agent", "no" | args]),
     do: args in [~w(projects list -o json), ~w(orgs list -o json), ~w(services -o json)]
 
+  # Only what gets, shows or reads output, and never waits for more.
+  def read?(["kubectl", "--context", "{context}" | args]) do
+    args = args -- ["--request-timeout=10s"]
+
+    match?([sub | _] when sub in ~w(get top logs), args) and
+      not Enum.any?(args, &(&1 in ~w(-w --watch -f --follow) or &1 =~ ~r/\A--(watch|follow)/))
+  end
+
   def read?(["orb", sub]), do: sub in ~w(status list)
   def read?(_), do: false
 
   ## Keeping
 
   @doc "What a model would be able to do, for someone to check."
+  def summary(%{"kind" => kind} = m) when kind in ["tool", "command"] do
+    Enum.join(["#{m["name"]}: #{m["about"]}", Capabilities.said_model(m), "Only writes text. It runs nothing."], "\n  ")
+  end
+
   def summary(%{"kind" => kind} = m) when kind in ["text", "writer"] do
     runs = if m["lab"], do: [], else: ["Only writes text. It runs nothing."]
     Enum.join(["#{m["name"]}: #{m["about"]}" | runs ++ Folder.said(m, m["files"] || %{})], "\n  ")
@@ -491,6 +574,8 @@ defmodule Whittle.Share do
 
   defp what(%{"run" => ["curl", url]} = c), do: "curl #{url}#{if c["send"], do: ", sending " <> JSON.encode!(c["send"])}"
   defp what(%{"run" => run}), do: Enum.map_join(run, " ", &quoted/1)
+  defp what(%{"own" => _} = c), do: Capabilities.said(c)
+  defp what(%{"curl" => _} = c), do: Capabilities.said(c)
   defp what(%{"search" => kind}), do: "searches GitHub for #{kind}"
   defp what(%{"read" => names}), do: "Whittle's own reading of #{Enum.join(names, ", ")}"
   defp quoted(word), do: if(word =~ ~r/\s|["'|]/, do: "'#{word}'", else: word)
@@ -619,7 +704,7 @@ defmodule Whittle.Share do
   """
   def export(name) do
     with {:ok, m} <- Models.find(name) do
-      if m["kind"] in ["cli", "text", "writer"] and name != "mac" do
+      if m["kind"] in ["cli", "text", "writer", "tool", "command"] do
         m = if(m["kind"] == "writer", do: Map.put(m, "notes", Whittle.Writer.notes(m)), else: m)
         # Whoever gets it may not have what its harness is linked to.
         m = if(m["harness"], do: m |> Harness.flat() |> Map.update!("harness", &Map.delete(&1, "missing")), else: m)

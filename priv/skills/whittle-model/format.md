@@ -35,6 +35,10 @@ Each has one of these:
   - `["curl", "https://…"]`, and nothing more. Add `"send": {"query": "query{…}"}` for GraphQL.
 - `search`: GitHub, with a kind from the list below.
 - `read`: facts about this Mac, with names from the list below.
+- `own`: a part of Whittle that works the request out itself: `clock` (now, convert, difference, meet, places, save, forget), `jobs` (remind, look, list, cancel) or `actions`, this Mac's controls (volume, louder, quieter, mute, unmute, awake, sleep, screen). The command's `name` must be one of those, and it has nothing else, such as `run`.
+- `curl`: Whittle's own curl, for an address in the request: `get`, `up`, `headers`, `redirects`, `certificate`, `send` or `save`.
+
+Whittle says which of these only look, whatever the model says. Only what's listed here can be named: the list is `lib/whittle/capabilities.ex`.
 
 Nothing that deletes, resets or runs other programs is allowed. What changes something asks first, so leave those out unless they're what was asked for.
 
@@ -106,6 +110,22 @@ What's refused in the folder: links, anything that isn't text, files marked to r
 ## One that says something
 
 For a few words, or a paragraph, use `"kind": "text"`, with `instructions`, `examples` and perhaps `size`. It must be one short line, unless it has `"only": "text"`. A test is a request and either what it should say, or JSON such as `{"has": ["Friday"], "not": ["sorry"], "most": 40}`, for what must and mustn't be in it and how many words it may have.
+
+## Being found
+
+Whittle has no models of its own, so what routes a request to a model is in its model.json, under `route`. All of it is optional.
+
+    "route": {"group": "look-up", "about": "the time now, here or somewhere else", "examples": ["what's the hour in oslo"], "asks": ["world clock"]}
+
+- `group`: what `whittle list` shows it under: `look-up` (this Mac), `online`, `words`, `data` or `code`. Without it, a `cli` model is `online`, a `writer` or `command` is `code`, and the rest `words`.
+- `about` and `examples`: what the small model that sorts short requests is told it's for, with up to 10 requests. Leave them out and it isn't offered.
+- `asks`: up to 20 phrases, of plain words, that leave no doubt, such as `"plain words"` or `"as json"`, for a `text` model or `writer` given something to change after a colon. One the request starts with settles it.
+
+A `text` model may also have `requests`, a few more it takes, for the router to learn from, and `score`, how many of its tests were right of how many, such as `[14, 14]`.
+
+## Working for Whittle
+
+A few models are only words that a part of Whittle asks, such as which field of some JSON a request means. They're `"kind": "tool"`, or `"kind": "command"` for the one that writes jq and curl commands, and say which part with `"own"`: `jq`, `clean`, `screen` or `widget` for a tool, and `shell` for a command. Whittle finds the one that's been added by that, not by its name. A tool says how it's used, in `use`, and has `instructions`, `examples`, and for jq `field` and `fields`, or for clean `labels`. It runs nothing itself.
 
 ## Getting in
 A site that needs an account has `"key": "Authorization: "` in the model, or however the site wants it sent. Never put a key itself anywhere. Such a model goes to one site.

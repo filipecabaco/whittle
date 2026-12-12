@@ -11,7 +11,7 @@ defmodule Whittle.Decide do
   only looks alike must be short. Anything else is for the larger one, as a
   wrong answer costs more than a slow one.
   """
-  alias Whittle.{Clock, Harness, Kit, Models, Router}
+  alias Whittle.{Capabilities, Clock, Harness, Kit, Models, Router}
 
   @groups [
     {"look-up", "Look something up on this Mac"},
@@ -20,10 +20,6 @@ defmodule Whittle.Decide do
     {"data", "Pick apart or tidy data"},
     {"code", "Write code"}
   ]
-  # A program works these out, and a model's only asked if it can't.
-  @programs ~w(timezone curl schedule)
-  @here ~w(mac bluetooth docker k8s timezone schedule git)
-  @data ~w(jq to-json leak-guard)
 
   # Work on something being made, whatever else it mentions.
   @making ~r/\b(implement\w*|refactor\w*|debug\w*|cod(e|ing)|codebase|functions?|class(es)?|modules?|methods?|tests?|specs?|scripts?|components?|api(?!\.)|endpoints?|librar(y|ies)|packages?|schemas?|columns?|migrations?|apps?|projects?|repos?|pull requests?|prs?|yaml|dockerfile|regex|parser?|bugs?|docs?|readme|draft\w*|article|essay|story|blog|explain|fix(es|ing)?|write|build|create|add|change|rename|compare|review)\b/i
@@ -67,42 +63,39 @@ defmodule Whittle.Decide do
 
   defp quick?(request), do: Whittle.Desk.quick?(request)
 
-  # It's offered these. Those about a file or code need more than what's said.
-  @offered [
-    {"timezone", "the time now, here or somewhere else, a time in another place, or when people in different places could meet",
-     ["what's the hour in oslo right now", "would 8 in the morning in lima be too early for a chat", "waht tiem is it"]},
-    {"mac", "this computer itself: battery, speed, what's using it, disk space, ports in use, VPN, sound, screen, sleep",
-     ["is my laptop nearly out of juice", "who's hogging port 8080", "what's making the fan spin"]},
-    {"bluetooth", "headphones, mouse and other Bluetooth devices, and their battery",
-     ["are my airpods connected", "how charged is my keyboard"]},
-    {"docker", "containers and images running on this computer", ["is the redis container up"]},
-    {"k8s", "pods, deployments and events in the local cluster", ["any pods crashing"]},
-    {"curl", "looking at a website: is it up, its headers, when its certificate ends", ["is example.org reachable"]},
-    {"schedule", "reminders", ["nudge me about lunch at noon"]},
-    {"emoji", "showing something as emoji", ["sum up my holiday in emoji"]},
-    {"namer", "ideas for what to call a project", ["what could I call my weather thing"]},
-    {"none", "anything else: questions about how something works or why, and any work on code or text",
-     [
-       "how do containers work",
-       "why is my container slow to start",
-       "what's the best timezone to store in a database",
-       "make the battery icon blue",
-       "why does the login page return json",
-       "run the tests",
-       "thanks, that's it",
-       "what's a good name for this variable",
-       "which emoji should the button use",
-       "is our site handling time zones right"
-     ]}
-  ]
+  # What's never for a small model. Those about a file or code need more than what's said.
+  @none {"none", "anything else: questions about how something works or why, and any work on code or text",
+         [
+           "how do containers work",
+           "why is my container slow to start",
+           "what's the best timezone to store in a database",
+           "make the battery icon blue",
+           "why does the login page return json",
+           "run the tests",
+           "thanks, that's it",
+           "what's a good name for this variable",
+           "which emoji should the button use",
+           "is our site handling time zones right"
+         ]}
+
+  @doc """
+  What the sorter is offered: each model whose model.json says, under `route`,
+  what it's for and some requests, and then none.
+  """
+  def offered do
+    for(
+      %{"route" => %{"about" => about, "examples" => [_ | _] = said}} = m <- Models.all(),
+      m["kind"] != "cli" or m["name"] in Enum.map(Kit.all(), & &1["name"]),
+      do: {m["name"], about, said}
+    ) ++ [@none]
+  end
 
   @doc """
   Asks a small model that's open which of them a request is for, or nil. It must
   say the same twice.
   """
   def sort(port, request) do
-    here = Enum.map(Models.all(), & &1["name"])
-    offered = Enum.filter(@offered, fn {name, _, _} -> name == "none" or name in here end)
+    offered = offered()
     # What it might be, each in turn, so the last isn't what it's likeliest to say.
     examples = for n <- 0..9, {name, _, said} <- offered, text = Enum.at(said, n), do: [text, name]
 
@@ -129,40 +122,57 @@ defmodule Whittle.Decide do
     cond do
       name = asked(request) -> name
       long?(request, 40) -> nil
-      request =~ @one_line -> "shell-helper"
+      name = request =~ @one_line && Capabilities.name("shell") -> name
       request =~ @making -> nil
-      request =~ @charge and request =~ @device -> "bluetooth"
-      Clock.plainly?(request) -> "timezone"
+      name = (request =~ @charge and request =~ @device) && Capabilities.reads("devices") -> name
+      name = Clock.plainly?(request) && Capabilities.name("clock") -> name
       true -> nil
     end
   end
 
-  # Something to be turned into something else, which is all in the request.
+  # Something to be turned into something else, which is all in the request. The
+  # words that say so are each model's own, under `asks` in its `route`.
   defp asked(request) do
     first = request |> String.split(~r/[:\n"“]/, parts: 2) |> hd()
 
-    cond do
-      String.length(request) > 4000 or long?(first, 16) or not (request =~ ~r/[:\n"“]\s*\S/) ->
-        nil
+    if String.length(request) > 4000 or long?(first, 16) or not (request =~ ~r/[:\n"“]\s*\S/) do
+      nil
+    else
+      asks =
+        for %{"route" => %{"asks" => [_ | _] = asks}} = m <- Models.all(), m["kind"] in ["text", "writer"], do: {m["name"], asks}
 
-      # Sorting a bug isn't working on one.
-      first =~ ~r/\b(bug|feature|question|thanks)\b.*(\bor\b|,).*\b(bug|feature|question|thanks)\b/i or
-          first =~ ~r/\A\W*triage\b/i ->
-        "triage"
+      cond do
+        # Sorting a bug isn't working on one.
+        name = choosing(first) || Enum.find_value(asks, fn {name, asks} -> Enum.any?(asks, &starts?(first, &1)) && name end) ->
+          name
 
-      # What's after it is what it's about, so it isn't about a file or code.
-      first =~ @making and not (first =~ ~r/\Awrite (this|it)\b/i) ->
-        nil
+        # What's after it is what it's about, so it isn't about a file or code.
+        first =~ @making and not (first =~ ~r/\Awrite (this|it)\b/i) ->
+          nil
 
-      first =~ ~r/\b(plain (words|english|language)|simpler words|less jargon|without (the )?jargon)\b/i ->
-        "plain"
-
-      first =~ ~r/\b(to|into|as|in|give me|valid|make (this|it|that)) (a )?json\b/i ->
-        "to-json"
-
-      true ->
-        nil
+        true ->
+          Enum.find_value(asks, fn {name, asks} -> Enum.any?(asks, &says?(first, &1)) && name end)
+      end
     end
+  end
+
+  defp starts?(text, words), do: text =~ ~r/\A\W*#{Regex.escape(words)}\b/i
+  defp says?(text, words), do: text =~ ~r/\b#{Regex.escape(words)}\b/i
+
+  # A text model that only ever answers one word of a few, offered two of them to choose from.
+  defp choosing(first) do
+    Enum.find_value(Models.all(), fn
+      %{"kind" => "text", "examples" => [_, _ | _] = examples} = m ->
+        answers = examples |> Enum.map(&List.last/1) |> Enum.uniq()
+        one = "\\b(#{Enum.map_join(answers, "|", &Regex.escape/1)})\\b"
+
+        if Enum.all?(answers, &(&1 =~ ~r/\A[a-z]+\z/)) and length(answers) > 1 and
+             first =~ Regex.compile!("#{one}.*(\\bor\\b|,).*#{one}", "i"),
+           do: m["name"]
+
+      _ ->
+        nil
+    end)
   end
 
   defp long?(text, most), do: length(String.split(text)) > most or (most < 41 and String.contains?(text, ["```"]))
@@ -178,13 +188,13 @@ defmodule Whittle.Decide do
   end
 
   # What a model needs to run.
-  defp needs(%{"name" => name}) when name in @programs, do: "none"
   defp needs(%{"pick" => "examples"}), do: "none"
-  defp needs(model), do: model["size"] || "tiny"
 
-  # What sort of thing a model does.
-  defp group(%{"name" => name}) when name in @data, do: "data"
-  defp group(%{"name" => name}) when name in @here, do: "look-up"
+  # A program works these out, and a model's only asked if it can't.
+  defp needs(model), do: if(Capabilities.settled?(model), do: "none", else: model["size"] || "tiny")
+
+  # What sort of thing a model does: as its model.json says, or else from its kind.
+  defp group(%{"route" => %{"group" => group}}) when is_binary(group), do: group
   defp group(%{"kind" => "cli"}), do: "online"
   defp group(%{"kind" => "writer"}), do: "code"
   defp group(%{"kind" => "command"}), do: "code"

@@ -720,15 +720,20 @@ defmodule Whittle.Jq do
 
   # It only ever names one of the fields.
   defp pick(request, fields) do
-    {:ok, jq} = Models.find("jq")
+    case Whittle.Capabilities.model("jq") do
+      nil -> "none"
+      jq -> pick(jq, request, fields)
+    end
+  end
 
+  defp pick(jq, request, fields) do
     list =
       fields
       |> Enum.take(40)
       |> Enum.map_join("\n", fn {key, value} -> "#{key}=#{value |> to_string() |> String.slice(0, 30)}" end)
 
     input = "fields:\n#{list}\nrequest: #{request}"
-    ask = %{model: jq["base"], adapter: Models.adapter(jq), instructions: jq["field"], examples: jq["fields"]}
+    ask = %{model: Models.base(jq), adapter: Models.adapter(jq), instructions: jq["field"], examples: jq["fields"]}
     h = %{Harness.of(jq) | check: ["listed"]}
 
     case Worker.with(&Harness.run(h, input, Harness.asking(&1, ask), names: Enum.map(fields, fn {key, _} -> to_string(key) end))) do

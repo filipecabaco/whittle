@@ -4,18 +4,31 @@ defmodule Whittle.Setup do
   the models they're made from. `start/1` is the first run, `whittle setup`. It
   says what's missing and how big it is, asks before each download, and ends
   with things to try. Nothing is installed outside `~/.whittle`.
+
+  Whittle has no small models of its own. Setup offers a starter set, added from
+  the index of shared models as `whittle add` adds any. One with a lab, which
+  runs code on this Mac, is always asked about on its own, whatever else was agreed.
   """
-  alias Whittle.{Engine, Models, Preflight, Teacher}
+  alias Whittle.{Capabilities, Decide, Engine, Models, Preflight, Share, Teacher}
 
   @sizes %{uv: "about 20 MB", mlx: "about 400 MB", tiny: "about 1.7 GB", medium: "about 3 GB"}
 
   # A large model setup can offer, if it's already downloaded. It downloads none.
   @large "mlx-community/Qwen3.5-9B-MLX-4bit"
 
+  # What setup offers to add, from the index. Each is a shared model like any other.
+  @starter ~w(bluetooth curl docker emoji jq k8s leak-guard mac namer plain schedule screen-maker shell-helper timezone to-json triage widget-maker)
+
+  @doc "The starter set: the models setup offers to add."
+  def starter, do: @starter
+
+  @doc "Those of the starter set that haven't been added."
+  def missing, do: @starter -- Enum.map(Models.all() ++ Models.drafts(), & &1["name"])
+
   # Why a size is worth the download.
   @for %{
-    tiny: "The mac, docker and k8s models use it to pick a command.",
-    medium: "The to-json, plain and triage models use it."
+    tiny: "Most small models use it, such as those that pick a command to run.",
+    medium: "Models that write more, such as to-json, plain and triage in the starter set, use it."
   }
 
   @doc "How big a download is: `:uv`, `:mlx`, `:tiny` or `:medium`."
@@ -77,13 +90,15 @@ defmodule Whittle.Setup do
 
     * `:ask`, given a question, says whether it's agreed to. By default nothing is,
       so it never waits for someone who isn't there.
-    * `:yes` agrees to everything. `:uv`, `:tiny` and `:medium` say yes or no to one.
-    * `:say` prints a line, `:run` runs uv and `:find` finds a program, for tests.
+    * `:yes` agrees to everything but a model's lab. `:uv`, `:tiny`, `:medium`
+      and `:models` say yes or no to one.
+    * `:say` prints a line, `:run` runs uv, `:find` finds a program and
+      `:fetch` gets a shared model as `Whittle.Share.fetch/1` does, for tests.
   """
   def start(opts \\ []) do
     say = opts[:say] || (&IO.puts/1)
     run = opts[:run] || (&run_uv/1)
-    parts = opts |> Preflight.parts() |> Enum.reject(& &1.optional)
+    parts = opts |> Preflight.parts() |> Enum.reject(&(&1.optional or &1.id == :models))
     say.("What runs the models:\n#{Preflight.shown(parts, next: false)}\n")
 
     # MLX is what was asked for, so it isn't asked again.
@@ -92,6 +107,7 @@ defmodule Whittle.Setup do
       {:mlx, nil, fn -> said(say, "Installing MLX, #{size(:mlx)}…", fn -> mlx(run) end) end},
       {:tiny, question(:tiny), fn -> said(say, "Downloading the tiny model…", fn -> download("tiny", run) end) end},
       {:medium, question(:medium), fn -> said(say, "Downloading the medium model…", fn -> download("medium", run) end) end},
+      {:models, models_question(), fn -> add_starter(opts, say) end},
       {:large, large_question(), fn -> Teacher.add("qwen", "mlx", model: @large) end},
       {:raycast, "Whittle in Raycast is from an older Whittle. Update it? Raycast asks to import it again. [y/N] ",
        fn -> (opts[:raycast_update] || (&Whittle.Raycast.update/0)).() end}
@@ -102,6 +118,7 @@ defmodule Whittle.Setup do
     steps
     |> Enum.reduce_while([], fn {id, question, fun}, skipped ->
       cond do
+        id == :models and missing() == [] -> {:cont, skipped}
         id in ready -> {:cont, skipped}
         # Nothing else can be set up without uv.
         :uv in skipped -> {:cont, skipped}
@@ -133,6 +150,39 @@ defmodule Whittle.Setup do
     end
   end
 
+  defp models_question do
+    "Whittle has no small models of its own. Add the starter set from the shared index? #{Enum.join(missing(), ", ")}. " <>
+      "Each is shown as it's added, and one with a lab is asked about on its own. [y/N] "
+  end
+
+  # Added as whittle add adds any, but for a lab, which is only ever agreed to by someone who's here.
+  defp add_starter(opts, say) do
+    fetch = opts[:fetch] || (&Share.fetch/1)
+    ask = opts[:ask] || fn _ -> false end
+
+    added =
+      for name <- missing() do
+        with {:ok, [model]} <- fetch.(name) || {:error, "Couldn't get #{name}."},
+             summary = Share.summary(model),
+             true <-
+               !model["lab"] ||
+                 ask.(
+                   "#{summary}\n\n#{model["name"]} has a lab, which runs code on this Mac. Add it, and let its lab run? [y/N] "
+                 ) == true ||
+                 {:error,
+                  "Not added: #{model["name"]} has a lab, which runs code on this Mac. Add it in a terminal: whittle add #{name}"},
+             {:ok, message} <- Share.add(model, lab: :agreed) do
+          say.("#{summary}\n#{message}")
+          name
+        else
+          {:ok, _} -> say.("Couldn't add #{name}: it's more than one model.")
+          {:error, why} -> say.(if(why =~ ~r/\ANot added/, do: why, else: "Couldn't add #{name}: #{why}"))
+        end
+      end
+
+    {:ok, "Added #{Enum.count(added, &is_binary/1)} of the starter set."}
+  end
+
   defp uv_question,
     do: "uv isn't here, and it's what installs MLX. Get it from uv's GitHub releases (#{size(:uv)}) into #{bin()}? [y/N] "
 
@@ -148,24 +198,27 @@ defmodule Whittle.Setup do
 
   defp question(size), do: "Download the #{size} model (#{size(size)})? #{@for[size]} [y/N] "
 
+  # Only what a model that's been added would take.
   defp tries(skipped) do
-    medium =
-      if :medium not in skipped and (downloaded?("medium") or Engine.all()["medium"] != nil),
-        do: [~s(whittle run "turn this into json: name Ada, age 36")],
-        else: []
+    medium? = :medium not in skipped and (downloaded?("medium") or Engine.all()["medium"] != nil)
+    taken? = fn request -> Decide.pick(request, claim: fn _ -> nil end).model != nil end
 
     try =
       [
-        ~s(whittle run "what time is it in tokyo"),
-        ~s(echo '{"users": [{"name": "Ada"}, {"name": "Lin"}]}' | whittle run "how many users" --file -),
-        "whittle list"
-      ] ++ medium
+        taken?.("what time is it in tokyo") && ~s(whittle run "what time is it in tokyo"),
+        Capabilities.name("jq") &&
+          ~s(echo '{"users": [{"name": "Ada"}, {"name": "Lin"}]}' | whittle run "how many users" --file -),
+        "whittle list",
+        (medium? and taken?.("turn this into json: name Ada, age 36")) && ~s(whittle run "turn this into json: name Ada, age 36")
+      ]
+      |> Enum.filter(&is_binary/1)
 
     later =
       for id <- skipped do
         case id do
           :uv -> "whittle setup --uv, or install uv yourself: https://docs.astral.sh/uv"
           :large -> "whittle large add qwen mlx #{@large}"
+          :models -> "whittle setup --models, or one at a time: whittle add NAME"
           _ -> "whittle setup #{id}"
         end
       end

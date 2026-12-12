@@ -1,10 +1,17 @@
-# Builds the website into docs/, from the models Whittle comes with and the
-# index of shared ones. Run from the repository: mix run --no-start site/build.exs
+# Builds the website into docs/, from the starter set in models/ and the index
+# of shared ones. Run from the repository: mix run --no-start site/build.exs
 #
-# Only what's built in is shown, so nobody's own models end up on it.
+# Whittle has no models of its own. The starter set is added from this
+# repository's models/, as `whittle add models/NAME/` would, into a folder of
+# the build's own, so nobody's own models end up on it.
 home = Path.join(System.tmp_dir!(), "whittle_site_#{System.unique_integer([:positive])}")
 File.mkdir_p!(home)
 System.put_env("WHITTLE_HOME", home)
+
+for name <- Whittle.Setup.starter() do
+  {:ok, [model]} = Whittle.Share.fetch("models/#{name}/")
+  {:ok, _} = Whittle.Share.add(model, lab: :agreed)
+end
 
 defmodule Site do
   def h(nil), do: ""

@@ -12,12 +12,59 @@ defmodule Whittle.TestEnv do
   @moduledoc "What a test changes in the environment, put back once it's over."
   import ExUnit.Callbacks, only: [on_exit: 1]
 
-  @doc "A WHITTLE_HOME of the test's own, in a fresh folder that's removed after."
-  def home(name) do
+  @doc """
+  A WHITTLE_HOME of the test's own, in a fresh folder that's removed after. It
+  has the starter set added, as `whittle setup` would, unless `models:` says
+  which, such as `models: []` for none.
+  """
+  def home(name, opts \\ []) do
     dir = Path.join(System.tmp_dir!(), "#{name} test #{System.unique_integer([:positive])}")
     put(%{"WHITTLE_HOME" => dir})
     on_exit(fn -> File.rm_rf!(dir) end)
+    models(Keyword.get(opts, :models, Whittle.Setup.starter()))
     dir
+  end
+
+  @models Path.expand("../models", __DIR__)
+
+  @doc """
+  Adds models from this repository's models/ folder to the WHITTLE_HOME in use,
+  as `whittle add models/NAME/` would. Whittle has none of its own, so a test
+  that needs one adds it. Nothing goes online, and nothing a lab uses is installed.
+  """
+  def models(names \\ Whittle.Setup.starter()) do
+    for name <- List.wrap(names) do
+      {:ok, [model]} = Whittle.Share.fetch(Path.join(@models, name) <> "/")
+      {:ok, _} = Whittle.Share.add(model, lab: :agreed, run: fn _, _, _ -> {"", 0} end, npm: fn _ -> {:ok, "npm"} end)
+      name
+    end
+  end
+
+  @doc """
+  The index of shared models, as if this repository's models/ were listed, and
+  a `get` for `Whittle.Index` that reads them from here. Nothing goes online.
+  """
+  def index do
+    commit = String.duplicate("0", 40)
+
+    entries =
+      for dir <- Path.wildcard(Path.join(@models, "*")), File.dir?(dir) do
+        {:ok, files} = Whittle.Folder.read(dir)
+        name = Path.basename(dir)
+        {text, rest} = Map.pop(files, "model.json")
+        Whittle.Index.entry(text, Whittle.Index.upstream(), commit, "models/#{name}/model.json", "filipecabaco", rest)
+      end
+
+    list = Whittle.Index.format(%{"models" => Enum.sort_by(entries, & &1["name"])})
+    prefix = "https://raw.githubusercontent.com/#{Whittle.Index.upstream()}/#{commit}/models/"
+
+    fn url ->
+      cond do
+        url == Whittle.Index.url() -> {:ok, list}
+        String.starts_with?(url, prefix) -> File.read(Path.join(@models, String.replace_prefix(url, prefix, "")))
+        true -> {:error, "Tests don't go online: #{url}"}
+      end
+    end
   end
 
   @doc "Sets environment variables until the test is over."
@@ -70,5 +117,9 @@ defmodule Whittle.FakeLarge do
     end
   end
 end
+
+# The shared index is this repository's models/, and the starter set is added, as `whittle setup` would.
+Application.put_env(:whittle, :index_get, Whittle.TestEnv.index())
+Whittle.TestEnv.models()
 
 ExUnit.start()

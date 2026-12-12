@@ -1,0 +1,52 @@
+{
+  "about": "Turn text into JSON",
+  "examples": [
+    [
+      "name, age and city from: Ana is 30 and lives in Porto",
+      "```json\n{\"name\": \"Ana\", \"age\": 30, \"city\": \"Porto\"}\n```"
+    ],
+    [
+      "a list with item and price: two lines, tea 1.50 and cake 3. No drinks were free.",
+      "```json\n[{\"item\": \"tea\", \"price\": 1.5}, {\"item\": \"cake\", \"price\": 3}]\n```"
+    ],
+    [
+      "title and due from: call the bank",
+      "```json\n{\"title\": \"call the bank\", \"due\": null}\n```"
+    ]
+  ],
+  "harness": {
+    "check": [
+      "json",
+      "grounded"
+    ],
+    "tries": 1
+  },
+  "instructions": "You turn text into JSON. Reply with one json code block, and nothing else. Use exactly the keys that are asked for, and only what the text says. A number is a number, not a string. Use null for anything the text doesn't say.",
+  "kind": "writer",
+  "name": "to-json",
+  "route": {
+    "asks": [
+      "to json",
+      "to a json",
+      "into json",
+      "into a json",
+      "as json",
+      "as a json",
+      "in json",
+      "in a json",
+      "give me json",
+      "give me a json",
+      "valid json",
+      "valid a json",
+      "make this json",
+      "make this a json",
+      "make it json",
+      "make it a json",
+      "make that json",
+      "make that a json"
+    ],
+    "group": "data"
+  },
+  "score": [14,16],
+  "size": "medium"
+}

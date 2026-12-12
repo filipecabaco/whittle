@@ -1,0 +1,36 @@
+{
+  "about": "Pick things out of JSON: some rows, a count, a total, or a few fields",
+  "examples": [],
+  "field": "You get the fields of some JSON, each with an example, and a request. Reply with the one field that answers the request, exactly as written. If none does, reply none.",
+  "fields": [
+    [
+      "fields:\nid=4\nauthor.login=ana\nmerged_at=2026-01-02\ntitle=Fix it\nrequest: who wrote it",
+      "author.login"
+    ],
+    [
+      "fields:\nid=4\nfull_name=acme/web\nstargazers_count=12\npushed_at=2026-01-02\nrequest: when was it last touched",
+      "pushed_at"
+    ],
+    [
+      "fields:\nsku=A1\nunit_cost=3.5\nqty=40\nrequest: how much do they cost",
+      "unit_cost"
+    ],
+    [
+      "fields:\nhost=web-1\nuptime_seconds=300\nmem_used=20\nrequest: what is the weather",
+      "none"
+    ],
+    [
+      "fields:\ncity=Porto\ntemp_c=14\nwind_kph=20\nrequest: how warm is it",
+      "temp_c"
+    ],
+    [
+      "fields:\nhost=web-1\nhealthy=true\nversion=1.2\nrequest: show them",
+      "none"
+    ]
+  ],
+  "kind": "tool",
+  "name": "jq",
+  "own": "jq",
+  "route": { "group": "data" },
+  "use": "whittle run \"REQUEST\" --file FILE.json, or --file - for JSON piped in"
+}

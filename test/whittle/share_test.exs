@@ -65,15 +65,60 @@ defmodule Whittle.ShareTest do
     ok = ["git", "-C", "{repo}", "status"]
 
     for more <- [
-          %{name: "docker"},
           %{name: "../x"},
           %{name: "none"},
           %{about: "x\e[2K"},
           %{about: "x\u202E"},
           %{kind: "tool"},
+          %{own: "jq"},
+          %{route: %{group: "secret"}},
+          %{route: %{asks: ["a.*b"]}},
+          %{route: %{run: ["sh"]}},
+          %{score: [3, 2]},
           %{lists: %{x: ["gh", "pr", "merge"]}}
         ],
         do: assert({_, {:error, _}} = {more, Share.check(model(ok, more))})
+  end
+
+  test "a model can only use what of Whittle's own is on its list, and Whittle says what only looks" do
+    command = fn c ->
+      JSON.encode!(%{name: "theirs", kind: "cli", about: "x", examples: [], commands: [Map.put(c, :about, "x")]})
+    end
+
+    whole = fn m -> JSON.encode!(Map.merge(%{name: "theirs", about: "x", examples: []}, m)) end
+
+    for c <- [
+          %{name: "now", own: "shell"},
+          %{name: "now", own: "files"},
+          %{name: "erase", own: "clock"},
+          %{name: "now", own: "clock", run: ["git", "-C", "{repo}", "status"]},
+          %{name: "volume", own: "actions", read: ["volume"]},
+          %{name: "go", curl: "upload"}
+        ],
+        do: assert({_, {:error, _}} = {c, Share.check(command.(c))})
+
+    for m <- [
+          %{kind: "tool", use: "x"},
+          %{kind: "tool", use: "x", own: "shell"},
+          %{kind: "tool", use: "x", own: "clock"},
+          %{kind: "command", own: "jq"},
+          %{kind: "text", instructions: "x", own: "jq"}
+        ],
+        do: assert({_, {:error, _}} = {m, Share.check(whole.(m))})
+
+    assert {:ok, %{"commands" => [%{"change" => false}]}} = Share.check(command.(%{name: "now", own: "clock", change: true}))
+    assert {:ok, %{"commands" => [%{"change" => true}]}} = Share.check(command.(%{name: "save", own: "clock"}))
+    assert {:ok, %{"commands" => [%{"change" => true}]}} = Share.check(command.(%{name: "mute", own: "actions", change: false}))
+    assert {:ok, %{"own" => "jq"}} = Share.check(whole.(%{kind: "tool", use: "x", own: "jq"}))
+    assert {:ok, %{"own" => "shell"}} = Share.check(whole.(%{kind: "command", own: "shell"}))
+
+    assert {:ok, m} = Share.check(command.(%{name: "now", own: "clock"}))
+    assert Share.summary(m) =~ "Whittle's own clock"
+  end
+
+  test "every model in models/ passes, as anyone's would, and the starter set is there" do
+    for dir <- Path.wildcard("models/*"), do: assert({_, {:ok, [_]}} = {dir, Share.fetch(dir <> "/")})
+    assert Whittle.Setup.starter() -- Enum.map(Path.wildcard("models/*"), &Path.basename/1) == []
   end
 
   test "odd options aren't taken for looking" do
@@ -95,12 +140,13 @@ defmodule Whittle.ShareTest do
     refute text =~ Models.home()
     assert {:ok, ^model} = Share.check(text)
     assert {:ok, _} = Share.remove("git")
-    assert {:error, _} = Share.remove("docker")
+    assert {:error, _} = Share.remove("nope")
 
-    for name <- ["docker", "k8s", "bluetooth", "emoji"] do
+    # The starter set is shared like any other, so it goes on as it came.
+    for name <- ["docker", "k8s", "bluetooth", "emoji", "mac", "timezone", "jq", "shell-helper"] do
       {:ok, text} = Share.export(name)
       renamed = text |> JSON.decode!() |> Map.put("name", "copy") |> JSON.encode!()
-      if name in ["k8s"], do: assert({:error, _} = Share.check(renamed)), else: assert({:ok, _} = Share.check(renamed))
+      assert {_, {:ok, _}} = {name, Share.check(renamed)}
     end
   end
 

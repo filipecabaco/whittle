@@ -64,6 +64,24 @@ defmodule Whittle.CLITest do
     assert said.(["show", "jq"]) =~ "Use it with: whittle run"
   end
 
+  test "with no models added, nothing is assumed: list, run and check say so" do
+    Whittle.TestEnv.home("cli empty", models: [])
+    said = fn argv -> capture_io(fn -> CLI.main(argv) end) |> String.trim() end
+    assert said.(["list"]) == "No models have been added. To add the starter set: whittle setup"
+    assert {:ok, check} = CLI.command(["check"])
+    assert check =~ "Models\n  Not yet  Models: None added. Whittle has none of its own\n           Next: whittle setup"
+
+    # What a model would have taken is left for a larger one, and JSON isn't picked from.
+    for request <- ["what time is it in tokyo", "which docker containers are running", "turn this into json: Ana, 30"],
+        do: assert(CLI.run_model(request, sort: fn _ -> nil end) == nil, request)
+
+    assert {:error, "docker doesn't run commands."} = CLI.command(["run", "x", "--model", "docker", "--command", "list"])
+
+    # Added, it's routed as before.
+    Whittle.TestEnv.models("timezone")
+    assert CLI.run_model("what time is it in tokyo") == "timezone"
+  end
+
   test "the guide ends with the looks, and gives one's rules" do
     said = fn argv -> capture_io(fn -> CLI.main(argv) end) |> String.trim() end
     guide = said.(["guide"])

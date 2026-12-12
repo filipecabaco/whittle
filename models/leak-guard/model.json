@@ -1,0 +1,53 @@
+{
+  "about": "Say whether words in a text are private, before it's shared",
+  "examples": [
+    [
+      "Text: Ask Maria about the Acme invoice.\nMarked: Maria",
+      "private"
+    ],
+    [
+      "Text: Restart Redis on Monday.\nMarked: Redis",
+      "ordinary"
+    ],
+    [
+      "Text: The Acme order is late.\nMarked: Acme",
+      "private"
+    ],
+    [
+      "Text: The order is late.\nMarked: The",
+      "ordinary"
+    ],
+    [
+      "Text: Deploy Kubernetes, then tell Olu Adeyemi.\nMarked: Olu Adeyemi",
+      "private"
+    ],
+    [
+      "Text: Deploy it to Kubernetes.\nMarked: Deploy",
+      "ordinary"
+    ],
+    [
+      "Text: Deliver to 4 Oak Road.\nMarked: 4 Oak Road",
+      "private"
+    ],
+    [
+      "Text: Python 3 is required.\nMarked: Python",
+      "ordinary"
+    ]
+  ],
+  "instructions": "Decide whether the marked words are private, in the text they come from.",
+  "kind": "tool",
+  "labels": [
+    {
+      "description": "a person, a company or customer, or a street address",
+      "name": "private"
+    },
+    {
+      "description": "an ordinary word, a day or month, or a well-known technology or product",
+      "name": "ordinary"
+    }
+  ],
+  "name": "leak-guard",
+  "own": "clean",
+  "route": { "group": "data" },
+  "use": "whittle clean < notes.txt"
+}

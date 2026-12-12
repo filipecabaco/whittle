@@ -1,0 +1,296 @@
+{
+  "about": "this Mac: its sound, screen, sleep, battery, storage and speed",
+  "commands": [
+    {
+      "about": "battery left",
+      "name": "battery",
+      "read": [
+        "battery"
+      ]
+    },
+    {
+      "about": "how busy the processor and memory are",
+      "name": "speed",
+      "read": [
+        "cpu",
+        "memory",
+        "swap"
+      ]
+    },
+    {
+      "about": "programs using the most processor",
+      "name": "apps",
+      "read": [
+        "apps"
+      ]
+    },
+    {
+      "about": "free storage",
+      "name": "disk",
+      "read": [
+        "disk"
+      ]
+    },
+    {
+      "about": "what's using storage",
+      "name": "folders",
+      "read": [
+        "folders"
+      ]
+    },
+    {
+      "about": "time since the last restart",
+      "name": "uptime",
+      "read": [
+        "uptime"
+      ]
+    },
+    {
+      "about": "local servers and ports",
+      "name": "ports",
+      "read": [
+        "services"
+      ]
+    },
+    {
+      "about": "whether each VPN is on",
+      "name": "vpn",
+      "read": [
+        "vpn"
+      ]
+    },
+    {
+      "about": "whether protections are on",
+      "name": "security",
+      "read": [
+        "security"
+      ]
+    },
+    {
+      "about": "current volume and speakers",
+      "name": "sound",
+      "read": [
+        "volume",
+        "speakers"
+      ]
+    },
+    {
+      "about": "set the volume to a number",
+      "name": "volume",
+      "own": "actions"
+    },
+    {
+      "about": "turn the volume up",
+      "name": "louder",
+      "own": "actions"
+    },
+    {
+      "about": "turn the volume down",
+      "name": "quieter",
+      "own": "actions"
+    },
+    {
+      "about": "turn the sound off",
+      "name": "mute",
+      "own": "actions"
+    },
+    {
+      "about": "turn the sound back on",
+      "name": "unmute",
+      "own": "actions"
+    },
+    {
+      "about": "keep the Mac awake",
+      "name": "awake",
+      "own": "actions"
+    },
+    {
+      "about": "stop keeping it awake",
+      "name": "sleep",
+      "own": "actions"
+    },
+    {
+      "about": "turn the screen off",
+      "name": "screen",
+      "own": "actions"
+    }
+  ],
+  "examples": [
+    [
+      "how much battery is left",
+      "battery"
+    ],
+    [
+      "battery level",
+      "battery"
+    ],
+    [
+      "how much disk space do I have",
+      "disk"
+    ],
+    [
+      "how much charge is left",
+      "battery"
+    ],
+    [
+      "is my processor busy",
+      "speed"
+    ],
+    [
+      "what's slowing this machine down",
+      "apps"
+    ],
+    [
+      "how many gigabytes are free",
+      "disk"
+    ],
+    [
+      "what's filling up my drive",
+      "folders"
+    ],
+    [
+      "when did I last reboot",
+      "uptime"
+    ],
+    [
+      "what's running on localhost",
+      "ports"
+    ],
+    [
+      "am I on the VPN",
+      "vpn"
+    ],
+    [
+      "is the firewall on",
+      "security"
+    ],
+    [
+      "which speakers am I using",
+      "sound"
+    ],
+    [
+      "set volume to 40",
+      "volume"
+    ],
+    [
+      "turn it up",
+      "louder"
+    ],
+    [
+      "make it a bit softer",
+      "quieter"
+    ],
+    [
+      "silence it",
+      "mute"
+    ],
+    [
+      "sound back on please",
+      "unmute"
+    ],
+    [
+      "no sleeping for the next hour",
+      "awake"
+    ],
+    [
+      "it can sleep again",
+      "sleep"
+    ],
+    [
+      "blank the display",
+      "screen"
+    ],
+    [
+      "delete my files",
+      "none"
+    ],
+    [
+      "turn off the firewall",
+      "none"
+    ],
+    [
+      "don't touch the volume",
+      "none"
+    ],
+    [
+      "how loud is it",
+      "sound"
+    ],
+    [
+      "volume 60",
+      "volume"
+    ],
+    [
+      "put it at 35 percent",
+      "volume"
+    ],
+    [
+      "stay up while I copy files",
+      "awake"
+    ],
+    [
+      "leave the sound alone",
+      "none"
+    ],
+    [
+      "restart the computer",
+      "none"
+    ],
+    [
+      "volume level",
+      "sound"
+    ],
+    [
+      "volume",
+      "sound"
+    ],
+    [
+      "sound",
+      "sound"
+    ],
+    [
+      "volume at 20",
+      "volume"
+    ],
+    [
+      "is it muted",
+      "sound"
+    ]
+  ],
+  "kind": "cli",
+  "name": "mac",
+  "names": [
+    "mac",
+    "macbook",
+    "laptop",
+    "battery",
+    "volume",
+    "speaker",
+    "speakers",
+    "ports",
+    "vpn"
+  ],
+  "route": {
+    "about": "this computer itself: battery, speed, what's using it, disk space, ports in use, VPN, sound, screen, sleep",
+    "examples": [
+      "is my laptop nearly out of juice",
+      "who's hogging port 8080",
+      "what's making the fan spin"
+    ],
+    "group": "look-up"
+  },
+  "words": [
+    "mac",
+    "laptop",
+    "computer",
+    "macbook",
+    "app",
+    "apps",
+    "speaker",
+    "speakers",
+    "volume",
+    "sound",
+    "screen",
+    "awake"
+  ]
+}

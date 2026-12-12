@@ -13,7 +13,7 @@ defmodule Whittle.DeskTest do
       nil,
       Keyword.merge(
         [
-          get: fn name -> if name in ~w(git github supabase linear), do: {:ok, %{"kind" => "cli"}}, else: Models.get(name) end,
+          get: fn name -> if name in ~w(git github supabase linear), do: shared(name), else: Models.get(name) end,
           go: fn _ -> flunk("ran #{text}") end,
           needed: fn name -> if name == "linear", do: "api.linear.app" end
         ],
@@ -21,6 +21,9 @@ defmodule Whittle.DeskTest do
       )
     )
   end
+
+  # As it'd be once added, without adding it.
+  defp shared(name), do: with({:ok, [m]} <- Whittle.Share.fetch("models/#{name}/"), do: {:ok, m})
 
   defp done, do: fn _ -> {:ok, "done"} end
 

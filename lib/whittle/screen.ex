@@ -264,7 +264,7 @@ defmodule Whittle.Screen do
   defp ask_model(fields, row) do
     about = Enum.map_join(fields, "\n", &"#{&1}=#{row[&1] |> String.slice(0, 60)}")
 
-    with {:ok, model} <- Models.find("screen-maker"), {:ok, line} <- Worker.with(&Talk.say(&1, model, about)) do
+    with %{} = model <- Whittle.Capabilities.model("screen"), {:ok, line} <- Worker.with(&Talk.say(&1, model, about)) do
       read(line)
     else
       _ -> nil
@@ -279,7 +279,7 @@ defmodule Whittle.Screen do
   end
 
   defp remembered(plan, fields, ask) do
-    {:ok, maker} = Models.find("screen-maker")
+    maker = Whittle.Capabilities.model("screen") || %{}
     id = [plan.kit["name"], plan.command["name"], fields, maker["instructions"], maker["examples"]]
     id = :crypto.hash(:sha256, JSON.encode!(id)) |> Base.encode16(case: :lower) |> String.slice(0, 16)
     known = load()

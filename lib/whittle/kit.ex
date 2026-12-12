@@ -7,7 +7,23 @@ defmodule Whittle.Kit do
   Names, such as a container's, must be on the list of real ones. Models someone
   adds are checked first: see `Whittle.Share`.
   """
-  alias Whittle.{Actions, Clock, Curl, Harness, Jobs, Jq, Models, Output, Readings, Repos, Router, Search, Share, Worker}
+  alias Whittle.{
+    Actions,
+    Capabilities,
+    Clock,
+    Curl,
+    Harness,
+    Jobs,
+    Jq,
+    Models,
+    Output,
+    Readings,
+    Repos,
+    Router,
+    Search,
+    Share,
+    Worker
+  }
 
   # Never passed to a model, so it can't be talked into something like it.
   @never ~r/\b(delete|deleting|remove|erase|wipe|prune|purge|destroy|drop|uninstall|rm|exec|secrets?|passwords?|prod|production|staging)\b/i
@@ -15,10 +31,8 @@ defmodule Whittle.Kit do
   @git Share.program("git")
   @counts ~w(zero one two three four five six seven eight nine ten)
 
-  def all do
-    built_in = Path.join(Models.priv(), "models")
-    for m <- Models.all(), m["kind"] == "cli", Path.dirname(m["dir"]) == built_in or Share.agreed?(m), do: m
-  end
+  @doc "Those that have been added, and haven't changed since."
+  def all, do: for(m <- Models.all(), m["kind"] == "cli", Share.agreed?(m), do: m)
 
   @doc """
   Works out what a request wants, as `{:ok, plan}`, `{:ask, plan}`, or
@@ -29,7 +43,7 @@ defmodule Whittle.Kit do
     with {:ok, kit} <- kit(request, opts[:model]),
          :ok <- allowed(request, kit),
          {:ok, command} <- command(kit, request, opts) do
-      fill(
+      filled_in(
         %{kit: kit, command: command, request: request, target: opts[:target], count: opts[:count], repo: opts[:repo]},
         opts[:run] || (&run/2)
       )
@@ -49,9 +63,9 @@ defmodule Whittle.Kit do
 
     cond do
       request =~ @wants_text -> nil
-      Jobs.mine?(request) -> "schedule"
-      site?(request) -> "curl"
-      Clock.mine?(request) -> "timezone"
+      name = Jobs.mine?(request) && Capabilities.name("jobs") -> name
+      name = site?(request) && Capabilities.name("curl") -> name
+      name = Clock.mine?(request) && Capabilities.name("clock") -> name
       kit = named(said) -> kit["name"]
       true -> closest(request)
     end
@@ -84,7 +98,7 @@ defmodule Whittle.Kit do
     do:
       for(
         k <- all(),
-        k["name"] not in ~w(curl timezone schedule),
+        not Capabilities.settled?(k),
         [text, pick] <- k["examples"],
         pick != "none",
         do: {text, k["name"]}
@@ -172,12 +186,10 @@ defmodule Whittle.Kit do
   ## Choosing
 
   # What you're to be reminded of is never done, only said.
-  defp allowed(_, %{"name" => "schedule"}), do: :ok
-
-  defp allowed(request, _) do
-    case Regex.run(@never, Curl.without(request)) do
+  defp allowed(request, kit) do
+    case Capabilities.uses?(kit, "jobs") || Regex.run(@never, Curl.without(request)) do
       [word | _] -> {:error, "Whittle won't do anything that says “#{String.downcase(word)}”."}
-      nil -> :ok
+      _ -> :ok
     end
   end
 
@@ -284,14 +296,24 @@ defmodule Whittle.Kit do
     end
   end
 
-  # Some words leave no doubt.
-  @hints %{"curl" => Curl, "timezone" => Clock, "schedule" => Jobs}
-  defp hint(%{"name" => name, "commands" => commands}, request) when is_map_key(@hints, name),
-    do: Enum.find(Enum.map(commands, & &1["name"]), &(&1 == @hints[name].hint(request)))
+  # Some words leave no doubt, for what Whittle works out itself.
+  @hints %{"curl" => Curl, "clock" => Clock, "jobs" => Jobs}
+  defp hint(%{"commands" => commands} = kit, request) when is_list(commands) do
+    case Enum.find(Capabilities.of(kit), &is_map_key(@hints, &1)) do
+      nil ->
+        one_send(commands)
+
+      cap ->
+        said = @hints[cap].hint(request)
+        Enum.find_value(commands, &if(&1["curl"] == said or (&1["own"] == cap and &1["name"] == said), do: &1["name"]))
+    end
+  end
+
+  defp hint(_, _), do: nil
 
   # Only one thing can be said about the issue that's named.
-  defp hint(%{"commands" => [%{"send" => _, "name" => name}]}, _), do: name
-  defp hint(_, _), do: nil
+  defp one_send([%{"send" => _, "name" => name}]), do: name
+  defp one_send(_), do: nil
 
   @doc "The command a model would pick, by name. Runs nothing."
   def picked(kit, request, pick) do
@@ -340,23 +362,19 @@ defmodule Whittle.Kit do
 
   ## Filling in
 
-  # With no number there's nothing to set it to, so they're asking what it is.
-  defp fill(%{kit: %{"name" => "mac"} = kit, command: %{"name" => "volume"}} = plan, run) do
-    if plan.request =~ ~r/\d/ or match?({:ok, _}, Actions.parse(plan.request)),
-      do: fill_mac(plan),
-      else: fill(%{plan | command: Enum.find(kit["commands"], &(&1["name"] == "sound"))}, run)
+  # A model that uses this Mac's controls has whatever it picks understood by their rules too.
+  defp filled_in(%{kit: kit, command: command} = plan, run) do
+    if Capabilities.uses?(kit, "actions"), do: mac(plan, command, run), else: fill(plan, run)
   end
-
-  defp fill(%{kit: %{"name" => "mac"}} = plan, _), do: fill_mac(plan)
 
   defp fill(%{command: %{"read" => _}} = plan, _), do: {:ok, plan}
 
-  @own %{"clock" => Clock, "jobs" => Jobs}
-
   defp fill(%{command: %{"own" => own, "name" => name}} = plan, run) do
-    case @own[own].plan(name, plan.request, plan.target, run) do
-      {:ok, data} -> {:ok, Map.merge(plan, %{own: @own[own], data: data})}
-      {:ask, data, shown} -> {:ask, Map.merge(plan, %{own: @own[own], data: data, shown: shown})}
+    module = Capabilities.module(own)
+
+    case module.plan(name, plan.request, plan.target, run) do
+      {:ok, data} -> {:ok, Map.merge(plan, %{own: module, data: data})}
+      {:ask, data, shown} -> {:ask, Map.merge(plan, %{own: module, data: data, shown: shown})}
       {:choose, names} -> {:choose, plan, names}
       error -> error
     end
@@ -456,6 +474,17 @@ defmodule Whittle.Kit do
   defp title(plan) do
     if "{id}" in plan.command["run"], do: "\n\n" <> String.replace(plan.target, ~r/[\p{Cc}\p{Cf}]/u, ""), else: ""
   end
+
+  # With no number there's nothing to set the volume to, so they're asking what it is.
+  defp mac(plan, %{"own" => "actions", "name" => "volume"}, run) do
+    reads = Enum.find(plan.kit["commands"], &("volume" in (&1["read"] || [])))
+
+    if plan.request =~ ~r/\d/ or match?({:ok, _}, Actions.parse(plan.request)) or reads == nil,
+      do: fill_mac(plan),
+      else: mac(%{plan | command: reads}, reads, run)
+  end
+
+  defp mac(plan, _, _), do: fill_mac(plan)
 
   # The volume and the like: rules must understand it too, whatever the model picked.
   defp fill_mac(plan) do

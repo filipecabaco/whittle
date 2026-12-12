@@ -1,0 +1,32 @@
+{
+  "about": "Write one shell command that uses jq or curl: reading, filtering or reshaping JSON, or calling an HTTP API",
+  "examples": [],
+  "kind": "command",
+  "name": "shell-helper",
+  "own": "shell",
+  "requests": [
+    "Print the titles of the open issues in issues.json, one per line",
+    "Get http://localhost:4000/users and count the admins",
+    "POST {\"name\": \"Ana\"} to the signup endpoint",
+    "Average the price field in orders.json",
+    "Turn this JSON list into CSV rows",
+    "Fetch the health endpoint and show only the status code",
+    "Remove the password field from every record in the JSON",
+    "Call the API with a bearer token",
+    "Group the log entries by level and count them",
+    "Download the report from the server and save it",
+    "Upload avatar.png to http://localhost:4000/files",
+    "Show the keys in package.json",
+    "Fetch a web address and show only the response headers",
+    "Send a POST request with a JSON body to an API",
+    "Download a file from a URL and save it",
+    "Upload a file to the server as a form",
+    "Send a DELETE request to this endpoint",
+    "Update a record over HTTP with PATCH",
+    "Check which status code a page returns",
+    "Make a request with a custom header",
+    "Log in to the endpoint with basic auth",
+    "Follow redirects and print the final page",
+    "Fetch a list from an API and keep only some fields"
+  ]
+}

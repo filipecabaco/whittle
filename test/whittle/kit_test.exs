@@ -114,7 +114,7 @@ defmodule Whittle.KitTest do
         do: assert({request, Kit.claim(request)} == {request, name})
 
     others =
-      Path.join(Models.priv(), "models/router_tests.txt")
+      Path.join(Models.priv(), "router/tests.txt")
       |> File.read!()
       |> String.split("\n", trim: true)
       |> Enum.reject(&(&1 =~ ~r/^#|Docker/))

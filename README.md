@@ -21,7 +21,7 @@ For macOS on Apple silicon:
 
 The [script](docs/install.sh) downloads the latest release, checks its SHA-256, and puts `whittle` in `~/.local/bin`. It uses no `sudo` and edits no shell files: if that folder isn't on your PATH, it prints the line to add. `WHITTLE_VERSION=v0.1.0` picks a release, and `WHITTLE_PREFIX=DIR` installs to `DIR/bin`.
 
-It then runs `whittle setup`, which lists what's missing and how big each part is (uv 20 MB, MLX 400 MB, the tiny model 1.7 GB, the medium one 3 GB) and asks before each download. `whittle setup --yes` agrees to all of it, for scripts. `whittle check` says what's ready and what to run next. A few things work with nothing set up:
+It then runs `whittle setup`, which lists what's missing and how big each part is (uv 20 MB, MLX 400 MB, the tiny model 1.7 GB, the medium one 3 GB) and asks before each download. Whittle has no models of its own, so setup also offers the [starter set](#models), added from the shared index as `whittle add` adds any. `whittle setup --yes` agrees to all of it, for scripts, but never to a model's lab: one with a lab runs code on this Mac, so it's only added once someone in a terminal says yes. `whittle check` says what's ready, how many models you've added, and what to run next. Once the starter set is added, a few things work with nothing downloaded:
 
     whittle run "what time is it in tokyo"
     echo '{"users": [{"name": "Ada"}, {"name": "Lin"}]}' | whittle run "how many users" --file -
@@ -32,7 +32,7 @@ Then:
 
     whittle run "name and age as json from: Ana is 30" --why  # which model would take it, and why
     whittle run "what time is 3pm in tokyo in lisbon"         # an answer (--model NAME to choose the model)
-    whittle run "which docker containers are running"         # runs a command: Docker, Kubernetes, Bluetooth, this Mac
+    whittle run "which docker containers are running"         # runs a command with a model that has one, such as docker
     whittle list                                              # every model, by what it's for
     whittle show to-json                                      # one model: examples, checks and score
 
@@ -48,7 +48,7 @@ It isn't a language model: it compares the request with ones each model is known
 
 ## Models
 
-Built in, from `whittle list`. Scores are from tests written alongside each model.
+Whittle has no models of its own. Every one is added, the same way, from the shared index, a file or a folder, and checked as it's added: see [What asks first](#what-asks-first). `whittle setup` offers a starter set, which is in this repository's `models/` and listed in the index like any other. Someone upgrading from a Whittle that had them inside is offered them again by `whittle setup`. This is the starter set, from `whittle list` once it's added. Scores are from tests written alongside each model.
 
 | For | No model | Tiny | Medium | Large |
 | --- | --- | --- | --- | --- |
@@ -58,7 +58,9 @@ Built in, from `whittle list`. Scores are from tests written alongside each mode
 | Picking apart or tidying data | | `jq`, `leak-guard` | `to-json` (14 of 16) | |
 | Writing code | | `shell-helper` | | |
 
-Also: `whittle widget "battery and disk"` fills one of four Raycast widgets, from what's listed in `lib/whittle/readings.ex`. `whittle run "how many" --file data.json` picks things out of JSON with `jq` (`--file -` reads the JSON from stdin). `whittle clean < FILE` hides private things in text before you share it. Built-in models are in `priv/models`, and everything Whittle writes is in `~/.whittle`.
+Also: `whittle widget "battery and disk"` fills one of four Raycast widgets, from what's listed in `lib/whittle/readings.ex`. `whittle run "how many" --file data.json` picks things out of JSON with `jq` (`--file -` reads the JSON from stdin). `whittle clean < FILE` hides private things in text before you share it. Those three lean on code that's part of Whittle, and work once a model for each is added: `widget-maker`, `jq` and `leak-guard`. Models you add, and everything Whittle writes, are in `~/.whittle`.
+
+Some of the starter set use parts of Whittle that a model can't bring itself: its clock and its scheduler, this Mac's readings and controls (volume, sleep, the screen), its curl, and its JSON picker, cleaner and Raycast layouts. A model names one in its model.json, such as `"own": "clock"`, and only those on Whittle's list (`lib/whittle/capabilities.ex`) can be named. Whittle, not the model, says which of their commands only look. A model's `route` says how a request finds it: its group, what the sorter is told it's for, with a few requests, and words that leave no doubt, such as `"asks": ["plain words"]`.
 
 ## From other tools
 
@@ -115,9 +117,9 @@ Whittle starts `mlx` (`mlx_lm.server`), `llama.cpp` and `splash` itself when the
 
 A person agrees to changes, going online and connecting. Another model can't agree for them.
 
-- Looking runs straight away, so it must change nothing. Anything else asks first, each time, unless Whittle knows it's harmless. Adding a model shows every command it has. Models can only use `git`, `gh`, `docker`, `kubectl`, `orb`, `supabase` and `curl` (to get an https address), with `jq` to pick out what matters.
+- Looking runs straight away, so it must change nothing. Anything else asks first, each time, unless Whittle knows it's harmless. Adding a model shows every command it has. Models can only use `git`, `gh`, `docker`, `kubectl`, `orb`, `supabase` and `curl` (to get an https address), with `jq` to pick out what matters, and the parts of Whittle on its list in `lib/whittle/capabilities.ex`.
 - `small_model`, over MCP, only looks.
-- `local_agent` asks before using a model that can go online, use your accounts or run programs in the folder: `curl`, and any model you've added that runs commands, such as `git`, `github`, `linear` or `supabase`. `mac`, `bluetooth`, `docker`, `k8s`, `timezone` and `schedule` only need this Mac.
+- `local_agent` asks before using a model that can go online, use your accounts or run programs in the folder: one that uses Whittle's curl, and any that runs other commands, such as `git`, `github`, `linear` or `supabase`. One that only reads this Mac, uses its clock, scheduler or controls, or runs Docker or Kubernetes here only needs this Mac, as `mac`, `bluetooth`, `docker`, `k8s`, `timezone` and `schedule` do.
 - `local_agent` won't work in `/`, your home folder or any folder above it, hidden folders in your home (such as `~/.ssh`), or `~/Library`. Links are followed first, so the folder it shows you is where it works.
 - Over ACP, the large model's reads in the session's folders go ahead. Writes, edits, commands, MCP tools that don't say they only read, web fetches (for each site) and web searches are put to you by the app: once, always for that tool in this session, or no. A no is told to the model, which carries on without it. Paths outside the session's folders, in hidden folders such as `.git`, or in `~/Library` are refused, with links and `..` followed first.
 - Whittle only looks for Git repositories in the folders you name: `whittle folders ~/code`.
@@ -128,7 +130,7 @@ A person agrees to changes, going online and connecting. Another model can't agr
 Each time a text model or writer answers, Whittle notes on this Mac which size answered, whether its checks passed, and why not, with keys and the like hidden. `whittle retro` shows it, as "passed its checks N of M times", along with the requests no model was right for (see [Making models](#making-models)), and offers changes:
 
 - A model can try a smaller size first (its `ladder`), and move up when the smaller one fails its checks. A size that's mostly wrong is mostly skipped, and `whittle retro` offers to stop trying it.
-- A model whose checks nearly always pass might do with a size smaller. That's only offered once the smaller one has given the same answers as its own on 19 of 20 requests it got right, because checks only tell that an answer's in the right form. Tried first, tiny passed the triage, to-json and plain checks, yet got 16 of 20, 8 of 16 and 9 of 14 right, against 20, 14 and 14 for medium, and saved no time. So no built-in model has a ladder.
+- A model whose checks nearly always pass might do with a size smaller. That's only offered once the smaller one has given the same answers as its own on 19 of 20 requests it got right, because checks only tell that an answer's in the right form. Tried first, tiny passed the triage, to-json and plain checks, yet got 16 of 20, 8 of 16 and 9 of 14 right, against 20, 14 and 14 for medium, and saved no time. So no model in the starter set has a ladder.
 - `whittle retro NAME` has the large model suggest a sentence or a few examples, from half of what went wrong. It's only offered if it does better on the other half, which the large model never saw, and no worse on requests that were right.
 
 Only words change, kept in `~/.whittle/tuned`, never a model's checks. Nothing is trained, and nothing changes unless you say yes. `whittle retro undo NAME` puts one back, and `whittle retro clear` forgets what was noted.
