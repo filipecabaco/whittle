@@ -141,6 +141,7 @@ defmodule Whittle.CLI do
 
   def main(argv) do
     Logger.configure(level: :warning)
+    Whittle.Interrupt.install()
     for app <- [:req, :bandit], do: {:ok, _} = Application.ensure_all_started(app)
     if pwd = System.get_env("PWD"), do: File.cd(pwd)
 
