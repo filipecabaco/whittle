@@ -220,13 +220,13 @@
     {
       "about": "reminders and things to do later, once or regularly",
       "author": "filipecabaco",
-      "commit": "84c0340395478f7f7472d926d5fc0ca9aa14592e",
-      "files": { "tests.json": "941e973c097bd521677d9bf45dcc87b1575a1fbb047c84721d9646ccbfde29f4" },
+      "commit": "1404e6562de90d99607d47ffb79aeb6fa99720bb",
+      "files": { "tests.json": "8c1010eb1ba2a7d3ea2879eab1324016dd066c77d571a72ffe193f7972001d67" },
       "kind": "cli",
       "name": "schedule",
       "path": "models/schedule/model.json",
       "repo": "filipecabaco/whittle",
-      "sha256": "e9be90c3cf626657427a205aef4bd1be4f2d6fa05d42f47127d8c08fe77c6178"
+      "sha256": "37824e9d59102a54e957bf2e227606d6d210a880cd40b6f820a63874f866fff7"
     },
     {
       "about": "Lay out an answer on screen, from a fixed set of parts",
