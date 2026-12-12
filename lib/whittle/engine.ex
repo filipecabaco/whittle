@@ -26,6 +26,9 @@ defmodule Whittle.Engine do
   port was started by a Whittle of yours, through `priv/until_closed.sh` and
   `serve.sh` with that port. Another user can't pass for you, and you are
   already trusted with everything Whittle has.
+
+  The decider (`Whittle.Decider`) is started the same way: `laya-serve`, in
+  Whittle's own Python, with a key of its own in `~/.whittle/decider/key`.
   """
   alias Whittle.{Engine.OpenAI, Engine.Served, Models}
 
@@ -68,7 +71,8 @@ defmodule Whittle.Engine do
   def ports(except \\ nil, opts \\ []) do
     sizes = for {size, %{} = e} <- all(), size != except, do: e
     large = for {name, %{} = e} <- Whittle.Teacher.all(), {:large, name} != except, do: e
-    for e <- sizes ++ large, !opts[:started] or start(e) != nil, port = port(e), do: port
+    decider = for %{} = e <- [Whittle.Decider.engine()], except != :decider, do: e
+    for e <- sizes ++ large ++ decider, !opts[:started] or start(e) != nil, port = port(e), do: port
   end
 
   @doc """
@@ -168,27 +172,55 @@ defmodule Whittle.Engine do
   def start(%{"kind" => "mlx", "model" => model, "port" => port}),
     do: [python(), "-m", "mlx_lm.server", "--model", model, "--host", "127.0.0.1", "--port", "#{port}"]
 
+  # Laya is told everything in its environment: see `env/1`.
+  def start(%{"kind" => "laya", "model" => _, "port" => _}), do: [laya_serve()]
+
   def start(_), do: nil
 
   @doc "Whittle's own Python, where MLX is."
   def python, do: Path.join(Models.home(), "worker/.venv/bin/python")
 
+  @doc "The decider's server, in Whittle's own Python once `whittle setup decider` has put it there."
+  def laya_serve, do: Path.join(Models.home(), "worker/.venv/bin/laya-serve")
+
   # Those Whittle starts with its key. mlx_lm.server takes none.
-  defp keyed?(engine), do: engine["kind"] in ~w(llama.cpp splash)
+  defp keyed?(engine), do: engine["kind"] in ~w(llama.cpp splash laya)
 
-  @doc "The key the servers Whittle starts want."
-  def key, do: Models.secret("engine-key")
+  @doc "The key the servers Whittle starts want. The decider has one of its own."
+  def key(engine \\ nil), do: Models.secret(key_file(engine))
 
-  @doc "What's added to a server's environment when Whittle starts it: its key."
+  defp key_file(%{"kind" => "laya"}), do: "decider/key"
+  defp key_file(_), do: "engine-key"
+
+  @doc """
+  What's added to a server's environment when Whittle starts it: its key, and
+  for Laya, which checkpoint it serves. Without `LAYA_EXTRA_MODELS` it would
+  load every checkpoint it comes with, and serve one Whittle didn't teach.
+  """
   def env(%{"kind" => "llama.cpp"}), do: [{~c"LLAMA_API_KEY", String.to_charlist(key())}]
   def env(%{"kind" => "splash"}), do: [{~c"SPLASH_API_KEY", String.to_charlist(key())}]
+
+  def env(%{"kind" => "laya", "model" => dir, "port" => port} = e) do
+    for {k, v} <- [
+          {"LAYA_HOST", "127.0.0.1"},
+          {"LAYA_PORT", "#{port}"},
+          {"LAYA_API_KEY", key(e)},
+          {"LAYA_EXTRA_MODELS", JSON.encode!(%{"whittle" => dir})},
+          {"LAYA_MODELS", "whittle"},
+          {"LAYA_DEFAULT_MODEL", "whittle"},
+          {"LAYA_LOG_LEVEL", "warning"},
+          {"TORCH_DISABLE_NATIVE_JIT", "1"}
+        ],
+        do: {String.to_charlist(k), String.to_charlist(v)}
+  end
+
   def env(_), do: []
 
   @doc "What a request to it carries: Whittle's key for one it starts, or the one in `key_from`."
   def auth(engine) do
     cond do
       keyed?(engine) ->
-        [auth: {:bearer, key()}]
+        [auth: {:bearer, key(engine)}]
 
       file = engine["key_from"] ->
         case File.read(file) do
@@ -235,13 +267,13 @@ defmodule Whittle.Engine do
 
     with :refused <- knock(engine, nil),
          :refused <- knock(engine, wrong) do
-      case knock(engine, key()) do
+      case knock(engine, key(engine)) do
         :let_in ->
           :ours
 
         :refused ->
           # It has seen the key now, so there'll be a new one.
-          File.rm(Path.join(Models.home(), "engine-key"))
+          File.rm(Path.join(Models.home(), key_file(engine)))
           :theirs
 
         _ ->
@@ -254,7 +286,8 @@ defmodule Whittle.Engine do
   end
 
   # A request that needs a key on each server, and costs it nothing. llama.cpp's
-  # model list needs none, so it's asked to count a word's tokens instead.
+  # model list needs none, so it's asked to count a word's tokens instead, and
+  # Laya is sent an empty decision, which it turns away once the key is right.
   defp knock(engine, key) do
     auth = if key, do: [auth: {:bearer, key}], else: []
     req = [retry: false, redirect: false, receive_timeout: 2000, connect_options: [timeout: 500]] ++ auth
@@ -262,6 +295,7 @@ defmodule Whittle.Engine do
     reply =
       case engine["kind"] do
         "llama.cpp" -> Req.post(String.replace_suffix(at(engine), "/v1", "") <> "/tokenize", [json: %{content: "a"}] ++ req)
+        "laya" -> Req.post(at(engine) <> "/route", [json: %{}] ++ req)
         _ -> Req.get(at(engine) <> "/models", req)
       end
 

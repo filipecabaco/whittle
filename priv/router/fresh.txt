@@ -1,0 +1,43 @@
+timezone	time?
+timezone	whats the tiem in new yrok
+timezone	if its 9am in berlin what is it in sao paulo
+timezone	can I call my mum in sydney now or is she asleep
+timezone	WHAT TIME IS IT IN TOKYO
+timezone	tokyo time pls
+timezone	que horas sao em lisboa
+mac	battry?
+mac	how much disk space do i have left
+mac	my mac feels sluggish, whats eating the cpu
+mac	something is listening on 3000, what is it
+mac	am i on the vpn
+mac	turn the volum down
+bluetooth	are my headphnes connected
+bluetooth	mouse battery level
+bluetooth	which bluetooth things are paired
+docker	whats running in docker
+docker	is postgres container healthy
+docker	list my docker images
+k8s	any pods in crashloop
+k8s	show deployments in the cluster
+k8s	kubectl events pls
+curl	is github.com down
+curl	when does the cert for example.com expire
+curl	check headers on https://example.org
+schedule	remind me to stretch in 20 min
+schedule	ping me at 5 to leave
+emoji	turn my weekend into emoji
+emoji	emojify: shipped the release, coffee, bed
+namer	need a name for my cli that tracks habits
+namer	suggest names for a recipe app
+none	fix the failing test in user_test.exs
+none	why does my genserver time out
+none	write a function that parses dates
+none	how does bluetooth pairing work under the hood
+none	explain kubernetes services vs ingress
+none	add a timezone column to the events table
+none	what emoji library should I use in react
+none	rename this module to Accounts
+none	ok thanks
+none	how do I configure the docker healthcheck in compose
+none	make the clock widget show seconds
+none	refactor the battery service to use a struct

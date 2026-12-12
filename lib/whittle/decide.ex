@@ -31,7 +31,8 @@ defmodule Whittle.Decide do
   @doc """
   What to use, as a map: `model`, or nil if it's for a larger one, what that
   `needs`, and `why`. Options: `:sort`, for asking a model about one that isn't
-  plain, such as `sort/2`, and `:claim`, for tests.
+  plain, such as `sort/2`, which the decider in use answers in its place (see
+  `Whittle.Decider`), and `:claim` and `:decider`, for tests.
   """
   def pick(request, opts \\ []) do
     request = String.trim(request)
@@ -51,7 +52,7 @@ defmodule Whittle.Decide do
         request =~ @making ->
           {nil, "It looks like work for a larger one."}
 
-        name = opts[:sort] && opts[:sort].(request) ->
+        name = opts[:sort] && sorted(request, opts) ->
           {name, "A small model says that's what it's for."}
 
         true ->
@@ -62,6 +63,14 @@ defmodule Whittle.Decide do
   end
 
   defp quick?(request), do: Whittle.Desk.quick?(request)
+
+  # The decider, when one's in use (see `Whittle.Decider`), or else the sort that was given.
+  defp sorted(request, opts) do
+    case (opts[:decider] || (&Whittle.Decider.decide/1)).(request) do
+      {:ok, name} -> name
+      _ -> opts[:sort].(request)
+    end
+  end
 
   # What's never for a small model. Those about a file or code need more than what's said.
   @none {"none", "anything else: questions about how something works or why, and any work on code or text",

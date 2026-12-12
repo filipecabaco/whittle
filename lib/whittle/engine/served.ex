@@ -164,8 +164,7 @@ defmodule Whittle.Engine.Served do
             up(port, engine, url, until, String.slice(said <> text, -1000, 1000))
 
           {^port, {:exit_status, 127}} ->
-            {:error,
-             "#{url} needs a program that isn't installed#{if engine["kind"] == "mlx", do: ". Run: whittle setup", else: "."}"}
+            {:error, "#{url} needs a program that isn't installed#{installed(engine["kind"])}"}
 
           {^port, {:exit_status, _}} ->
             {:error, "The model server stopped: " <> last(said)}
@@ -185,6 +184,10 @@ defmodule Whittle.Engine.Served do
 
   def handle_info({port, {:exit_status, _}}, s), do: {:noreply, Map.reject(s, fn {_, e} -> e.port == port end)}
   def handle_info(_, s), do: {:noreply, s}
+
+  defp installed("mlx"), do: ". Run: whittle setup"
+  defp installed("laya"), do: ". Run: whittle setup decider"
+  defp installed(_), do: "."
 
   defp last(said), do: said |> String.split("\n", trim: true) |> Enum.take(-3) |> Enum.join("\n")
   defp now, do: System.monotonic_time(:millisecond)

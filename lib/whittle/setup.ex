@@ -9,7 +9,7 @@ defmodule Whittle.Setup do
   the index of shared models as `whittle add` adds any. One with a lab, which
   runs code on this Mac, is always asked about on its own, whatever else was agreed.
   """
-  alias Whittle.{Capabilities, Decide, Engine, Models, Preflight, Share, Teacher}
+  alias Whittle.{Capabilities, Decide, Decider, Engine, Models, Preflight, Share, Teacher}
 
   @sizes %{uv: "about 20 MB", mlx: "about 400 MB", tiny: "about 1.7 GB", medium: "about 3 GB"}
 
@@ -59,14 +59,44 @@ defmodule Whittle.Setup do
 
   @doc "Installs MLX, in Whittle's own Python."
   def mlx(run \\ &run_uv/1) do
+    case sync(run) do
+      {_, 0} -> {:ok, "MLX is ready."}
+      {out, _} -> {:error, "Couldn't install MLX: #{String.slice(out, 0, 500)}"}
+    end
+  end
+
+  # uv sync removes what it isn't asked for, so the decider is always asked for once it's wanted.
+  defp sync(run) do
     File.mkdir_p!(worker())
 
     for f <- ["worker.py", "pyproject.toml", "uv.lock"],
         do: File.cp!(Path.join([Models.priv(), "worker", f]), Path.join(worker(), f))
 
-    case run.(["sync", "--quiet", "--project", worker()]) do
-      {_, 0} -> {:ok, "MLX is ready."}
-      {out, _} -> {:error, "Couldn't install MLX: #{String.slice(out, 0, 500)}"}
+    run.(["sync", "--quiet", "--project", worker()] ++ extras())
+  end
+
+  @doc """
+  What every uv command on Whittle's own Python is given, so none takes away
+  what was asked for: the decider's extra, once it's wanted.
+  """
+  def extras, do: if(Decider.wanted?(), do: ["--extra", "decide"], else: [])
+
+  @doc """
+  Sets up the decider: Laya and PyTorch in Whittle's own Python, and Laya's
+  English checkpoint, only. See `Whittle.Decider`.
+  """
+  def decider(run \\ &run_uv/1) do
+    Decider.want(true)
+
+    with {_, 0} <- sync(run),
+         {_, 0} <- run.(["run", "--quiet", "--project", worker()] ++ extras() ++ Decider.download_args()) do
+      Decider.downloaded()
+      {:ok, "The decider is set up. To teach it the models you have: whittle decider teach"}
+    else
+      {out, _} ->
+        # Wanted but not installed, every sync would try again, and fail with it.
+        unless Decider.installed?(), do: Decider.want(false)
+        {:error, "Couldn't set up the decider: #{String.slice(out, 0, 500)}"}
     end
   end
 
@@ -76,7 +106,7 @@ defmodule Whittle.Setup do
     base = Models.base(%{"size" => size})
 
     with true <- mlx?() || {:error, "Install MLX first. Run: whittle setup"},
-         {_, 0} <- run.(["run", "--quiet", "--project", worker(), "hf", "download", "--quiet", base]) do
+         {_, 0} <- run.(["run", "--quiet", "--project", worker()] ++ extras() ++ ["hf", "download", "--quiet", base]) do
       File.write!(marker(size), base)
       {:ok, "#{String.capitalize(size)} models are ready."}
     else
@@ -108,6 +138,7 @@ defmodule Whittle.Setup do
       {:tiny, question(:tiny), fn -> said(say, "Downloading the tiny model…", fn -> download("tiny", run) end) end},
       {:medium, question(:medium), fn -> said(say, "Downloading the medium model…", fn -> download("medium", run) end) end},
       {:models, models_question(), fn -> add_starter(opts, say) end},
+      {:decider, decider_question(), fn -> said(say, "Setting up the decider…", fn -> decider(run) end) end},
       {:large, large_question(), fn -> Teacher.add("qwen", "mlx", model: @large) end},
       {:raycast, "Whittle in Raycast is from an older Whittle. Update it? Raycast asks to import it again. [y/N] ",
        fn -> (opts[:raycast_update] || (&Whittle.Raycast.update/0)).() end}
@@ -123,6 +154,9 @@ defmodule Whittle.Setup do
         # Nothing else can be set up without uv.
         :uv in skipped -> {:cont, skipped}
         id == :large and not (Teacher.all() == %{} and mlx?() and cached?(@large)) -> {:cont, skipped}
+        id == :decider and Decider.set_up?() -> {:cont, skipped}
+        # It's optional, so --yes doesn't download it, and it isn't listed as left to do.
+        id == :decider and not decider?(opts, question) -> {:cont, skipped}
         id == :raycast and Whittle.Raycast.state() != :stale -> {:cont, skipped}
         question != nil and not agreed?(opts, id, question) -> {:cont, [id | skipped]}
         true -> with({:ok, done} <- fun.(), do: say.(done)) |> next(skipped)
@@ -146,6 +180,15 @@ defmodule Whittle.Setup do
     cond do
       is_boolean(opts[id]) -> opts[id]
       opts[:yes] -> true
+      true -> (opts[:ask] || fn _ -> false end).(question) == true
+    end
+  end
+
+  # Only if it's asked for, or someone here says yes. --yes is for when nobody is.
+  defp decider?(opts, question) do
+    cond do
+      is_boolean(opts[:decider]) -> opts[:decider]
+      opts[:yes] -> false
       true -> (opts[:ask] || fn _ -> false end).(question) == true
     end
   end
@@ -182,6 +225,11 @@ defmodule Whittle.Setup do
 
     {:ok, "Added #{Enum.count(added, &is_binary/1)} of the starter set."}
   end
+
+  defp decider_question,
+    do:
+      "Set up the decider? It's Laya, a small decision model that says which helper a request is for, quicker than the 4B model. " <>
+        "It downloads #{Decider.sizes()}, then you teach it your models with: whittle decider teach. It's optional. [y/N] "
 
   defp uv_question,
     do: "uv isn't here, and it's what installs MLX. Get it from uv's GitHub releases (#{size(:uv)}) into #{bin()}? [y/N] "
@@ -224,14 +272,19 @@ defmodule Whittle.Setup do
       end
 
     Enum.join(
-      ["Try these. They work offline:" | Enum.map(try, &"  #{&1}")] ++
-        if(later == [], do: [], else: ["", "Not set up yet. When you want it:" | Enum.map(later, &"  #{&1}")]) ++
-        [
-          "",
-          "To see what's set up, and what to run next: whittle check",
-          "To have a large model take what no small one does, which is optional, name one you have: whittle large add NAME KIND MODEL",
-          "  such as: whittle large add qwen mlx #{@large}"
-        ],
+      (["Try these. They work offline:" | Enum.map(try, &"  #{&1}")] ++
+         if(later == [], do: [], else: ["", "Not set up yet. When you want it:" | Enum.map(later, &"  #{&1}")]) ++
+         [
+           "",
+           "To see what's set up, and what to run next: whittle check",
+           if(not Decider.set_up?(),
+             do:
+               "To have Laya, a small decision model, say which model a request is for, which is optional: whittle setup decider"
+           ),
+           "To have a large model take what no small one does, which is optional, name one you have: whittle large add NAME KIND MODEL",
+           "  such as: whittle large add qwen mlx #{@large}"
+         ])
+      |> Enum.filter(&is_binary/1),
       "\n"
     )
   end

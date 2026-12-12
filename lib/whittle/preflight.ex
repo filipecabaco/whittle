@@ -41,7 +41,13 @@ defmodule Whittle.Preflight do
         )
         | optional: true
       }
-    ] ++ raycast(Raycast.state()) ++ labs()
+    ] ++ [decider()] ++ raycast(Raycast.state()) ++ labs()
+  end
+
+  # What decides which helper a request is for, when the rules don't.
+  defp decider do
+    {ok, detail, next} = Whittle.Decider.state()
+    %{part(:decider, "Decider", ok, detail, next) | optional: true}
   end
 
   # Whittle has none of its own, so until some are added there's nothing to run.

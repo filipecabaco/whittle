@@ -95,7 +95,9 @@ defmodule Whittle.SetupTest do
              )
 
     assert ran() == [:uv, :mlx, Models.base(%{"size" => "medium"})]
-    assert [uv, tiny, medium, models] = questions()
+    assert [uv, tiny, medium, models, decider] = questions()
+    assert decider =~ "Laya, about 0.8 GB, and PyTorch" and decider =~ "[y/N]"
+    refute Whittle.Decider.wanted?()
     assert models =~ "starter set" and models =~ "to-json" and models =~ "[y/N]"
     assert uv =~ "[y/N]"
     assert tiny =~ "tiny model (about 1.7 GB)" and tiny =~ "pick a command"
@@ -115,9 +117,51 @@ defmodule Whittle.SetupTest do
     refute tries =~ "Not set up yet"
     assert tries =~ ~s(whittle run "what time is it in tokyo")
     assert Enum.sort(Enum.map(Models.all(), & &1["name"])) == Setup.starter()
+    # The decider is optional, so --yes leaves it, and says how to have it.
+    refute Whittle.Decider.wanted?()
+    assert tries =~ "whittle setup decider"
 
-    assert {:ok, _} = Setup.start(run: uv(home), find: fn _ -> nil end, ask: never, say: said(self()))
+    # Only the decider, which is optional and isn't set up, is asked about again.
+    decider = fn q -> if q =~ "Set up the decider?", do: false, else: never.(q) end
+    assert {:ok, _} = Setup.start(run: uv(home), find: fn _ -> nil end, ask: decider, say: said(self()))
     assert ran() == []
+  end
+
+  # uv sync takes away what it isn't asked for, so once the decider's wanted, every sync asks for it.
+  test "the decider is set up only when asked for, and every uv command keeps it after", %{home: home} do
+    assert {:ok, _} = Setup.start(run: uv(home), find: fn _ -> "/x/uv" end, decider: true, say: said(self()))
+    assert_received {:uv, ["sync", "--quiet", "--project", _, "--extra", "decide"]}
+
+    assert_received {:uv,
+                     [
+                       "run",
+                       "--quiet",
+                       "--project",
+                       _,
+                       "--extra",
+                       "decide",
+                       "hf",
+                       "download",
+                       "--quiet",
+                       "convaiinnovations/laya" | rest
+                     ]}
+
+    assert ["--revision", _, "--include", "model.safetensors", "--include", "rl_agent_config.json" | _] = rest
+    refute Enum.any?(rest, &(&1 =~ ~r/multilingual|typed-decisions/))
+    assert List.last(rest) == Path.join(home, "decider/base")
+    assert Whittle.Decider.downloaded?()
+
+    assert {:ok, _} = Setup.mlx(uv(home))
+    assert_received {:uv, ["sync", "--quiet", "--project", _, "--extra", "decide"]}
+    assert {:ok, _} = Setup.download("tiny", uv(home))
+    assert_received {:uv, ["run", "--quiet", "--project", _, "--extra", "decide", "hf", "download", "--quiet", _]}
+  end
+
+  test "a decider that couldn't be installed isn't asked for by the next sync", %{home: home} do
+    assert {:error, "Couldn't set up the decider: no network"} = Setup.decider(uv(home, "sync"))
+    refute Whittle.Decider.wanted?()
+    assert {:ok, _} = Setup.mlx(uv(home))
+    assert_received {:uv, ["sync", "--quiet", "--project", _]}
   end
 
   test "with no models, check says so, and setup offers the starter set from the index, shown as any added one is" do
@@ -184,7 +228,7 @@ defmodule Whittle.SetupTest do
 
   test "whittle check says what to run next for each that isn't ready", %{home: home} do
     parts = Preflight.parts(find: fn _ -> nil end)
-    assert Enum.map(parts, & &1.id) == [:uv, :mlx, :tiny, :medium, :models, :large]
+    assert Enum.map(parts, & &1.id) == [:uv, :mlx, :tiny, :medium, :models, :large, :decider]
     shown = Preflight.shown(parts)
     assert shown =~ "Not yet  uv: Not found, about 20 MB\n           Next: whittle setup"
     assert shown =~ "Not yet  Medium model: Not downloaded, about 3 GB\n           Next: whittle setup medium"

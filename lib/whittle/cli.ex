@@ -6,6 +6,7 @@ defmodule Whittle.CLI do
     Cleaner,
     Connect,
     Decide,
+    Decider,
     Harness,
     Jq,
     Kit,
@@ -103,13 +104,19 @@ defmodule Whittle.CLI do
     whittle websearch URL         have it search with your SearXNG (--key-from FILE), not DuckDuckGo
                                   (whittle websearch duckduckgo to go back)
     whittle folders FOLDER        say where your Git repositories are
+    whittle decider               what says which small model a request is for, and how it scored
+    whittle decider teach         teach Laya the models you have. It's used if it scores as well as what's in use
+    whittle decider laya          use Laya, once it's taught (or: whittle decider off, for the medium model)
+    whittle decider systemone --at URL [--key-from FILE]
+                                  use a SystemOne-compatible server you run on this Mac, such as Clef
 
   Set up
     whittle setup                 start here: says what's missing and sets it up, asking before each download,
                                   and offers the starter models, from the shared index
         --yes                     agree to everything but a lab, for scripts and editors
-                                  (or --uv, --tiny, --medium, --models, --no-medium)
+                                  (or --uv, --tiny, --medium, --models, --decider, --no-medium)
     whittle setup medium          download what medium models are made from (also: tiny)
+    whittle setup decider         set up Laya, which says which small model a request is for (about 1.4 GB)
     whittle setup NAME            install what a model's lab uses, from its lockfile
     whittle check                 what's set up, what to run next, and is the Mac ready for heavy work?
   """
@@ -367,7 +374,9 @@ defmodule Whittle.CLI do
   end
 
   defp run(["setup" | flags]) when flags == [] or hd(flags) |> binary_part(0, 1) == "-" do
-    case OptionParser.parse(flags, strict: [yes: :boolean, uv: :boolean, tiny: :boolean, medium: :boolean, models: :boolean]) do
+    case OptionParser.parse(flags,
+           strict: [yes: :boolean, uv: :boolean, tiny: :boolean, medium: :boolean, models: :boolean, decider: :boolean]
+         ) do
       # Someone who isn't there can't be asked, so it's no.
       {opts, [], []} -> Setup.start([ask: if(terminal?(), do: &yes?/1, else: fn _ -> false end)] ++ opts)
       _ -> {:error, "Try: whittle setup --yes"}
@@ -375,6 +384,7 @@ defmodule Whittle.CLI do
   end
 
   defp run(["setup", size]) when size in ["tiny", "medium"], do: Setup.download(size)
+  defp run(["setup", "decider"]), do: Setup.decider()
 
   # What a lab uses is someone else's, so it's only installed once someone here says so.
   defp run(["setup", name]) do
@@ -401,6 +411,7 @@ defmodule Whittle.CLI do
   defp run(["retro"]) do
     IO.puts(Whittle.Retro.report())
     IO.puts("\n" <> missed())
+    if said = Decider.retro(), do: IO.puts("\n" <> said)
 
     for p <- Whittle.Retro.proposals(), p = shadowed(p) do
       sizes = if p.ladder == [], do: "only its own size", else: "#{Enum.join(p.ladder, " and ")} first"
@@ -463,6 +474,28 @@ defmodule Whittle.CLI do
   defp run(["skills"]), do: {:ok, Skills.list()}
   defp run(["skill", "add", name]), do: Skills.add(name)
   defp run(["skill", "remove", name]), do: Skills.remove(name)
+
+  defp run(["decider"]), do: {:ok, Decider.said()}
+  defp run(["decider", "laya"]), do: Decider.use_laya()
+  defp run(["decider", "off"]), do: Decider.off()
+
+  defp run(["decider", "systemone" | rest]) do
+    case OptionParser.parse(rest, strict: [at: :string, key_from: :string, model: :string]) do
+      {[_ | _] = opts, [], []} ->
+        if opts[:at], do: Decider.use_systemone(opts[:at], opts), else: run(["decider", "systemone", "?"])
+
+      _ ->
+        {:error, "Try: whittle decider systemone --at http://127.0.0.1:8000 --key-from FILE"}
+    end
+  end
+
+  defp run(["decider", "teach"]) do
+    IO.puts("Press Ctrl-C twice to stop; nothing changes until it's scored.")
+    Decider.teach(say: &IO.puts/1)
+  end
+
+  defp run(["decider" | _]),
+    do: {:error, "Try: whittle decider, decider teach, decider laya, decider systemone --at URL, or decider off"}
 
   defp run(["folders"]), do: {:ok, Enum.join(Repos.folders(), "\n")}
 
