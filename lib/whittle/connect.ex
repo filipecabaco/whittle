@@ -5,8 +5,7 @@ defmodule Whittle.Connect do
   to make one, and a place to put it. It goes straight to the Keychain.
 
   The page is only there while it's wanted, and only for whoever Whittle opened
-  it for, as its address can't be guessed. A sandboxed Pi can't reach it, so
-  never sees the key.
+  it for, as its address can't be guessed. No model ever sees the key.
   """
   import Plug.Conn
 

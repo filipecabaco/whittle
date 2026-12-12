@@ -67,7 +67,7 @@ examples = [
     model: nil,
     needs: "large",
     why: "It looks like work for a larger one. It needs a large model.",
-    answer: "No small model takes it. It's left to the large model you run, such as Pi through whittle acp."
+    answer: "No small model takes it. It's left to the large model, which Whittle starts when it's wanted."
   }
 ]
 

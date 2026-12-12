@@ -4,24 +4,32 @@ defmodule Whittle.ACP do
   https://agentclientprotocol.com. It starts `whittle acp`, and they exchange
   lines of JSON.
 
-  A request becomes a look-up, and its answer. A change is put to the person as a
-  permission request, and only runs if they allow it.
+  Each prompt is put to the smallest model that would do, as `Whittle.Decide`
+  says. A request becomes a look-up, and its answer. A change is put to the
+  person as a permission request, and only runs if they allow it.
 
-  What no small model does goes to Pi, if it's installed: see `Whittle.ACP.Pi`.
-  Each prompt is put to the smallest that would do, as `Whittle.Decide` says,
-  so the large model is only used when it's needed. `/large` sends one to Pi
-  anyway, and `/NAME` to the small model called that.
+  What no small model does, and anything after `/large`, goes to the session's
+  large model (`Whittle.Teacher`), which Whittle starts when it's wanted: the
+  default, unless another is picked with the session's `model` option, or
+  `/large:NAME` for one prompt. It's given what was said earlier in the
+  session. Sessions are kept, and can be opened again: see `Whittle.ACP.Sessions`. It works through what
+  the app lends it: its files, its terminal and its MCP servers, in the
+  session's folders, and the app asks the person before anything changes. See
+  `Whittle.ACP.Tools`. `/NAME` asks the small model called that.
   """
-  alias Whittle.{ACP.Answer, ACP.Pi, ACP.Store, Decide, Kit, Models, Runner}
+  alias Whittle.{ACP.Answer, ACP.Folders, ACP.MCPClient, ACP.Sessions, ACP.SkillFinder, Decide, Kit, Models, Runner, Teacher}
 
   @version 1
+  # Turns of a session the large model is given, the latest, and those kept.
+  @kept 20
+  @stored 200
 
   @doc "Serves until the other end goes away."
   def serve do
     listen()
     # Small models share the Runner's model process, so one needn't load again each time.
     Runner.started()
-    loop(new(&IO.write(&1), &Answer.give/2, pi: Pi.ready?(), sort: &Runner.sort/1))
+    loop(new(&IO.write(&1), &Answer.give/2, sort: &Runner.sort/1))
   end
 
   @doc """
@@ -50,19 +58,20 @@ defmodule Whittle.ACP do
 
   @doc """
   Where it starts. `write` is given each line to send, and `answer` works out a
-  reply. Options: `:pi`, whether Pi takes what small models don't, and `:sort`,
-  to ask a small model which one a request is for.
+  small model's reply. Options: `:large`, which works out the large model's,
+  and `:sort`, to ask a small model which one a request is for.
   """
   def new(write, answer \\ &Answer.give/2, opts \\ []),
     do: %{
       write: write,
       answer: answer,
-      pi: opts[:pi] || false,
+      large: opts[:large] || (&Answer.large/2),
       sort: opts[:sort],
+      caps: %{},
       sessions: %{},
       turns: %{},
+      finding: %{},
       asked: %{},
-      ports: %{},
       next: 1,
       ready: false
     }
@@ -70,8 +79,7 @@ defmodule Whittle.ACP do
   defp loop(s) do
     receive do
       :done ->
-        for {pid, _} <- s.turns, do: stop(pid)
-        for {port, _} <- s.ports, do: Pi.close(port)
+        for {pid, _} <- Map.merge(s.turns, s.finding), do: stop(pid)
         :ok
 
       message ->
@@ -92,10 +100,20 @@ defmodule Whittle.ACP do
     end
   end
 
-  # From an answer being worked out.
+  # From an answer being worked out. What it says is kept, for the large model next time.
   def handle({:update, pid, update}, s) do
-    if turn = s.turns[pid], do: update(s, turn.session, update)
-    s
+    case s.turns[pid] do
+      nil ->
+        s
+
+      turn ->
+        update(s, turn.session, update)
+
+        case update do
+          %{sessionUpdate: "agent_message_chunk", content: %{text: text}} -> update_in(s.turns[pid].said, &[&1 | text])
+          _ -> s
+        end
+    end
   end
 
   def handle({:ask, pid, params}, s) do
@@ -110,6 +128,64 @@ defmodule Whittle.ACP do
     end
   end
 
+  # A tool the large model uses, asked of the app.
+  # Or of finding a session's skills.
+  def handle({:call, pid, ref, method, params}, s) do
+    case s.turns[pid] || s.finding[pid] do
+      nil ->
+        s
+
+      %{session: session} ->
+        id = "whittle-#{s.next}"
+        send_line(s, %{id: id, method: method, params: Map.put(params, :sessionId, session)})
+        s = if method == "terminal/release", do: terminals(s, pid, &List.delete(&1, params.terminalId)), else: s
+        %{s | next: s.next + 1, asked: Map.put(s.asked, id, {pid, ref, method})}
+    end
+  end
+
+  # A session's skills are found. A turn waiting for them hears too.
+  def handle({:skills, pid, skills}, s) do
+    case Map.pop(s.finding, pid) do
+      {nil, _} ->
+        s
+
+      {%{session: session}, finding} ->
+        for {turn, %{session: ^session}} <- s.turns, do: send(turn, {:skills, skills})
+        s = %{s | finding: finding}
+        if s.sessions[session], do: put_in(s.sessions[session].skills, skills), else: s
+    end
+  end
+
+  def handle({:allow, pid, tool}, s) do
+    case s.turns[pid] do
+      nil -> s
+      turn -> update_in(s.sessions[turn.session].allowed, &MapSet.put(&1, tool))
+    end
+  end
+
+  # Where paths the app's terminal resolved really are, kept for the session's next turns.
+  def handle({:known, pid, found}, s) when is_map(found) do
+    case s.turns[pid] do
+      nil -> s
+      turn -> update_in(s.sessions[turn.session].known, &Folders.remember(&1, found))
+    end
+  end
+
+  def handle({:kept, pid, messages}, s), do: if(s.turns[pid], do: put_in(s.turns[pid].messages, messages), else: s)
+
+  # An MCP server is connected, or couldn't be. A turn waiting for it hears too.
+  def handle({:mcp, session, name, said}, s) do
+    case s.sessions[session] do
+      nil ->
+        with {:ok, server} <- said, do: spawn(fn -> MCPClient.close(server) end)
+        s
+
+      _ ->
+        for {pid, %{session: ^session}} <- s.turns, do: send(pid, {:mcp, name, said})
+        put_in(s.sessions[session].mcp[name], said)
+    end
+  end
+
   def handle({:pending, pid, pending}, s) do
     case s.turns[pid] do
       nil -> s
@@ -118,161 +194,142 @@ defmodule Whittle.ACP do
   end
 
   # An answer is finished, or it broke.
+  # Finding skills broke, so there are none. Whatever ends, nothing it asked is waited for.
   def handle({:EXIT, pid, why}, s) do
     case s.turns[pid] do
+      nil when is_map_key(s.finding, pid) ->
+        s |> unrun(s.finding[pid]) |> then(&handle({:skills, pid, []}, &1)) |> unask(pid)
+
       nil ->
-        s
+        unask(s, pid)
 
       turn ->
         if why != :normal, do: update(s, turn.session, text("Something went wrong."))
         result(s, turn.id, %{stopReason: "end_turn"})
+        s = if why == :normal, do: kept(s, turn), else: unrun(s, turn)
         over(s, pid)
-    end
-  end
-
-  # From Pi.
-  def handle({port, {:data, {kind, part}}}, s) when is_port(port) do
-    case s.ports[port] do
-      nil ->
-        s
-
-      session ->
-        {line, s} = line(s, session, kind, part)
-        if line, do: from_pi(s, session, line), else: s
-    end
-  end
-
-  def handle({port, {:exit_status, _}}, s) when is_port(port) do
-    case s.ports[port] do
-      nil -> s
-      session -> pi_gone(s, session)
     end
   end
 
   def handle(_, s), do: s
 
+  # Each turn is kept whole, so a tool's result never loses the call it answers.
+  # Results kept for later are shorter.
+  defp kept(s, %{session: session, asked: asked, said: said} = turn) do
+    said = IO.iodata_to_binary(said)
+
+    messages =
+      case turn.messages do
+        nil -> [%{role: "assistant", content: said}]
+        messages -> for m <- messages, do: if(m.role == "tool", do: %{m | content: String.slice(m.content, 0, 2000)}, else: m)
+      end
+
+    if s.sessions[session] && (said != "" or turn.messages != nil) do
+      s = update_in(s.sessions[session].history, &Enum.take(&1 ++ [[%{role: "user", content: asked} | messages]], -@stored))
+      # Named once, by the first thing asked, so the name stays as older turns go.
+      s = update_in(s.sessions[session].title, &(&1 || Sessions.title(s.sessions[session].history)))
+      Sessions.save(session, s.sessions[session])
+      s
+    else
+      s
+    end
+  end
+
   ## Requests
 
-  defp request("initialize", _, id, s) do
+  # What the app can do for its agent says which tools the large model has.
+  defp request("initialize", params, id, s) do
     result(s, id, %{
       protocolVersion: @version,
       agentInfo: %{name: "whittle", title: "Whittle", version: to_string(Application.spec(:whittle, :vsn))},
       agentCapabilities: %{
-        loadSession: s.pi,
-        mcpCapabilities: %{http: s.pi, sse: false},
-        promptCapabilities: %{image: s.pi, audio: false, embeddedContext: true},
-        sessionCapabilities: if(s.pi, do: %{close: %{}, list: %{}, additionalDirectories: %{}}, else: %{close: %{}})
+        loadSession: true,
+        mcpCapabilities: %{http: true, sse: false},
+        promptCapabilities: %{image: false, audio: false, embeddedContext: true},
+        sessionCapabilities: %{close: %{}, list: %{}, systemPrompt: %{}, additionalDirectories: %{}}
       },
       authMethods: []
     })
 
-    %{s | ready: true}
+    caps = params["clientCapabilities"]
+    %{s | ready: true, caps: if(is_map(caps), do: caps, else: %{})}
   end
 
   defp request(_, _, id, %{ready: false} = s), do: error(s, id, -32600, "Send initialize first.")
   defp request("authenticate", _, id, s), do: result(s, id, %{})
 
   defp request("session/new", params, id, s) do
-    case params["cwd"] do
-      "/" <> _ = cwd ->
-        session = "whittle-" <> (:crypto.strong_rand_bytes(8) |> Base.encode16(case: :lower))
-        s = put_in(s.sessions[session], %{cwd: cwd, pending: nil, folders: folders(params), servers: params["mcpServers"]})
+    session = "whittle-" <> (:crypto.strong_rand_bytes(8) |> Base.encode16(case: :lower))
 
-        case if(s.pi, do: start_pi(s, session, nil), else: {:ok, s, nil}) do
-          {:ok, s, options} ->
-            result(s, id, Map.reject(%{sessionId: session, configOptions: options}, fn {_, v} -> v == nil end))
-            commands(s, session)
-
-          {:error, s} ->
-            error(s, id, -32603, "Pi didn't start. Run `#{System.get_env("WHITTLE_PI") || "pi"}` in that folder to see why.")
-        end
-
-      _ ->
-        error(s, id, -32602, "cwd must be a full path.")
+    case open(s, session, params, %{history: [], model: nil}) do
+      {:ok, s} -> s |> result(id, %{sessionId: session, configOptions: options(s, session)}) |> commands(session)
+      {:error, why} -> error(s, id, -32602, why)
     end
   end
 
-  defp request("session/load", %{"sessionId" => session, "cwd" => "/" <> _ = cwd} = params, id, %{pi: true} = s) do
-    case Store.find(session) do
-      %{"file" => file} when is_binary(file) ->
-        s = put_in(s.sessions[session], %{cwd: cwd, pending: nil, folders: folders(params), servers: params["mcpServers"]})
-
-        case start_pi(s, session, file) do
-          {:ok, s, options} ->
-            {messages, s} = ask_pi(s, session, %{type: "get_messages"})
-            for u <- Pi.replay((messages || %{})["messages"]), do: update(s, session, u)
-            s |> commands(session) |> result(id, %{configOptions: options})
-
-          {:error, s} ->
-            error(s, id, -32603, "Pi couldn't open that session.")
-        end
-
-      _ ->
-        error(s, id, -32602, "There's no session called that.")
-    end
-  end
-
-  defp request("session/list", params, id, %{pi: true} = s) do
-    sessions =
-      for x <- Store.all(), params["cwd"] in [nil, x["cwd"]] do
-        %{
-          sessionId: x["id"],
-          cwd: x["cwd"],
-          title: x["title"],
-          updatedAt: x["updatedAt"],
-          additionalDirectories: x["folders"] || []
-        }
-      end
-
-    result(s, id, %{sessions: Enum.take(sessions, 200)})
-  end
-
-  defp request("session/set_config_option", %{"sessionId" => session, "configId" => "model", "value" => value}, id, s)
-       when is_binary(value) do
-    with %{port: _} <- s.sessions[session],
-         [provider, model] <- String.split(value, "/", parts: 2),
-         {%{} = _, s} <- ask_pi(s, session, %{type: "set_model", provider: provider, modelId: model}) do
-      {s, options} = options(s, session)
-      result(s, id, %{configOptions: options})
+  # A kept session: what was said is sent again, then it carries on.
+  defp request("session/load", params, id, s) do
+    with {:ok, kept} <- Sessions.load(params["sessionId"]),
+         {:ok, s} <- open(s, kept["id"], params, %{history: kept["turns"], model: kept["model"], title: kept["title"]}) do
+      for update <- Sessions.replay(kept["turns"]), do: update(s, kept["id"], update)
+      s |> result(id, %{configOptions: options(s, kept["id"])}) |> commands(kept["id"])
     else
-      {nil, s} -> error(s, id, -32602, "Pi couldn't use that model.")
-      _ -> error(s, id, -32602, "There's no model called that.")
+      :error -> error(s, id, -32602, "There's no session called that.")
+      {:error, why} -> error(s, id, -32602, why)
     end
   end
+
+  defp request("session/list", params, id, s), do: result(s, id, %{sessions: Sessions.list(params["cwd"])})
+
+  defp request("session/set_config_option", %{"sessionId" => session, "configId" => "model", "value" => name}, id, s) do
+    cond do
+      s.sessions[session] == nil ->
+        error(s, id, -32602, "There's no session called that.")
+
+      not is_map_key(Teacher.all(), name) ->
+        error(s, id, -32602, "There's no large model called that.")
+
+      true ->
+        s = put_in(s.sessions[session].model, name)
+        Sessions.save(session, s.sessions[session])
+        result(s, id, %{configOptions: options(s, session)})
+    end
+  end
+
+  defp request("session/set_config_option", _, id, s), do: error(s, id, -32602, "The only option is model.")
 
   defp request("session/prompt", %{"sessionId" => session} = params, id, s) do
     case s.sessions[session] do
       nil ->
         error(s, id, -32602, "There's no session called that.")
 
-      %{cwd: cwd, pending: pending} = here ->
-        cond do
-          Enum.any?(s.turns, fn {_, t} -> t.session == session end) or here[:turn] != nil ->
-            error(s, id, -32600, "Whittle is still answering in that session.")
+      here ->
+        if Enum.any?(s.turns, fn {_, t} -> t.session == session end) do
+          error(s, id, -32600, "Whittle is still answering in that session.")
+        else
+          case route(params["prompt"], s) do
+            {:small, message} ->
+              turn(s, session, id, message, s.answer, %{prompt: params["prompt"], cwd: here.cwd, pending: here.pending})
 
-          true ->
-            case route(params["prompt"], s) do
-              {:pi, message, images} ->
-                Pi.send_to(here.port, %{type: "prompt", message: message, images: images})
-                Store.touched(session, title(message))
-                put_in(s.sessions[session][:turn], id)
-
-              :small ->
-                turn(s, session, id, %{prompt: params["prompt"], cwd: cwd, pending: pending})
-            end
+            {:large, message, name} ->
+              if unknown?(name),
+                do: error(s, id, -32602, "There's no large model called #{String.slice(name, 0, 40)}. See: whittle large"),
+                else: large(s, session, id, here, message, name)
+          end
         end
     end
   end
 
   defp request("session/close", params, id, s) do
-    s = cancel(s, params["sessionId"])
+    s = s |> cancel(params["sessionId"]) |> unfind(params["sessionId"])
 
-    s =
-      with(
-        %{port: port} <- s.sessions[params["sessionId"]],
-        do: tap(%{s | ports: Map.delete(s.ports, port)}, fn _ -> Pi.close(port) end),
-        else: (_ -> s)
-      )
+    for {_, said} <- (s.sessions[params["sessionId"]] || %{mcp: %{}}).mcp do
+      case said do
+        {:ok, server} -> spawn(fn -> MCPClient.close(server) end)
+        {:connecting, pid} -> stop(pid)
+        _ -> :ok
+      end
+    end
 
     result(s, id, %{})
     %{s | sessions: Map.delete(s.sessions, params["sessionId"])}
@@ -280,68 +337,180 @@ defmodule Whittle.ACP do
 
   defp request(method, _, id, s), do: error(s, id, -32601, "Whittle doesn't do #{String.slice(method, 0, 60)}.")
 
-  defp notice("session/cancel", params, s) do
-    session = params["sessionId"]
+  defp large(s, session, id, here, message, name) do
+    lent = %{
+      caps: s.caps,
+      cwd: here.cwd,
+      folders: here.folders,
+      roots: here.roots,
+      allowed: here.allowed,
+      mcp: for({name, {:ok, server}} <- here.mcp, into: %{}, do: {name, server}),
+      pending: for({name, {:connecting, _}} <- here.mcp, do: name),
+      skills: here.skills,
+      known: here.known
+    }
 
-    s =
-      case s.sessions[session] do
-        %{port: port, turn: turn} when port != nil and turn != nil ->
-          Pi.send_to(port, %{type: "abort"})
-          put_in(s.sessions[session][:stopped], true)
-
-        _ ->
-          s
-      end
-
-    cancel(s, session)
+    history = here.history |> Enum.take(-@kept) |> List.flatten()
+    work = %{message: message, system: here.system, history: history, tools: lent, model: name || model(here)}
+    turn(s, session, id, message, s.large, work)
   end
 
+  # A large model named for one prompt that isn't one. With none at all, the turn says how to add one.
+  defp unknown?(nil), do: false
+  defp unknown?(name), do: Teacher.all() != %{} and not is_map_key(Teacher.all(), name)
+
+  # Its MCP servers connect meanwhile, each on its own, so a slow one holds nothing up.
+  defp open(s, session, params, kept) do
+    with "/" <> _ = cwd <- params["cwd"],
+         {:ok, system} <- system(params) do
+      folders =
+        Enum.uniq([cwd | for(d <- List.wrap(params["additionalDirectories"]), is_binary(d), String.starts_with?(d, "/"), do: d)])
+
+      main = self()
+
+      mcp =
+        for %{"type" => "http", "name" => name} = server <- List.wrap(params["mcpServers"]), is_binary(name), into: %{} do
+          {name, {:connecting, spawn_link(fn -> send(main, {:mcp, session, name, MCPClient.connect(server)}) end)}}
+        end
+
+      here = %{
+        cwd: cwd,
+        folders: folders,
+        roots: Folders.roots(folders),
+        mcp: mcp,
+        allowed: MapSet.new(),
+        skills: [],
+        known: %{}
+      }
+
+      s = put_in(s.sessions[session], Map.merge(here, Map.merge(%{pending: nil, system: system, title: nil}, kept)))
+      {:ok, find(s, session)}
+    else
+      {:error, why} -> {:error, why}
+      _ -> {:error, "cwd must be a full path."}
+    end
+  end
+
+  # Its skills are found through the app meanwhile, so the session isn't held up.
+  # A session opened again starts afresh.
+  defp find(s, session) do
+    s = unfind(s, session)
+
+    if SkillFinder.can?(s.caps) do
+      main = self()
+      %{cwd: cwd, folders: folders} = s.sessions[session]
+      # Tests have a home of their own.
+      home = Application.get_env(:whittle, :home, System.user_home!())
+      pid = spawn_link(fn -> send(main, {:skills, self(), SkillFinder.find(main, cwd, folders, home)}) end)
+      s = put_in(s.sessions[session].skills, :finding)
+      %{s | finding: Map.put(s.finding, pid, %{session: session, terminals: []})}
+    else
+      s
+    end
+  end
+
+  # Stops finding a session's skills, and what it asked of the app.
+  defp unfind(s, session) do
+    Enum.reduce(s.finding, s, fn {pid, found}, s ->
+      if found.session == session do
+        stop(pid)
+        s |> unask_app(pid) |> unrun(found) |> unask(pid) |> Map.update!(:finding, &Map.delete(&1, pid))
+      else
+        s
+      end
+    end)
+  end
+
+  # The large model a session uses: the one picked, while it's there, or the default.
+  defp model(here), do: if(is_map_key(Teacher.all(), here[:model]), do: here.model, else: Teacher.default())
+
+  # The large models to pick from.
+  defp options(s, session) do
+    case Teacher.all() |> Map.keys() |> Enum.sort() do
+      [] ->
+        []
+
+      names ->
+        [
+          %{
+            id: "model",
+            name: "Large model",
+            category: "model",
+            type: "select",
+            # With no default, the first, as one is always shown chosen.
+            currentValue: model(s.sessions[session]) || hd(names),
+            options: for(n <- names, do: %{value: n, name: n})
+          }
+        ]
+    end
+  end
+
+  defp notice("session/cancel", params, s), do: cancel(s, params["sessionId"])
   defp notice(_, _, s), do: s
 
-  # What they said to a permission request.
+  # What they said to a permission request, or to what the large model asked of the app.
   defp reply(id, m, s) do
     {pid, asked} = Map.pop(s.asked, id)
+    s = %{s | asked: asked}
 
     case pid do
-      {:pi, session, ui} ->
-        yes = match?(%{"outcome" => "selected", "optionId" => "yes"}, m["result"]["outcome"])
+      {pid, ref, method} ->
+        said =
+          if is_map_key(m, "result"), do: {:ok, m["result"]}, else: {:error, get_in(m, ["error", "message"]) || "the app said no"}
 
-        with %{port: port} when port != nil <- s.sessions[session],
-             do: Pi.send_to(port, %{type: "extension_ui_response", id: ui, confirmed: yes})
+        send(pid, {:client, ref, said})
+
+        case said do
+          {:ok, %{"terminalId" => t}} when method == "terminal/create" ->
+            terminals(s, pid, &[t | &1])
+
+          _ ->
+            s
+        end
 
       pid when is_pid(pid) ->
         send(pid, {:said, m["result"]["outcome"]})
+        s
 
-      _ ->
-        :ok
+      nil ->
+        s
     end
-
-    %{s | asked: asked}
   end
 
-  defp turn(s, session, id, work) do
+  defp turn(s, session, id, asked, answer, work) do
     main = self()
-    answer = s.answer
 
     pid =
       spawn_link(fn ->
         receive do: (:go -> :ok)
-        Process.put(:whittle_folder, work.cwd)
+        if work[:cwd], do: Process.put(:whittle_folder, work.cwd)
         answer.(work, main)
       end)
 
     s = put_in(s.sessions[session].pending, nil)
-    s = put_in(s.turns[pid], %{session: session, id: id})
+    s = put_in(s.turns[pid], %{session: session, id: id, asked: asked, said: [], messages: nil, terminals: []})
     send(pid, :go)
     s
   end
 
+  # The terminals a turn, or what's finding skills, has open.
+  defp terminals(s, pid, change) do
+    cond do
+      is_map_key(s.turns, pid) -> update_in(s.turns[pid].terminals, change)
+      is_map_key(s.finding, pid) -> update_in(s.finding[pid].terminals, change)
+      true -> s
+    end
+  end
+
+  # Stopping the answer stops the large model's writing too, as the connection to it closes.
+  # What it still waits for from the app is cancelled, and a late reply is dropped.
   defp cancel(s, session) do
     Enum.reduce(s.turns, s, fn {pid, turn}, s ->
       if turn.session == session do
         stop(pid)
+        unask_app(s, pid)
         result(s, turn.id, %{stopReason: "cancelled"})
-        over(s, pid)
+        s |> unrun(turn) |> over(pid)
       else
         s
       end
@@ -353,194 +522,92 @@ defmodule Whittle.ACP do
     Process.exit(pid, :kill)
   end
 
-  defp over(s, pid), do: %{s | turns: Map.delete(s.turns, pid), asked: Map.reject(s.asked, fn {_, p} -> p == pid end)}
+  # A command still running when its answer stops is stopped too.
+  defp unrun(s, turn) do
+    Enum.reduce(turn.terminals, s, fn t, s ->
+      for {method, n} <- [{"terminal/kill", s.next}, {"terminal/release", s.next + 1}],
+          do: send_line(s, %{id: "whittle-#{n}", method: method, params: %{sessionId: turn.session, terminalId: t}})
+
+      %{s | next: s.next + 2}
+    end)
+  end
+
+  defp over(s, pid), do: unask(%{s | turns: Map.delete(s.turns, pid)}, pid)
+
+  # What a process asked of the app, by its id: a permission (`pid`), or a call (`{pid, ref, method}`).
+  defp asked_by(s, pid), do: for({id, by} <- s.asked, by == pid or match?({^pid, _, _}, by), do: id)
+
+  defp unask(s, pid), do: %{s | asked: Map.drop(s.asked, asked_by(s, pid))}
+
+  defp unask_app(s, pid) do
+    for id <- asked_by(s, pid), do: send_line(s, %{method: "$/cancel_request", params: %{requestId: id}})
+    s
+  end
 
   ## Which takes it
 
   @doc """
-  Whether a small model or Pi takes a prompt: `:small`, or `{:pi, message,
-  images}`. Pi only takes it if there is one.
+  Whether a small model or a large one takes a prompt, with what was asked:
+  `{:small, message}`, or `{:large, message, name}`, with the large model's
+  name after `/large:`, or nil for the session's.
   """
   def route(prompt, s) do
-    {words, files, images} = Pi.prompt(prompt)
+    {words, files} = prompt(prompt)
     words = String.trim(words)
 
     cond do
-      not s.pi ->
-        :small
+      m = Regex.run(~r/\A\/large(?::([\w.-]+))?(?=\s|\z)\s*/i, words) ->
+        {:large, message(String.replace_prefix(words, hd(m), ""), files), Enum.at(m, 1)}
 
-      Regex.match?(~r/\A\/(large|pi)\b/i, words) ->
-        {:pi, Pi.message(Regex.replace(~r/\A\/(large|pi)\s*/i, words, ""), files), images}
-
-      words =~ ~r/\A\/([a-z][a-z0-9-]*)/ ->
-        [_, name] = Regex.run(~r/\A\/([a-z][a-z0-9-]*)/, words)
-        if named?(name), do: :small, else: {:pi, Pi.message(words, files), images}
-
-      images != [] or files != [] or words == "" ->
-        {:pi, Pi.message(words, files), images}
+      # Asked of a small model by name, a JSON file to pick from, or nothing at all.
+      words =~ ~r/\A\/[a-z]/ or words == "" or Enum.any?(files, &json?/1) ->
+        {:small, message(words, files)}
 
       Decide.pick(words, sort: s.sort).model != nil ->
-        :small
+        {:small, message(words, files)}
 
       true ->
-        {:pi, words, images}
+        {:large, message(words, files), nil}
     end
   end
 
-  ## Pi
+  defp json?({_, text}), do: is_binary(text) and match?({:ok, x} when is_list(x) or is_map(x), JSON.decode(text))
 
-  defp folders(params), do: for(d <- List.wrap(params["additionalDirectories"]), is_binary(d), String.starts_with?(d, "/"), do: d)
-
-  defp start_pi(s, session, file) do
-    here = s.sessions[session]
-
-    case open_pi(here, file) do
-      {port, ext} -> started_pi(s, session, here, port, ext)
-      nil -> {:error, %{s | sessions: Map.delete(s.sessions, session)}}
-    end
+  @doc "What was typed, and the files attached, from an ACP prompt."
+  def prompt(blocks) when is_list(blocks) do
+    words = for %{"type" => "text", "text" => t} when is_binary(t) <- blocks, do: t
+    {Enum.join(words, "\n"), for(b <- blocks, file = file(b), do: file)}
   end
 
-  # Such as when someone else made the folder its extension goes in.
-  defp open_pi(here, file) do
-    Pi.open(here.cwd, here.servers, here.folders, file)
-  rescue
-    _ -> nil
+  def prompt(_), do: {"", []}
+
+  defp file(%{"type" => "resource", "resource" => %{"text" => t} = r}) when is_binary(t), do: {r["uri"] || "file", t}
+  defp file(%{"type" => "resource_link", "uri" => uri}) when is_binary(uri), do: {uri, nil}
+  defp file(_), do: nil
+
+  @doc "What was typed, then what was attached."
+  def message(words, files) do
+    attached =
+      Enum.map(files, fn
+        {uri, nil} -> "Attached: #{uri}"
+        {uri, text} -> "Attached #{uri}:\n```\n#{text}\n```"
+      end)
+
+    Enum.join([words | attached], "\n\n") |> String.trim()
   end
 
-  defp started_pi(s, session, here, port, ext) do
-    s = %{s | ports: Map.put(s.ports, port, session)}
-    s = put_in(s.sessions[session], Map.merge(here, %{port: port, buffer: "", turn: nil, waiting: nil}))
-    {state, s} = ask_pi(s, session, %{type: "get_state"})
-    # Pi has loaded its extensions once it answers, so what they were given goes.
-    File.rm(ext)
+  # What the app adds to the agent's instructions: only added to, and only words.
+  defp system(%{"systemPrompt" => nil}), do: {:ok, nil}
+  defp system(params) when not is_map_key(params, "systemPrompt"), do: {:ok, nil}
 
-    case state do
-      %{} ->
-        Store.put(session, %{"cwd" => here.cwd, "folders" => here.folders, "file" => state["sessionFile"]})
-        {s, options} = options(s, session)
-        {:ok, s, options}
-
-      nil ->
-        if s.sessions[session].port, do: Pi.close(port)
-        {:error, %{s | ports: Map.delete(s.ports, port), sessions: Map.delete(s.sessions, session)}}
-    end
+  defp system(%{"systemPrompt" => %{"mode" => "append", "content" => [_ | _] = content}}) do
+    if Enum.all?(content, &match?(%{"type" => "text", "text" => t} when is_binary(t), &1)),
+      do: {:ok, Enum.map_join(content, "\n\n", & &1["text"])},
+      else: {:error, "Only text can be added to the system prompt."}
   end
 
-  defp options(s, session) do
-    {state, s} = ask_pi(s, session, %{type: "get_state"})
-    {models, s} = ask_pi(s, session, %{type: "get_available_models"})
-    {s, List.wrap(Pi.models(models, state["model"]))}
-  end
-
-  # Waits for Pi's answer to one command. Whatever else it says meanwhile is passed on.
-  defp ask_pi(s, session, command) do
-    id = "whittle-#{s.next}"
-    s = %{s | next: s.next + 1}
-    port = s.sessions[session].port
-    Pi.send_to(port, Map.put(command, :id, id))
-    await(s, session, port, id)
-  end
-
-  defp await(s, session, port, id) do
-    receive do
-      {^port, {:data, {kind, part}}} ->
-        case line(s, session, kind, part) do
-          {nil, s} ->
-            await(s, session, port, id)
-
-          {line, s} ->
-            case JSON.decode(line) do
-              {:ok, %{"type" => "response", "id" => ^id} = r} -> {if(r["success"], do: r["data"] || %{}), s}
-              _ -> await(from_pi(s, session, line), session, port, id)
-            end
-        end
-
-      {^port, {:exit_status, _}} ->
-        {nil, pi_gone(s, session)}
-    after
-      30_000 -> {nil, s}
-    end
-  end
-
-  # Long lines come in parts.
-  defp line(s, session, :noeol, part), do: {nil, update_in(s.sessions[session].buffer, &(&1 <> part))}
-
-  defp line(s, session, :eol, part) do
-    whole = s.sessions[session].buffer <> part
-    {whole, put_in(s.sessions[session].buffer, "")}
-  end
-
-  defp from_pi(s, session, line) do
-    case JSON.decode(line) do
-      {:ok, %{"type" => "extension_ui_request"} = r} ->
-        ui(s, session, r)
-
-      {:ok, %{} = record} ->
-        {updates, done} = Pi.updates(record)
-        for u <- updates, do: update(s, session, u)
-
-        case {done, s.sessions[session][:turn]} do
-          {{:done, why}, id} when id != nil ->
-            # Once it's been stopped, that's how it ended, even if Pi finished first.
-            why = if s.sessions[session][:stopped], do: "cancelled", else: why
-            result(s, id, %{stopReason: why})
-            update_in(s.sessions[session], &Map.merge(&1, %{turn: nil, stopped: false}))
-
-          _ ->
-            s
-        end
-
-      _ ->
-        s
-    end
-  end
-
-  # Pi's extensions can ask. Only a yes or no can be put to the person here.
-  defp ui(s, session, %{"id" => id, "method" => "confirm"} = r) do
-    asked = "pi-#{s.next}"
-
-    send_line(s, %{
-      id: asked,
-      method: "session/request_permission",
-      params: %{
-        sessionId: session,
-        toolCall: %{
-          toolCallId: "pi-ui-#{id}",
-          title: r["title"] || "Pi asks",
-          content: Answer.words(r["message"] || "")
-        },
-        options: [%{optionId: "yes", name: "Yes", kind: "allow_once"}, %{optionId: "no", name: "No", kind: "reject_once"}]
-      }
-    })
-
-    %{s | next: s.next + 1, asked: Map.put(s.asked, asked, {:pi, session, id})}
-  end
-
-  defp ui(s, session, %{"id" => id, "method" => method}) when method in ~w(select input editor) do
-    Pi.send_to(s.sessions[session].port, %{type: "extension_ui_response", id: id, cancelled: true})
-    s
-  end
-
-  defp ui(s, session, %{"method" => "notify", "message" => m}) when is_binary(m) do
-    update(s, session, %{sessionUpdate: "agent_thought_chunk", content: %{type: "text", text: "\n#{m}\n"}})
-    s
-  end
-
-  defp ui(s, _, _), do: s
-
-  defp pi_gone(s, session) do
-    here = s.sessions[session]
-    s = %{s | ports: Map.reject(s.ports, fn {_, x} -> x == session end)}
-
-    if here[:turn] do
-      update(s, session, text("\n\nPi stopped."))
-      result(s, here.turn, %{stopReason: "end_turn"})
-    end
-
-    put_in(s.sessions[session], Map.merge(here, %{turn: nil, port: nil}))
-  end
-
-  defp title(message), do: message |> String.split("\n") |> hd() |> String.slice(0, 80)
+  defp system(%{"systemPrompt" => %{"mode" => "append"}}), do: {:error, "The system prompt has nothing in it."}
+  defp system(_), do: {:error, "Whittle only adds to its system prompt: mode must be append."}
 
   ## Saying
 
@@ -552,9 +619,13 @@ defmodule Whittle.ACP do
   defp commands do
     models = for m <- Models.all(), m["kind"] in ["cli", "text", "command", "writer"] or m["name"] == "jq", do: m
 
-    for m <- models do
-      %{name: m["name"], description: m["about"], input: %{hint: hint(m)}}
-    end
+    large = %{
+      name: "large",
+      description: "Have the large model answer (/large:NAME for another)",
+      input: %{hint: "what you want"}
+    }
+
+    for(m <- models, do: %{name: m["name"], description: m["about"], input: %{hint: hint(m)}}) ++ [large]
   end
 
   defp hint(%{"name" => "jq"}), do: "what to pick out of the JSON you attach"

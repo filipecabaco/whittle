@@ -5,7 +5,6 @@ defmodule Whittle.CLI do
     Cleaner,
     Connect,
     Decide,
-    Desk,
     Harness,
     Jq,
     Kit,
@@ -49,15 +48,12 @@ defmodule Whittle.CLI do
     whittle jq "REQUEST" [FILE]   pick things out of JSON, from a file or | whittle jq
     whittle folders FOLDER        say where your Git repositories are
     whittle clean < FILE          hide private things in text
-    whittle serve                 let Pi and other programs use them
-        --pi                      be beside a sandboxed Pi (--large PROGRAM --at URL is a larger model to start)
+    whittle serve                 let Raycast and other programs use them
     whittle connect SITE          connect a site in your browser, such as: whittle connect linear
     whittle connect SITE key      the same, with a key you make
     whittle disconnect SITE       sign out of it
-    whittle allowed               what Pi's always allowed to do (whittle allowed clear)
     whittle mcp                   for agents that speak the Model Context Protocol (whittle attach mcp)
-    whittle acp                   for editors and apps that speak the Agent Client Protocol (with Pi, WHITTLE_PI)
-    whittle attach pi             add them to Pi
+    whittle acp                   for editors and apps that speak the Agent Client Protocol
     whittle attach raycast        add them to Raycast
 
   Share
@@ -72,7 +68,7 @@ defmodule Whittle.CLI do
     whittle teach NAME 1 2        have a model take requests 1 and 2 from now on
     whittle new NAME 1 2          start building a model from them (--about "what it's for")
     whittle forget 1 2            drop them
-    whittle make "WHAT IT'S FOR"   have a larger model build a small one
+    whittle make "WHAT IT'S FOR"   have the large model build a small one
         --brief                   or print what to ask of any other model
         --draft FILE              and check and score what it wrote (--json)
     whittle guide                 how to build a model safely, for people and agents
@@ -83,11 +79,18 @@ defmodule Whittle.CLI do
     whittle skill add NAME        let models use one of yours (remove NAME to stop)
     whittle retro                 what went wrong, and what might help (retro NAME, retro undo NAME, retro clear)
     whittle harness [NAME]        show how a model's answers are checked and put right
-    whittle practice [NAME]       have a larger model write examples (--count 500)
-    whittle teacher URL           say which larger model, such as http://localhost:8080/v1
-    whittle engine                what runs each size: MLX, llama.cpp, splash, or a server you run
+    whittle practice [NAME]       have the large model write examples (--count 500)
+    whittle engine                what runs tiny and medium (mlx, llama.cpp, splash or openai)
     whittle engine SIZE KIND [MODEL] [--at URL] [--port N] [--key-from FILE]
                                   such as: whittle engine tiny llama.cpp unsloth/Qwen3.5-0.8B-GGUF:Q8_0
+    whittle large                 the large models, which take what no small one does and write examples
+    whittle large add NAME KIND MODEL [--at URL] [--port N] [--key-from FILE]
+                                  KIND is mlx, llama.cpp, splash or openai, such as:
+                                  whittle large add qwen mlx mlx-community/Qwen3.5-9B-MLX-4bit
+    whittle large default NAME    the one used unless another is picked (remove NAME to drop one)
+    whittle websearch             where the agent searches the web
+    whittle websearch URL         have it search with your SearXNG (--key-from FILE), not DuckDuckGo
+                                  (whittle websearch duckduckgo to go back)
     whittle review [NAME]         check the examples
     whittle test [NAME]           score a model, or the router: whittle test router
     whittle train [NAME]          switched off for now
@@ -158,12 +161,7 @@ defmodule Whittle.CLI do
     {:ok, d.model || "none"}
   end
 
-  defp run(["serve" | rest]) do
-    case OptionParser.parse(rest, strict: [pi: :boolean, online: :boolean, large: :string, at: :string]) do
-      {opts, [], []} -> serve(opts)
-      _ -> {:error, "Try: whittle serve"}
-    end
-  end
+  defp run(["serve"]), do: serve()
 
   defp run(["connect", site]), do: connect(site, [])
   defp run(["connect", site, "key"]), do: connect(site, key: true)
@@ -174,39 +172,10 @@ defmodule Whittle.CLI do
       else: {:error, "Say which site, such as: whittle disconnect linear"}
   end
 
-  defp run(["allowed"]) do
-    case Whittle.Consent.always() do
-      [] -> {:ok, "Nothing is always allowed."}
-      list -> {:ok, "Always allowed beside Pi: #{Enum.join(list, ", ")}\nTo be asked again: whittle allowed clear"}
-    end
-  end
-
-  defp run(["allowed", "clear"]) do
-    Whittle.Consent.forget()
-    {:ok, "You'll be asked again."}
-  end
-
-  # What Pi calls, with what was said as JSON. It's given a step to take.
-  defp run(["turn", said]) do
-    case JSON.decode(said) do
-      {:ok, %{"text" => text} = said} when is_binary(text) -> {:ok, said |> Desk.turn() |> JSON.encode!()}
-      _ -> {:error, "Send JSON with some text."}
-    end
-  end
-
   defp run(["acp"]), do: ACP.serve()
   defp run(["mcp"]), do: Whittle.MCP.serve()
   defp run(["attach", "mcp"]), do: {:ok, Whittle.MCP.attach(System.find_executable("whittle") || "whittle")}
   defp run(["models"]), do: {:ok, Decide.said()}
-
-  defp run(["attach", "pi"]) do
-    file = Path.join([Models.home(), "pi", "whittle.ts"])
-    File.mkdir_p!(Path.dirname(file))
-    File.cp!(Path.join(Models.priv(), "pi/whittle.ts"), file)
-
-    {:ok,
-     "Start Pi with:\npi --extension #{file}\n\nThen try: /small what time is it in tokyo\nTo have it every time, copy that file to Pi's own extensions folder."}
-  end
 
   defp run(["engine"]), do: {:ok, Whittle.Engine.said()}
 
@@ -217,8 +186,37 @@ defmodule Whittle.CLI do
     end
   end
 
-  defp run(["teacher"]), do: {:ok, Whittle.Teacher.url() || "None yet. Try: whittle teacher http://localhost:8080/v1"}
-  defp run(["teacher", url]), do: Whittle.Teacher.use(url)
+  defp run(["large"]), do: {:ok, Teacher.said()}
+
+  defp run(["large", "add", name, kind | rest]) do
+    case OptionParser.parse(rest, strict: [at: :string, port: :integer, key_from: :string]) do
+      {opts, model, []} when length(model) <= 1 -> Teacher.add(name, kind, [model: List.first(model)] ++ opts)
+      _ -> {:error, "Try: whittle large add qwen mlx mlx-community/Qwen3.5-9B-MLX-4bit"}
+    end
+  end
+
+  defp run(["large", "default", name]), do: Teacher.make_default(name)
+  defp run(["large", "remove", name]), do: Teacher.remove(name)
+  defp run(["large" | _]), do: {:error, "Try: whittle large, whittle large add NAME KIND MODEL, default NAME or remove NAME"}
+
+  defp run(["websearch"]) do
+    case Whittle.ACP.Web.searxng() do
+      nil -> {:ok, "The agent searches with DuckDuckGo."}
+      s -> {:ok, "The agent searches with #{s["searxng"]}#{if s["key_from"], do: ", with the key in #{s["key_from"]}"}."}
+    end
+  end
+
+  defp run(["websearch", "duckduckgo"]), do: Whittle.ACP.Web.use(nil)
+
+  defp run(["websearch", "http" <> _ = url | rest]) do
+    case OptionParser.parse(rest, strict: [key_from: :string]) do
+      {opts, [], []} -> Whittle.ACP.Web.use(url, opts[:key_from])
+      _ -> run(["websearch", "?"])
+    end
+  end
+
+  defp run(["websearch" | _]),
+    do: {:error, "Try: whittle websearch https://searx.example/ --key-from FILE, or whittle websearch duckduckgo"}
 
   defp run(["attach", "raycast"]) do
     Raycast.write()
@@ -409,7 +407,7 @@ defmodule Whittle.CLI do
      Enum.join(
        [
          "What runs the models\n" <> Preflight.shown(needed),
-         "For some models\n" <> Preflight.shown(optional),
+         "Optional\n" <> Preflight.shown(optional),
          "For heavy work, such as whittle practice and whittle test\n" <> Preflight.shown(Preflight.checks())
        ],
        "\n\n"
@@ -618,11 +616,8 @@ defmodule Whittle.CLI do
 
   defp picked(_, _), do: {:error, "Give some JSON, such as: whittle jq \"how many\" file.json"}
 
-  # Once nobody has been here for a while, it needn't be either.
-  defp serve(opts) do
-    case Service.start(
-           [program: opts[:large], url: opts[:at], gone: fn -> System.halt(0) end] ++ Keyword.take(opts, [:pi, :online])
-         ) do
+  defp serve do
+    case Service.start() do
       :ok ->
         IO.puts(
           "Serving #{Models.all() |> Enum.map_join(", ", & &1["name"])} at http://127.0.0.1:#{Service.port()}. Press Ctrl-C twice to stop."

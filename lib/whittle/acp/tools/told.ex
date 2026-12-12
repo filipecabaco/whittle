@@ -1,0 +1,159 @@
+defmodule Whittle.ACP.Tools.Told do
+  @moduledoc "What the large model is told of its tools (see `Whittle.ACP.Tools`): each one's description and arguments, and its system message."
+
+  @doc "The tools, as the model is offered them."
+  def offered(nil), do: []
+
+  def offered(t) do
+    builtin =
+      for name <- t.builtin do
+        {about, params, required} = about(name)
+
+        %{
+          type: "function",
+          function: %{name: name, description: about, parameters: %{type: "object", properties: params, required: required}}
+        }
+      end
+
+    lent =
+      for {name, {server, tool}} <- Enum.sort(t.lent) do
+        about = "#{tool["description"] || tool["title"] || tool["name"]} (from #{server.name})"
+        schema = if is_map(tool["inputSchema"]), do: tool["inputSchema"], else: %{type: "object", properties: %{}}
+        %{type: "function", function: %{name: name, description: about, parameters: schema}}
+      end
+
+    builtin ++ lent
+  end
+
+  @doc "What a built-in tool needs."
+  def needs(name), do: elem(about(name), 2)
+
+  @path %{type: "string", description: "A full path, starting with /"}
+  @string %{type: "string"}
+
+  defp about("read_file"),
+    do:
+      {"Reads a text file. line (from 1) and limit pick some of its lines.",
+       %{path: @path, line: %{type: "integer"}, limit: %{type: "integer"}}, ["path"]}
+
+  defp about("write_file"),
+    do:
+      {"Writes a whole text file, making it if it isn't there. The person approves it first.", %{path: @path, content: @string},
+       ["path", "content"]}
+
+  defp about("edit_file"),
+    do:
+      {"Changes a file: each old_text, which must be in the file exactly once, becomes its new_text. Give one as old_text and new_text, or several, in order, as edits. The person approves the whole change first.",
+       %{
+         path: @path,
+         old_text: @string,
+         new_text: @string,
+         edits: %{
+           type: "array",
+           items: %{type: "object", properties: %{old_text: @string, new_text: @string}, required: ["old_text", "new_text"]}
+         }
+       }, ["path"]}
+
+  defp about("list_files"),
+    do:
+      {"Lists the files under a folder (the session's, if path is left out), leaving out hidden and ignored ones. pattern is a glob, such as *.ex.",
+       %{path: @path, pattern: @string}, []}
+
+  defp about("search"),
+    do:
+      {"Searches the files under a folder (the session's, if path is left out) for a regular expression, and gives each matching line with its file and line number. glob picks files, such as *.ex.",
+       %{pattern: @string, path: @path, glob: @string}, ["pattern"]}
+
+  defp about("run_command"),
+    do:
+      {"Runs a command with /bin/sh in the session's folder, and gives its output and exit code. The person approves it first.",
+       %{command: @string}, ["command"]}
+
+  defp about("web_fetch"),
+    do:
+      {"Gets a web page (https only, nothing on this Mac or a private network) and gives it as text. The person approves each site first.",
+       %{url: @string}, ["url"]}
+
+  defp about("web_search"),
+    do:
+      {"Searches the web, and gives titles, addresses and snippets. The person approves each search first, as it leaves this Mac.",
+       %{query: @string}, ["query"]}
+
+  defp about("update_plan"),
+    do:
+      {"Shows your plan for the work in the app, as steps, each pending, in_progress or completed. Send the whole plan each time it changes.",
+       %{
+         steps: %{
+           type: "array",
+           items: %{
+             type: "object",
+             properties: %{content: @string, status: %{type: "string", enum: ~w(pending in_progress completed)}},
+             required: ["content", "status"]
+           }
+         }
+       }, ["steps"]}
+
+  defp about("small_model"),
+    do:
+      {"Hands a narrow job to one of Whittle's small models on this Mac, such as a time in another place, this Mac's battery or disk, what Docker is running, picking out of JSON, or hiding private things in text. They only look: anything that would change something or go online is refused. model names one; leave it out to have Whittle pick. data is what it's about.",
+       %{request: @string, model: @string, data: @string}, ["request"]}
+
+  defp about("task"),
+    do:
+      {"Hands a self-contained job to a sub-agent: a fresh conversation with your tools, but not task, which gives back its final answer. Say all it needs in prompt. model names a large model; leave it out for this session's.",
+       %{prompt: @string, model: @string}, ["prompt"]}
+
+  defp about("question"),
+    do:
+      {"Asks the person a question, with options to choose from if you give them, and gives their answer.",
+       %{question: @string, options: %{type: "array", items: @string}}, ["question"]}
+
+  defp about("skill"),
+    do:
+      {"Reads a skill's SKILL.md, by its name, or with file, a file beside it, such as one it mentions.",
+       %{name: @string, file: @string}, ["name"]}
+
+  @doc "What the large model is told about its tools and folders."
+  def system(nil),
+    do:
+      "You're the large model on this Mac, answering in an editor or app for Whittle. You have no tools: you can't read files, run anything or change anything, so answer from what you're given, and say what you'd need if it isn't enough."
+
+  def system(t) do
+    names = t.builtin ++ Enum.sort(Map.keys(t.lent))
+    run = if "run_command" in t.builtin, do: " Commands run in #{t.cwd}.", else: ""
+
+    skills =
+      if "skill" in t.builtin,
+        do: "\n\nSkills you can read with the skill tool, when one fits the work:\n" <> listed(t.skills),
+        else: ""
+
+    "You're the large model on this Mac, working in an editor or app for Whittle. You have these tools: #{Enum.join(names, ", ")}. " <>
+      "Look before you answer, and make the changes you're asked for. The app runs each tool, and the person approves every change, " <>
+      "command, web access and outside tool first. If they say no, don't try another way: carry on without it, or ask them. " <>
+      "Paths are full paths, in these folders only: #{Enum.join(t.folders, ", ")}. Hidden folders such as .git, and ~/Library, are off limits.#{run}" <>
+      skills
+  end
+
+  # However many skills there are, the list stays short: each with its
+  # description while they fit, then only names, then only how many more.
+  @described 6000
+  @named 2000
+
+  defp listed(skills) do
+    {lines, _} =
+      Enum.reduce(skills, {[], 0}, fn s, {lines, used} ->
+        about = String.slice(s.description, 0, 200)
+        full = "- #{String.slice(s.name, 0, 64)}#{if about != "", do: ": " <> about}"
+        short = "- #{String.slice(s.name, 0, 64)}"
+
+        cond do
+          used + String.length(full) <= @described -> {[full | lines], used + String.length(full) + 1}
+          used + String.length(short) <= @described + @named -> {[short | lines], used + String.length(short) + 1}
+          true -> {lines, used}
+        end
+      end)
+
+    more = length(skills) - length(lines)
+    Enum.join(Enum.reverse(lines), "\n") <> if(more > 0, do: "\n- and #{more} more, not listed", else: "")
+  end
+end

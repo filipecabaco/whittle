@@ -4,6 +4,8 @@
 # "pipe" passes our stdin on to the program; "none" doesn't.
 set -m
 input=$1; shift
+# priv:PATH is one of Whittle's own, beside this script wherever Whittle is.
+case "$1" in priv:*) program="$(dirname "$0")/${1#priv:}"; shift; set -- "$program" "$@" ;; esac
 if [ "$input" = pipe ]; then
   # The program sees our stdin close for itself. The fifo lets us see it too.
   dir=$(mktemp -d) && mkfifo "$dir/in"

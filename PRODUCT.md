@@ -11,11 +11,11 @@ web (the website in `site/`, built into `docs/`). The product itself is a macOS 
 
 ## Users
 
-Developers on Apple-silicon Macs who already use a coding agent (Claude Code, Pi, Zed or another ACP editor, yaah) and a local large model, and who are tired of spending a large model, or tokens, on small questions. (inferred from README, `whittle mcp` instructions and the integrations)
+Developers on Apple-silicon Macs who already use a coding agent (Claude Code, opencode or another MCP agent; yaah, Zed or another ACP app), and who are tired of spending a large model, or tokens, on small questions. (inferred from README, `whittle mcp` instructions and the integrations)
 
 ## Product Purpose
 
-Whittle makes and runs micro models: small, offline models that each do one job. It answers what doesn't need a large model with a program, a 0.8B model or a 4B model on the Mac, and leaves the rest to the large model the person already runs. Success is a request answered by the smallest thing that gets it right, with nothing leaving the Mac.
+Whittle makes and runs micro models: small, offline models that each do one job. It answers what doesn't need a large model with a program, a 0.8B model or a 4B model on the Mac, and hands the rest to a large model that Whittle starts on the Mac when it's wanted. Success is a request answered by the smallest thing that gets it right, with nothing leaving the Mac.
 
 ## Positioning
 
@@ -24,8 +24,8 @@ It decides per request which size is enough, says why, and checks every answer i
 ## Operating Context
 
 - Terminal first: `whittle route`, `whittle run`, `whittle do`, `whittle models`.
-- From other tools: `whittle mcp` (tools `small_model`, `local_agent`, `pick_model`, `list_models`), `whittle acp` (an agent for editors; Pi with the local large model takes what no small model does), `whittle attach pi`, `whittle attach raycast`.
-- Engines: MLX by default; llama.cpp, splash, or any OpenAI-style server on the Mac.
+- From other tools: `whittle mcp` (tools `small_model`, `local_agent`, `pick_model`, `list_models`), `whittle acp` (an agent for ACP apps such as yaah and Zed; the large model takes what no small model does, through the app's files, terminal, MCP tools and the web), `whittle attach raycast`.
+- Engines: tiny and medium run on MLX by default, or llama.cpp, splash or any OpenAI-style server on the Mac (`whittle engine`). Large models are added with `whittle large add` on any of those, and there are none until someone adds one.
 - Sharing: a public index in `docs/index.json`; `whittle search`, `whittle add`, `whittle publish`.
 - Looking back: `whittle retro`.
 

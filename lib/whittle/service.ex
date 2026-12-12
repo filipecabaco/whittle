@@ -1,6 +1,6 @@
 defmodule Whittle.Service do
   @moduledoc """
-  Lets other programs on this Mac, such as Pi, use the micro models.
+  Lets other programs on this Mac, such as Raycast, use the micro models.
 
       GET  /models
       POST /ask     {"request": "...", "model": "...", "data": "..."}
@@ -8,21 +8,9 @@ defmodule Whittle.Service do
 
   It hands back text and never runs it. Web pages are refused.
 
-  Anyone on this Mac can reach its address, so every request but `/status`
-  needs a key. Programs that run as you, such as Whittle itself and Raycast,
-  send the one in `~/.whittle/serve-key`, which only you can read, in the
-  `x-whittle-key` header.
-
-  Started with `whittle serve --pi`, it's also beside a sandboxed Pi, such as
-  `pi-local`, and decides what becomes of what's said there: see `Whittle.Desk`.
-
-      GET  /status
-      POST /turn    {"text": "...", "folder": "...", "token": "..."}
-      POST /here    {"pid": 123, "token": "..."}, from whoever starts a Pi
-
-  A sandbox can't read `serve-key`. Whoever starts Pi sends `/here` with the key
-  in `pi-key` instead, and the token it gives Pi. From then on, that token is
-  Pi's key, for `/turn` and `/here`. See `Whittle.Consent`.
+  Anyone on this Mac can reach its address, so every request needs a key.
+  Programs that run as you, such as Whittle itself and Raycast, send the one in
+  `~/.whittle/serve-key`, which only you can read, in the `x-whittle-key` header.
   """
   import Plug.Conn
 
@@ -32,14 +20,12 @@ defmodule Whittle.Service do
   @doc "The key every caller sends."
   def key, do: Whittle.Models.secret("serve-key")
 
-  def start(opts \\ []) do
+  def start do
     # Made before anyone needs it.
     key()
 
     with {:ok, _} <- Whittle.Runner.start_link(),
-         {:ok, _} <- Bandit.start_link(plug: {__MODULE__, opts}, port: @port, ip: :loopback, startup_log: false),
-         {:ok, _} <- if(opts[:pi], do: Whittle.Large.start_link(opts), else: {:ok, nil}),
-         {:ok, _} <- if(opts[:pi], do: Whittle.Consent.start_link(Keyword.take(opts, [:online])), else: {:ok, nil}),
+         {:ok, _} <- Bandit.start_link(plug: __MODULE__, port: @port, ip: :loopback, startup_log: false),
          do: :ok
   end
 
@@ -77,72 +63,21 @@ defmodule Whittle.Service do
 
   def init(opts), do: opts
 
-  def call(conn, opts) do
-    # A browser sends Origin, and a rebound web address shows up in Host.
-    if get_req_header(conn, "origin") != [] or conn.host not in ["localhost", "127.0.0.1"],
-      do: json(conn, 403, %{error: "Not allowed."}),
-      else: route(conn, conn.method, conn.path_info, opts)
-  end
-
-  defp route(conn, "GET", ["status"], opts) do
-    json(conn, 200, %{pi: opts[:pi] == true, large: if(opts[:pi], do: Whittle.Large.status())})
-  end
-
-  defp route(conn, "POST", [what], opts) when what in ["turn", "here"] do
-    key = conn |> get_req_header("x-whittle-key") |> List.first()
-
-    with true <- opts[:pi] == true,
-         {:ok, body, conn} <- read_body(conn, length: 6_000_000),
-         {:ok, %{} = said} <- JSON.decode(body),
-         who when who != nil <- who(key, said["token"]) do
-      {status, reply} = said(what, said, key, who)
-      json(conn, status, reply)
-    else
-      false -> json(conn, 404, %{error: "Not found."})
-      nil -> refused(conn)
-      {:more, _, conn} -> json(conn, 413, %{error: "That's too much."})
-      _ -> json(conn, 400, %{error: "Send JSON."})
-    end
-  end
-
-  defp route(conn, method, path, _) do
-    if mine?(conn |> get_req_header("x-whittle-key") |> List.first()),
-      do: route(conn, method, path),
-      else: refused(conn)
-  end
-
-  # Who it's from: you, whoever starts Pi, or a Pi they started.
-  defp who(key, token) do
+  def call(conn, _) do
     cond do
-      mine?(key) -> :you
-      Whittle.Consent.key?(key) -> :starter
-      Whittle.Consent.trusted?(token) -> :pi
-      true -> nil
+      # A browser sends Origin, and a rebound web address shows up in Host.
+      get_req_header(conn, "origin") != [] or conn.host not in ["localhost", "127.0.0.1"] ->
+        json(conn, 403, %{error: "Not allowed."})
+
+      mine?(conn |> get_req_header("x-whittle-key") |> List.first()) ->
+        route(conn, conn.method, conn.path_info)
+
+      true ->
+        refused(conn)
     end
   end
 
   defp mine?(key), do: is_binary(key) and Plug.Crypto.secure_compare(key, key())
-
-  defp said("here", said, key, :starter) do
-    # Only whoever starts Pi can say which it is.
-    trusted = Whittle.Consent.trust(key, said["token"])
-    pid = if trusted and is_integer(said["pid"]) and said["pid"] > 1, do: said["pid"]
-    Whittle.Large.here(pid, said["busy"] == true)
-    {if(trusted, do: 200, else: 403), %{}}
-  end
-
-  defp said("here", said, _, _) do
-    Whittle.Large.here(nil, said["busy"] == true)
-    {200, %{}}
-  end
-
-  defp said("turn", %{"text" => text} = said, _, _) when is_binary(text) do
-    step = Whittle.Desk.turn(said, guarded: true, trusted: Whittle.Consent.trusted?(said["token"]))
-    if step.do == "pass", do: Whittle.Large.here(nil, true)
-    {200, step}
-  end
-
-  defp said(_, _, _, _), do: {400, %{error: "Send JSON with some text."}}
 
   defp route(conn, "GET", ["models"]),
     do:

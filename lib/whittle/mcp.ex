@@ -9,10 +9,10 @@ defmodule Whittle.MCP do
   are for a person to ask for. See `Whittle.Desk`.
 
   `local_agent` takes a whole task, as `whittle acp` does: see
-  `Whittle.MCP.Agent`. What it'd change is put to the person, through the
-  client, and refused if the client can't ask them.
+  `Whittle.MCP.Agent`. What a small model would change is put to the person,
+  through the client, and refused if the client can't ask them.
   """
-  alias Whittle.{ACP, Decide, Desk, MCP.Agent, Models, Runner}
+  alias Whittle.{ACP, Decide, Desk, MCP.Agent, Models, Runner, Teacher}
 
   @versions ~w(2025-11-25 2025-06-18 2025-03-26 2024-11-05)
   @most 200_000
@@ -78,7 +78,7 @@ defmodule Whittle.MCP do
       capabilities: %{tools: %{}},
       serverInfo: %{name: "whittle", version: to_string(Application.spec(:whittle, :vsn))},
       instructions:
-        "Small models on this Mac, which cost nothing to ask and send nothing anywhere. Before working out something they do, such as a time in another place, this Mac's battery or disk, what Docker is running, or turning text into JSON, ask with small_model. If it can't, do it yourself. For a whole self-contained task in a folder (write a test, rename across files, summarise a folder), local_agent hands it to Whittle's agent on this Mac, so it costs you only the answer."
+        "Small models on this Mac, which cost nothing to ask and send nothing anywhere. Before working out something they do, such as a time in another place, this Mac's battery or disk, what Docker is running, or turning text into JSON, ask with small_model. If it can't, do it yourself. For a whole self-contained task (draft a doc, explain some code you paste, answer a question), local_agent hands it to a small model or Whittle's large model on this Mac, so it costs you only the answer."
     }
   end
 
@@ -144,17 +144,17 @@ defmodule Whittle.MCP do
         name: "local_agent",
         title: "Hand a task to the local agent",
         description:
-          "Hands a whole, self-contained task to Whittle's agent on this Mac, so you spend no tokens on it beyond the answer: a small model if one does it, or else Pi with the local large model, working in `folder`. It can read and change files there, and asks the person you're working for before it starts the large model or changes anything else. Good for: writing a test, a rename across files, summarising a folder, drafting a doc. Not for work that needs what you know from this conversation: say all it needs in `task`. Returns what it said and what it did.",
+          "Hands a whole, self-contained task to Whittle on this Mac, so you spend no tokens on it beyond the answer: a small model if one does it, working in `folder`, or else Whittle's large model. The large model only answers in words: it's given `task` and nothing else, reads no files and changes nothing. A small model asks the person you're working for before it changes anything, goes online or runs Git. Good for: drafting a doc, explaining code you paste in, a question you'd otherwise spend tokens on. Not for work that needs what you know from this conversation: say all it needs in `task`. Returns what it said and what it did.",
         inputSchema: %{
           type: "object",
           properties: %{
             task: %{type: "string", description: "The whole task, with everything it needs to know."},
             folder: %{type: "string", description: "The full path of the folder to work in, usually the project."},
-            folders: %{type: "array", items: %{type: "string"}, description: "Other folders it may need, as full paths."},
             model: %{
               type: "string",
-              enum: ["large" | names()],
-              description: "A small model to use, or large for Pi. Leave out to have Whittle pick."
+              enum: Enum.uniq(["large" | Map.keys(Teacher.all())]) ++ names(),
+              description:
+                "A small model to use, large for the default large model, or a large model by name. Leave out to have Whittle pick."
             }
           },
           required: ["task", "folder"]
@@ -250,14 +250,9 @@ defmodule Whittle.MCP do
   end
 
   defp call("small_model", %{"request" => request} = a, ask) when is_binary(request) do
-    data = if is_binary(a["data"]), do: a["data"]
-    model = if is_binary(a["model"]), do: a["model"], else: pick(request).model
-
-    cond do
-      byte_size(request) + byte_size(data || "") > @most -> wrong("That's too much for a small model.")
-      model == nil -> wrong("No small model does that, so do it yourself.")
-      model not in names() -> wrong("There's no small model called #{String.slice(model, 0, 50)}.")
-      true -> request |> said(model, data) |> ask.() |> done(model)
+    case small(request, if(is_binary(a["model"]), do: a["model"]), if(is_binary(a["data"]), do: a["data"]), ask) do
+      {:ok, text, model} -> right(text, %{model: model, needs: Decide.of(model).needs, answer: text})
+      {:error, why} -> wrong(why)
     end
   end
 
@@ -266,41 +261,31 @@ defmodule Whittle.MCP do
 
   defp pick(request), do: Decide.pick(request, sort: &Runner.sort/1)
 
+  @doc """
+  A small model's answer, as `small_model` gives it: `{:ok, text, model}` or
+  `{:error, why}`. It only looks: whatever would change something, or go
+  online, is refused. `model` nil has Whittle pick. Also the ACP agent's
+  `small_model` tool.
+  """
+  def small(request, model, data, ask \\ &ask/1) do
+    model = model || pick(request).model
+
+    cond do
+      byte_size(request) + byte_size(data || "") > @most -> {:error, "That's too much for a small model."}
+      model == nil -> {:error, "No small model does that, so do it yourself."}
+      model not in names() -> {:error, "There's no small model called #{String.slice(model, 0, 50)}."}
+      true -> {ask.(said(request, model, data)), model} |> done()
+    end
+  end
+
   # These take something apart, and the rest are told it.
-  defp said(request, model, data) when model in ["jq", "leak-guard"],
-    do: turn(request, model, %{"data" => data || "", "file" => "data"})
+  defp said(request, model, data) when model in ["jq", "leak-guard"] or data == nil, do: {request, model, data}
+  defp said(request, model, data), do: {"#{request}\n\n#{data}", model, nil}
 
-  defp said(request, model, nil), do: turn(request, model, %{})
-  defp said(request, model, data), do: turn("#{request}\n\n#{data}", model, %{})
+  defp ask({text, model, data}), do: Desk.look(text, model, data)
 
-  defp turn(text, model, more),
-    do: Map.merge(%{"text" => text, "model" => model, "want" => "small", "from" => "model", "ui" => false}, more)
-
-  # As beside a sandboxed Pi, what's said may come from anywhere, and nobody can agree to anything.
-  defp ask(turn) do
-    Desk.turn(turn,
-      guarded: true,
-      trusted: false,
-      allowed?: fn _ -> false end,
-      allow: fn _, _ -> :no end,
-      connected?: fn _ -> false end
-    )
-  end
-
-  defp done(%{do: "show", text: text}, model), do: right(text, %{model: model, needs: Decide.of(model).needs, answer: text})
-  defp done(%{do: "stop", text: text}, _), do: wrong(plain(text))
-  defp done(_, _), do: wrong("That needs the person you're working for. They can ask Whittle themselves.")
-
-  # What's said in Pi makes no sense elsewhere.
-  defp plain(text) do
-    text =
-      text
-      |> String.replace(~r{They can type: /small (.*)\z}s, "They can run: whittle run \"\\1\"")
-      |> String.replace(~r{The user can connect it by typing: /small .*\z}s, "The user can run: whittle connect")
-      |> String.replace(" Try /large.", "")
-
-    if text == "", do: "It couldn't answer that.", else: text
-  end
+  defp done({{:ok, text}, model}), do: {:ok, text, model}
+  defp done({{:error, why}, _}), do: {:error, if(why in [nil, ""], do: "It couldn't answer that.", else: why)}
 
   defp right(text, data), do: %{content: [%{type: "text", text: text}], structuredContent: data, isError: false}
   defp wrong(why), do: %{content: [%{type: "text", text: why}], isError: true}

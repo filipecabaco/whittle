@@ -78,7 +78,7 @@ For something longer, such as a component, use this instead of commands:
       "tests": [["a form with an Email field and a Join button", "render(React.createElement(App)); screen.getByLabelText('Email'); screen.getByRole('button', {name: 'Join'})"]]
     }
 
-- `size`: `tiny`, `medium`, or `large`. Use the smallest that passes. `medium` isn't enough for most code. `large` is whichever larger model someone runs on this Mac, so it only answers while that's running.
+- `size`: `tiny`, `medium`, or `large`. Use the smallest that passes. `medium` isn't enough for most code. `large` is the default large model, added with `whittle large add`, so it only answers once there is one.
 - `ladder`: smaller sizes to try first, such as `["tiny"]`, for a `text` model or a `writer` whose checks would tell when it's wrong. If the smaller one fails its checks, the model's own size answers. Leave it out unless the smaller size gives the same answers as its own: passing the checks isn't enough, as a smaller model often passes them and is still wrong. `whittle retro` finds out.
 - `instructions`: short and plain, with a few rules it can follow exactly. `examples` and `notes` (each with `title`, `words` and `text`) are optional. Leave them out unless they score better.
 - `tests`: at least 12, each a request and code that tries what was written. A request must say every name, word and label its test looks for. It's run in a sandbox, with no network or files.

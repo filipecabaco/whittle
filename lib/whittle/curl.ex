@@ -282,6 +282,9 @@ defmodule Whittle.Curl do
   def look?(%{"run" => ["curl", _]}), do: true
   def look?(_), do: false
 
+  @doc "curl, with no config, time and size limits, and only `protocols` (https by default)."
+  def safe(protocols \\ "=https"), do: [@curl | @always ++ ["--proto", protocols, "--proto-redir", protocols]]
+
   @doc "The command for a model's address, with a key if it needs one."
   def call(url, send, key) do
     auth = if key, do: ["--variable", "%WHITTLE_KEY", "--expand-header", "#{key}{{WHITTLE_KEY}}"], else: []

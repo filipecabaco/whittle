@@ -1,8 +1,12 @@
 defmodule Whittle.ACP.Answer do
   @moduledoc "Works out the answer to one message from an editor or app."
-  alias Whittle.{ACP, Connect, Jq, Kit, Models, Runner, Screen}
+  alias Whittle.{ACP, ACP.Tools, Connect, Jq, Kit, Models, Runner, Screen, Teacher}
 
   @most 50
+  # Times the large model is asked, in one turn, before it's stopped.
+  @steps 25
+  # And a sub-agent's.
+  @task_steps 15
 
   @doc "Sends `main` what to show along the way. `pending` is what was asked last time, if anything."
   def give(%{prompt: prompt} = work, main) do
@@ -15,6 +19,109 @@ defmodule Whittle.ACP.Answer do
       {_, pending} -> chosen(words, files, pending, main)
     end
   end
+
+  @doc """
+  Has the large model answer, as it writes, given what the app adds to its
+  instructions and what was said earlier in the session. `work.model` names
+  one; nil is the default. With the tools the app lends it (`work.tools`: see
+  `Whittle.ACP.Tools`), it works in steps: each time it asks for tools, they're
+  run and it carries on, for up to #{@steps}.
+  """
+  def large(%{message: message} = work, main) do
+    model = work[:model]
+
+    cond do
+      Teacher.all() == %{} ->
+        say(main, "No small model here does that. To have a large model take the rest: whittle large add NAME mlx MODEL")
+
+      Teacher.engine(model) == nil ->
+        say(main, "There's no large model called #{String.slice(to_string(model), 0, 40)}. See: whittle large")
+
+      true ->
+        tools = if Teacher.tools?(model), do: Tools.new(work[:tools] && Map.put(work.tools, :model, model), main)
+        system = Enum.join([Tools.system(tools) | List.wrap(work[:system])], "\n\n")
+        messages = [%{role: "system", content: system} | work[:history] || []] ++ [%{role: "user", content: message}]
+
+        case loop(messages, [], tools, %{model: model, steps: @steps, said: streamed(main)}, 1) do
+          {:ok, new, _} ->
+            kept(main, new)
+
+          {:stopped, new, _} ->
+            say(main, "\n\nWhittle stopped it there: that was #{@steps} steps. Say go on, and it carries on.")
+            kept(main, new)
+
+          {:error, why, _} ->
+            say(main, why)
+        end
+    end
+  end
+
+  @doc """
+  A sub-agent's answer to `prompt`: a fresh conversation on large model `model`
+  (nil is the default), with `tools`, which are the session's but `task`. Its
+  tool calls show as the session's do, and it's stopped after #{@task_steps}
+  steps. `{:ok, text, allowed}`, with what the person has always allowed by
+  now, or `{:error, why, allowed}`.
+  """
+  def task(prompt, model, tools) do
+    system =
+      Tools.system(tools) <>
+        "\n\nYou're a sub-agent, given one job. Do it, then give your answer in full: it's all that's passed back."
+
+    messages = [%{role: "system", content: system}, %{role: "user", content: prompt}]
+
+    case loop(messages, [], tools, %{model: model, steps: @task_steps, said: fn _ -> :ok end}, 1) do
+      {:ok, new, tools} -> {:ok, last(new), tools.allowed}
+      {:stopped, new, tools} -> {:ok, last(new) <> "\n\n[The task was stopped after #{@task_steps} steps.]", tools.allowed}
+      {:error, why, tools} -> {:error, why, tools.allowed}
+    end
+  end
+
+  defp last(new),
+    do: Enum.find_value(Enum.reverse(new), "", &(&1.role == "assistant" and &1.content not in [nil, ""] and &1.content))
+
+  # What it writes goes to the app as it comes, in paragraphs of their own after a tool.
+  defp streamed(main) do
+    fn
+      {:text, t} ->
+        if t =~ ~r/\S/ and Process.delete({__MODULE__, :gap}), do: say(main, "\n\n" <> t), else: say(main, t)
+
+      {:thought, t} ->
+        send(main, {:update, self(), %{sessionUpdate: "agent_thought_chunk", content: %{type: "text", text: t}}})
+    end
+  end
+
+  # Asks the model, runs the tools it asks for, and asks again, until it's done.
+  defp loop(messages, new, tools, opts, n) do
+    gap = Enum.any?(new, &(&1.role == "assistant" and (&1.content || "") =~ ~r/\S/))
+    Process.put({__MODULE__, :gap}, gap)
+
+    case Teacher.stream(messages ++ new, opts.said, Tools.offered(tools), opts.model) do
+      {:ok, %{calls: [_ | _], text: text}} when n >= opts.steps ->
+        {:stopped, new ++ [%{role: "assistant", content: text}], tools}
+
+      {:ok, %{calls: [_ | _] = calls, text: text}} when tools != nil ->
+        calls = Enum.with_index(calls, fn c, i -> %{c | id: c.id || "call-#{n}-#{i}"} end)
+        tool_calls = for c <- calls, do: %{id: c.id, type: "function", function: %{name: c.name, arguments: c.arguments || ""}}
+
+        {results, tools} =
+          Enum.map_reduce(calls, tools, fn c, tools ->
+            {said, tools} = Tools.run(c, tools)
+            {%{role: "tool", tool_call_id: c.id, content: said}, tools}
+          end)
+
+        loop(messages, new ++ [%{role: "assistant", content: text, tool_calls: tool_calls} | results], tools, opts, n + 1)
+
+      {:ok, %{text: text}} ->
+        {:ok, new ++ [%{role: "assistant", content: text}], tools}
+
+      {:error, why} ->
+        {:error, why, tools}
+    end
+  end
+
+  # What it did with its tools is kept for next time, as well as what it said.
+  defp kept(main, new), do: if(Enum.any?(new, &(&1.role == "tool")), do: send(main, {:kept, self(), new}))
 
   defp say(main, words), do: send(main, {:update, self(), ACP.text(words)})
 

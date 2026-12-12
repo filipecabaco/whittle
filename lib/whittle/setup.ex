@@ -5,9 +5,12 @@ defmodule Whittle.Setup do
   says what's missing and how big it is, asks before each download, and ends
   with things to try. Nothing is installed outside `~/.whittle`.
   """
-  alias Whittle.{Engine, Models, Preflight}
+  alias Whittle.{Engine, Models, Preflight, Teacher}
 
   @sizes %{uv: "about 20 MB", mlx: "about 400 MB", tiny: "about 1.7 GB", medium: "about 3 GB"}
+
+  # A large model setup can offer, if it's already downloaded. It downloads none.
+  @large "mlx-community/Qwen3.5-9B-MLX-4bit"
 
   # Why a size is worth the download.
   @for %{
@@ -88,7 +91,8 @@ defmodule Whittle.Setup do
       {:uv, uv_question(), fn -> get_uv(run) end},
       {:mlx, nil, fn -> said(say, "Installing MLX, #{size(:mlx)}…", fn -> mlx(run) end) end},
       {:tiny, question(:tiny), fn -> said(say, "Downloading the tiny model…", fn -> download("tiny", run) end) end},
-      {:medium, question(:medium), fn -> said(say, "Downloading the medium model…", fn -> download("medium", run) end) end}
+      {:medium, question(:medium), fn -> said(say, "Downloading the medium model…", fn -> download("medium", run) end) end},
+      {:large, large_question(), fn -> Teacher.add("qwen", "mlx", model: @large) end}
     ]
 
     ready = for p <- parts, p.ok, do: p.id
@@ -99,6 +103,7 @@ defmodule Whittle.Setup do
         id in ready -> {:cont, skipped}
         # Nothing else can be set up without uv.
         :uv in skipped -> {:cont, skipped}
+        id == :large and not (Teacher.all() == %{} and mlx?() and cached?(@large)) -> {:cont, skipped}
         question != nil and not agreed?(opts, id, question) -> {:cont, [id | skipped]}
         true -> with({:ok, done} <- fun.(), do: say.(done)) |> next(skipped)
       end
@@ -128,6 +133,16 @@ defmodule Whittle.Setup do
   defp uv_question,
     do: "uv isn't here, and it's what installs MLX. Get it from uv's GitHub releases (#{size(:uv)}) into #{bin()}? [y/N] "
 
+  defp large_question,
+    do:
+      "#{@large} is already downloaded. Have it be the large model, which takes what no small one does? It runs on MLX, started when it's wanted. [y/N] "
+
+  @doc "Whether a model is in Hugging Face's cache on this Mac."
+  def cached?(model) do
+    hub = System.get_env("HF_HUB_CACHE") || Path.join(System.get_env("HF_HOME") || Path.expand("~/.cache/huggingface"), "hub")
+    File.dir?(Path.join([hub, "models--" <> String.replace(model, "/", "--"), "snapshots"]))
+  end
+
   defp question(size), do: "Download the #{size} model (#{size(size)})? #{@for[size]} [y/N] "
 
   defp tries(skipped) do
@@ -145,13 +160,22 @@ defmodule Whittle.Setup do
 
     later =
       for id <- skipped do
-        if id == :uv, do: "whittle setup --uv, or install uv yourself: https://docs.astral.sh/uv", else: "whittle setup #{id}"
+        case id do
+          :uv -> "whittle setup --uv, or install uv yourself: https://docs.astral.sh/uv"
+          :large -> "whittle large add qwen mlx #{@large}"
+          _ -> "whittle setup #{id}"
+        end
       end
 
     Enum.join(
       ["Try these. They work offline:" | Enum.map(try, &"  #{&1}")] ++
         if(later == [], do: [], else: ["", "Not set up yet. When you want it:" | Enum.map(later, &"  #{&1}")]) ++
-        ["", "To see what's set up, and what to run next: whittle check"],
+        [
+          "",
+          "To see what's set up, and what to run next: whittle check",
+          "To have a large model take what no small one does, which is optional, name one you have: whittle large add NAME KIND MODEL",
+          "  such as: whittle large add qwen mlx #{@large}"
+        ],
       "\n"
     )
   end

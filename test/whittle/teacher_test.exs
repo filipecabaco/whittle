@@ -1,6 +1,6 @@
 defmodule Whittle.TeacherTest do
   use ExUnit.Case
-  alias Whittle.{Preflight, Teacher}
+  alias Whittle.{Engine, Engine.Served, Models, Preflight, Teacher}
 
   setup do: {:ok, dir: Whittle.TestEnv.home("teacher")}
 
@@ -21,22 +21,243 @@ defmodule Whittle.TeacherTest do
     end
   end
 
-  test "any model on this Mac will do" do
-    assert {:error, "This needs a larger model" <> _} = Teacher.ready()
-    server = start_supervised!({Bandit, plug: Server, port: 0, ip: :loopback, startup_log: false}, id: :server)
+  defp serve(plug, id) do
+    server = start_supervised!({Bandit, plug: plug, port: 0, ip: :loopback, startup_log: false}, id: id)
     {:ok, {_, port}} = ThousandIsland.listener_info(server)
-    assert {:ok, _} = Teacher.use("http://127.0.0.1:#{port}/v1/")
+    "http://127.0.0.1:#{port}/v1"
+  end
+
+  test "a large model you run is asked its model's name" do
+    assert {:error, "This needs a large model" <> said} = Teacher.ready()
+    assert said =~ "whittle large add NAME mlx MODEL"
+    assert {:ok, said} = Teacher.add("mine", "openai", at: serve(Server, :server))
+    assert said =~ "It's the default."
     assert :ok = Teacher.ready()
     assert Teacher.ask([%{role: "user", content: "hi"}]) == "got hi"
     stop_supervised!(:server)
-    assert {:error, "The larger model isn't running" <> _} = Teacher.ready()
+    assert {:error, "The large model isn't ready. Nothing answers at" <> _} = Teacher.ready()
   end
 
-  test "but nowhere else" do
-    for url <- ["https://api.example.com/v1", "http://127.0.0.1.example.com/v1", "http://a@127.0.0.1/v1", "file:///x", "x"] do
-      assert {_, {:error, "Give an address on this Mac" <> _}} = {url, Teacher.use(url)}
-      assert Teacher.url() == nil
+  test "there can be several: added, listed, made the default and removed" do
+    assert Teacher.said() =~ "None yet"
+    assert {:ok, said} = Teacher.add("qwen", "mlx", model: "mlx-community/Qwen3.5-9B-MLX-4bit")
+    assert said =~ "mlx with mlx-community/Qwen3.5-9B-MLX-4bit, at http://127.0.0.1:8093/v1. It's the default."
+    assert {:ok, said} = Teacher.add("big", "llama.cpp", model: "org/big-GGUF:Q4_K_M")
+    assert said =~ "at http://127.0.0.1:8094/v1"
+    refute said =~ "default"
+    assert {:ok, _} = Teacher.add("there", "splash", model: "org/m", port: 9100)
+    assert {:ok, _} = Teacher.add("ollama", "openai", at: "http://localhost:11434/v1", model: "qwen3.5:27b")
+
+    assert Teacher.default() == "qwen"
+    assert %{"kind" => "llama.cpp", "port" => 8094, "name" => "big"} = Teacher.engine("big")
+    assert Teacher.engine()["name"] == "qwen"
+    assert Teacher.engine("nope") == nil
+    assert Teacher.said() =~ "qwen: mlx with mlx-community/Qwen3.5-9B-MLX-4bit, at http://127.0.0.1:8093/v1 (default)"
+    assert Teacher.said() =~ ~r/there: splash with org\/m, at http:\/\/127.0.0.1:9100\/v1$/
+
+    assert {:ok, "big is the default large model."} = Teacher.make_default("big")
+    assert Teacher.default() == "big"
+    assert {:error, "There's no large model called nope" <> _} = Teacher.make_default("nope")
+    assert {:ok, "Removed big. ollama is the default now."} = Teacher.remove("big")
+    assert {:ok, "Removed qwen."} = Teacher.remove("qwen")
+    assert Map.keys(Teacher.all()) == ["ollama", "there"]
+    assert {:error, _} = Teacher.remove("qwen")
+
+    assert {:error, "Give it a short name" <> _} = Teacher.add("../x", "mlx", model: "m")
+    assert {:error, "Say which engine" <> _} = Teacher.add("x", "nope", model: "m")
+    assert {:error, "Say which model" <> _} = Teacher.add("x", "mlx")
+    assert {:error, "Give an address on this Mac" <> _} = Teacher.add("x", "openai", at: "https://example.com/v1")
+    # The small sizes are kept beside them.
+    assert {:ok, _} = Engine.put("tiny", "openai", at: "http://localhost:1/v1")
+    assert Map.keys(Engine.all()) == ["tiny"]
+    assert Map.keys(Teacher.all()) == ["ollama", "there"]
+    assert {:error, "Say which size" <> _} = Engine.put("large", "openai", at: "http://localhost:1/v1")
+  end
+
+  test "Whittle starts mlx_lm.server from its own Python, offline and sandboxed, with no key" do
+    {:ok, _} = Teacher.add("qwen", "mlx", model: "mlx-community/Qwen3.5-9B-MLX-4bit")
+    engine = Teacher.engine("qwen")
+    python = Path.join(Models.home(), "worker/.venv/bin/python")
+
+    assert Engine.start(engine) ==
+             [
+               python,
+               "-m",
+               "mlx_lm.server",
+               "--model",
+               "mlx-community/Qwen3.5-9B-MLX-4bit",
+               "--host",
+               "127.0.0.1",
+               "--port",
+               "8093"
+             ]
+
+    assert Engine.env(engine) == []
+    assert Engine.auth(engine) == []
+    serve = File.read!(Path.join(Models.priv(), "engine/serve.sh"))
+    assert serve =~ "(deny network*)"
+    assert serve =~ "HF_HUB_OFFLINE=1"
+    # Tests start /usr/bin/false in its place.
+    assert {:error, "The large model isn't ready. The model server stopped" <> _} = Teacher.ready("qwen")
+  end
+
+  test "an mlx server is only used if Whittle started it, or something it started" do
+    # Something else listening at its port: this test's own process.
+    server = start_supervised!({Bandit, plug: Server, port: 0, ip: :loopback, startup_log: false}, id: :theirs)
+    {:ok, {_, port}} = ThousandIsland.listener_info(server)
+    {:ok, _} = Teacher.add("qwen", "mlx", model: "m", port: port)
+    engine = Teacher.engine("qwen")
+    me = String.to_integer(System.pid())
+
+    assert Engine.listening(port) == [me]
+    assert Engine.own(engine, nil) == :theirs
+    assert Engine.own(engine, me + 100_000) == :theirs
+    assert Engine.own(engine, me) == :ours
+    # Started by what Whittle started.
+    {parent, _} = System.cmd("/bin/ps", ["-o", "ppid=", "-p", System.pid()])
+    assert Engine.own(engine, parent |> String.trim() |> String.to_integer()) == :ours
+    assert {:error, "The large model isn't ready. Something else is already at" <> _} = Teacher.ready("qwen")
+
+    stop_supervised!(:theirs)
+    assert Engine.own(engine, me) == :not_yet
+  end
+
+  test "only one large model Whittle starts runs at a time, and a server you run is never stopped" do
+    fake_mlx()
+    [a, b] = for _ <- 1..2, do: free_port()
+    {:ok, _} = Teacher.add("one", "mlx", model: "m", port: a)
+    {:ok, _} = Teacher.add("two", "mlx", model: "m", port: b)
+    {:ok, _} = Teacher.add("yours", "openai", at: serve(Server, :yours))
+
+    assert :ok = Teacher.ready("one")
+    assert Served.running() == ["http://127.0.0.1:#{a}/v1"]
+    assert :ok = Teacher.ready("yours")
+    assert :ok = Teacher.ready("two")
+    assert Served.running() == ["http://127.0.0.1:#{b}/v1"]
+    assert eventually(fn -> Engine.listening(a) == [] end)
+    assert Engine.listening(b) != []
+    assert :ok = Teacher.ready("yours")
+    assert :ok = Teacher.ready("two")
+    assert Teacher.said() =~ "two: mlx with m, at http://127.0.0.1:#{b}/v1 (running)"
+    GenServer.stop(Served)
+  end
+
+  # Stands in for mlx_lm.server: an HTTP server, started as serve.sh would be.
+  defp fake_mlx do
+    script = Path.join(Models.home(), "serve.sh")
+    File.mkdir_p!(Models.home())
+    File.write!(script, "#!/bin/sh\nexec /usr/bin/python3 -m http.server \"$1\" --bind 127.0.0.1\n")
+    File.chmod!(script, 0o755)
+    Application.put_env(:whittle, :serve_sh, script)
+    on_exit(fn -> Application.put_env(:whittle, :serve_sh, "/usr/bin/false") end)
+  end
+
+  test "one another Whittle of yours started is used, shown running, and stopped for another, or when removed" do
+    fake_mlx()
+    [a, b] = for _ <- 1..2, do: free_port()
+    {:ok, _} = Teacher.add("one", "mlx", model: "m", port: a)
+    {:ok, _} = Teacher.add("two", "mlx", model: "m", port: b)
+
+    # Another Whittle: started as Served starts one, but not this one's.
+    other = Whittle.Host.open(Engine.serve_sh(), ["#{a}", Engine.python(), "-m", "mlx_lm.server"], port: [:stderr_to_stdout])
+    assert eventually(fn -> Engine.listening(a) != [] and Engine.own(Teacher.engine("one")) == :ours end)
+    assert Engine.launched(a) != [] and Engine.launched(b) == []
+    assert Teacher.said() =~ "one: mlx with m, at http://127.0.0.1:#{a}/v1 (default, running)"
+    refute Teacher.said() =~ "two: mlx with m, at http://127.0.0.1:#{b}/v1 ("
+    assert [%{detail: "one (mlx, the default, running), two (mlx)"}] = for(%{id: :large} = p <- Preflight.parts(), do: p)
+    assert :ok = Teacher.ready("one")
+
+    # Starting another stops it, wherever it was started.
+    assert :ok = Teacher.ready("two")
+    assert_receive {^other, {:exit_status, _}}, 20_000
+    assert Engine.listening(a) == []
+    assert Served.running() == ["http://127.0.0.1:#{b}/v1"]
+
+    assert {:ok, "Removed two."} = Teacher.remove("two")
+    assert Served.running() == []
+    assert eventually(fn -> Engine.listening(b) == [] end)
+    assert {:ok, "Removed one. There's no large model now. Add one with: whittle large add" <> _} = Teacher.remove("one")
+    assert Teacher.default() == nil
+    GenServer.stop(Served)
+  end
+
+  test "two asks at once for different large models load one, then the other, and leave one running" do
+    fake_mlx()
+    [a, b] = for _ <- 1..2, do: free_port()
+    {:ok, _} = Teacher.add("one", "mlx", model: "m", port: a)
+    {:ok, _} = Teacher.add("two", "mlx", model: "m", port: b)
+
+    [x, y] = Task.await_many([Task.async(fn -> Teacher.ready("one") end), Task.async(fn -> Teacher.ready("two") end)], 60_000)
+    assert x == :ok and y == :ok
+    assert [url] = Served.running()
+    port = if url =~ ":#{a}/", do: a, else: b
+    gone = if port == a, do: b, else: a
+    assert eventually(fn -> Engine.listening(gone) == [] end)
+    assert Engine.listening(port) != []
+    GenServer.stop(Served)
+  end
+
+  test "names are short and lowercase, and ports never clash" do
+    assert {:error, "Give it a short name" <> _} = Teacher.add("Qwen", "mlx", model: "m")
+    assert {:error, "Give it a short name" <> _} = Teacher.add(String.duplicate("a", 33), "mlx", model: "m")
+
+    assert {:error, "--at and --key-from are for a server you run" <> _} =
+             Teacher.add("q", "mlx", model: "m", at: "http://localhost:1/v1")
+
+    # A size someone moved to 8093 isn't given to a large model.
+    assert {:ok, _} = Engine.put("tiny", "llama.cpp", model: "org/m", port: 8093)
+    assert {:ok, said} = Teacher.add("q", "mlx", model: "m")
+    assert said =~ ":8094/v1"
+    assert {:error, "Port 8094 is taken" <> _} = Teacher.add("r", "llama.cpp", model: "m", port: 8094)
+    assert {:error, "Port 8094 is taken" <> _} = Engine.put("medium", "splash", model: "m", port: 8094)
+    # Nor one where a server you run is.
+    assert {:ok, _} = Teacher.add("o", "openai", at: "http://localhost:8095/v1")
+    assert {:ok, said} = Teacher.add("r", "mlx", model: "m")
+    assert said =~ ":8096/v1"
+    assert {:error, "Port 8095 is taken" <> _} = Teacher.add("s", "mlx", model: "m", port: 8095)
+    # Servers you run may share one.
+    assert {:ok, _} = Teacher.add("p", "openai", at: "http://localhost:8095/v1", model: "other")
+    # Adding one again keeps its own port.
+    assert {:ok, said} = Teacher.add("q", "mlx", model: "m2", port: 8094)
+    assert said =~ "m2, at http://127.0.0.1:8094/v1"
+  end
+
+  defp free_port do
+    {:ok, s} = :gen_tcp.listen(0, ip: {127, 0, 0, 1})
+    {:ok, port} = :inet.port(s)
+    :gen_tcp.close(s)
+    port
+  end
+
+  defp eventually(fun, n \\ 50) do
+    cond do
+      fun.() -> true
+      n == 0 -> false
+      true -> Process.sleep(100) && eventually(fun, n - 1)
     end
+  end
+
+  test "the one large model there was, or where whittle teacher said it was, is read once, as the default", %{dir: dir} do
+    Models.write_json(Path.join(dir, "teacher.json"), %{url: "http://localhost:8080/v1"})
+    assert %{"kind" => "openai", "at" => "http://localhost:8080/v1", "name" => "large"} = Teacher.engine()
+    assert Teacher.default() == "large"
+    refute File.exists?(Path.join(dir, "teacher.json"))
+
+    # The single large engine of before.
+    Models.write_json(Path.join(dir, "engines.json"), %{
+      tiny: %{kind: "openai", at: "http://localhost:1/v1"},
+      large: %{kind: "llama.cpp", model: "org/big", port: 8093}
+    })
+
+    Models.write_json(Path.join(dir, "teacher.json"), %{url: "http://localhost:8080/v1"})
+    assert %{"large" => %{"kind" => "llama.cpp", "model" => "org/big"}} = Teacher.all()
+    assert Teacher.default() == "large"
+    assert Map.keys(Engine.all()) == ["tiny"]
+    refute File.exists?(Path.join(dir, "teacher.json"))
+    assert %{"default" => "large", "large" => %{"large" => _}} = stored = Models.read_json(Path.join(dir, "engines.json"), %{})
+    # Once only.
+    assert Map.keys(Teacher.all()) == ["large"]
+    assert Models.read_json(Path.join(dir, "engines.json"), %{}) == stored
   end
 
   test "notices another large model" do
@@ -48,21 +269,28 @@ defmodule Whittle.TeacherTest do
   end
 
   test "a model that needs a larger one asks it" do
-    alias Whittle.{Harness, Models, Writer}
+    alias Whittle.{Harness, Writer}
     m = %{"name" => "r", "kind" => "writer", "size" => "large", "instructions" => "x"}
     assert Models.base(m) == Models.larger()
-    assert {:error, "This needs a larger model" <> _} = Writer.write(nil, m, "hi")
+    assert {:error, "This needs a large model" <> _} = Writer.write(nil, m, "hi")
 
-    server = start_supervised!({Bandit, plug: Server.Echo, port: 0, ip: :loopback, startup_log: false}, id: :echo)
-    {:ok, {_, port}} = ThousandIsland.listener_info(server)
-    Teacher.use("http://127.0.0.1:#{port}/v1")
+    Teacher.add("echo", "openai", at: serve(Server.Echo, :echo))
 
     assert {:ok, text} =
              Harness.asking(nil, %{model: Models.larger(), instructions: "be brief", examples: [["a", "b"]]}).("hi", nil)
 
     assert text == "system:be brief|user:a|assistant:b|user:hi"
     stop_supervised!(:echo)
-    assert {:error, "The larger model isn't running" <> _} = Writer.write(nil, m, "hi")
+    assert {:error, "The large model isn't ready" <> _} = Writer.write(nil, m, "hi")
+  end
+
+  test "it answers as it writes" do
+    Teacher.add("big", "openai", at: serve(Server.Stream, :stream), model: "big")
+    me = self()
+    assert {:ok, %{text: "Hello", calls: []}} = Teacher.stream([%{role: "user", content: "hi"}], &send(me, &1))
+    assert_received {:thought, "hmm"}
+    assert_received {:text, "Hel"}
+    assert_received {:text, "lo"}
   end
 
   defmodule Server.Echo do
@@ -77,6 +305,25 @@ defmodule Whittle.TeacherTest do
       conn
       |> put_resp_content_type("application/json")
       |> send_resp(200, JSON.encode!(%{choices: [%{message: %{content: said}}]}))
+    end
+  end
+
+  # Sends its answer in parts, as a server does when asked to stream, split anywhere.
+  defmodule Server.Stream do
+    import Plug.Conn
+    def init(opts), do: opts
+    def call(%{path_info: ["v1", "models"]} = conn, opts), do: Whittle.TeacherTest.Server.call(conn, opts)
+
+    def call(conn, _) do
+      {:ok, body, conn} = read_body(conn)
+      %{"stream" => true, "model" => "big"} = JSON.decode!(body)
+      conn = conn |> put_resp_content_type("text/event-stream") |> send_chunked(200)
+      part = &"data: #{JSON.encode!(%{choices: [%{delta: &1}]})}\n\n"
+      all = part.(%{reasoning_content: "hmm"}) <> part.(%{content: "Hel"}) <> part.(%{content: "lo"}) <> "data: [DONE]\n\n"
+      {a, b} = String.split_at(all, 30)
+      {:ok, conn} = chunk(conn, a)
+      {:ok, conn} = chunk(conn, b)
+      conn
     end
   end
 end

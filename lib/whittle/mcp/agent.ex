@@ -4,15 +4,14 @@ defmodule Whittle.MCP.Agent do
   editor does over ACP, so it spends none of its own tokens on it.
 
   It's `Whittle.ACP` underneath, run in this process. A small model takes the
-  task if one does it, and Pi with the local large model takes the rest, in the
-  folder given. What would change something, or start the large model, is put
-  to the person through MCP elicitation. A client that can't ask them gets a no.
+  task if one does it, in the folder given. What it would change, or a look
+  online or at your accounts, is put to the person through MCP elicitation, and
+  a client that can't ask them gets a no.
 
-  Here, unlike in `whittle acp`, the task comes from another model and nobody
-  watches Pi work, so Pi only runs when `WHITTLE_PI` names a sandboxed one, such
-  as `pi-local`. Plain `pi` isn't used.
+  The rest goes to the large model, which is given the task's words and nothing
+  else: no folder, no tools. It only answers, so there's nothing to ask first.
   """
-  alias Whittle.{ACP, ACP.Pi, Decide, Kit, Runner}
+  alias Whittle.{ACP, Decide, Kit, Runner, Teacher}
 
   # Models that run commands, yet need nothing but this Mac, and nothing of the folder's.
   @offline ~w(mac bluetooth docker k8s timezone schedule)
@@ -21,7 +20,7 @@ defmodule Whittle.MCP.Agent do
   Runs one task. `io` has `:elicit`, given a message and returning whether the
   person agreed, `:progress`, given a line about what's happening, and `:line`,
   given what the client says meanwhile, which returns `:cancel` to stop. Options
-  are for tests: `:pi`, `:sort` and `:answer`.
+  are for tests: `:sort`, `:answer` and `:large`.
   """
   def run(args, io, opts \\ [])
 
@@ -29,35 +28,29 @@ defmodule Whittle.MCP.Agent do
     sort = Keyword.get(opts, :sort, &Runner.sort/1)
 
     with {:ok, folder} <- place(folder),
-         {:ok, folders} <- places(args["folders"]),
          {:ok, model} <- model(args["model"], task, sort) do
+      # "large" is the default. The others go by name.
+      named = if model not in [nil, "large"] and is_map_key(Teacher.all(), model), do: model
+      large? = model in [nil, "large"] or named != nil
+
       cond do
-        is_binary(args["model"]) and args["model"] != "large" and not match?({:ok, _}, Whittle.Models.find(args["model"])) ->
-          {:error, "There's no small model called #{String.slice(args["model"], 0, 50)}."}
+        not large? and not match?({:ok, _}, Whittle.Models.find(model)) ->
+          {:error, "There's no small model called #{String.slice(model, 0, 50)}."}
 
-        # Another model chose the task, and nobody's watching Pi, so it only runs sandboxed.
-        model in [nil, "large"] and System.get_env("WHITTLE_PI", "") == "" ->
+        large? and Teacher.engine(named) == nil ->
           {:error,
-           "That needs Pi, and here Pi only runs sandboxed: set WHITTLE_PI to a sandboxed Pi, such as pi-local. " <>
-             "Plain pi isn't used for another agent's tasks."}
-
-        # Only asked when it's needed, as it starts a program.
-        model in [nil, "large"] and not Keyword.get_lazy(opts, :pi, &Pi.ready?/0) ->
-          {:error, "No small model does that, and Pi isn't installed for the rest. Do it yourself."}
-
-        model in [nil, "large"] and not io.elicit.(consent(task, folder, folders)) ->
-          {:error, "The person said no to handing that to the local agent."}
+           "No small model does that, and there's no large model for the rest. Do it yourself. " <>
+             "The person can add one with: whittle large add NAME mlx MODEL"}
 
         # Whoever asks is another model, so going online, using an account or running Git in the folder is for the person to agree to.
-        model not in [nil, "large"] and kit?(model) and not io.elicit.(asked(model, task, folder)) ->
+        not large? and kit?(model) and not io.elicit.(asked(model, task, folder)) ->
           {:error, "The person said no to the #{model} model doing that."}
 
         true ->
-          large? = model in [nil, "large"]
-          prompt = if large?, do: "/large " <> task, else: "/#{model} " <> task
+          prompt = if large?, do: "/large#{if named, do: ":" <> named} " <> task, else: "/#{model} " <> task
           me = self()
-          acp = ACP.new(&send(me, {:acp, &1}), Keyword.get(opts, :answer, &ACP.Answer.give/2), pi: large?, sort: sort)
-          work(acp, folder, folders, prompt, io, if(large?, do: "pi", else: model))
+          acp = ACP.new(&send(me, {:acp, &1}), Keyword.get(opts, :answer, &ACP.Answer.give/2), sort: sort, large: opts[:large])
+          work(acp, folder, prompt, io, if(large?, do: named || "large", else: model))
       end
     end
   end
@@ -94,23 +87,6 @@ defmodule Whittle.MCP.Agent do
     end
   end
 
-  defp places(nil), do: {:ok, []}
-
-  defp places(list) when is_list(list) do
-    Enum.reduce_while(list, {:ok, []}, fn
-      "/" <> _ = d, {:ok, done} ->
-        case place(d) do
-          {:ok, d} -> {:cont, {:ok, done ++ [d]}}
-          error -> {:halt, error}
-        end
-
-      _, done ->
-        {:cont, done}
-    end)
-  end
-
-  defp places(_), do: {:error, "Give other folders as a list of full paths."}
-
   # Each link on the way is followed, so what's shown is where it works.
   defp real(path), do: path |> Path.expand() |> Path.split() |> tl() |> follow("/", 0)
 
@@ -126,13 +102,6 @@ defmodule Whittle.MCP.Agent do
     end
   end
 
-  defp consent(task, folder, folders) do
-    also = if folders == [], do: "", else: " It's also told of #{Enum.join(folders, ", ")}."
-
-    "Another agent wants Whittle's local agent (Pi, with the large model on this Mac) to work in #{folder}.#{also} " <>
-      "It can change files there. The task:\n\n#{shown(task)}"
-  end
-
   defp asked(model, task, folder) do
     "Another agent wants Whittle's #{model} model to do this, in #{folder}. " <>
       "It can go online, use your accounts, or run programs there. The task:\n\n#{shown(task)}"
@@ -142,10 +111,10 @@ defmodule Whittle.MCP.Agent do
   defp shown(task),
     do: task |> String.slice(0, 600) |> String.replace(~r/\p{Cf}|(?![\n\t])\p{Cc}/u, "") |> String.replace(~r/\n{3,}/, "\n\n")
 
-  defp work(acp, folder, folders, prompt, io, by) do
+  defp work(acp, folder, prompt, io, by) do
     acp = say(acp, 1, "initialize", %{protocolVersion: 1, clientCapabilities: %{}})
     {_, acp, _} = until(acp, 1, io, [])
-    acp = say(acp, 2, "session/new", %{cwd: folder, mcpServers: [], additionalDirectories: folders})
+    acp = say(acp, 2, "session/new", %{cwd: folder, mcpServers: []})
 
     case until(acp, 2, io, []) do
       {%{"result" => %{"sessionId" => session}}, acp, _} ->
@@ -191,9 +160,6 @@ defmodule Whittle.MCP.Agent do
         if io.line.(line) == :cancel, do: until(cancel(acp), id, io, updates), else: until(acp, id, io, updates)
 
       message when is_tuple(message) and elem(message, 0) in [:update, :ask, :pending, :EXIT] ->
-        until(ACP.handle(message, acp), id, io, updates)
-
-      {port, _} = message when is_port(port) ->
         until(ACP.handle(message, acp), id, io, updates)
     after
       # Nothing at all for this long, and it's stuck.

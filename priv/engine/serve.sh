@@ -1,8 +1,9 @@
 #!/bin/sh
 # Starts a model server for Whittle (serve.sh PORT PROGRAM ARGS...), offline:
 # it may listen at its own address on this Mac, and reach nothing at all.
-# Its key comes in the environment (LLAMA_API_KEY or SPLASH_API_KEY), which is
-# passed on as it is: on the command line, `ps` would show it to anyone.
+# It's llama-server, splash, or mlx_lm.server in Whittle's own Python. A key
+# comes in the environment (LLAMA_API_KEY or SPLASH_API_KEY), which is passed
+# on as it is: on the command line, `ps` would show it to anyone.
 port="$1"
 shift
 case "$port" in *[!0-9]*|"") exit 64 ;; esac

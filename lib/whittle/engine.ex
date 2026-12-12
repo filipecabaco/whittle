@@ -1,31 +1,45 @@
 defmodule Whittle.Engine do
   @moduledoc """
-  What runs the small models. MLX, through Whittle's own Python, is the default,
-  and the only one that trains, so a trained model always runs there. Each size
-  can be run by something else instead:
+  What runs each model. MLX, through Whittle's own Python, is the default for
+  the small sizes, run in-process, and the only one that trains, so a trained
+  model always runs there. Each size can be run by something else instead, and
+  so is each large model (see `Whittle.Teacher`):
 
-    * `llama.cpp` or `splash`: Whittle starts the server when it's wanted,
-      offline and reaching nothing but its own address on this Mac, and stops it
-      after 15 idle minutes. `model` is what the server is told to load.
+    * `llama.cpp`, `splash` or `mlx` (`mlx_lm.server`, in Whittle's own
+      Python): Whittle starts the server when it's wanted, offline and reaching
+      nothing but its own address on this Mac, and stops it after 15 idle
+      minutes. `model` is what the server is told to load.
     * `openai`: any server already running behind an OpenAI-style address on
       this Mac, such as Ollama, LM Studio or vLLM. If it wants a key, `--key-from
       FILE` says where it's kept.
 
-  They're kept in `~/.whittle/engines.json`, by size.
+  They're kept in `~/.whittle/engines.json`: the small sizes by size, and the
+  large models under `large`, by name.
 
-  Anyone on this Mac can listen at 127.0.0.1, so a server Whittle starts needs a
-  key, made once in `~/.whittle/engine-key`, which only you can read. It's given
-  to the server in its environment (`LLAMA_API_KEY`, `SPLASH_API_KEY`), never
-  on its command line, where `ps` shows it to everyone. Every request carries
-  it, and a server at that address that answers without it isn't used.
+  Anyone on this Mac can listen at 127.0.0.1, so a server Whittle starts must be
+  Whittle's. llama.cpp and splash get a key, made once in
+  `~/.whittle/engine-key`, which only you can read. It's given to the server in
+  its environment (`LLAMA_API_KEY`, `SPLASH_API_KEY`), never on its command
+  line, where `ps` shows it to everyone. Every request carries it, and a server
+  at that address that answers without it isn't used. `mlx_lm.server` takes no
+  key, so it's owned by process instead: it's used only if what listens at its
+  port was started by a Whittle of yours, through `priv/until_closed.sh` and
+  `serve.sh` with that port. Another user can't pass for you, and you are
+  already trusted with everything Whittle has.
   """
   alias Whittle.{Engine.OpenAI, Engine.Served, Models}
 
   @kinds ~w(mlx llama.cpp splash openai)
   @ports %{"tiny" => 8091, "medium" => 8092}
 
-  @doc "Each size that doesn't run on MLX, and what it runs on."
-  def all, do: Models.read_json(file(), %{})
+  @doc "Each small size that doesn't run on MLX, and what it runs on."
+  def all, do: Map.take(stored(), Map.keys(@ports))
+
+  @doc "All of `engines.json`: the sizes, and the large models."
+  def stored, do: Models.read_json(file(), %{})
+
+  @doc "Keeps all of `engines.json`."
+  def store(all), do: Models.write_json(file(), all)
 
   @doc """
   Has `size` run on `kind`. Options: `:model`, what the server loads (or, for
@@ -33,39 +47,79 @@ defmodule Whittle.Engine do
   the file with its key, and `:port`.
   """
   def put(size, kind, opts \\ []) do
-    sizes = Map.keys(@ports)
+    cond do
+      not is_map_key(@ports, size) ->
+        {:error, "Say which size: #{@ports |> Map.keys() |> Enum.join(" or ")}. Large models are set with: whittle large add"}
+
+      kind == "mlx" ->
+        save(Map.delete(stored(), size), "#{size} runs on MLX.")
+
+      true ->
+        with {:ok, engine} <- build(kind, Keyword.put_new(opts, :port, @ports[size])),
+             :ok <- free(engine, size),
+             do: save(Map.put(stored(), size, engine), "#{size} runs on #{describe(engine)}.")
+    end
+  end
+
+  @doc """
+  The ports on this Mac the engines in `engines.json` use, all but `except`'s:
+  a size, or `{:large, name}`. With `started: true`, only those Whittle starts.
+  """
+  def ports(except \\ nil, opts \\ []) do
+    sizes = for {size, %{} = e} <- all(), size != except, do: e
+    large = for {name, %{} = e} <- Whittle.Teacher.all(), {:large, name} != except, do: e
+    for e <- sizes ++ large, !opts[:started] or start(e) != nil, port = port(e), do: port
+  end
+
+  @doc """
+  `:ok` unless a server Whittle starts would share a port with another model,
+  or why. Servers you run may share one. `self` is as for `ports/1`.
+  """
+  def free(engine, self) do
+    if port(engine) in ports(self, started: start(engine) == nil),
+      do: {:error, "Port #{port(engine)} is taken by another model. Give it another with --port N."},
+      else: :ok
+  end
+
+  defp port(%{"at" => at}), do: URI.parse(at).port
+  defp port(%{"port" => port}) when is_integer(port), do: port
+  defp port(_), do: nil
+
+  @doc "An engine from what was said, checked: `{:ok, engine}` or `{:error, why}`."
+  def build(kind, opts) do
     key_from = if opts[:key_from] && kind == "openai", do: Path.expand(opts[:key_from])
 
     engine =
-      %{"kind" => kind, "model" => opts[:model], "at" => opts[:at], "port" => opts[:port] || @ports[size], "key_from" => key_from}
+      %{"kind" => kind, "model" => opts[:model], "at" => opts[:at], "port" => opts[:port], "key_from" => key_from}
       |> Map.reject(fn {_, v} -> v in [nil, ""] end)
 
     cond do
-      size not in sizes ->
-        {:error, "Say which size: #{Enum.join(sizes, " or ")}."}
-
       kind not in @kinds ->
         {:error, "Say which engine: #{Enum.join(@kinds, ", ")}."}
-
-      kind == "mlx" ->
-        save(Map.delete(all(), size), "#{size} runs on MLX.")
 
       kind == "openai" and not local?(engine["at"]) ->
         {:error, "Give an address on this Mac, such as --at http://localhost:1234/v1."}
 
-      kind in ~w(llama.cpp splash) and engine["model"] == nil ->
-        {:error, "Say which model it loads, such as unsloth/Qwen3.5-0.8B-GGUF:Q8_0."}
+      kind != "openai" and (opts[:at] || opts[:key_from]) != nil ->
+        {:error, "--at and --key-from are for a server you run (openai). Whittle starts #{kind} itself: give it --port N."}
+
+      kind != "openai" and engine["model"] == nil ->
+        {:error,
+         "Say which model it loads, such as unsloth/Qwen3.5-0.8B-GGUF:Q8_0, or mlx-community/Qwen3.5-9B-MLX-4bit for mlx."}
+
+      not (is_nil(engine["port"]) or engine["port"] in 1024..65535) ->
+        {:error, "Give a port from 1024 to 65535."}
 
       key_from != nil and not File.regular?(key_from) ->
         {:error, "There's no file at #{key_from}."}
 
       true ->
-        save(Map.put(all(), size, engine), "#{size} runs on #{describe(engine)}.")
+        {:ok, engine}
     end
   end
 
   defp save(all, said) do
-    Models.write_json(file(), all)
+    store(all)
     {:ok, said}
   end
 
@@ -75,9 +129,10 @@ defmodule Whittle.Engine do
     Enum.map_join(Map.keys(@ports), "\n", fn size -> "#{size}: #{if e = all[size], do: describe(e), else: "MLX"}" end)
   end
 
-  defp describe(%{"kind" => "openai", "key_from" => file} = e), do: "the server at #{e["at"]}, with the key in #{file}"
-  defp describe(%{"kind" => "openai"} = e), do: "the server at #{e["at"]}"
-  defp describe(e), do: "#{e["kind"]} with #{e["model"]}, at #{at(e)}"
+  @doc "What runs it, in words."
+  def describe(%{"kind" => "openai", "key_from" => file} = e), do: "the server at #{e["at"]}, with the key in #{file}"
+  def describe(%{"kind" => "openai"} = e), do: "the server at #{e["at"]}"
+  def describe(e), do: "#{e["kind"]} with #{e["model"]}, at #{at(e)}"
 
   @doc """
   Where a request goes: `{:server, engine}`, or `:mlx` for training, a trained
@@ -110,7 +165,16 @@ defmodule Whittle.Engine do
   def start(%{"kind" => "splash", "model" => model, "port" => port}),
     do: ["splash", "serve", "--model", model, "--host", "127.0.0.1", "--port", "#{port}", "--offline", "--no-webui"]
 
+  def start(%{"kind" => "mlx", "model" => model, "port" => port}),
+    do: [python(), "-m", "mlx_lm.server", "--model", model, "--host", "127.0.0.1", "--port", "#{port}"]
+
   def start(_), do: nil
+
+  @doc "Whittle's own Python, where MLX is."
+  def python, do: Path.join(Models.home(), "worker/.venv/bin/python")
+
+  # Those Whittle starts with its key. mlx_lm.server takes none.
+  defp keyed?(engine), do: engine["kind"] in ~w(llama.cpp splash)
 
   @doc "The key the servers Whittle starts want."
   def key, do: Models.secret("engine-key")
@@ -123,7 +187,7 @@ defmodule Whittle.Engine do
   @doc "What a request to it carries: Whittle's key for one it starts, or the one in `key_from`."
   def auth(engine) do
     cond do
-      start(engine) ->
+      keyed?(engine) ->
         [auth: {:bearer, key()}]
 
       file = engine["key_from"] ->
@@ -138,12 +202,35 @@ defmodule Whittle.Engine do
   end
 
   @doc """
-  Whether the server at the address of one Whittle starts is Whittle's: it must
-  turn away a request without the key, and one with the wrong key, and take one
-  with it. `:ours`, `:theirs` when it isn't (someone else got to the address
-  first), or `:not_yet` when nothing there is ready to say.
+  Whether the server at the address of one Whittle starts is Whittle's: `:ours`,
+  `:theirs` when it isn't (someone else got to the address first), or `:not_yet`
+  when nothing there is ready to say.
+
+  llama.cpp and splash must turn away a request without the key, and one with
+  the wrong key, and take one with it. For `mlx`, whatever listens at its port
+  must be `pid`, the program Whittle started, or a program it started. With no
+  `pid`, anything listening there is someone else's.
   """
-  def own(engine) do
+  def own(engine, pid \\ nil)
+
+  def own(%{"kind" => "mlx"} = engine, pid) do
+    case listening(engine["port"]) do
+      [] ->
+        :not_yet
+
+      found ->
+        table = processes()
+        parents = Enum.reject([pid | launched(engine["port"], table)], &is_nil/1)
+
+        cond do
+          not Enum.all?(found, &from?(&1, parents, table)) -> :theirs
+          answers?(at(engine)) -> :ours
+          true -> :not_yet
+        end
+    end
+  end
+
+  def own(engine, _) do
     wrong = Base.encode16(:crypto.strong_rand_bytes(24), case: :lower)
 
     with :refused <- knock(engine, nil),
@@ -182,6 +269,91 @@ defmodule Whittle.Engine do
       {:ok, %{status: s}} when s in [401, 403] -> :refused
       {:ok, %{status: s}} when s < 500 -> :let_in
       _ -> :none
+    end
+  end
+
+  @doc "The processes listening at a port on this Mac."
+  def listening(port) do
+    case System.cmd("/usr/sbin/lsof", ["-nP", "-t", "-iTCP:#{port}", "-sTCP:LISTEN"], stderr_to_stdout: true) do
+      {out, 0} -> for line <- String.split(out), {pid, ""} <- [Integer.parse(line)], do: pid
+      _ -> []
+    end
+  end
+
+  @doc """
+  Whether process `pid` is `parent` (or one of a list of them), or was started
+  by it, or by one it started.
+  """
+  def from?(pid, parent, table \\ processes())
+  def from?(pid, parent, table) when not is_list(parent), do: from?(pid, [parent], table)
+
+  def from?(pid, parents, table) do
+    pid
+    |> Stream.iterate(&(table[&1] && table[&1].ppid))
+    |> Enum.take(20)
+    |> Enum.take_while(&(&1 not in [nil, 0, 1]))
+    |> Enum.any?(&(&1 in parents))
+  end
+
+  # Every process on this Mac: its parent, who runs it, and its command line.
+  defp processes do
+    {out, _} = System.cmd("/bin/ps", ["-axww", "-o", "pid=,ppid=,uid=,command="])
+
+    for line <- String.split(out, "\n", trim: true),
+        [p, pp, uid, command] <- [String.split(String.trim(line), ~r/\s+/, parts: 4)],
+        {p, ""} <- [Integer.parse(p)],
+        {pp, ""} <- [Integer.parse(pp)],
+        into: %{},
+        do: {p, %{ppid: pp, uid: uid, command: command}}
+  end
+
+  @doc """
+  Your processes, in any Whittle, that started a model server at `port`:
+  `until_closed.sh` running `serve.sh PORT`. The server is their child while it
+  loads and runs.
+  """
+  def launched(port, table \\ processes()) do
+    me = "#{File.stat!(System.user_home!()).uid}"
+    launcher = launcher(port)
+    for {pid, p} <- table, p.uid == me, String.contains?(p.command, launcher), do: pid
+  end
+
+  defp launcher(port), do: "#{Path.join(Models.priv(), "until_closed.sh")} none #{serve_sh()} #{port} "
+
+  @doc "What starts a model server. Tests put something harmless here, so no real one is started."
+  def serve_sh, do: Application.get_env(:whittle, :serve_sh, Path.join(Models.priv(), "engine/serve.sh"))
+
+  @doc """
+  Stops the model server any Whittle of yours started at `port`, loaded or
+  loading. Its `until_closed.sh` ends then, and the Whittle that started it
+  sees it stop. Says which processes were told to.
+  """
+  def halt(port) do
+    table = processes()
+    launchers = launched(port, table)
+    launcher = launcher(port)
+
+    # until_closed.sh's watcher is a launcher too: what it runs isn't the server.
+    for {pid, p} <- table,
+        p.ppid in launchers,
+        table[p.ppid].ppid not in launchers,
+        not String.contains?(p.command, launcher) do
+      # It leads its own process group, so whatever it started goes too.
+      System.cmd("/bin/kill", ["-TERM", "--", "-#{pid}"], stderr_to_stdout: true)
+      pid
+    end
+  end
+
+  @doc """
+  Whether it's running. One Whittle starts: whether this Whittle has it
+  (`running`, the addresses it has), or any of yours has started it. One you
+  run: whether it answers.
+  """
+  def running?(engine, running \\ []) do
+    cond do
+      start(engine) == nil -> answers?(at(engine))
+      at(engine) in running -> true
+      true -> launched(engine["port"]) != []
     end
   end
 

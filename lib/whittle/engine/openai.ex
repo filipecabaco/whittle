@@ -133,6 +133,84 @@ defmodule Whittle.Engine.OpenAI do
     end
   end
 
+  @doc """
+  The same, for an answer as it's written. `said` is given each part, as
+  `{:text, words}`, or `{:thought, words}` from a model that thinks first.
+  Returns `{:ok, %{text: all_it_wrote, calls: tool_calls}}`, each call put
+  together from its parts as `%{id, name, arguments}`, or `{:error, why}`.
+  """
+  def stream(url, body, req, said) do
+    into = fn {:data, data}, {r, resp} ->
+      if resp.status == 200 do
+        [rest | lines] = (Req.Response.get_private(resp, :rest, "") <> data) |> String.split("\n") |> Enum.reverse()
+        got = {Req.Response.get_private(resp, :text, []), Req.Response.get_private(resp, :calls, %{})}
+
+        {text, calls} =
+          for line <- Enum.reverse(lines), part <- part(line), reduce: got do
+            {text, calls} ->
+              case part do
+                {:call, i, delta} ->
+                  {text, Map.update(calls, i, call(%{id: nil, name: nil, arguments: ""}, delta), &call(&1, delta))}
+
+                {kind, words} ->
+                  said.(part)
+                  {if(kind == :text, do: [text | words], else: text), calls}
+              end
+          end
+
+        resp = resp |> Req.Response.put_private(:rest, rest) |> Req.Response.put_private(:text, text)
+        {:cont, {r, Req.Response.put_private(resp, :calls, calls)}}
+      else
+        {:cont, {r, %{resp | body: resp.body <> data}}}
+      end
+    end
+
+    opts = [json: Map.put(body, :stream, true), retry: false, redirect: false, receive_timeout: 300_000, into: into]
+
+    case Req.post(url <> "/chat/completions", Keyword.merge(opts, req)) do
+      {:ok, %{status: 200} = resp} ->
+        calls = resp |> Req.Response.get_private(:calls, %{}) |> Enum.sort() |> Enum.map(&elem(&1, 1))
+        {:ok, %{text: IO.iodata_to_binary(Req.Response.get_private(resp, :text, [])), calls: calls}}
+
+      {:ok, %{status: status, body: said}} ->
+        {:error, "the model server said #{status}: #{why(decoded(said))}"}
+
+      {:error, _} ->
+        {:error, "the model server didn't answer"}
+    end
+  end
+
+  # A call comes in parts: its id and name first, then its arguments a bit at a time.
+  defp call(acc, delta) do
+    f = delta["function"] || %{}
+    %{id: acc.id || delta["id"], name: acc.name || f["name"], arguments: acc.arguments <> (f["arguments"] || "")}
+  end
+
+  defp part("data: " <> json) do
+    case JSON.decode(json) do
+      {:ok, %{"choices" => [%{"delta" => delta} | _]}} ->
+        words =
+          for {key, kind} <- [{"reasoning_content", :thought}, {"content", :text}],
+              text = delta[key],
+              is_binary(text) and text != "",
+              do: {kind, text}
+
+        words ++ for(%{} = c <- List.wrap(delta["tool_calls"]), do: {:call, c["index"] || 0, c})
+
+      _ ->
+        []
+    end
+  end
+
+  defp part(_), do: []
+
+  defp decoded(said) do
+    case JSON.decode(said) do
+      {:ok, m} -> m
+      _ -> said
+    end
+  end
+
   defp why(%{"error" => %{"message" => m}}) when is_binary(m), do: String.slice(m, 0, 300)
   defp why(%{"error" => m}) when is_binary(m), do: String.slice(m, 0, 300)
   defp why(said) when is_binary(said), do: String.slice(said, 0, 300)

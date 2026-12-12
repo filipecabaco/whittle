@@ -72,7 +72,7 @@ Every model has one: what it's reminded of, how each answer's checked, and what'
 
 ## Agreeing is for the person
 
-Don't agree for them: no answering `whittle add` or `whittle connect` yourself, no sending `yes`, `allow`, `online` or `connect` to Whittle's port, no editing `allowed.json` or `added.json`, and no reading `pi-key`. Don't train a model unless they've said to.
+Don't agree for them: no answering `whittle add` or `whittle connect` yourself, no editing `added.json`, and no reading Whittle's keys. Don't train a model unless they've said to.
 
 ## Before you say it's done
 

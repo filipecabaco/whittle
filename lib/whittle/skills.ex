@@ -146,6 +146,57 @@ defmodule Whittle.Skills do
     end)
   end
 
+  @doc "Where an agent's skills are kept, in each folder it works in and at home, in the order they're looked in."
+  def places, do: @places
+
+  @doc """
+  The skills an agent can use, from the `SKILL.md` files found in
+  `.agents/skills`, `.claude/skills` and `.pi/agent/skills` under its folders
+  and the home folder, each as `{file, text}`, as `%{name, description, dir}`.
+
+  They're given in this order, and the first of a name wins: the session's
+  folders, as given (its own first), then home; in each, `.agents`, `.claude`,
+  then `.pi`; and in one place, by folder name. So a project's skill wins over
+  one at home. `Whittle.ACP.SkillFinder` finds and reads them through the app.
+  """
+  def pick(read) do
+    for {file, text} <- read,
+        about = about(text),
+        name = about["name"] || file |> Path.dirname() |> Path.basename(),
+        reduce: [] do
+      acc ->
+        if Enum.any?(acc, &(&1.name == name)),
+          do: acc,
+          else: acc ++ [%{name: name, description: String.slice(about["description"] || "", 0, 400), dir: Path.dirname(file)}]
+    end
+  end
+
+  @doc "What a SKILL.md's frontmatter says, such as its name and description."
+  def about(text) do
+    case Regex.run(~r/\A---\r?\n(.*?)\r?\n---/s, text) do
+      [_, front] ->
+        front
+        |> String.split(~r/\r?\n/)
+        |> Enum.chunk_while(nil, &field/2, &{:cont, &1, nil})
+        |> Enum.reject(&is_nil/1)
+        |> Map.new(fn {k, lines} ->
+          {k, lines |> Enum.reverse() |> Enum.join(" ") |> String.trim() |> String.trim("\"") |> String.trim("'")}
+        end)
+
+      _ ->
+        %{}
+    end
+  end
+
+  # A key starts a field. Indented lines after it, as in `description: >`, are more of it.
+  defp field(line, acc) do
+    case Regex.run(~r/\A([a-zA-Z][\w-]*):\s*(.*)\z/, line) do
+      [_, k, v] -> {:cont, acc, {k, if(v in [">", "|", ">-", "|-"], do: [], else: [v])}}
+      nil when acc != nil -> {:cont, {elem(acc, 0), [String.trim(line) | elem(acc, 1)]}}
+      nil -> {:cont, acc}
+    end
+  end
+
   def remove(name) do
     cond do
       not (name?(name) and File.dir?(Path.join(dir(), name))) ->

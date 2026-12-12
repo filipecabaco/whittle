@@ -1,12 +1,15 @@
 defmodule Whittle.Engine.Served do
   @moduledoc """
   The model servers Whittle starts, by address: started when first wanted, and
-  closed after 15 idle minutes, or when Whittle stops. Each is given Whittle's
-  key, and only a server that wants it is used: one at that address that answers
-  without it is someone else's, and is sent nothing. See `Whittle.Engine`.
+  closed after 15 idle minutes, or when Whittle stops. Only a server that's
+  Whittle's is used: one at that address that isn't is someone else's, and is
+  sent nothing. See `Whittle.Engine`.
+
+  Only one large model Whittle starts runs at a time: starting another stops
+  it. A server you run is never stopped.
   """
   use GenServer
-  alias Whittle.{Engine, Host, Models}
+  alias Whittle.{Engine, Host}
 
   @idle 15 * 60_000
   # Loading one can take a while.
@@ -16,22 +19,50 @@ defmodule Whittle.Engine.Served do
   def ready(engine) do
     url = Engine.at(engine)
 
-    if Engine.start(engine) == nil do
-      if Engine.answers?(url),
-        do: touch(url),
-        else: {:error, "Nothing answers at #{url}. Start it, or change it with: whittle engine"}
-    else
-      case Engine.own(engine) do
-        :ours -> touch(url)
-        :theirs -> {:error, taken(url)}
-        :not_yet -> GenServer.call(server(), {:ready, engine}, @loading + 5_000)
-      end
+    cond do
+      Engine.start(engine) == nil ->
+        if Engine.answers?(url),
+          do: touch(url),
+          else: {:error, "Nothing answers at #{url}. Start it, or change it with: whittle engine, or whittle large"}
+
+      # One owned by process is asked of what started it.
+      engine["kind"] == "mlx" ->
+        start(engine)
+
+      true ->
+        case Engine.own(engine) do
+          :ours -> touch(url)
+          :theirs -> {:error, taken(url)}
+          :not_yet -> start(engine)
+        end
+    end
+  end
+
+  # One is started at a time, so another may be loading first.
+  defp start(engine) do
+    GenServer.call(server(), {:ready, engine}, @loading + 5_000)
+  catch
+    :exit, _ -> {:error, "The model server took too long to start."}
+  end
+
+  @doc "Stops it, if a Whittle of yours started it: this one, or another."
+  def stop(engine) do
+    if pid = Process.whereis(__MODULE__), do: GenServer.call(pid, {:stop, Engine.at(engine)})
+    if Engine.start(engine), do: Engine.halt(engine["port"])
+    :ok
+  end
+
+  @doc "The addresses of those running now."
+  def running do
+    case Process.whereis(__MODULE__) do
+      nil -> []
+      pid -> GenServer.call(pid, :running)
     end
   end
 
   defp taken(url) do
-    "Something else is already at #{url}, and it doesn't want Whittle's key, so Whittle won't use it. " <>
-      "Stop it, or give this size another port with: whittle engine SIZE KIND MODEL --port N"
+    "Something else is already at #{url}, and it isn't the server Whittle started, so Whittle won't use it. " <>
+      "Stop it, or give this model another port with --port N."
   end
 
   defp touch(url) do
@@ -54,26 +85,68 @@ defmodule Whittle.Engine.Served do
   end
 
   @impl true
+  def handle_call(:running, _, s), do: {:reply, Map.keys(s), s}
+  def handle_call({:stop, url}, _, s), do: {:reply, :ok, closed(s, fn {at, _} -> at == url end)}
+
   def handle_call({:ready, engine}, _, s) do
     url = Engine.at(engine)
-    [program | args] = Engine.start(engine)
+    # Only one large model at a time.
+    s = if engine["name"], do: closed(s, fn {at, e} -> e.large and at != url end), else: s
+    mine = s[url][:port]
 
-    port =
-      s[url][:port] ||
-        Host.open(serve_sh(), ["#{engine["port"]}", program | args],
-          port: [:stderr_to_stdout],
-          env: Engine.env(engine)
-        )
+    case Engine.own(engine, pid(mine)) do
+      :ours ->
+        {:reply, {:ok, url}, if(s[url], do: put_in(s[url].used, now()), else: s)}
 
-    case up(port, engine, url, now() + @loading, "") do
-      :ok -> {:reply, {:ok, url}, Map.put(s, url, %{port: port, used: now()})}
-      {:error, _} = error -> {:reply, error, Map.delete(s, url)}
+      :theirs ->
+        Host.close(mine)
+        {:reply, {:error, taken(url)}, Map.delete(s, url)}
+
+      :not_yet ->
+        # Nor one another Whittle of yours started.
+        if engine["name"] && !mine, do: halt_others(engine)
+        [program | args] = Engine.start(engine)
+
+        port =
+          mine ||
+            Host.open(Engine.serve_sh(), ["#{engine["port"]}", program | args],
+              port: [:stderr_to_stdout],
+              env: Engine.env(engine)
+            )
+
+        case up(port, engine, url, now() + @loading, "") do
+          :ok -> {:reply, {:ok, url}, Map.put(s, url, %{port: port, used: now(), large: engine["name"] != nil})}
+          {:error, _} = error -> {:reply, error, Map.delete(s, url)}
+        end
+    end
+  end
+
+  defp halt_others(engine) do
+    for {name, e} <- Whittle.Teacher.all(),
+        name != engine["name"],
+        Engine.start(e),
+        e["port"] != engine["port"],
+        do: Engine.halt(e["port"])
+  end
+
+  defp closed(s, which) do
+    {gone, kept} = Map.split_with(s, which)
+    for {_, e} <- gone, do: Host.close(e.port)
+    kept
+  end
+
+  defp pid(nil), do: nil
+
+  defp pid(port) do
+    case Port.info(port, :os_pid) do
+      {:os_pid, pid} -> pid
+      _ -> nil
     end
   end
 
   # Waits for it to answer, or to stop. What it said last says why.
   defp up(port, engine, url, until, said) do
-    case {Engine.own(engine), now() > until} do
+    case {Engine.own(engine, pid(port)), now() > until} do
       {:ours, _} ->
         :ok
 
@@ -87,9 +160,15 @@ defmodule Whittle.Engine.Served do
 
       {:not_yet, false} ->
         receive do
-          {^port, {:data, text}} -> up(port, engine, url, until, String.slice(said <> text, -1000, 1000))
-          {^port, {:exit_status, 127}} -> {:error, "#{url} needs a program that isn't installed."}
-          {^port, {:exit_status, _}} -> {:error, "The model server stopped: " <> last(said)}
+          {^port, {:data, text}} ->
+            up(port, engine, url, until, String.slice(said <> text, -1000, 1000))
+
+          {^port, {:exit_status, 127}} ->
+            {:error,
+             "#{url} needs a program that isn't installed#{if engine["kind"] == "mlx", do: ". Run: whittle setup", else: "."}"}
+
+          {^port, {:exit_status, _}} ->
+            {:error, "The model server stopped: " <> last(said)}
         after
           500 -> up(port, engine, url, until, said)
         end
@@ -101,16 +180,11 @@ defmodule Whittle.Engine.Served do
 
   def handle_info(:tick, s) do
     Process.send_after(self(), :tick, 60_000)
-    {idle, kept} = Map.split_with(s, fn {_, e} -> now() - e.used > @idle end)
-    for {_, e} <- idle, do: Host.close(e.port)
-    {:noreply, kept}
+    {:noreply, closed(s, fn {_, e} -> now() - e.used > @idle end)}
   end
 
   def handle_info({port, {:exit_status, _}}, s), do: {:noreply, Map.reject(s, fn {_, e} -> e.port == port end)}
   def handle_info(_, s), do: {:noreply, s}
-
-  # Tests put something harmless here, so no real server is ever started.
-  defp serve_sh, do: Application.get_env(:whittle, :serve_sh, Path.join(Models.priv(), "engine/serve.sh"))
 
   defp last(said), do: said |> String.split("\n", trim: true) |> Enum.take(-3) |> Enum.join("\n")
   defp now, do: System.monotonic_time(:millisecond)

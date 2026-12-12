@@ -16,7 +16,14 @@ defmodule Whittle.Preflight do
     uv = Setup.uv(opts[:find] || (&System.find_executable/1))
     mlx = Setup.mlx?()
     labs = Enum.filter(Lab.all() -- ["json"], &Lab.ready?/1)
-    larger = Teacher.url()
+    default = Teacher.default()
+    running = Whittle.Engine.Served.running()
+
+    large =
+      for {name, e} <- Enum.sort(Teacher.all()) do
+        marks = [e["kind"], name == default && "the default", Engine.running?(e, running) && "running"]
+        "#{name} (#{marks |> Enum.filter(& &1) |> Enum.join(", ")})"
+      end
 
     [
       part(:uv, "uv", uv != nil, uv || missing(:uv, "Not found"), "whittle setup"),
@@ -34,7 +41,13 @@ defmodule Whittle.Preflight do
         | optional: true
       },
       %{
-        part(:larger, "Larger model", larger != nil, larger || "None yet", "whittle teacher http://localhost:8080/v1")
+        part(
+          :large,
+          "Large models",
+          large != [],
+          if(large == [], do: "None set", else: Enum.join(large, ", ")),
+          "whittle large add NAME mlx MODEL"
+        )
         | optional: true
       }
     ]

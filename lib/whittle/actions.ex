@@ -4,7 +4,7 @@ defmodule Whittle.Actions do
   awake, and whether the screen is on. All are easy to undo.
 
   Plain rules must understand a request, whatever a model makes of it, so a
-  model's wrong guess can't do anything. Only someone typing can ask: Pi and other programs can't.
+  model's wrong guess can't do anything. Only someone typing can ask: other programs can't.
   """
   alias Whittle.Models
 

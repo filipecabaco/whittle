@@ -1,0 +1,485 @@
+defmodule Whittle.ACP.Tools do
+  @moduledoc """
+  The tools the app lends the large model in an ACP session. Whittle reads,
+  writes and runs nothing itself: each is asked of the app, over ACP, or of the
+  app's MCP servers. Commands run in the app's terminal are built by Whittle,
+  as a program and its arguments, except `run_command`, which the person
+  approves.
+
+    * `read_file`, `list_files`, `search` and `skill` read, so they go ahead.
+      `write_file` and `edit_file` (one edit or several) ask first, with the
+      whole change. See `Whittle.ACP.Files`.
+    * `run_command` asks first.
+    * `web_fetch` asks first for each site, and `web_search` for each search,
+      with what's searched for, as either leaves this Mac. See `Whittle.ACP.Web`.
+    * `update_plan` shows the plan in the app.
+    * `small_model` asks Whittle's small models, which only look.
+    * `task` hands a job to a sub-agent with the same tools but `task`.
+    * `question` asks the person, in a form, as choices, or in the chat.
+    * Each MCP server's tools, as `server__tool`. Those that don't say they
+      only read ask first.
+
+  Each call shows in the app as it happens. Reading tools and file tools need
+  the app's `fs`, and commands, listing, searching and the web its terminal.
+  With neither, and no MCP servers, the model has no tools.
+  """
+  alias Whittle.{ACP.Answer, ACP.Files, ACP.MCPClient, ACP.Tools.Told, ACP.Web, MCP}
+
+  # What the model's given of each result, and what the terminal keeps.
+  @most 20_000
+  @bytes 100_000
+
+  @doc """
+  What the model can use, given what the turn was given (`caps`, `cwd`,
+  `folders`, `roots`, `mcp`, `pending`, `allowed`, `skills`, `model`), or nil
+  if nothing.
+  """
+  def new(nil, _), do: nil
+
+  defdelegate offered(t), to: Told
+  defdelegate system(t), to: Told
+
+  def new(given, main) do
+    fs = given.caps["fs"] || %{}
+    read? = fs["readTextFile"] == true
+    write? = read? and fs["writeTextFile"] == true
+    terminal? = given.caps["terminal"] == true
+    mcp = Map.merge(given.mcp, waited(given.pending))
+    skills = skills(given[:skills])
+
+    lent =
+      for {name, server} <- Enum.sort(mcp), tool <- server.tools, into: %{} do
+        {String.slice(safe(name) <> "__" <> safe(tool["name"]), 0, 64), {server, tool}}
+      end
+
+    if read? or terminal? or lent != %{} do
+      builtin =
+        for {name, yes} <- [
+              {"read_file", read?},
+              {"write_file", write?},
+              {"edit_file", write?},
+              {"list_files", terminal?},
+              {"search", terminal?},
+              {"run_command", terminal?},
+              {"web_fetch", terminal?},
+              {"web_search", terminal?},
+              {"update_plan", true},
+              {"small_model", true},
+              {"task", true},
+              {"question", true},
+              {"skill", read? and skills != []}
+            ],
+            yes,
+            do: name
+
+      Map.merge(
+        %{skills: [], model: nil, prefix: ""},
+        Map.merge(given, %{main: main, builtin: builtin, lent: lent, skills: skills})
+      )
+    end
+  end
+
+  defp safe(name), do: String.replace(name, ~r/[^A-Za-z0-9_-]/, "_")
+
+  # Servers still connecting have a moment to be ready.
+  defp waited([]), do: %{}
+
+  defp waited(pending) do
+    receive do
+      {:mcp, name, {:ok, server}} -> Map.put(waited(pending -- [name]), name, server)
+      {:mcp, name, _} -> waited(pending -- [name])
+    after
+      3000 -> %{}
+    end
+  end
+
+  # Skills still being found, through the app, have a moment more.
+  defp skills(skills) when is_list(skills), do: skills
+
+  defp skills(:finding) do
+    receive do
+      {:skills, skills} -> skills
+    after
+      Application.get_env(:whittle, :skills_wait, 5000) -> []
+    end
+  end
+
+  defp skills(_), do: []
+
+  @doc "The same tools for a sub-agent: all but `task`, with what it does shown as the task's."
+  def nested(t, about), do: %{t | builtin: t.builtin -- ["task"], prefix: "#{t.prefix}Task (#{String.slice(about, 0, 40)}): "}
+
+  ## Running one
+
+  @doc """
+  Runs one call the model made, `%{name, arguments}`: shows it in the app, asks
+  the person if it needs to, and does it. Returns what the model's told, and
+  the tools, which remember what's always allowed.
+  """
+  def run(call, t) do
+    id = "tool-" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)
+
+    args =
+      case JSON.decode(call.arguments || "") do
+        {:ok, %{} = args} -> args
+        _ -> if call.arguments in [nil, ""], do: %{}, else: :bad
+      end
+
+    plan = if args == :bad, do: {:error, "Those arguments aren't JSON."}, else: plan(call.name, args, t)
+    shown = with {:ok, p} <- plan, do: p, else: (_ -> %{title: call.name || "tool", kind: "other", locations: []})
+    title = t.prefix <> shown.title
+
+    unless shown[:quiet] do
+      update(t, %{
+        sessionUpdate: "tool_call",
+        toolCallId: id,
+        title: title,
+        kind: shown.kind,
+        status: "pending",
+        locations: shown.locations,
+        rawInput: if(args == :bad, do: %{}, else: args)
+      })
+    end
+
+    {status, content, said, t} =
+      with {:ok, p} <- plan,
+           {:ok, t} <- allowed(t, id, %{p | title: title}) do
+        go(p, t, id)
+      else
+        {:error, why} -> {"failed", words(why), why, t}
+        :no -> {"failed", words("The person said no."), "The person said no.", t}
+      end
+
+    unless shown[:quiet], do: update(t, %{sessionUpdate: "tool_call_update", toolCallId: id, status: status, content: content})
+    {cut(said), t}
+  end
+
+  defp words(text), do: [%{type: "content", content: %{type: "text", text: text}}]
+
+  defp cut(text) when byte_size(text) <= @most, do: text
+
+  defp cut(text) do
+    if String.length(text) <= @most,
+      do: text,
+      else: String.slice(text, 0, div(@most, 2)) <> "\n[… cut …]\n" <> String.slice(text, -div(@most, 2), div(@most, 2))
+  end
+
+  # What a call would do, before it's asked or done.
+  defp plan(name, args, t) do
+    cond do
+      name in t.builtin -> builtin(name, args, t)
+      Map.has_key?(t.lent, name) -> lent(name, args, t)
+      true -> {:error, "There's no tool called #{name}."}
+    end
+  end
+
+  defp builtin("run_command", %{"command" => command}, _) when is_binary(command) and command != "" do
+    {:ok,
+     %{
+       do: {:run, command},
+       title: "Run " <> String.slice(command, 0, 200),
+       kind: "execute",
+       locations: [],
+       ask: "run_command",
+       content: words("```sh\n#{command}\n```")
+     }}
+  end
+
+  defp builtin("update_plan", %{"steps" => steps}, _) when is_list(steps) do
+    entries =
+      for %{"content" => c} = step <- steps, is_binary(c) do
+        status = if step["status"] in ~w(pending in_progress completed), do: step["status"], else: "pending"
+        %{content: c, priority: "medium", status: status}
+      end
+
+    {:ok, %{do: {:plan, entries}, title: "Plan", kind: "think", locations: [], ask: false, quiet: true}}
+  end
+
+  defp builtin("small_model", %{"request" => request} = args, _) when is_binary(request) and request != "" do
+    model = if is_binary(args["model"]) and args["model"] != "", do: args["model"]
+    data = if is_binary(args["data"]), do: args["data"]
+    title = "Ask #{model || "a small model"}: #{String.slice(request, 0, 100)}"
+    {:ok, %{do: {:small, request, model, data}, title: title, kind: "think", locations: [], ask: false}}
+  end
+
+  defp builtin("task", %{"prompt" => prompt} = args, t) when is_binary(prompt) and prompt != "" do
+    model = if is_binary(args["model"]) and args["model"] != "", do: args["model"], else: t.model
+    {:ok, %{do: {:task, prompt, model}, title: "Task: #{String.slice(prompt, 0, 100)}", kind: "think", locations: [], ask: false}}
+  end
+
+  defp builtin("question", %{"question" => q} = args, _) when is_binary(q) and q != "" do
+    options = for o <- List.wrap(args["options"]), is_binary(o), o != "", do: String.slice(o, 0, 200)
+
+    {:ok,
+     %{
+       do: {:question, String.slice(q, 0, 2000), Enum.take(Enum.uniq(options), 20)},
+       title: "Ask: #{String.slice(q, 0, 100)}",
+       kind: "think",
+       locations: [],
+       ask: false
+     }}
+  end
+
+  defp builtin(name, args, _) when name in ["web_fetch", "web_search"], do: Web.plan(name, args)
+  defp builtin(name, args, t), do: Files.plan(name, args, t)
+
+  defp lent(name, args, t) do
+    {server, tool} = t.lent[name]
+    looks? = get_in(tool, ["annotations", "readOnlyHint"]) == true
+
+    {:ok,
+     %{
+       do: {:mcp, server, tool["name"], args},
+       title: "#{server.name}: #{tool["title"] || tool["name"]}",
+       kind: if(looks?, do: "read", else: "other"),
+       locations: [],
+       ask: if(looks?, do: false, else: name),
+       content: words("```json\n#{JSON.encode!(args)}\n```")
+     }}
+  end
+
+  # The person says yes, once or always, or no.
+  defp allowed(t, _, %{ask: false}), do: {:ok, t}
+
+  defp allowed(t, id, p) do
+    if MapSet.member?(t.allowed, p.ask) do
+      {:ok, t}
+    else
+      tool = %{
+        toolCallId: id,
+        title: p.title,
+        kind: p.kind,
+        status: "pending",
+        locations: p.locations,
+        content: p[:content] || []
+      }
+
+      options = [
+        %{optionId: "allow_once", name: "Allow", kind: "allow_once"},
+        %{optionId: "allow_always", name: p[:always] || "Always allow #{p.ask} here", kind: "allow_always"},
+        %{optionId: "reject_once", name: "Don't allow", kind: "reject_once"}
+      ]
+
+      case client(t, "session/request_permission", %{toolCall: tool, options: options}, :infinity) do
+        {:ok, %{"outcome" => %{"outcome" => "selected", "optionId" => "allow_once"}}} ->
+          {:ok, t}
+
+        {:ok, %{"outcome" => %{"outcome" => "selected", "optionId" => "allow_always"}}} ->
+          send(t.main, {:allow, self(), p.ask})
+          {:ok, %{t | allowed: MapSet.put(t.allowed, p.ask)}}
+
+        _ ->
+          :no
+      end
+    end
+  end
+
+  # Each gives the call's status, what it shows, what the model's told, and the tools.
+  defp go(%{do: {:read, at}}, t, _) do
+    case client(t, "fs/read_text_file", at) do
+      {:ok, %{"content" => content}} when is_binary(content) -> {"completed", [], content, t}
+      other -> failed("Couldn't read #{at.path}", other, t)
+    end
+  end
+
+  defp go(%{do: {:skill, path}}, t, _) do
+    case client(t, "fs/read_text_file", %{path: path}) do
+      {:ok, %{"content" => content}} when is_binary(content) ->
+        {"completed", [], Regex.replace(~r/\A---\r?\n.*?\r?\n---\r?\n/s, content, ""), t}
+
+      other ->
+        failed("Couldn't read #{path}", other, t)
+    end
+  end
+
+  defp go(%{do: {:write, path, content}} = p, t, _) do
+    case client(t, "fs/write_text_file", %{path: path, content: content}) do
+      {:ok, _} -> {"completed", p.content, "Done: #{p.title}.", t}
+      other -> failed("Couldn't write #{path}", other, t)
+    end
+  end
+
+  defp go(%{do: {:run, command}}, t, id) do
+    case terminal(t, "/bin/sh", ["-c", command], id) do
+      {:ok, ended, output, shown} ->
+        case ended do
+          :timeout -> {"failed", shown, output <> "\n[stopped: it took too long]", t}
+          %{"exitCode" => 0} -> {"completed", shown, output <> "\n[exit code 0]", t}
+          %{"exitCode" => code} when is_integer(code) -> {"failed", shown, output <> "\n[exit code #{code}]", t}
+          %{"signal" => signal} -> {"failed", shown, output <> "\n[stopped by #{signal}]", t}
+          _ -> {"failed", shown, output, t}
+        end
+
+      other ->
+        failed("Couldn't run it", other, t)
+    end
+  end
+
+  # What's run can be worked out only once it's allowed, such as a web address
+  # looked up, which leaves this Mac.
+  defp go(%{do: {:exec, argv, then}} = p, t, id) when is_function(argv, 0) do
+    case argv.() do
+      {:ok, argv} -> go(%{p | do: {:exec, argv, then}}, t, id)
+      {:error, why} -> {"failed", words(why), why, t}
+    end
+  end
+
+  defp go(%{do: {:exec, [program | args], then}}, t, _) do
+    case terminal(t, program, args, nil) do
+      {:ok, :timeout, _, _} ->
+        {"failed", words("It took too long."), "It took too long.", t}
+
+      {:ok, ended, output, _} ->
+        {status, said} = then.(ended["exitCode"], output)
+        {status, words(String.slice(said, 0, 4000)), said, t}
+
+      other ->
+        failed("Couldn't run it", other, t)
+    end
+  end
+
+  defp go(%{do: {:plan, entries}}, t, _) do
+    update(t, %{sessionUpdate: "plan", entries: entries})
+    {"completed", [], "The plan is shown.", t}
+  end
+
+  defp go(%{do: {:small, request, model, data}}, t, _) do
+    case MCP.small(request, model, data) do
+      {:ok, text, by} -> {"completed", words(text), "#{by} said:\n#{text}", t}
+      {:error, why} -> {"failed", words(why), why, t}
+    end
+  end
+
+  # Whatever goes wrong in a sub-agent is the task's failure, not the turn's.
+  defp go(%{do: {:task, prompt, model}}, t, _) do
+    said =
+      try do
+        Answer.task(prompt, model, nested(t, prompt))
+      rescue
+        e -> {:error, "it broke: " <> String.slice(Exception.message(e), 0, 500), t.allowed}
+      catch
+        kind, why -> {:error, "it broke: #{kind} #{String.slice(inspect(why), 0, 500)}", t.allowed}
+      end
+
+    case said do
+      {:ok, text, allowed} ->
+        text = if text =~ ~r/\S/, do: text, else: "The task gave no answer."
+        {"completed", words(String.slice(text, 0, 4000)), text, %{t | allowed: allowed}}
+
+      {:error, why, allowed} ->
+        why = "The task failed: " <> why
+        {"failed", words(why), why, %{t | allowed: allowed}}
+    end
+  end
+
+  # In a form, if the app has forms (`elicitation.form`), or as choices, or,
+  # with neither, in the model's answer.
+  defp go(%{do: {:question, q, options}}, t, id) do
+    cond do
+      is_map(t.caps["elicitation"]) and is_map(t.caps["elicitation"]["form"]) ->
+        answer =
+          if options == [],
+            do: %{type: "string", title: "Answer"},
+            else: %{type: "string", title: "Answer", oneOf: for(o <- options, do: %{const: o, title: o})}
+
+        schema = %{type: "object", properties: %{answer: answer}, required: ["answer"]}
+
+        case client(t, "elicitation/create", %{toolCallId: id, mode: "form", message: q, requestedSchema: schema}, :infinity) do
+          {:ok, %{"action" => "accept", "content" => %{"answer" => a}}} when is_binary(a) and a != "" ->
+            answered("They answered: #{a}", t)
+
+          {:ok, %{"action" => "decline"}} ->
+            answered("They chose not to answer. Carry on without it, or ask in your answer.", t)
+
+          {:ok, %{"action" => _}} ->
+            answered("They closed the question without answering. Carry on without it, or ask in your answer.", t)
+
+          other ->
+            failed("Couldn't ask", other, t)
+        end
+
+      options != [] ->
+        tool = %{toolCallId: id, title: q, kind: "think", status: "pending", content: words(q)}
+        ids = options |> Enum.with_index() |> Map.new(fn {o, n} -> {"answer-#{n}", o} end)
+        choices = for {o, n} <- Enum.with_index(options), do: %{optionId: "answer-#{n}", name: o, kind: "allow_once"}
+
+        case client(t, "session/request_permission", %{toolCall: tool, options: choices}, :infinity) do
+          {:ok, %{"outcome" => %{"outcome" => "selected", "optionId" => chosen}}} when is_map_key(ids, chosen) ->
+            answered("They chose: #{ids[chosen]}", t)
+
+          {:ok, _} ->
+            answered("They didn't choose. Carry on without it, or ask in your answer.", t)
+
+          other ->
+            failed("Couldn't ask", other, t)
+        end
+
+      # Nothing to ask with, so the model asks in its answer, and the turn goes on.
+      true ->
+        said = "The app can't show a question. Ask it in your answer, and stop there: their reply comes as their next message."
+        {"completed", [], said, t}
+    end
+  end
+
+  defp go(%{do: {:mcp, server, tool, args}}, t, _) do
+    case MCPClient.call(server, tool, args) do
+      {:ok, text} -> {"completed", words(text), text, t}
+      {:error, why} -> {"failed", words(why), why, t}
+    end
+  end
+
+  defp answered(said, t), do: {"completed", words(said), said, t}
+
+  defp failed(what, {:error, why}, t), do: {"failed", words("#{what}: #{why}"), "#{what}: #{why}", t}
+  defp failed(what, _, t), do: {"failed", words(what <> "."), what <> ".", t}
+
+  @doc """
+  Runs a program in the app's terminal, in the session's folder (`t.cwd`), and
+  waits for it: `{:ok, exit or :timeout, output, what's shown}`. With `id`, the
+  call shows the terminal as it runs.
+  """
+  def terminal(t, program, args, id) do
+    create = %{command: program, args: args, cwd: t.cwd, env: [], outputByteLimit: if(id, do: @bytes, else: 1_000_000)}
+
+    with {:ok, %{"terminalId" => terminal}} <- client(t, "terminal/create", create) do
+      shown = [%{type: "terminal", terminalId: terminal}]
+      if id, do: update(t, %{sessionUpdate: "tool_call_update", toolCallId: id, status: "in_progress", content: shown})
+      wait = Application.get_env(:whittle, :command_wait, 300_000)
+
+      ended =
+        case client(t, "terminal/wait_for_exit", %{terminalId: terminal}, wait) do
+          {:ok, exit} ->
+            exit
+
+          _ ->
+            client(t, "terminal/kill", %{terminalId: terminal})
+            :timeout
+        end
+
+      {output, truncated} =
+        with {:ok, %{"output" => o} = r} <- client(t, "terminal/output", %{terminalId: terminal}),
+             do: {o, r["truncated"]},
+             else: (_ -> {"", false})
+
+      client(t, "terminal/release", %{terminalId: terminal})
+      {:ok, ended, if(truncated, do: "[the start was cut]\n", else: "") <> output, shown}
+    end
+  end
+
+  @doc "Reads a file through the app."
+  def read(t, path), do: client(t, "fs/read_text_file", %{path: path})
+
+  @doc "Asks the app, through the ACP process (`t.main`), and waits for what it says."
+  def client(t, method, params, wait \\ 60_000) do
+    ref = make_ref()
+    send(t.main, {:call, self(), ref, method, params})
+
+    receive do
+      {:client, ^ref, said} -> said
+    after
+      wait -> {:error, "the app didn't answer"}
+    end
+  end
+
+  defp update(t, update), do: send(t.main, {:update, self(), update})
+end

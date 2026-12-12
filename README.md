@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-Whittle makes and runs micro models: small, offline models that are each good at one job. It answers what doesn't need a large model with a program, a 0.8B model or a 4B model on your Mac, and leaves the rest to the large model you run. Models run with the network off.
+Whittle makes and runs micro models: small, offline models that are each good at one job. It answers what doesn't need a large model with a program, a 0.8B model or a 4B model on your Mac, and hands the rest to a large model, which it starts when it's wanted. Models run with the network off.
 
     $ whittle run "what time is 3pm in tokyo in lisbon"
     Tokyo: 15:00, Sat 12 Dec
@@ -37,7 +37,7 @@ Then:
 
 ## How it picks
 
-Each model says what it needs to run: no model at all (a program such as `date` works it out), a `tiny` model (0.8B), a `medium` one (4B), or the `large` one you run. Whittle uses the one that needs least. `whittle route` says which, and why:
+Each model says what it needs to run: no model at all (a program such as `date` works it out), a `tiny` model (0.8B), a `medium` one (4B), or the `large` one. Whittle uses the one that needs least. `whittle route` says which, and why:
 
 - What's plain from the words is settled by rules, however long the request.
 - A short request that isn't plain is put to the medium model, which takes about half a second. It has to say the same twice.
@@ -63,38 +63,54 @@ Also: `whittle widget "battery and disk"` fills one of four Raycast widgets, fro
 
 ## From other tools
 
-**MCP.** `whittle mcp` speaks the [Model Context Protocol](https://modelcontextprotocol.io), so Claude Code or any other agent can hand work to the models on this Mac and spend fewer tokens. `whittle attach mcp` prints how to add it; for Claude Code that's `claude mcp add --scope user whittle -- whittle mcp`. Its tools:
+Whittle isn't tied to one app. Apps that speak ACP, such as yaah and Zed, run `whittle acp`. Agents such as Claude Code, Pi and opencode use `whittle mcp`.
+
+**MCP.** `whittle mcp` speaks the [Model Context Protocol](https://modelcontextprotocol.io), so any agent that does can hand work to the models on this Mac and spend fewer tokens. `whittle attach mcp` prints how to add it; for Claude Code that's `claude mcp add --scope user whittle -- whittle mcp`. Its tools:
 
 - `small_model` has a small model answer: the time somewhere, this Mac's battery, what Docker's running, text into JSON. Whoever asks is another model, so it only looks: it changes nothing, goes nowhere online, and uses none of your accounts.
-- `local_agent` takes a whole task in a folder, as `whittle acp` does: a small model if one does it, or else Pi with the local large model. Pi only runs if `WHITTLE_PI` names a sandboxed one, such as `pi-local`; plain `pi` is only for `whittle acp`, where you watch it work. It asks you first, through the agent's app, before it starts the large model or changes anything. An app that can't ask you (one without MCP elicitation) gets a no. See [What asks first](#what-asks-first) for the folders it won't work in.
+- `local_agent` takes a whole task, as `whittle acp` does: a small model if one does it, working in the folder it's given, or else the large model. The large model gets the task's words and nothing else: no folder, no tools, so it only answers. A small model asks you first, through the agent's app, before it changes anything, goes online or runs Git. An app that can't ask you (one without MCP elicitation) gets a no. See [What asks first](#what-asks-first) for the folders it won't work in.
 - `pick_model` says which model would take a request and what it needs, and `list_models` lists them.
 
 **ACP.** `whittle acp` speaks the [Agent Client Protocol](https://agentclientprotocol.com) over stdin and stdout, so an editor or app that does too can use Whittle as an agent. In Zed's settings, for example:
 
     "agent_servers": {"Whittle": {"type": "custom", "command": "/full/path/to/whittle", "args": ["acp"]}}
 
-Each prompt goes to the smallest model that would do. Look-ups answer straight away, and a change is sent as a permission request that only runs if it's allowed, so check that the app asks you. `/docker`, `/linear` and so on ask one model. With [Pi](https://pi.dev) installed, what no small model does goes to Pi, in the session's folder, and `/large` sends anything there. Sessions get the app's MCP servers, over stdio or HTTP, and its extra folders, and can be listed and reopened. Pi's questions come to you as permission requests. Set `WHITTLE_PI` to start Pi some other way, such as through a wrapper that sandboxes it. If that sandbox only lets Pi reach some ports on this Mac, an MCP server over HTTP needs one of them.
+Each prompt goes to the smallest model that would do. Look-ups answer straight away, and a change is sent as a permission request that only runs if it's allowed, so check that the app asks you. `/docker`, `/linear` and so on ask one model. What no small model does goes to the large model. The app's model picker chooses which large model, `/large` sends anything to it, and `/large:NAME` sends one prompt to another. It's given what was said earlier in the session, any files attached, and what the app adds to the system prompt, and its answer streams back. Chats are kept, and the app can open them again.
 
-**yaah** speaks ACP: add `whittle acp` as an agent. Its MCP servers go along to Pi, as above.
+The large model works through what the app lends it. Whittle itself runs nothing and writes nothing. Its tools:
 
-**Pi.** `whittle attach pi` adds Whittle to Pi. `/small REQUEST` has a small model do it, and Pi's own model isn't told. `/large REQUEST` hands it to the large model. A tool lets Pi's model ask a small one; what the tool finds goes to whichever model Pi is using, which may be online.
+- `read_file`, `list_files`, `search` and `skill` read, and go ahead.
+- `write_file`, `edit_file` (one edit or several) and `run_command` ask you first, through the app.
+- `web_fetch` asks once for each site, and `web_search` for each search. Searches go to DuckDuckGo unless `whittle websearch URL` points them at your SearXNG (`--key-from FILE` if it wants a key, `whittle websearch duckduckgo` to go back).
+- `update_plan` shows a plan, `question` asks you something, `small_model` asks Whittle's small models, and `task` hands a job to a helper with the same tools.
+- The app's MCP servers' tools, HTTP ones only. Those that don't say they only read ask first.
 
-`whittle serve --pi --large PROGRAM --at URL` puts Whittle beside a sandboxed Pi. Pi tells it what was typed, and Whittle decides: a small model answers what it can, and the rest goes to a larger model, which Whittle starts once you agree. `PROGRAM` is whatever runs it, and `URL` is where it answers. It stops when the last Pi closes, or after 15 idle minutes. Pi only does as it's told, as its agent could say anything on its behalf, so Whittle has Pi ask you before it changes anything, fetches an address, or looks at GitHub, Linear or Supabase. Git is only chosen by Whittle and run in the sandbox, because a repository's own settings can have Git run programs. `whittle allowed` lists what you've said yes to for good, and `whittle allowed clear` forgets it.
+Paths stay in the session's folders.
 
-`whittle serve` listens at 127.0.0.1:4748, which anyone on this Mac can reach, so it answers only requests that carry the key in `~/.whittle/serve-key` in an `x-whittle-key` header. Whittle reads it, and Raycast asks through Whittle. A sandboxed Pi can't, so whoever starts it tells Whittle, with the key in `pi-key`, which token it gave Pi, and that token is Pi's key.
+**yaah** speaks ACP: add `whittle acp` as an agent. What it adds to the system prompt, such as its guide to its UI tools, goes to the large model, and so do its files, terminal and MCP tools, asking you first.
+
+`whittle serve` listens at 127.0.0.1:4748 for Raycast and other programs on this Mac: `GET /models`, `POST /ask` and `POST /sort`. Anyone on this Mac can reach it, so it answers only requests that carry the key in `~/.whittle/serve-key` in an `x-whittle-key` header. Whittle reads it, and Raycast asks through Whittle.
 
 **Raycast.** `whittle attach raycast` adds an extension: Ask Whittle, Run a Command, Missed Requests, Make a Widget and Clean Clipboard, a widget of recent answers, and the four widgets `whittle widget` fills. It answers faster while `whittle serve` is running.
 
 ## Engines
 
-Small models run on MLX, through Whittle's own Python, unless you say otherwise. `whittle engine` says what runs each size, and moves one:
+Small models run on MLX, through Whittle's own Python, unless you say otherwise. `whittle engine` says what runs tiny and medium, and `whittle engine SIZE KIND [MODEL]` moves one to `mlx`, `llama.cpp`, `splash` or `openai`:
 
     whittle engine tiny llama.cpp unsloth/Qwen3.5-0.8B-GGUF:Q8_0
     whittle engine medium splash unsloth/Qwen3.5-4B-GGUF:Q4_K_M
-    whittle engine tiny openai --at http://localhost:11434/v1 --model qwen3.5:0.8b
+    whittle engine tiny openai qwen3.5:0.8b --at http://localhost:11434/v1
     whittle engine tiny mlx
 
-Whittle starts llama.cpp and splash itself when they're wanted, offline, in a sandbox that lets them listen on this Mac and reach nothing, and stops them after 15 idle minutes. They load models you already have. Anyone on this Mac can listen on its own addresses, so each server Whittle starts gets a key from `~/.whittle/engine-key`, which only you can read. It's passed in the server's environment, never its command line, where `ps` would show it. If something at that port answers without the key, someone else got there first: Whittle sends it nothing and says so. `openai` is any server you run behind an OpenAI-style address on this Mac, such as Ollama, LM Studio or vLLM; if it wants a key, `--key-from FILE` says where it is. A trained model, and a model made from something else, always runs on MLX, the only one that trains (training is switched off for now). A server that won't say how likely each answer is, as splash won't, still sorts, but sure of nothing.
+Large models take what no small model does, in `whittle acp` and `local_agent`, and write practice examples, build models and run the `large` ones. There are none until you add one, and Whittle downloads none: name a model you have. The first you add is the default.
+
+    whittle large                                                  # the large models, and which is the default
+    whittle large add qwen mlx mlx-community/Qwen3.5-9B-MLX-4bit   # or llama.cpp, splash or openai; --port N
+    whittle large add mine openai MODEL --at http://localhost:8080/v1 --key-from FILE
+    whittle large default qwen
+    whittle large remove mine
+
+Whittle starts `mlx` (`mlx_lm.server`), `llama.cpp` and `splash` itself when they're wanted, offline, in a sandbox that lets them listen on this Mac and reach nothing, and stops them after 15 idle minutes. Only one large model it starts runs at a time: starting another stops the last. Anyone on this Mac can listen on its own addresses, so llama.cpp and splash get a key from `~/.whittle/engine-key`, which only you can read, passed in the server's environment, never its command line, where `ps` would show it. If something at that port answers without the key, someone else got there first: Whittle sends it nothing and says so. `mlx_lm.server` takes no key, so Whittle only uses one that a Whittle of yours started. `openai` is any server you run behind an OpenAI-style address on this Mac, such as Ollama, LM Studio or vLLM, and Whittle never stops it; if it wants a key, `--key-from FILE` says where it is. A trained model, and a model made from something else, always runs on MLX, the only one that trains (training is switched off for now). A server that won't say how likely each answer is, as splash won't, still sorts, but sure of nothing.
 
 ## What asks first
 
@@ -102,10 +118,11 @@ A person agrees to changes, going online and connecting. Another model can't agr
 
 - Looking runs straight away, so it must change nothing. Anything else asks first, each time, unless Whittle knows it's harmless. Adding a model shows every command it has. Models can only use `git`, `gh`, `docker`, `kubectl`, `orb`, `supabase` and `curl` (to get an https address), with `jq` to pick out what matters.
 - `small_model`, over MCP, only looks.
-- `local_agent` asks before it starts the large model, and before using a model that can go online, use your accounts or run programs in the folder: `curl`, and any model you've added that runs commands, such as `git`, `github`, `linear` or `supabase`. `mac`, `bluetooth`, `docker`, `k8s`, `timezone` and `schedule` only need this Mac.
+- `local_agent` asks before using a model that can go online, use your accounts or run programs in the folder: `curl`, and any model you've added that runs commands, such as `git`, `github`, `linear` or `supabase`. `mac`, `bluetooth`, `docker`, `k8s`, `timezone` and `schedule` only need this Mac.
 - `local_agent` won't work in `/`, your home folder or any folder above it, hidden folders in your home (such as `~/.ssh`), or `~/Library`. Links are followed first, so the folder it shows you is where it works.
+- Over ACP, the large model's reads in the session's folders go ahead. Writes, edits, commands, MCP tools that don't say they only read, web fetches (for each site) and web searches are put to you by the app: once, always for that tool in this session, or no. A no is told to the model, which carries on without it. Paths outside the session's folders, in hidden folders such as `.git`, or in `~/Library` are refused, with links and `..` followed first.
 - Whittle only looks for Git repositories in the folders you name: `whittle folders ~/code`.
-- A repository's own settings can have Git run programs. Every Git command Whittle runs, or has Pi run, switches those off: `-c core.fsmonitor=false -c core.pager=cat -c diff.external= -c core.hooksPath=/dev/null`, with `GIT_CONFIG_NOSYSTEM=1` where Whittle runs it. With `diff.external` empty, a plain `git diff` fails rather than run something, so a model's diff needs `--no-ext-diff`.
+- A repository's own settings can have Git run programs. Every Git command Whittle runs switches those off: `-c core.fsmonitor=false -c core.pager=cat -c diff.external= -c core.hooksPath=/dev/null`, with `GIT_CONFIG_NOSYSTEM=1` where Whittle runs it. With `diff.external` empty, a plain `git diff` fails rather than run something, so a model's diff needs `--no-ext-diff`.
 
 ## Looking back
 
@@ -113,15 +130,15 @@ Each time a text model or writer answers, Whittle notes on this Mac which size a
 
 - A model can try a smaller size first (its `ladder`), and move up when the smaller one fails its checks. A size that's mostly wrong is mostly skipped, and `whittle retro` offers to stop trying it.
 - A model whose checks nearly always pass might do with a size smaller. That's only offered once the smaller one has given the same answers as its own on 19 of 20 requests it got right, because checks only tell that an answer's in the right form. Tried first, tiny passed the triage, to-json and plain checks, yet got 16 of 20, 8 of 16 and 9 of 14 right, against 20, 14 and 14 for medium, and saved no time. So no built-in model has a ladder.
-- `whittle retro NAME` has the larger model suggest a sentence or a few examples, from half of what went wrong. It's only offered if it does better on the other half, which the larger model never saw, and no worse on requests that were right.
+- `whittle retro NAME` has the large model suggest a sentence or a few examples, from half of what went wrong. It's only offered if it does better on the other half, which the large model never saw, and no worse on requests that were right.
 
 Only words change, kept in `~/.whittle/tuned`, never a model's checks. Nothing is trained, and nothing changes unless you say yes. `whittle retro undo NAME` puts one back, and `whittle retro clear` forgets what was noted.
 
 ## Making models
 
-- `whittle make "answer questions about our releases"` has the larger model on your Mac build one. Any other model or agent can too: `whittle make --brief` prints what to ask it, and `whittle make --draft FILE` checks and scores what it wrote. Either way it's only added if you say so, and nothing is trained.
+- `whittle make "answer questions about our releases"` has the large model build one. Any other model or agent can too: `whittle make --brief` prints what to ask it, and `whittle make --draft FILE` checks and scores what it wrote. Either way it's only added if you say so, and nothing is trained.
 - `whittle missed` shows requests no model was right for, which Whittle keeps on this Mac. `whittle teach NAME 1 2` gives them to a model you have, and `whittle new NAME 1 2` starts building one for them.
-- `whittle practice` has a larger model write examples for a small one. Any that runs on this Mac behind an OpenAI-style address will do: start it, and say where it is with `whittle teacher http://localhost:8080/v1`.
+- `whittle practice` has the default large model write examples for a small one. Add one with `whittle large add`: see [Engines](#engines).
 - `whittle harness NAME` shows how a model's answers are checked and put right. Harnesses can be linked, so several models share one. Whoever changes one is told which others are linked, and those are scored again before it's called ready.
 - `whittle looks` lists the ways components can look ("a login form in the linear style"), and `whittle look NAME` prints the rules, for you or any agent to design by. Add your own in `~/.whittle/looks/NAME`, with a `look.css` and a `rules.md`.
 - Models can take advice from skills. Whittle comes with `elixir-recipes` and `rust-recipes`, and `whittle skill add NAME` copies one of yours. They haven't reliably helped so far (the large model got 21 of 24 Rust tasks with `rust-recipes` and 20 without, and 13 and 12 in Elixir), so score yours with and without.

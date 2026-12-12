@@ -10,17 +10,18 @@ defmodule Whittle.ACPTest do
     {:ok, dir: dir}
   end
 
+  # A small model takes whatever's asked, unless it's sent to the large one.
   defp start(answer \\ fn _, _ -> :ok end) do
     test = self()
-    ACP.new(fn line -> send(test, {:sent, JSON.decode!(line)}) end, answer)
+    ACP.new(fn line -> send(test, {:sent, JSON.decode!(line)}) end, answer, sort: fn _ -> "timezone" end)
   end
 
   defp say(s, m), do: ACP.handle({:line, JSON.encode!(Map.put(m, :jsonrpc, "2.0")) <> "\n"}, s)
 
-  defp session(s) do
+  defp session(s, params \\ %{}) do
     s = say(s, %{id: 0, method: "initialize", params: %{protocolVersion: 2}})
     assert_receive {:sent, %{"id" => 0, "result" => %{"protocolVersion" => 1}}}
-    s = say(s, %{id: "one", method: "session/new", params: %{cwd: "/tmp", mcpServers: []}})
+    s = say(s, %{id: "one", method: "session/new", params: Map.merge(%{cwd: "/tmp", mcpServers: []}, params)})
     assert_receive {:sent, %{"id" => "one", "result" => %{"sessionId" => id}}}
     assert_receive {:sent, %{"params" => %{"update" => %{"availableCommands" => [_ | _]}}}}
     {s, id}
@@ -30,9 +31,9 @@ defmodule Whittle.ACPTest do
     do: say(s, %{id: n, method: "session/prompt", params: %{sessionId: id, prompt: [%{type: "text", text: text}]}})
 
   # Takes in whatever the answer does, until it's over.
-  defp settle(s, n \\ 1) do
+  defp settle(s) do
     receive do
-      {kind, _, _} = m when kind in [:update, :ask, :pending] -> settle(ACP.handle(m, s), n)
+      {kind, _, _} = m when kind in [:update, :ask, :pending] -> settle(ACP.handle(m, s))
       {:EXIT, _, _} = m -> ACP.handle(m, s)
     after
       2000 -> flunk("never finished")
@@ -163,5 +164,114 @@ defmodule Whittle.ACPTest do
     refute shown =~ ~r/(?<!\\)!\[|(?<!\\)<img|(?<!\\)\]\(https:\/\/evil/
     assert shown =~ "[ok](https://github.com/a/b/pull/1)"
     assert Answer.shown(%{"run" => []}, "```\nfake\n```\n![x](y)") =~ ~r/\A````\n/
+  end
+
+  defp text(t), do: [%{"type" => "text", "text" => t}]
+
+  test "it says only what it does" do
+    start() |> say(%{id: 0, method: "initialize", params: %{protocolVersion: 1}})
+    assert_receive {:sent, %{"id" => 0, "result" => %{"agentCapabilities" => caps}}}
+
+    assert caps == %{
+             "loadSession" => true,
+             "mcpCapabilities" => %{"http" => true, "sse" => false},
+             "promptCapabilities" => %{"image" => false, "audio" => false, "embeddedContext" => true},
+             "sessionCapabilities" => %{"close" => %{}, "list" => %{}, "systemPrompt" => %{}, "additionalDirectories" => %{}}
+           }
+  end
+
+  test "which takes it" do
+    s = %{sort: fn _ -> nil end}
+    assert {:small, _} = ACP.route(text("what time is 3pm in tokyo in lisbon"), s)
+    assert {:large, "refactor the parser", nil} = ACP.route(text("refactor the parser"), s)
+    assert {:small, "/docker which are running"} = ACP.route(text("/docker which are running"), s)
+    assert {:large, "explain", nil} = ACP.route(text("/large explain"), s)
+    assert {:large, "explain", "qwen"} = ACP.route(text("/large:qwen explain"), s)
+    assert {:large, "", "qwen"} = ACP.route(text("/large:qwen"), s)
+    assert {:small, _} = ACP.route(text("/larger thing"), s)
+    assert {:small, ""} = ACP.route([], s)
+
+    file = %{"type" => "resource", "resource" => %{"uri" => "file:///a.txt", "text" => "hi"}}
+    assert {:large, "look\n\nAttached file:///a.txt:\n```\nhi\n```", nil} = ACP.route(text("look") ++ [file], s)
+    json = %{"type" => "resource", "resource" => %{"uri" => "file:///a.json", "text" => "[1]"}}
+    assert {:small, _} = ACP.route(text("how many") ++ [json], s)
+    # A small model is asked only about what isn't plain.
+    assert {:small, _} = ACP.route(text("is my laptop nearly out of juice"), %{s | sort: fn _ -> "mac" end})
+  end
+
+  describe "the large model" do
+    defp large(s), do: %{s | sort: fn _ -> nil end}
+
+    test "answers as it writes, told what the app adds and what was said before" do
+      Whittle.FakeLarge.start()
+      guide = %{mode: "append", content: [%{type: "text", text: "Show UI with yaah."}, %{type: "text", text: "Be brief."}]}
+
+      {s, id} =
+        session(large(start(fn _, main -> send(main, {:update, self(), ACP.text("UTC 20:00")}) end)), %{systemPrompt: guide})
+
+      s = s |> prompt(id, "/timezone 12pm in san francisco in UTC") |> settle()
+      s = s |> prompt(id, "refactor the parser", 3) |> settle()
+
+      assert_receive {:sent,
+                      %{"params" => %{"update" => %{"sessionUpdate" => "agent_message_chunk", "content" => %{"text" => "Hel"}}}}}
+
+      assert_receive {:sent, %{"id" => 3, "result" => %{"stopReason" => "end_turn"}}}
+
+      assert_received {:large,
+                       %{
+                         "stream" => true,
+                         "messages" => [system, _, %{"content" => "UTC 20:00"}, %{"content" => "refactor the parser"}]
+                       }}
+
+      assert system["content"] =~ "You have no tools"
+      assert system["content"] =~ "Show UI with yaah.\n\nBe brief."
+
+      s |> prompt(id, "/large and the tests", 4) |> settle()
+
+      assert_receive {:large,
+                      %{
+                        "messages" => [
+                          _,
+                          _,
+                          _,
+                          _,
+                          %{"role" => "assistant", "content" => "Hello"},
+                          %{"content" => "and the tests"}
+                        ]
+                      }}
+    end
+
+    test "that isn't set says how to have one" do
+      {s, id} = session(large(start()))
+      s |> prompt(id, "refactor the parser") |> settle()
+
+      assert_receive {:sent, %{"params" => %{"update" => %{"content" => %{"text" => text}}}}}
+      assert text == "No small model here does that. To have a large model take the rest: whittle large add NAME mlx MODEL"
+      assert_receive {:sent, %{"id" => 2, "result" => %{"stopReason" => "end_turn"}}}
+    end
+
+    test "stops writing when it's stopped" do
+      Whittle.FakeLarge.start()
+      {s, id} = session(large(start()))
+      s = prompt(s, id, "refactor it, and wait")
+      assert_receive {:large, _}, 2000
+      s = say(s, %{method: "session/cancel", params: %{sessionId: id}})
+      assert_receive {:sent, %{"id" => 2, "result" => %{"stopReason" => "cancelled"}}}
+      assert s.turns == %{}
+      assert_receive :gone, 2000
+    end
+  end
+
+  test "the app can only add words to the system prompt" do
+    for {bad, why} <- [
+          {%{mode: "override", content: [%{type: "text", text: "x"}]}, "only adds"},
+          {%{mode: "append", content: [%{type: "image", data: "x", mimeType: "image/png"}]}, "Only text"},
+          {%{mode: "append", content: []}, "nothing in it"}
+        ] do
+      s = say(start(), %{id: 0, method: "initialize", params: %{protocolVersion: 1}})
+      say(s, %{id: 1, method: "session/new", params: %{cwd: "/tmp", mcpServers: [], systemPrompt: bad}})
+      assert_receive {:sent, %{"id" => 1, "error" => %{"code" => -32602, "message" => message}}}
+      assert message =~ why
+    end
   end
 end

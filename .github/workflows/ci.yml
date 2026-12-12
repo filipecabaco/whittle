@@ -23,6 +23,9 @@ jobs:
     steps:
       # node24, checked for v7.0.1 on 2026-12-11.
       - uses: actions/checkout@v7
+        with:
+          # The index test reads each listed model at the commit docs/index.json names.
+          fetch-depth: 0
 
       # node24, checked for v5.6.0 on 2026-12-11. Only Erlang and Elixir: Ampoule is for releases.
       - uses: jdx/mise-action@v5
@@ -45,8 +48,8 @@ jobs:
         env:
           MIX_ENV: test
 
+  # The site goes out on its own: a failing test holds back a release, not the docs.
   site:
-    needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: macos-15
     permissions:

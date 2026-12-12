@@ -1,50 +1,199 @@
 defmodule Whittle.Teacher do
   @moduledoc """
-  A larger model, that writes practice examples for the small ones, and answers
-  for models that are too much for a small one. It can be any
-  that runs on this Mac behind an OpenAI-style address, such as llama.cpp,
-  Ollama, LM Studio or vLLM. You start it, and say where it is: `whittle teacher URL`.
+  The large models. They write practice examples for the small ones, build new
+  ones, and answer what no small one can. There can be several, each run on
+  llama.cpp, splash, MLX (`mlx_lm.server`) or a server you run, and one is the
+  default. Whittle starts each when it's wanted: see `Whittle.Engine`. Only one
+  it starts runs at a time, so starting another stops the last. A server you
+  run is never stopped.
+
+  They're kept in `~/.whittle/engines.json`, under `large` by name, with the
+  default's name under `default`.
   """
-  alias Whittle.{Engine, Engine.OpenAI, Models}
+  alias Whittle.{Engine, Engine.OpenAI, Engine.Served, Models}
 
-  @doc "Where it is, or nil."
-  def url, do: Models.read_json(file(), %{})["url"]
+  @set "whittle large add NAME mlx MODEL"
+  @first 8093
+  @name ~r/\A[a-z0-9][a-z0-9._-]{0,31}\z/
 
-  @doc "Says where it is. What it's asked can be about your own work, so it must be on this Mac."
-  def use(url) do
-    if Engine.local?(url) do
-      Models.write_json(file(), %{url: String.trim_trailing(url, "/")})
-      {:ok, "Practice examples will come from #{url}."}
+  @doc "The large models, by name."
+  def all, do: carried(Engine.stored())["large"] || %{}
+
+  @doc "The default's name, or nil if there's none."
+  def default do
+    all = carried(Engine.stored())
+    if is_map_key(all["large"] || %{}, all["default"]), do: all["default"]
+  end
+
+  # There used to be one large model, as a size, and before that `whittle
+  # teacher` with an address. Either is read once, as a model called large, the default.
+  defp carried(all) do
+    old = Path.join(Models.home(), "teacher.json")
+    teacher = Models.read_json(old, %{})["url"]
+
+    one =
+      case all["large"] do
+        %{"kind" => kind} = engine when is_binary(kind) -> engine
+        _ -> if is_binary(teacher) and Engine.local?(teacher) and all["large"] == nil, do: %{"kind" => "openai", "at" => teacher}
+      end
+
+    if File.exists?(old), do: File.rm(old)
+
+    if one do
+      all = Map.merge(all, %{"large" => %{"large" => one}, "default" => "large"})
+      Engine.store(all)
+      all
     else
-      {:error, "Give an address on this Mac, such as http://localhost:8080/v1."}
+      all
     end
   end
 
-  @doc "Whether it's there to be asked, as `:ok` or why not."
-  def ready do
-    case url() && models() do
+  @doc """
+  Adds a large model called `name`, run on `kind`. Options as for
+  `Whittle.Engine.build/2`. A server Whittle starts gets the next port from
+  #{@first} unless it's given one. The first is the default.
+  """
+  def add(name, kind, opts \\ []) do
+    all = all()
+    taken = Engine.ports({:large, name})
+    port = opts[:port] || if kind != "openai", do: Enum.find(@first..65535, &(&1 not in taken))
+
+    cond do
+      not (is_binary(name) and name =~ @name) ->
+        {:error, "Give it a short name, up to 32 lowercase letters, digits, dots and dashes, such as qwen."}
+
+      match?({:ok, _}, Models.find(name)) ->
+        {:error, "There's a small model called #{name}. Give the large one another name."}
+
+      true ->
+        with {:ok, engine} <- Engine.build(kind, Keyword.put(opts, :port, port)),
+             :ok <- Engine.free(engine, {:large, name}) do
+          stored = Engine.stored()
+          default = if default(), do: stored["default"], else: name
+          Engine.store(Map.merge(stored, %{"large" => Map.put(all, name, engine), "default" => default}))
+          {:ok, "#{name} runs on #{Engine.describe(engine)}.#{if default == name, do: " It's the default.", else: ""}"}
+        end
+    end
+  end
+
+  @doc "Makes `name` the default."
+  def make_default(name) do
+    if is_map_key(all(), name) do
+      Engine.store(Map.put(Engine.stored(), "default", name))
+      {:ok, "#{name} is the default large model."}
+    else
+      {:error, unknown(name)}
+    end
+  end
+
+  @doc "Removes `name`, stopping it if Whittle started it. If it was the default, the first left is."
+  def remove(name) do
+    all = all()
+
+    if is_map_key(all, name) do
+      left = Map.delete(all, name)
+      was = default()
+      default = if was in [nil, name], do: left |> Map.keys() |> Enum.sort() |> List.first(), else: was
+      Served.stop(all[name])
+      Engine.store(Engine.stored() |> Map.put("large", left) |> Map.put("default", default))
+
+      {:ok,
+       "Removed #{name}." <>
+         cond do
+           default == was -> ""
+           default -> " #{default} is the default now."
+           true -> " There's no large model now. Add one with: #{@set}"
+         end}
+    else
+      {:error, unknown(name)}
+    end
+  end
+
+  defp unknown(name), do: "There's no large model called #{String.slice(to_string(name), 0, 40)}. See: whittle large"
+
+  @doc "Says what each is, which is the default and which is running."
+  def said do
+    case Enum.sort(all()) do
+      [] ->
+        "None yet. Add one, and Whittle starts it when it's wanted: #{@set}\nSuch as: whittle large add qwen mlx mlx-community/Qwen3.5-9B-MLX-4bit"
+
+      all ->
+        running = Served.running()
+
+        Enum.map_join(all, "\n", fn {name, e} ->
+          marks = [name == default() && "default", Engine.running?(e, running) && "running"] |> Enum.filter(& &1)
+          "#{name}: #{Engine.describe(e)}#{if marks != [], do: " (#{Enum.join(marks, ", ")})", else: ""}"
+        end)
+    end
+  end
+
+  @doc "What runs `name`, or the default with nil. Nil if there's no such model."
+  def engine(name \\ nil) do
+    name = name || default()
+    if e = all()[name], do: Map.put(e, "name", name)
+  end
+
+  @doc "Whether it's there to be asked, starting it if Whittle starts it: `:ok`, or why not."
+  def ready(name \\ nil) do
+    with {:ok, _, _} <- up(name), do: :ok
+  end
+
+  defp up(name) do
+    case engine(name) do
+      nil when name == nil ->
+        {:error, "This needs a large model. Say which, and Whittle starts it when it's wanted: #{@set}"}
+
       nil ->
-        {:error, "This needs a larger model. Start one, and say where it is: whittle teacher http://localhost:8080/v1"}
+        {:error, unknown(name)}
 
-      {:ok, [_ | _]} ->
-        :ok
-
-      {:ok, []} ->
-        {:error, "The larger model's server has no model loaded."}
-
-      {:error, 401} ->
-        {:error, "The larger model wants a key. Save it with: whittle connect #{site()}"}
-
-      {:error, _} ->
-        {:error, "The larger model isn't running at #{url()}. Start it first."}
+      engine ->
+        case Served.ready(engine) do
+          {:ok, url} -> {:ok, url, engine}
+          {:error, why} -> {:error, "The large model isn't ready. #{why}"}
+        end
     end
   end
 
+  @doc "Its answer to `messages`. Options: `:model`, `:temperature`, `:most` and `:wait`."
   def ask(messages, opts \\ []) do
-    {:ok, [model | _]} = models()
-    body = %{model: model, messages: messages, temperature: opts[:temperature] || 0, max_tokens: opts[:most] || 3500}
-    {:ok, reply} = OpenAI.chat(url(), body, [receive_timeout: opts[:wait] || 180_000] ++ settings())
+    {:ok, url, engine} = up(opts[:model])
+    body = %{model: name(url, engine), messages: messages, temperature: opts[:temperature] || 0, max_tokens: opts[:most] || 3500}
+    {:ok, reply} = OpenAI.chat(url, body, [receive_timeout: opts[:wait] || 180_000] ++ Engine.auth(engine))
     get_in(reply, ["choices", Access.at(0), "message", "content"])
+  end
+
+  @doc """
+  Has it answer as it writes, offered `tools` (OpenAI-style): see
+  `Whittle.Engine.OpenAI.stream/4`. A server that turns tools away is asked
+  again without them, and, once that works, isn't offered them again while
+  Whittle runs. `model` names a large model; nil is the default.
+  """
+  def stream(messages, said, tools \\ [], model \\ nil) do
+    with {:ok, url, engine} <- up(model) do
+      body = %{model: name(url, engine), messages: messages}
+      tools = if tools?(model), do: tools, else: []
+
+      case OpenAI.stream(url, if(tools == [], do: body, else: Map.put(body, :tools, tools)), Engine.auth(engine), said) do
+        {:error, "the model server said 400" <> _} = error when tools != [] ->
+          case OpenAI.stream(url, body, Engine.auth(engine), said) do
+            {:ok, _} = ok ->
+              :persistent_term.put({__MODULE__, :no_tools, Map.delete(engine, "name")}, true)
+              ok
+
+            _ ->
+              error
+          end
+
+        reply ->
+          reply
+      end
+    end
+  end
+
+  @doc "Whether it's offered tools: not once its server has turned them away."
+  def tools?(name \\ nil) do
+    engine = engine(name)
+    not (engine && :persistent_term.get({__MODULE__, :no_tools, Map.delete(engine, "name")}, false))
   end
 
   @doc "Its answer, as a small model's would be. `fields` are what `Whittle.Harness.asking/2` was given."
@@ -54,38 +203,20 @@ defmodule Whittle.Teacher do
 
       case ask(messages, most: max(fields[:most] || 200, 1000), wait: 110_000) do
         text when is_binary(text) -> {:ok, text}
-        _ -> {:error, "The larger model didn't say anything."}
+        _ -> {:error, "The large model didn't say anything."}
       end
     end
   rescue
-    _ -> {:error, "The larger model stopped, or took too long."}
+    _ -> {:error, "The large model stopped, or took too long."}
   end
 
-  defp models do
-    case Req.get(url() <> "/models", [receive_timeout: 2000, connect_options: [timeout: 500]] ++ settings()) do
-      {:ok, %{status: 200, body: %{"data" => list}}} when is_list(list) -> {:ok, for(%{"id" => id} <- list, do: id)}
-      {:ok, %{status: status}} when status in [401, 403] -> {:error, 401}
-      _ -> {:error, :gone}
+  # A server you run may want its own name for the model, so it's asked if it wasn't said.
+  defp name(_, %{"model" => model}) when is_binary(model), do: model
+
+  defp name(url, engine) do
+    case Req.get(url <> "/models", [retry: false, redirect: false, receive_timeout: 2000] ++ Engine.auth(engine)) do
+      {:ok, %{status: 200, body: %{"data" => [%{"id" => id} | _]}}} -> id
+      _ -> "local"
     end
   end
-
-  # A key must not follow a redirect somewhere else.
-  defp settings, do: [retry: false, redirect: false] ++ if(key = key(), do: [auth: {:bearer, key}], else: [])
-
-  # Most need no key. It's kept in the Keychain, if so.
-  defp key do
-    case System.cmd("/usr/bin/security", ["find-generic-password", "-s", "whittle", "-a", site(), "-w"], stderr_to_stdout: true) do
-      {key, 0} -> String.trim(key)
-      _ -> nil
-    end
-  rescue
-    _ -> nil
-  end
-
-  defp site do
-    uri = URI.parse(url())
-    "#{uri.host}:#{uri.port}"
-  end
-
-  defp file, do: Path.join(Models.home(), "teacher.json")
 end

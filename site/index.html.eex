@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Whittle: small models for small jobs, on your Mac</title>
-  <meta name="description" content="Whittle answers what doesn't need a large model with a program, a 0.8B model or a 4B model on your Mac, offline, and leaves the rest to the large model you run.">
+  <meta name="description" content="Whittle answers what doesn't need a large model with a program, a 0.8B model or a 4B model on your Mac, offline, and hands the rest to a large model it starts when it's wanted.">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#F5EEDF" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#17130F" media="(prefers-color-scheme: dark)">
@@ -15,7 +15,7 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Whittle">
   <meta property="og:title" content="Whittle: small models for small jobs">
-  <meta property="og:description" content="A macOS command that answers small requests with small offline models, and leaves the rest to the large model you run.">
+  <meta property="og:description" content="A macOS command that answers small requests with small offline models, and hands the rest to a large model it starts when it's wanted.">
   <meta property="og:url" content="https://filipecabaco.github.io/whittle/">
   <meta property="og:image" content="https://filipecabaco.github.io/whittle/assets/og.png">
   <meta property="og:image:width" content="1200">
@@ -55,7 +55,7 @@
     <section class="hero" id="top">
       <div class="hero-copy">
         <h1>Small models for small jobs.</h1>
-        <p class="lede">The time in Tokyo, which containers are up, text into JSON: most of what you ask an agent doesn't need a large model. Whittle answers it on your Mac with a program, a 0.8B model or a 4B one, offline, and leaves the rest to the large model you run.</p>
+        <p class="lede">The time in Tokyo, which containers are up, text into JSON: most of what you ask an agent doesn't need a large model. Whittle answers it on your Mac with a program, a 0.8B model or a 4B one, offline, and hands the rest to a large model it starts when it's wanted.</p>
         <div class="cta">
           <a class="button" href="#install">Get started</a>
           <a class="button quiet" href="#models">See the <%= @count %> models</a>
@@ -191,11 +191,11 @@
         </div>
         <div class="list">
           <article class="item">
-            <div class="item-name"><h3>MCP</h3><p>Claude Code and any agent that speaks the <a href="https://modelcontextprotocol.io">Model Context Protocol</a></p></div>
+            <div class="item-name"><h3>MCP</h3><p>Claude Code, opencode and any agent that speaks the <a href="https://modelcontextprotocol.io">Model Context Protocol</a></p></div>
             <div class="item-body">
               <dl class="tools">
                 <dt><code>small_model</code></dt><dd>A small model answers. Whoever asks is another model, so it only looks: it changes nothing, goes nowhere online, and uses none of your accounts.</dd>
-                <dt><code>local_agent</code></dt><dd>A whole task in a folder: a small model if one does it, or else Pi with the local large model. It asks you first, through the agent's app, before it starts the large model or changes anything. An app that can't ask gets a no.</dd>
+                <dt><code>local_agent</code></dt><dd>A whole task: a small model if one does it, or else Whittle's large model, which is given the task's words and nothing else. A small model asks you first, through the agent's app, before it changes anything. An app that can't ask gets a no.</dd>
                 <dt><code>pick_model</code></dt><dd>Which model would take a request, and what it needs.</dd>
                 <dt><code>list_models</code></dt><dd>Every model.</dd>
               </dl>
@@ -205,16 +205,9 @@
           <article class="item">
             <div class="item-name"><h3>ACP</h3><p>Zed and any editor that speaks the <a href="https://agentclientprotocol.com">Agent Client Protocol</a></p></div>
             <div class="item-body">
-              <p>Whittle as an agent. Each prompt goes to the smallest model that would do. With <a href="https://pi.dev">Pi</a> installed, the rest goes to Pi with the local large model, in the session's folder, with the app's MCP servers and folders. <code>/large</code> sends anything there. Changes come to you as permission requests.</p>
+              <p>Whittle as an agent. Each prompt goes to the smallest model that would do, and the rest to the large model, which works through the editor's files, terminal and MCP tools, and can fetch pages and search the web. Pick the large model in the editor, or send one prompt with <code>/large:NAME</code>. The editor asks you before anything changes, goes online or runs, and chats can be opened again.</p>
               <pre class="code">"agent_servers": {"Whittle": {"type": "custom",
   "command": "/full/path/to/whittle", "args": ["acp"]}}</pre>
-            </div>
-          </article>
-          <article class="item">
-            <div class="item-name"><h3>Pi</h3><p>The coding agent</p></div>
-            <div class="item-body">
-              <p><code>/small</code> has a small model do it, and Pi's own model isn't told. <code>/large</code> hands it to the large model. A tool lets Pi's model ask a small one. Beside a sandboxed Pi (<code>whittle serve --pi</code>), Whittle decides, and Pi asks you before anything changes.</p>
-              <pre class="code"><button class="copy" type="button" data-copy="whittle attach pi">Copy</button>whittle attach pi</pre>
             </div>
           </article>
           <article class="item">
@@ -227,7 +220,7 @@
           <article class="item">
             <div class="item-name"><h3>yaah</h3><p>The desktop app for agents</p></div>
             <div class="item-body">
-              <p>yaah speaks ACP, so add <code>whittle acp</code> as an agent. Its MCP servers, such as its UI, go along to Pi. If Pi is sandboxed to a few ports on this Mac, an MCP server over HTTP needs one of them.</p>
+              <p>yaah speaks ACP, so add <code>whittle acp</code> as an agent. What yaah adds to the system prompt goes to the large model, which works through yaah's files, terminal and MCP tools, and yaah asks you first.</p>
               <pre class="code">whittle acp</pre>
             </div>
           </article>
@@ -239,13 +232,13 @@
       <div class="wrap split">
         <div class="head">
           <h2>Run them on what you have.</h2>
-          <p>Small models run on MLX unless you say otherwise. <code>whittle engine</code> says what runs each size, and moves one. Trained models, and models made from something else, always run on MLX, the only one that trains.</p>
+          <p>Small models run on MLX unless you say otherwise. <code>whittle engine</code> says what runs tiny and medium, and moves one. Large models are added with <code>whittle large add</code>, on any of the four, and only one Whittle starts runs at a time. Trained models, and models made from something else, always run on MLX, the only one that trains.</p>
         </div>
         <div>
           <table class="engines">
             <thead><tr><th scope="col">Engine</th><th scope="col">Who starts it</th></tr></thead>
             <tbody>
-              <tr><th scope="row">MLX</th><td>Whittle, through its own Python. The default.</td></tr>
+              <tr><th scope="row">MLX</th><td>Whittle, through its own Python. The default for small models; <code>mlx_lm.server</code> for large ones, started like llama.cpp.</td></tr>
               <tr><th scope="row">llama.cpp</th><td>Whittle, when it's wanted: offline, in a sandbox that may only listen on this Mac. Stopped after 15 idle minutes.</td></tr>
               <tr><th scope="row">splash</th><td>The same. It won't say how likely each answer is, so it still sorts, but sure of nothing.</td></tr>
               <tr><th scope="row">openai</th><td>You: any OpenAI-style server on this Mac, such as Ollama, LM Studio or vLLM.</td></tr>
@@ -253,8 +246,9 @@
           </table>
           <pre class="code">whittle engine tiny llama.cpp unsloth/Qwen3.5-0.8B-GGUF:Q8_0
 whittle engine medium splash unsloth/Qwen3.5-4B-GGUF:Q4_K_M
-whittle engine tiny openai --at http://localhost:11434/v1 --model qwen3.5:0.8b
-whittle engine tiny mlx</pre>
+whittle engine tiny openai qwen3.5:0.8b --at http://localhost:11434/v1
+whittle engine tiny mlx
+whittle large add qwen mlx mlx-community/Qwen3.5-9B-MLX-4bit</pre>
         </div>
       </div>
     </section>
@@ -279,7 +273,6 @@ whittle engine tiny mlx</pre>
             <ul class="ticks">
               <li>Anything that changes something, every time, unless Whittle knows it's harmless.</li>
               <li>Through <code>local_agent</code>: <code>curl</code>, and any model you've added that runs commands, such as <code>git</code>, <code>github</code>, <code>linear</code> or <code>supabase</code>. They can go online, use your accounts or run programs in the folder. <code>mac</code>, <code>bluetooth</code>, <code>docker</code>, <code>k8s</code>, <code>timezone</code> and <code>schedule</code> only need this Mac.</li>
-              <li>Starting the large model for <code>local_agent</code>.</li>
             </ul>
           </div>
           <div>

@@ -31,24 +31,17 @@ defmodule Whittle.MCPTest do
   end
 
   test "the model that takes the least work answers" do
-    ask = fn turn ->
-      assert %{"model" => "timezone", "from" => "model", "ui" => false} = turn
-      %{do: "show", text: "UTC 20:00"}
-    end
+    ask = fn {"what time is 12pm in san francisco in UTC", "timezone", nil} -> {:ok, "UTC 20:00"} end
 
     r = call("small_model", %{request: "what time is 12pm in san francisco in UTC"}, ask)
     assert %{isError: false, structuredContent: %{model: "timezone", needs: "none", answer: "UTC 20:00"}} = r
   end
 
   test "data is passed to what takes it apart, and told to the rest" do
-    call("small_model", %{request: "how many", model: "jq", data: "[1]"}, fn t ->
-      assert %{"data" => "[1]", "text" => "how many"} = t
-      %{do: "show", text: "1"}
-    end)
+    call("small_model", %{request: "how many", model: "jq", data: "[1]"}, fn {"how many", "jq", "[1]"} -> {:ok, "1"} end)
 
-    call("small_model", %{request: "name and age", model: "to-json", data: "Ana, 30"}, fn t ->
-      assert t["text"] == "name and age\n\nAna, 30"
-      %{do: "show", text: "{}"}
+    call("small_model", %{request: "name and age", model: "to-json", data: "Ana, 30"}, fn {"name and age\n\nAna, 30", _, nil} ->
+      {:ok, "{}"}
     end)
   end
 
@@ -60,8 +53,8 @@ defmodule Whittle.MCPTest do
   end
 
   test "nothing that needs a yes gets one" do
-    for step <- [%{do: "confirm", title: "Run this?", text: "x"}, %{do: "run", argv: ["git"]}, %{do: "pass", text: "x"}],
-        do: assert(call("small_model", %{request: "x", model: "docker"}, fn _ -> step end).isError)
+    assert %{isError: true, content: [%{text: "no"}]} =
+             call("small_model", %{request: "x", model: "docker"}, fn _ -> {:error, "no"} end)
 
     # Whittle itself won't change anything, or look online, for a model.
     for {model, said} <- [

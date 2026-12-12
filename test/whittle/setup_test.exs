@@ -130,12 +130,12 @@ defmodule Whittle.SetupTest do
 
   test "whittle check says what to run next for each that isn't ready", %{home: home} do
     parts = Preflight.parts(find: fn _ -> nil end)
-    assert Enum.map(parts, & &1.id) == [:uv, :mlx, :tiny, :medium, :labs, :larger]
+    assert Enum.map(parts, & &1.id) == [:uv, :mlx, :tiny, :medium, :labs, :large]
     shown = Preflight.shown(parts)
     assert shown =~ "Not yet  uv: Not found, about 20 MB\n           Next: whittle setup"
     assert shown =~ "Not yet  Medium model: Not downloaded, about 3 GB\n           Next: whittle setup medium"
     assert shown =~ "Next: whittle setup react"
-    assert shown =~ "Next: whittle teacher http://localhost:8080/v1"
+    assert shown =~ "Next: whittle large add NAME mlx MODEL"
 
     # Another engine needs nothing downloaded.
     Engine.put("medium", "openai", at: "http://localhost:11434/v1", model: "qwen3.5:4b")
@@ -144,6 +144,35 @@ defmodule Whittle.SetupTest do
     assert shown =~ "Ready    Medium model: Runs on openai"
     assert shown =~ "Ready    MLX: Installed"
     refute shown =~ "Next: whittle setup\n"
+  end
+
+  # It downloads no large model: it only offers one that's already downloaded.
+  test "a large model already downloaded is offered, and only added when someone says so", %{home: home} do
+    alias Whittle.Teacher
+    Whittle.TestEnv.put(%{"HF_HOME" => Path.join(home, "hf")})
+    opts = [run: uv(home), find: fn _ -> "/x/uv" end, say: said(self())]
+
+    # Not downloaded: not asked.
+    assert {:ok, _} = Setup.start([ask: asked([])] ++ opts)
+    refute Enum.any?(questions(), &(&1 =~ "large model"))
+
+    File.mkdir_p!(Path.join(home, "hf/hub/models--mlx-community--Qwen3.5-9B-MLX-4bit/snapshots"))
+    assert {:ok, tries} = Setup.start([ask: asked([])] ++ opts)
+    assert [q] = Enum.filter(questions(), &(&1 =~ "large model"))
+    assert q =~ "mlx-community/Qwen3.5-9B-MLX-4bit is already downloaded" and q =~ "[y/N]"
+    assert Teacher.all() == %{}
+    assert tries =~ "  whittle large add qwen mlx mlx-community/Qwen3.5-9B-MLX-4bit"
+
+    assert {:ok, _} = Setup.start([ask: asked([{"already downloaded", true}])] ++ opts)
+    assert Teacher.default() == "qwen"
+    assert %{"kind" => "mlx", "model" => "mlx-community/Qwen3.5-9B-MLX-4bit", "port" => 8093} = Teacher.engine()
+    refute Enum.any?(ran(), &(is_binary(&1) and &1 =~ "Qwen3.5-9B"))
+
+    # There's one now, so it isn't asked again, and check says so.
+    _ = questions()
+    assert {:ok, _} = Setup.start([ask: asked([])] ++ opts)
+    refute Enum.any?(questions(), &(&1 =~ "large model"))
+    assert Preflight.shown(Preflight.parts(find: fn _ -> "/x/uv" end)) =~ "Ready    Large models: qwen (mlx, the default)"
   end
 
   defmodule Releases do
