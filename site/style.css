@@ -210,7 +210,7 @@ html:not(.js) .take[hidden] { display: grid; }
 .routing-big b { font-weight: inherit; }
 .routing p:last-child { color: var(--ink-2); max-width: 44rem; font-size: var(--t-lede); }
 
-/* The tally of built-in models: one ranked row each, its numbers beside it */
+/* The tally of the starter models: one ranked row each, its numbers beside it */
 .tally { display: grid; grid-template-columns: 1fr; gap: 44px; align-items: start; }
 .group h3 { font-size: 1rem; padding-bottom: 10px; border-bottom: 3px solid var(--ink); }
 .tally table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: var(--t-small); }

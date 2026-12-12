@@ -99,7 +99,7 @@
         </div>
         <ol class="rules">
           <li><h3>Plain from the words</h3><p>Rules settle it, however long the request. "In plain words:", "as json", a time in another place.</p></li>
-          <li><h3>Short, but not plain</h3><p>The 4B model sorts it, in about half a second. It has to say the same twice.</p></li>
+          <li><h3>Short, but not plain</h3><p>The 4B model sorts it, in about half a second. It has to say the same twice. Or Laya, a small decision model, once <code>whittle decider teach</code> shows it does as well.</p></li>
           <li><h3>Anything else</h3><p>Left to the large model. A wrong answer costs more than a slow one.</p></li>
         </ol>
       </div>
@@ -217,7 +217,7 @@
       <div class="wrap split">
         <div class="head">
           <h2>Run them on what you have.</h2>
-          <p>Small models run on MLX unless you say otherwise. <code>whittle engine</code> says what runs tiny and medium, and moves one. Large models are added with <code>whittle large add</code>, on any of the four, and only one Whittle starts runs at a time. Trained models, and models made from something else, always run on MLX, the only one that trains.</p>
+          <p>Small models run on MLX unless you say otherwise. <code>whittle engine</code> says what runs tiny and medium, and moves one. Large models are added with <code>whittle large add</code>, on any of the four, and only one Whittle starts runs at a time. Trained models, and models made from something else, always run on MLX, the only one that trains. Training is off for now.</p>
         </div>
         <div>
           <table class="engines">
@@ -275,7 +275,7 @@ whittle large add qwen mlx mlx-community/Qwen3.5-9B-MLX-4bit</pre>
       <div class="wrap">
         <div class="head">
           <h2>Shared models, pinned by checksum.</h2>
-          <p>A model is one JSON file: words and checks, never code. Each stays in its author's GitHub repository. The index pins it to a commit and the file's SHA-256, so what you add is what was listed. Adding one shows every command it could run first.</p>
+          <p>A model is a JSON file: words and checks. One that writes code is a folder, with a lab that tries the code in a sandbox, with no network. Each stays in its author's GitHub repository. The index pins it to a commit and the SHA-256 of every file in it, so what you add is what was listed. Adding one shows every command it could run, and what its lab runs, first.</p>
         </div>
         <div class="search">
           <label class="vh" for="q">Search shared models</label>

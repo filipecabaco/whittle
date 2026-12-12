@@ -50,15 +50,17 @@ It isn't a language model: it compares the request with ones each model is known
 
 ## Models
 
-Whittle has no models of its own. Every one is added, the same way, from the shared index, a file or a folder, and checked as it's added: see [What asks first](#what-asks-first). `whittle setup` offers a starter set, which is in this repository's `models/` and listed in the index like any other. Someone upgrading from a Whittle that had them inside is offered them again by `whittle setup`. This is the starter set, from `whittle list` once it's added. Scores are from tests written alongside each model.
+Whittle has no models of its own. Every one is added, the same way, from the shared index, a file or a folder, and checked as it's added: see [What asks first](#what-asks-first). `whittle setup` offers a starter set, which is in this repository's `models/` and listed in the index like any other. Someone upgrading from a Whittle that had them inside is offered them again by `whittle setup`. This is the starter set, from `whittle list` once it's added. `whittle show NAME` gives each one's score, from its own tests.
 
 | For | No model | Tiny | Medium | Large |
 | --- | --- | --- | --- | --- |
 | Looking things up on this Mac | `schedule`, `timezone` | `bluetooth`, `docker`, `k8s`, `mac` | | |
 | Looking things up online | `curl` | | | |
-| Saying or sorting a few words | | `emoji`, `namer`, `screen-maker`, `widget-maker` | `plain` (14 of 14), `triage` (20 of 20) | |
-| Picking apart or tidying data | | `jq`, `leak-guard` | `to-json` (14 of 16) | |
+| Saying or sorting a few words | | `emoji`, `namer`, `screen-maker`, `widget-maker` | `plain`, `triage` | |
+| Picking apart or tidying data | | `jq`, `leak-guard` | `to-json` | |
 | Writing code | | `shell-helper` | | |
+
+The index has more, for `whittle add`: `git`, `github`, `linear` and `supabase`, and models that write code with the large model and try it in a lab: `elixir`, `rust`, `sql`, `typescript` and `react` (see [Sharing](#sharing)).
 
 Also: `whittle widget "battery and disk"` fills one of four Raycast widgets, from what's listed in `lib/whittle/readings.ex`. `whittle run "how many" --file data.json` picks things out of JSON with `jq` (`--file -` reads the JSON from stdin). `whittle clean < FILE` hides private things in text before you share it. Those three lean on code that's part of Whittle, and work once a model for each is added: `widget-maker`, `jq` and `leak-guard`. Models you add, and everything Whittle writes, are in `~/.whittle`.
 
@@ -141,7 +143,7 @@ Only words change, kept in `~/.whittle/tuned`, never a model's checks. Nothing i
 
 - `whittle make "answer questions about our releases"` has the large model build one. Any other model or agent can too: `whittle make --brief` prints what to ask it, and `whittle make --draft FILE` checks and scores what it wrote. Either way it's only added if you say so, and nothing is trained.
 - `whittle retro` also lists, numbered, the requests no model was right for, which Whittle keeps on this Mac. `whittle retro teach NAME 1 2` gives them to a model you have, `whittle retro new NAME 1 2` starts building one for them, and `whittle retro forget 1 2` drops them.
-- `whittle practice` has the default large model write examples for a small one. Add one with `whittle large add`: see [Engines](#engines).
+- `whittle practice` has the default large model write examples for a small one. Add one with `whittle large add`: see [Engines](#engines). `whittle review` checks them, `whittle test NAME` scores a model, and `whittle test router` scores the sorting.
 - `whittle show NAME` shows what a model is for, a few examples, how its answers are checked and put right, and its score. Harnesses can be linked, so several models share one. Whoever changes one is told which others are linked, and those are scored again before it's called ready.
 - `whittle guide` ends with the ways components can look ("a login form in the linear style"), and `whittle guide look NAME` prints one's rules, for you or any agent to design by. Add your own in `~/.whittle/looks/NAME`, with a `look.css` and a `rules.md`.
 - Models can take advice from skills: `whittle skill add NAME` copies one of yours. Skills haven't reliably helped so far, so score yours with and without.
@@ -158,7 +160,7 @@ A model that writes code is a folder, with what tries that code:
       model.json   what it's for, its instructions, its harness, and what its lab needs: "needs": ["node"]
       lab/         the program that tries its answers, named in model.json: "lab": "run.mjs"
       skills/      its own skills, each a folder with a SKILL.md
-      tests.json   its tests, each a request and what tries the answer
+      tests.json   its tests, each a request and what tries the answer (optional)
 
 `models/elixir`, `rust`, `sql`, `typescript` and `react` are these. Its harness checks with `"lab"`. The lab gets a line of JSON, `{"code", "test", "request", "before", "token"}`, and answers with the token and `{"ok": true}`, or `{"ok": false, "why": "..."}`; `whittle guide` has the rest. A lab is someone else's code, so:
 

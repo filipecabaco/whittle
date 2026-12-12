@@ -27,6 +27,7 @@ It decides per request which size is enough, says why, and checks every answer i
 - From other tools: `whittle mcp` (tools `small_model`, `local_agent`, `pick_model`, `list_models`), `whittle acp` (an agent for ACP apps such as yaah and Zed; the large model takes what no small model does, through the app's files, terminal, MCP tools and the web), `whittle attach raycast`.
 - Engines: tiny and medium run on MLX by default, or llama.cpp, splash or any OpenAI-style server on the Mac (`whittle engine`). Large models are added with `whittle large add` on any of those, and there are none until someone adds one.
 - Deciding: rules first, then the medium model says which helper a short request is for, or, once taught and only if it scores as well, Laya (`whittle setup decider`, `whittle decider teach`, taught from requests a local model writes and checks blind, and from what you tell `whittle retro`), or a SystemOne-compatible server you run (`whittle decider systemone`).
+- Settings: `whittle engine`, `whittle large`, `whittle websearch` (DuckDuckGo, or your SearXNG), `whittle folders` (where Git repositories are) and `whittle decider`.
 - Sharing: a public index in `docs/index.json`; `whittle search`, `whittle add`, `whittle publish`. A model that writes code is a folder with its own lab, which tries what it writes in a sandbox, its own skills and tests. Adding one asks first, in a terminal.
 - Looking back: `whittle retro`, which also lists the requests no model took, to teach a model, start a new one, or forget.
 
@@ -36,8 +37,8 @@ It decides per request which size is enough, says why, and checks every answer i
 - Models run with the network off, in a sandbox.
 - A person agrees to anything that changes something, goes online, or connects an account. Another model can't agree for them.
 - Training is switched off for now.
-- Installation is being redone separately. The install steps on the site and in the README are placeholders until then.
-- The repository is private and the site isn't live yet. It will be served by GitHub Pages from `docs/` at https://filipecabaco.github.io/whittle/.
+- Installed with `docs/install.sh`, which downloads the latest GitHub release and checks its SHA-256.
+- The repository is public. The site is served by GitHub Pages from `docs/` at https://filipecabaco.github.io/whittle/.
 
 ## Brand Commitments
 

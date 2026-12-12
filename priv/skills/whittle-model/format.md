@@ -98,6 +98,9 @@ Code is tried by running it, so a model that writes code is a folder that carrie
       lab/         the program that tries an answer
       skills/      its own skills, each a folder with a SKILL.md, used as if it named them
       tests.json   its tests, each a request and what tries the answer
+      README.md    for people, optional
+
+Only model.json must be there.
 
 In model.json, `"lab": "run.mjs"` names the file in `lab/` that's run, `"needs": ["node"]` what runs it (`node` for `.mjs`, `.js` or `.cjs`, `elixir` for `.exs`, and `rustc` too if it compiles Rust), and its harness checks `lab`.
 
