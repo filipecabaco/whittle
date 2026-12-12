@@ -163,39 +163,169 @@ defmodule Whittle.Clock do
 
   ## Doing it
 
-  @doc "What will be done, as `{:ok, data}`, `{:ask, data, shown}` or `{:error, why}`."
+  @doc """
+  What will be done, as `{:ok, data}`, `{:ask, data, shown}` or `{:error, why}`, or
+  `{:unsure, why}` when the words name somewhere the clock doesn't know, which a
+  model may read: see `planned/4`.
+  """
   def plan(command, request, _target, run) do
     places = places(request)
 
     case {command, places} do
+      # Somewhere it doesn't know, as well as or instead of those it does.
+      {c, _} when c != "places" and is_binary(c) ->
+        if somewhere?(Regex.replace(@places, request, " ")), do: {:unsure, unknown()}, else: plan_known(c, places, request, run)
+
+      _ ->
+        plan_known(command, places, request, run)
+    end
+  end
+
+  @doc "What the words alone say, as they did before a model could read what they don't know."
+  def by_words(command, request, run), do: plan_known(command, places(request), request, run)
+
+  defp plan_known(command, places, request, run) do
+    case {command, places} do
       # With nowhere named, now is the time here.
-      {"now", []} ->
-        {:ok, %{places: []}}
+      {c, []} when c in ["now", "meet"] ->
+        plan_with(command, [], request, run)
 
       {c, []} when c in ["save", "forget", "difference"] ->
-        {:error, "Say where, such as Tokyo or New York."}
+        {:unsure, "Say where, such as Tokyo or New York."}
 
       {"convert", _} ->
-        if time(request), do: {:ok, %{places: places, request: request}}, else: {:error, "Say what time, such as 3pm in Tokyo."}
+        if time(request), do: {:ok, converting(places, request)}, else: {:unsure, "Say what time, such as 3pm in Tokyo."}
 
-      {"places", _} ->
+      _ ->
+        plan_with(command, places, request, run)
+    end
+  end
+
+  defp unknown, do: "Whittle doesn't know that place. Say a city, such as Tokyo or New York."
+
+  defp plan_with(command, places, request, run) do
+    case command do
+      "places" ->
         if saved() == [], do: {:error, "No places yet. Try: keep track of the time in Tokyo"}, else: {:ok, %{places: saved()}}
 
-      {"save", _} ->
+      "save" ->
         {:ask, %{places: places}, "Keep track of the time in #{names(places)}."}
 
-      {"forget", _} ->
+      "forget" ->
         {:ask, %{places: places}, "Stop keeping track of the time in #{names(places)}."}
 
-      {"meet", _} ->
+      "meet" ->
         if length(all = together(places, run)) > 1,
           do: {:ok, %{places: all}},
           else: {:error, "Say where the others are, such as Tokyo or New York."}
+
+      "convert" ->
+        {:ok, converting(places, request)}
 
       _ ->
         {:ok, %{places: places, request: request}}
     end
   end
+
+  # Words that name a place, once the time's taken out, such as "in the bay area".
+  defp somewhere?(request) do
+    rest = Regex.replace(@time, request, " ")
+    filler = ~w(here my our local this now me you it all a any and or what which when how is that their there time times
+                moment rn pls please yet today tonight tomorrow right currently atm then exactly the)
+
+    rest
+    |> String.downcase()
+    |> then(&Regex.scan(~r/\b(?:in|at|for|from)\s+(?:the\s+)?([\p{L}]{3,})/u, &1, capture: :all_but_first))
+    |> List.flatten()
+    |> Enum.any?(&(&1 not in filler))
+  end
+
+  ## What a model read
+
+  @doc "What the model's given to read: the request as it is."
+  def reading(request), do: request
+
+  @doc """
+  The plan for what a model read a request as, checked as strictly as the words
+  are: `{"places": [ZONE]}`, or `{"from": ZONE, "to": [ZONE], "at": "HH:MM"}` to
+  convert a time, where a zone is an IANA name this Mac has, or "here". Anything
+  else, or a zone it doesn't have, is turned down with `{:error, why}`.
+  """
+  def planned(command, said, request, run) do
+    case {command, said} do
+      {c, %{"from" => from, "at" => at} = said} when c in ["now", "convert"] ->
+        with {:ok, hm} <- hour_minute(at),
+             {:ok, from} <- one_zone(from),
+             {:ok, to} <- zones(List.wrap(said["to"] || [])),
+             [] <- Map.keys(said) -- ["from", "to", "at"] do
+          to = Enum.reject(to, &(&1 == :here))
+          {:ok, %{from: from, to: to -- [from], at: hm, request: request}}
+        else
+          _ -> {:error, unknown()}
+        end
+
+      {_, %{"places" => list} = said} when is_list(list) and map_size(said) == 1 ->
+        case zones(list) do
+          {:ok, places} ->
+            places = places |> Enum.reject(&(&1 == :here)) |> Enum.uniq()
+
+            cond do
+              places == [] and command in ["save", "forget", "difference"] -> {:error, "Say where, such as Tokyo or New York."}
+              places == [] and command == "now" -> {:error, unknown()}
+              command == "convert" -> {:error, "Say what time, such as 3pm in Tokyo."}
+              true -> plan_with(command, places, request, run)
+            end
+
+          _ ->
+            {:error, unknown()}
+        end
+
+      _ ->
+        {:error, unknown()}
+    end
+  end
+
+  defp zones(list) do
+    Enum.reduce_while(list, {:ok, []}, fn z, {:ok, acc} ->
+      case one_zone(z) do
+        {:ok, place} -> {:cont, {:ok, acc ++ [place]}}
+        error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp one_zone("here"), do: {:ok, :here}
+
+  defp one_zone(zone) when is_binary(zone) do
+    if zone?(zone),
+      do: {:ok, {zone_name(zone), zone}},
+      else: {:error, "#{String.slice(zone, 0, 60)} isn't a time zone this Mac has."}
+  end
+
+  defp one_zone(_), do: {:error, "That isn't a time zone."}
+
+  @regions ~w(Africa America Antarctica Arctic Asia Atlantic Australia Europe Indian Pacific Etc)
+  @tab @cities |> Map.values() |> MapSet.new() |> MapSet.put("Etc/UTC")
+
+  @doc "Whether `zone` is an IANA time zone this Mac has, such as Europe/Helsinki."
+  def zone?(zone) when is_binary(zone) do
+    zone =~ ~r/\A(#{Enum.join(@regions, "|")})(\/[A-Za-z][A-Za-z0-9_+-]{0,30}){1,2}\z/ and
+      (zone in @tab or File.regular?(Path.join("/usr/share/zoneinfo", zone)))
+  end
+
+  def zone?(_), do: false
+
+  # America/Los_Angeles is Los Angeles.
+  defp zone_name(zone), do: zone |> String.split("/") |> List.last() |> String.replace("_", " ")
+
+  defp hour_minute(at) when is_binary(at) do
+    case Regex.run(~r/\A([01]?\d|2[0-3]):([0-5]\d)\z/, at) do
+      [_, h, m] -> {:ok, {String.to_integer(h), String.to_integer(m)}}
+      _ -> :error
+    end
+  end
+
+  defp hour_minute(_), do: :error
 
   def go(command, data, run) do
     now = now(run)
@@ -250,22 +380,26 @@ defmodule Whittle.Clock do
     do: Enum.map_join(places, "\n", fn {name, zone} -> "#{name}\t#{date(zone, at, "+%H:%M, %a %-d %b", run)}" end)
 
   # "3pm in Tokyo" is their time. "3pm in Tokyo, from Lisbon" or "3pm here" isn't.
-  defp convert(%{places: places, request: request}, now, run) do
-    {said, {h, m}} = time(request)
+  defp converting(places, request) do
+    {said, hm} = time(request)
     [_, later] = String.split(request, said, parts: 2)
-    here = here(run)
 
     from =
       cond do
-        later =~ ~r/\A,?\s*(here|my time|local|our time)\b/i -> here
+        later =~ ~r/\A,?\s*(here|my time|local|our time)\b/i -> :here
         m = List.first(places(later |> String.split(~r/\b(to|for)\b|,|\b(?<=\w )in (?=.+ in )/i) |> hd())) -> m
-        places != [] and later =~ ~r/\A\W*(to|for)\b/i -> here
+        places != [] and later =~ ~r/\A\W*(to|for)\b/i -> :here
         places != [] -> hd(places)
-        true -> here
+        true -> :here
       end
 
-    to = (places -- [from]) ++ if(from == here, do: [], else: [here])
+    %{from: from, to: places -- [from], at: hm, request: request}
+  end
 
+  defp convert(%{from: from, to: to, at: {h, m}, request: request}, now, run) do
+    here = here(run)
+    from = if from == :here, do: here, else: from
+    to = to ++ if(from == here, do: [], else: [here])
     to = if to == [], do: saved(), else: to
 
     with [_ | _] <- to, {:ok, at} <- moment(from, day(request, from, now, run), {h, m}, run) do

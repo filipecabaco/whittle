@@ -206,7 +206,9 @@ defmodule Whittle.Decide do
   defp needs(%{"kind" => "chain"} = m), do: Chain.needs(m, &of(&1)[:needs])
 
   # A program works these out, and a model's only asked if it can't.
-  defp needs(model), do: if(Capabilities.settled?(model), do: "none", else: model["size"] || "tiny")
+  # One that has a model read what the words don't settle needs that, the tiny one.
+  defp needs(model),
+    do: if(Capabilities.settled?(model) and Whittle.Reads.of(model) == nil, do: "none", else: model["size"] || "tiny")
 
   # What sort of thing a model does: as its model.json says, or else from its kind.
   defp group(%{"route" => %{"group" => group}}) when is_binary(group), do: group

@@ -57,6 +57,23 @@ defmodule Whittle.ClockTest do
         do: assert({request, ask(request)} == {request, {"convert", want}})
   end
 
+  # Its model that reads requests is off until it scores well enough, so it isn't asked.
+  test "a place it doesn't know isn't guessed" do
+    me = self()
+
+    read = fn _, input ->
+      send(me, {:read, input})
+      {:ok, %{"places" => ["Asia/Tokyo"]}}
+    end
+
+    for request <- ["time in narnia", "5pm in the bay area in london"] do
+      assert {:error, "Whittle doesn't know that place" <> _} =
+               Kit.plan(request, model: "timezone", run: &run/2, pick: fn _, _ -> "now" end, read: read)
+    end
+
+    refute_received {:read, _}
+  end
+
   test "tells places apart" do
     assert {"difference", [{"Tokyo", "9 hours ahead of here"}]} = ask("how far ahead is tokyo")
     assert {"difference", [{"India", "5 hours 30 minutes ahead of here"}]} = ask("time difference with india")

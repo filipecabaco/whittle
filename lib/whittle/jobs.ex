@@ -287,16 +287,113 @@ defmodule Whittle.Jobs do
   end
 
   def plan(command, request, _, run, now) do
-    with {:ok, at, rest} <- at(request, now), {:ok, what} <- what(command, rest, run) do
-      if length(all()) >= @most do
-        {:error, "That's #{@most} already. Cancel one first."}
-      else
-        job = %{"kind" => command, "what" => what, "when" => at}
-        does = if command == "remind", do: "Remind you: #{what}", else: "Look up and tell you: #{what}"
-        often = if at["once"], do: "Once", else: "Again and again"
-        {:ask, job, "#{does}\n#{often}, #{at["says"]}."}
-      end
+    case at(request, now) do
+      {:ok, at, rest} -> with {:ok, what} <- what(command, rest, run), do: job(command, at, what, now)
+      # Nothing it knows says when, which a model may read: see `planned/5`.
+      {:error, "Say when" <> _ = why} -> {:unsure, why}
+      error -> error
     end
+  end
+
+  defp job(command, at, what, now) do
+    if length(all()) >= @most do
+      {:error, "That's #{@most} already. Cancel one first."}
+    else
+      job = %{"kind" => command, "what" => what, "when" => at}
+      does = if command == "remind", do: "Remind you: #{what}", else: "Look up and tell you: #{what}"
+      often = if at["once"], do: "Once", else: "Again and again"
+
+      next =
+        if at["once"],
+          do: "",
+          else: "\nNext: #{Enum.map_join(next(at, now, 3), ", ", &Calendar.strftime(&1, "%a %-d %b %H:%M"))}."
+
+      {:ask, job, "#{does}\n#{often}, #{at["says"]}.#{next}"}
+    end
+  end
+
+  ## What a model read
+
+  @doc "What the model's given to read: when it is now, and the request."
+  def reading(request, now \\ NaiveDateTime.local_now()),
+    do: "Now: #{Calendar.strftime(now, "%A %Y-%m-%d %H:%M")}\n#{request}"
+
+  @doc """
+  The plan for what a model read a request as, checked as strictly as the words
+  are: `{"kind": "once", "at": "2026-12-13T09:00", "text": "..."}` or
+  `{"kind": "cron", "cron": "0 9 * * 1-5", "text": "..."}`. The time must be
+  ahead and within a year, the cron line one launchd can keep to, and every word
+  of the text said in the request. Anything else is turned down with `{:error, why}`.
+  """
+  def planned(command, said, request, run, now \\ NaiveDateTime.local_now())
+
+  def planned(command, %{"kind" => kind, "text" => text} = said, request, run, now)
+      when command in ["remind", "look"] and is_binary(text) do
+    with :ok <- if(Map.keys(said) -- ["kind", "at", "cron", "text"] == [], do: :ok, else: {:error, "Whittle couldn't tell when."}),
+         :ok <- if(Whittle.Reads.grounded?(text, request), do: :ok, else: {:error, "Whittle couldn't tell what to say."}),
+         {:ok, at} <- read_when(kind, said, now),
+         {:ok, what} <- what(command, text, run) do
+      job(command, at, what, now)
+    end
+  end
+
+  def planned(_, _, _, _, _),
+    do: {:error, "Whittle couldn't tell when. Say when, such as: in 20 minutes, tomorrow at 9, or every weekday at 9."}
+
+  defp read_when("once", %{"at" => at, "cron" => nil}, now), do: read_when("once", %{"at" => at}, now)
+
+  defp read_when("once", %{"at" => <<_::binary-10, "T", _::binary-5>> = at} = said, now) when not is_map_key(said, "cron") do
+    case NaiveDateTime.from_iso8601(at <> ":00") do
+      {:ok, at} ->
+        case single(at, now, "") do
+          {:ok, at, _} -> {:ok, at}
+          error -> error
+        end
+
+      _ ->
+        {:error, "That isn't a date."}
+    end
+  end
+
+  defp read_when("cron", %{"cron" => line} = said, now) when is_binary(line) and not is_map_key(said, "at") do
+    if line =~ ~r/\A\S+( \S+){4}\z/ do
+      case cron(line, now) do
+        {:ok, at, _} -> {:ok, at}
+        {:error, why} -> {:error, why}
+        nil -> {:error, "That isn't a time cron understands."}
+      end
+    else
+      {:error, "That isn't a time cron understands."}
+    end
+  end
+
+  defp read_when(_, _, _), do: {:error, "Whittle couldn't tell when."}
+
+  @doc "The next `count` times a job's `when` comes, from `now`."
+  def next(at, now, count \\ 3)
+  def next(%{"once" => once}, _, _), do: [NaiveDateTime.from_iso8601!(once <> ":00")]
+  def next(%{"seconds" => n}, now, count), do: for(i <- 1..count, do: NaiveDateTime.add(now, i * n))
+
+  def next(%{"each" => list}, now, count) do
+    today = NaiveDateTime.to_date(now)
+
+    Enum.reduce_while(0..400, [], fn d, found ->
+      date = Date.add(today, d)
+
+      times =
+        for e <- list,
+            e["Month"] in [nil, date.month],
+            e["Day"] in [nil, date.day],
+            e["Weekday"] == nil or rem(e["Weekday"], 7) == rem(Date.day_of_week(date), 7),
+            h <- if(e["Hour"], do: [e["Hour"]], else: 0..23),
+            m <- if(e["Minute"], do: [e["Minute"]], else: 0..59),
+            at = NaiveDateTime.new!(date, Time.new!(h, m, 0)),
+            NaiveDateTime.compare(at, now) == :gt,
+            do: at
+
+      found = found ++ Enum.sort(times, NaiveDateTime)
+      if length(found) >= count, do: {:halt, Enum.take(Enum.uniq(found), count)}, else: {:cont, found}
+    end)
   end
 
   defp what("remind", rest, _) do

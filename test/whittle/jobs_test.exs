@@ -103,7 +103,13 @@ defmodule Whittle.JobsTest do
 
   test "says what it will look up, if it can" do
     assert {:ask, plan} = plan("every weekday at 9 tell me what time is it in tokyo")
-    assert Kit.shown(plan) == "Look up and tell you: what time is it in tokyo\nAgain and again, every weekday at 9:00."
+
+    assert "Look up and tell you: what time is it in tokyo\nAgain and again, every weekday at 9:00.\nNext: " <> next =
+             Kit.shown(plan)
+
+    # The next three times it runs are shown before it's set, each a weekday at 9.
+    assert [_, _, _] = days = String.split(next, ", ")
+    assert Enum.all?(days, &(&1 =~ ~r/\A(Mon|Tue|Wed|Thu|Fri) \d+ \w{3} 09:00\.?\z/))
     assert {:error, "Whittle has nothing" <> _} = plan("every day at 9 tell me a joke")
   end
 

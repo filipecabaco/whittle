@@ -125,6 +125,56 @@
     "timezone",
     "timezones"
   ],
+  "reads": {
+    "examples": [
+      [
+        "what time is it in tokyo",
+        "{\"places\": [\"Asia/Tokyo\"]}"
+      ],
+      [
+        "time in silicon valley rn",
+        "{\"places\": [\"America/Los_Angeles\"]}"
+      ],
+      [
+        "wat time is it in oslo",
+        "{\"places\": [\"Europe/Oslo\"]}"
+      ],
+      [
+        "time in quebec and in bali",
+        "{\"places\": [\"America/Toronto\", \"Asia/Makassar\"]}"
+      ],
+      [
+        "whats the time",
+        "{\"places\": []}"
+      ],
+      [
+        "3pm london in new york",
+        "{\"from\": \"Europe/London\", \"to\": [\"America/New_York\"], \"at\": \"15:00\"}"
+      ],
+      [
+        "if it's 7:15 am in scotland what is it here",
+        "{\"from\": \"Europe/London\", \"to\": [\"here\"], \"at\": \"07:15\"}"
+      ],
+      [
+        "11pm here in sydney",
+        "{\"from\": \"here\", \"to\": [\"Australia/Sydney\"], \"at\": \"23:00\"}"
+      ],
+      [
+        "what time is it in atlantis",
+        "{\"unknown\": true}"
+      ],
+      [
+        "time in the garden",
+        "{\"unknown\": true}"
+      ],
+      [
+        "time in portland",
+        "{\"unknown\": true}"
+      ]
+    ],
+    "instructions": "You read a request about the time in places, and reply with one line of JSON and nothing else. Name every city, region or country with its IANA time zone, such as Europe/Helsinki, America/Los_Angeles or Asia/Kolkata. Never work out a time yourself.\nThe time now somewhere: {\"places\": [\"Area/City\"]}, one zone for each place named. With no place named, {\"places\": []}.\nA time of day in one place, in other places: {\"from\": \"Area/City\", \"to\": [\"Area/City\"], \"at\": \"HH:MM\"}, with the time as it was said, in 24 hours. Use \"here\" for my own time.\nIf a place isn't real, could be more than one place, or isn't a place at all, reply {\"unknown\": true}.",
+    "on": false
+  },
   "route": {
     "about": "the time now, here or somewhere else, a time in another place, or when people in different places could meet",
     "examples": [

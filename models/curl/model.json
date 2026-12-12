@@ -164,6 +164,60 @@
     "certificate",
     "ssl"
   ],
+  "reads": {
+    "examples": [
+      [
+        "is acme.com working",
+        "{\"do\": \"up\", \"url\": \"https://acme.com\"}"
+      ],
+      [
+        "how long does https://acme.com/api take to answer",
+        "{\"do\": \"up\", \"url\": \"https://acme.com/api\"}"
+      ],
+      [
+        "what's at https://api.acme.com/users",
+        "{\"do\": \"get\", \"url\": \"https://api.acme.com/users\"}"
+      ],
+      [
+        "what server is behind acme.com",
+        "{\"do\": \"headers\", \"url\": \"https://acme.com\"}"
+      ],
+      [
+        "where does acme.co/go lead",
+        "{\"do\": \"redirects\", \"url\": \"https://acme.co/go\"}"
+      ],
+      [
+        "is the https on acme.com expiring soon",
+        "{\"do\": \"certificate\", \"url\": \"https://acme.com\"}"
+      ],
+      [
+        "create a user with name ana and age 30 at https://api.acme.com/users",
+        "{\"do\": \"send\", \"url\": \"https://api.acme.com/users\", \"method\": \"POST\", \"body\": {\"name\": \"ana\", \"age\": 30}}"
+      ],
+      [
+        "put color red on https://api.acme.com/lamp/2",
+        "{\"do\": \"send\", \"url\": \"https://api.acme.com/lamp/2\", \"method\": \"PUT\", \"body\": {\"color\": \"red\"}}"
+      ],
+      [
+        "grab https://acme.com/files/app.dmg",
+        "{\"do\": \"save\", \"url\": \"https://acme.com/files/app.dmg\"}"
+      ],
+      [
+        "the stars of github.com/acme/web",
+        "{\"unknown\": true}"
+      ],
+      [
+        "order a pizza from acme.com",
+        "{\"unknown\": true}"
+      ],
+      [
+        "who runs acme.com",
+        "{\"unknown\": true}"
+      ]
+    ],
+    "instructions": "You read a request about a web address, and reply with one line of JSON and nothing else. \"do\" is one of: get (what's at the address), up (whether it's up, its status and speed), headers, redirects (where it ends up), certificate (its https certificate), send (post, put or patch data) or save (download a file).\n{\"do\": \"...\", \"url\": \"https://...\"}, with the address exactly as the request says it. For send, add \"method\" (POST, PUT or PATCH) and \"body\", made only of the names and values the request says. For a header the request names, add \"headers\".\nIf it asks for anything else, such as buying, signing in or something about the address that isn't at it, reply {\"unknown\": true}.",
+    "on": false
+  },
   "route": {
     "about": "looking at a website: is it up, its headers, when its certificate ends",
     "examples": [

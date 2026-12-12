@@ -150,7 +150,7 @@ defmodule Whittle.Share do
 
           {:ok,
            m
-           |> Map.take(~w(name kind about examples off lists join holds key pick harness route))
+           |> Map.take(~w(name kind about examples off lists join holds key pick harness route reads score))
            |> Map.merge(%{"commands" => commands, "words" => m["words"] || [], "names" => m["names"] || []})}
 
         "text" ->
@@ -206,6 +206,9 @@ defmodule Whittle.Share do
       why = lab_wrong(m) ->
         {:error, "The #{m["name"]} model #{why}."}
 
+      why = reads_wrong(m) ->
+        {:error, "The #{m["name"]} model #{why}."}
+
       m["kind"] == "writer" and is_binary(m["instructions"]) and m["size"] in [nil | Models.sizes()] and notes?(m["notes"]) ->
         :ok
 
@@ -232,6 +235,23 @@ defmodule Whittle.Share do
         {:error, "That isn't a Whittle model that can be shared."}
     end
   end
+
+  # Only a model of Whittle's own clock, scheduler or curl has a small model read requests,
+  # as only they check what it read: see `Whittle.Reads`.
+  defp reads_wrong(%{"reads" => reads} = m) do
+    cond do
+      m["kind"] != "cli" ->
+        "reads requests, and only a model that runs commands can"
+
+      not Enum.any?(~w(clock jobs curl), &Capabilities.uses?(m, &1)) ->
+        "reads requests, and only Whittle's clock, jobs or curl check what it read"
+
+      true ->
+        Whittle.Reads.wrong(reads)
+    end
+  end
+
+  defp reads_wrong(_), do: nil
 
   # What runs its lab must be what it says it needs, and it's for code.
   defp lab_wrong(m) do
@@ -360,6 +380,8 @@ defmodule Whittle.Share do
   defp written(%{"kind" => "tool"} = m),
     do: Map.new(m, fn {k, v} -> {k, if(k in ~w(instructions examples field fields), do: lines(v), else: v)} end)
 
+  # What a model reads is told in lines, and its examples have the time on a line of its own.
+  defp written(%{"kind" => "cli", "reads" => %{} = reads} = m), do: Map.put(m, "reads", lines(reads))
   defp written(m), do: m
   defp lines(x) when is_binary(x), do: String.replace(x, ["\n", "\t"], " ")
   defp lines(x) when is_list(x), do: Enum.map(x, &lines/1)

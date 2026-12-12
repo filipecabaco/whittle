@@ -19,6 +19,7 @@ defmodule Whittle.Kit do
     Output,
     Plainly,
     Readings,
+    Reads,
     Repos,
     Router,
     Search,
@@ -43,9 +44,18 @@ defmodule Whittle.Kit do
   def plan(request, opts \\ []) do
     with {:ok, kit} <- kit(request, opts[:model]),
          :ok <- allowed(request, kit),
-         {:ok, command} <- command(kit, request, opts) do
+         {:ok, command, read} <- command(kit, request, opts) do
       filled_in(
-        %{kit: kit, command: command, request: request, target: opts[:target], count: opts[:count], repo: opts[:repo]},
+        %{
+          kit: kit,
+          command: command,
+          request: request,
+          target: opts[:target],
+          count: opts[:count],
+          repo: opts[:repo],
+          read: opts[:read],
+          said: read
+        },
         opts[:run] || (&run/2)
       )
     end
@@ -284,8 +294,11 @@ defmodule Whittle.Kit do
     kit = if opts[:look] || (opts[:command] == nil and request =~ @question), do: only_looking(kit), else: kit
     kit = if opts[:command], do: kit, else: suited(kit, request)
 
-    name =
-      opts[:command] || if(changing?(kit, request), do: "none") || hint(kit, request) || (opts[:pick] || (&pick/2)).(kit, request)
+    {name, read} =
+      case opts[:command] || if(changing?(kit, request), do: "none") || hint(kit, request) do
+        nil -> guess(kit, request, opts)
+        name -> {name, nil}
+      end
 
     case Enum.find(kit["commands"], &(&1["name"] == name)) do
       nil ->
@@ -295,7 +308,20 @@ defmodule Whittle.Kit do
          "The #{kit["name"]} model has no command for that#{place}. It can show or do: #{Enum.map_join(kit["commands"], ", ", & &1["name"])}."}
 
       command ->
-        {:ok, command}
+        {:ok, command, read}
+    end
+  end
+
+  # With no words that settle it, a model that reads curl requests says which, and what
+  # with, if it reads them as something its checks let through. Otherwise it's picked.
+  defp guess(kit, request, opts) do
+    with true <- Capabilities.uses?(kit, "curl") and Reads.of(kit) != nil,
+         {:ok, said} <- (opts[:read] || (&Reads.ask/2)).(kit, Curl.reading(request)),
+         {:ok, kind, _, _} <- Curl.planned(said, request),
+         %{"name" => name} <- Enum.find(kit["commands"], &(&1["curl"] == kind)) do
+      {name, said}
+    else
+      _ -> {(opts[:pick] || (&pick/2)).(kit, request), nil}
     end
   end
 
@@ -321,7 +347,7 @@ defmodule Whittle.Kit do
   @doc "The command a model would pick, by name. Runs nothing."
   def picked(kit, request, pick) do
     with :ok <- allowed(request, kit),
-         {:ok, command} <- command(kit, request, pick: pick),
+         {:ok, command, _} <- command(kit, request, pick: pick),
          do: command["name"],
          else: (_ -> "none")
   end
@@ -376,17 +402,34 @@ defmodule Whittle.Kit do
     module = Capabilities.module(own)
 
     case module.plan(name, plan.request, plan.target, run) do
-      {:ok, data} -> {:ok, Map.merge(plan, %{own: module, data: data})}
-      {:ask, data, shown} -> {:ask, Map.merge(plan, %{own: module, data: data, shown: shown})}
-      {:choose, names} -> {:choose, plan, names}
-      error -> error
+      {:unsure, why} -> read(plan, module, why, run) |> owned(plan, module)
+      said -> owned(said, plan, module)
+    end
+  end
+
+  defp fill(%{command: %{"curl" => kind}, said: %{} = said} = plan, _) do
+    case Curl.planned(said, plan.request) do
+      {:ok, ^kind, argv, more} -> web(plan, argv, more)
+      _ -> fill(%{plan | said: nil}, nil)
     end
   end
 
   defp fill(%{command: %{"curl" => kind}} = plan, _) do
-    with {:ok, argv, more} <- Curl.build(kind, plan.request) do
-      {if(plan.command["change"], do: :ask, else: :ok),
-       Map.merge(plan, %{argv: argv, web: true, key: more[:key], shown: shown_web(argv)})}
+    case Curl.build(kind, plan.request) do
+      {:ok, argv, more} ->
+        web(plan, argv, more)
+
+      {:unsure, why} ->
+        with {:ok, said} <- read(plan, Curl, why, nil),
+             {:ok, ^kind, argv, more} <- Curl.planned(said, plan.request) do
+          web(plan, argv, more)
+        else
+          {:error, why} -> {:error, why}
+          _ -> {:error, why}
+        end
+
+      error ->
+        error
     end
   end
 
@@ -424,6 +467,33 @@ defmodule Whittle.Kit do
 
       {if(plan.command["change"], do: :ask, else: :ok), plan}
     end
+  end
+
+  defp owned(said, plan, module) do
+    case said do
+      {:ok, data} -> {:ok, Map.merge(plan, %{own: module, data: data})}
+      {:ask, data, shown} -> {:ask, Map.merge(plan, %{own: module, data: data, shown: shown})}
+      {:choose, names} -> {:choose, plan, names}
+      {:unsure, why} -> {:error, why}
+      error -> error
+    end
+  end
+
+  # When the words don't settle it, a model that reads requests is asked, if it has one, and
+  # what it read is checked as strictly as the words would be. If it can't say, or what it
+  # says doesn't pass, it's what the words said: `why`.
+  defp read(plan, module, why, run) do
+    with %{} <- Reads.of(plan.kit),
+         {:ok, said} <- (plan[:read] || (&Reads.ask/2)).(plan.kit, module.reading(plan.request)) do
+      if module == Curl, do: {:ok, said}, else: module.planned(plan.command["name"], said, plan.request, run)
+    else
+      _ -> {:error, why}
+    end
+  end
+
+  defp web(plan, argv, more) do
+    {if(plan.command["change"], do: :ask, else: :ok),
+     Map.merge(plan, %{argv: argv, web: true, key: more[:key], shown: shown_web(argv)})}
   end
 
   # Without the settings that are always the same.

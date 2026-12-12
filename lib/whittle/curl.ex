@@ -128,13 +128,7 @@ defmodule Whittle.Curl do
     end
   end
 
-  defp job("get", url, request) do
-    with {:ok, auth, host} <- key(url, request) do
-      # With a key, it goes to that site alone.
-      follow = if host, do: [], else: @follow
-      {:ok, [@curl | @always ++ @web ++ follow ++ headers(request) ++ auth ++ ["--fail-with-body", url]], %{key: host}}
-    end
-  end
+  defp job("get", url, request), do: get(url, request, headers(request))
 
   defp job("up", url, _) do
     says =
@@ -156,14 +150,14 @@ defmodule Whittle.Curl do
   end
 
   defp job("send", url, request) do
-    with {:ok, auth, host} <- key(url, request), {"" <> body, rest} <- data(request) do
-      method = if m = Regex.run(~r/\b(put|patch)\b/i, rest), do: m |> hd() |> String.upcase(), else: "POST"
+    case data(request) do
+      {"" <> body, rest} ->
+        method = if m = Regex.run(~r/\b(put|patch)\b/i, rest), do: m |> hd() |> String.upcase(), else: "POST"
+        sending(url, request, method, body, headers(rest))
 
-      {:ok, [@curl | @always ++ @web ++ ["-X", method] ++ headers(rest) ++ auth ++ ["--fail-with-body", "--json", body, url]],
-       %{key: host}}
-    else
-      {nil, _} -> {:error, ~s(Say what to send, such as {"name":"ana"} or name=ana.)}
-      error -> error
+      # The words don't say it as JSON or name=value, which a model may read: see `planned/2`.
+      {nil, _} ->
+        {:unsure, ~s(Say what to send, such as {"name":"ana"} or name=ana.)}
     end
   end
 
@@ -183,6 +177,21 @@ defmodule Whittle.Curl do
 
       nil ->
         {:error, "That address doesn't end in a file's name."}
+    end
+  end
+
+  defp get(url, request, headers) do
+    with {:ok, auth, host} <- key(url, request) do
+      # With a key, it goes to that site alone.
+      follow = if host, do: [], else: @follow
+      {:ok, [@curl | @always ++ @web ++ follow ++ headers ++ auth ++ ["--fail-with-body", url]], %{key: host}}
+    end
+  end
+
+  defp sending(url, request, method, body, headers) do
+    with {:ok, auth, host} <- key(url, request) do
+      {:ok, [@curl | @always ++ @web ++ ["-X", method] ++ headers ++ auth ++ ["--fail-with-body", "--json", body, url]],
+       %{key: host}}
     end
   end
 
@@ -253,6 +262,126 @@ defmodule Whittle.Curl do
       _ -> text
     end
   end
+
+  ## What a model read
+
+  @doc "What the model's given to read: the request as it is."
+  def reading(request), do: request
+
+  @forbidden ~w(authorization cookie proxy-authorization host)
+
+  @doc """
+  The command for what a model read a request as, `{:ok, kind, argv, more}`,
+  checked as strictly as the words are:
+
+      {"do": "send", "url": "https://...", "method": "PUT", "body": {...}, "headers": {...}}
+
+  `do` is one of #{Enum.join(~w(get up headers redirects certificate send save), ", ")}. The address must be
+  the one in the request, and everything sent, the method and every header must
+  have been said in it, so a model can't send anything, or anywhere, it wasn't
+  asked to. A key only ever comes from the Keychain, as for the words. Anything
+  else is turned down with `{:error, why}`.
+  """
+  def planned(said, request) do
+    url = address(request)
+    kind = said["do"]
+
+    cond do
+      not is_map(said) or Map.keys(said) -- ~w(do url method body headers) != [] ->
+        {:error, "Whittle couldn't tell what to do."}
+
+      kind not in ~w(get up headers redirects certificate send save) ->
+        {:error, "Whittle couldn't tell what to do."}
+
+      url == nil ->
+        {:error, "Say which address, such as example.com."}
+
+      not same?(said["url"], url) ->
+        {:error, "Whittle couldn't tell which address."}
+
+      kind != "send" and (said["body"] != nil or said["method"] not in [nil, "GET"]) ->
+        {:error, "Whittle couldn't tell what to do."}
+
+      kind not in ["get", "send"] and said["headers"] not in [nil, %{}] ->
+        {:error, "Whittle couldn't tell what to do."}
+
+      true ->
+        with {:ok, headers} <- said_headers(said["headers"], request), do: planned(kind, said, url, request, headers)
+    end
+  end
+
+  defp planned("get", _, url, request, headers),
+    do: with({:ok, argv, more} <- get(url, request, headers), do: {:ok, "get", argv, more})
+
+  defp planned("send", said, url, request, headers) do
+    method = said["method"] || "POST"
+
+    cond do
+      method not in ["POST", "PUT", "PATCH"] or (method != "POST" and not (without(request) =~ ~r/\b#{method}\b/i)) ->
+        {:error, "Whittle couldn't tell how to send it."}
+
+      not body?(said["body"], request) ->
+        {:error, ~s(Say what to send, such as {"name":"ana"} or name=ana.)}
+
+      true ->
+        with {:ok, argv, more} <- sending(url, request, method, JSON.encode!(said["body"]), headers),
+             do: {:ok, "send", argv, more}
+    end
+  end
+
+  defp planned(kind, _, url, request, _), do: with({:ok, argv, more} <- job(kind, url, request), do: {:ok, kind, argv, more})
+
+  defp same?(said, url) when is_binary(said), do: normal(said) == normal(url)
+  defp same?(_, _), do: false
+
+  defp normal(url) do
+    case URI.new(url) do
+      {:ok, %{scheme: scheme, host: host} = uri} when is_binary(host) ->
+        %{
+          uri
+          | scheme: String.downcase(scheme || ""),
+            host: String.downcase(host),
+            path: String.trim_trailing(uri.path || "", "/")
+        }
+        |> URI.to_string()
+
+      _ ->
+        nil
+    end
+  end
+
+  # Only what was said: every name and value, at the top, and nothing that's a key.
+  defp body?(body, request) when is_map(body) and map_size(body) in 1..20 do
+    asked = String.downcase(without(request))
+
+    Enum.all?(body, fn {k, v} ->
+      String.contains?(asked, String.downcase(k)) and
+        case v do
+          v when is_binary(v) -> v != "" and String.contains?(asked, String.downcase(v))
+          v when is_number(v) -> String.contains?(asked, to_string(v))
+          v when is_boolean(v) -> asked =~ ~r/\b(#{v}|yes|no|on|off)\b/
+          nil -> asked =~ ~r/\b(null|nothing|none|empty)\b/
+          _ -> false
+        end
+    end)
+  end
+
+  defp body?(_, _), do: false
+
+  defp said_headers(nil, _), do: {:ok, []}
+
+  defp said_headers(headers, request) when is_map(headers) and map_size(headers) <= 5 do
+    asked = String.downcase(request)
+
+    if Enum.all?(headers, fn {k, v} ->
+         k =~ ~r/\A[A-Za-z][\w-]{0,40}\z/ and String.downcase(k) not in @forbidden and is_binary(v) and v != "" and
+           not (v =~ ~r/[\r\n]/) and String.contains?(asked, String.downcase(k)) and String.contains?(asked, String.downcase(v))
+       end),
+       do: {:ok, Enum.flat_map(headers, fn {k, v} -> ["-H", "#{String.downcase(k)}: #{v}"] end)},
+       else: {:error, "Whittle couldn't tell which headers."}
+  end
+
+  defp said_headers(_, _), do: {:error, "Whittle couldn't tell which headers."}
 
   ## For models
 

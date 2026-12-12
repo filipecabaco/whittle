@@ -86,6 +86,52 @@
     "crontab",
     "scheduled"
   ],
+  "reads": {
+    "examples": [
+      [
+        "Now: Wednesday 2026-03-04 15:00\nremind me to stretch in 10 minutes",
+        "{\"kind\": \"once\", \"at\": \"2026-03-04T15:10\", \"text\": \"stretch\"}"
+      ],
+      [
+        "Now: Wednesday 2026-03-04 15:00\nremind me tomorrow at 7 to go running",
+        "{\"kind\": \"once\", \"at\": \"2026-03-05T07:00\", \"text\": \"go running\"}"
+      ],
+      [
+        "Now: Wednesday 2026-03-04 15:00\nremind me on saturday to buy flowers",
+        "{\"kind\": \"once\", \"at\": \"2026-03-07T09:00\", \"text\": \"buy flowers\"}"
+      ],
+      [
+        "Now: Wednesday 2026-03-04 15:00\nremind me at quarter to 6 to leave",
+        "{\"kind\": \"once\", \"at\": \"2026-03-04T17:45\", \"text\": \"leave\"}"
+      ],
+      [
+        "Now: Wednesday 2026-03-04 15:00\nevery weekday at 10 remind me to check the build",
+        "{\"kind\": \"cron\", \"cron\": \"0 10 * * 1-5\", \"text\": \"check the build\"}"
+      ],
+      [
+        "Now: Wednesday 2026-03-04 15:00\nremind me every tuesday and thursday at 6pm to go to the gym",
+        "{\"kind\": \"cron\", \"cron\": \"0 18 * * 2,4\", \"text\": \"go to the gym\"}"
+      ],
+      [
+        "Now: Wednesday 2026-03-04 15:00\nremind me every 15 minutes to drink water",
+        "{\"kind\": \"cron\", \"cron\": \"*/15 * * * *\", \"text\": \"drink water\"}"
+      ],
+      [
+        "Now: Wednesday 2026-03-04 15:00\non the 10th of each month remind me about the electricity bill",
+        "{\"kind\": \"cron\", \"cron\": \"0 9 10 * *\", \"text\": \"the electricity bill\"}"
+      ],
+      [
+        "Now: Wednesday 2026-03-04 15:00\nremind me to water the cactus",
+        "{\"unknown\": true}"
+      ],
+      [
+        "Now: Wednesday 2026-03-04 15:00\nremind me last week to call",
+        "{\"unknown\": true}"
+      ]
+    ],
+    "instructions": "You read a request to be reminded, and reply with one line of JSON and nothing else. The first line says when it is now.\nOnce: {\"kind\": \"once\", \"at\": \"YYYY-MM-DDTHH:MM\", \"text\": \"...\"}. Again and again: {\"kind\": \"cron\", \"cron\": \"MIN HOUR DAY MONTH WEEKDAY\", \"text\": \"...\"}, where weekday 0 is Sunday.\n\"text\" is what to be reminded of, in the request's own words, without \"remind me to\". Morning is 9:00, evening 18:00, and a day with no time is 9:00.\nIf it doesn't say when, or the time has passed, reply {\"unknown\": true}.",
+    "on": false
+  },
   "route": {
     "about": "reminders",
     "examples": [
