@@ -24,9 +24,10 @@ defmodule Whittle.ACP.Tools do
     * Each MCP server's tools, as `server__tool`. Those that don't say they
       only read ask first.
 
-  Each call shows in the app as it happens. Reading tools and file tools need
-  the app's `fs`, and commands, listing, searching and the web its terminal.
-  With neither, and no MCP servers, the model has no tools.
+  Each call shows in the app as it happens. File tools use the app's `fs`, or,
+  where it lends none, its terminal (see `Whittle.ACP.Files`); commands,
+  listing, searching and the web need its terminal. With neither, and no MCP
+  servers, the model has no tools.
   """
   alias Whittle.{ACP.Answer, ACP.Files, ACP.MCPClient, ACP.Tools.Told, ACP.Web, MCP}
 
@@ -60,9 +61,9 @@ defmodule Whittle.ACP.Tools do
     if read? or terminal? or lent != %{} do
       builtin =
         for {name, yes} <- [
-              {"read_file", read?},
-              {"write_file", write?},
-              {"edit_file", write?},
+              {"read_file", read? or terminal?},
+              {"write_file", write? or terminal?},
+              {"edit_file", write? or terminal?},
               {"list_files", terminal?},
               {"search", terminal?},
               {"run_command", terminal?},
@@ -361,7 +362,7 @@ defmodule Whittle.ACP.Tools do
 
   # Each gives the call's status, what it shows, what the model's told, and the tools.
   defp go(%{do: {:read, at}}, t, _) do
-    case client(t, "fs/read_text_file", at) do
+    case read(t, at.path, Map.delete(at, :path)) do
       {:ok, %{"content" => content}} when is_binary(content) -> {"completed", [], content, t}
       other -> failed("Couldn't read #{at.path}", other, t)
     end
@@ -378,7 +379,7 @@ defmodule Whittle.ACP.Tools do
   end
 
   defp go(%{do: {:write, path, content}} = p, t, _) do
-    case client(t, "fs/write_text_file", %{path: path, content: content}) do
+    case write(t, path, content) do
       {:ok, _} -> {"completed", p.content, "Done: #{p.title}.", t}
       other -> failed("Couldn't write #{path}", other, t)
     end
@@ -533,7 +534,22 @@ defmodule Whittle.ACP.Tools do
   call shows the terminal as it runs.
   """
   def terminal(t, program, args, id) do
-    create = %{command: program, args: args, cwd: t.cwd, env: [], outputByteLimit: if(id, do: @bytes, else: 1_000_000)}
+    with {:ok, ended, output, truncated, shown} <- opened(t, program, args, id, if(id, do: @bytes, else: 1_000_000)) do
+      {:ok, ended, if(truncated, do: "[the start was cut]\n", else: "") <> output, shown}
+    end
+  end
+
+  @doc """
+  Runs an argv in the app's terminal, unshown, keeping at most `limit` bytes of
+  its output: `{:ok, exit or :timeout, output, whether its start was cut}`.
+  """
+  def exec(t, [program | args], limit) do
+    with {:ok, ended, output, truncated, _} <- opened(t, program, args, nil, limit),
+         do: {:ok, ended, output, truncated == true}
+  end
+
+  defp opened(t, program, args, id, limit) do
+    create = %{command: program, args: args, cwd: t.cwd, env: [], outputByteLimit: limit}
 
     with {:ok, %{"terminalId" => terminal}} <- client(t, "terminal/create", create) do
       shown = [%{type: "terminal", terminalId: terminal}]
@@ -556,12 +572,32 @@ defmodule Whittle.ACP.Tools do
              else: (_ -> {"", false})
 
       client(t, "terminal/release", %{terminalId: terminal})
-      {:ok, ended, if(truncated, do: "[the start was cut]\n", else: "") <> output, shown}
+      {:ok, ended, output, truncated, shown}
     end
   end
 
-  @doc "Reads a file through the app."
-  def read(t, path), do: client(t, "fs/read_text_file", %{path: path})
+  @doc """
+  Reads a file through the app, with `line` and `limit` if `at` gives them:
+  with its `fs` if it lends reading, or else through its terminal.
+  """
+  def read(t, path, at \\ %{}) do
+    if fs?(t, "readTextFile"),
+      do: client(t, "fs/read_text_file", Map.put(at, :path, path)),
+      else: Files.read_through(t, path, at)
+  end
+
+  @doc "Writes a file through the app: with its `fs` if it lends reading and writing, or else through its terminal."
+  def write(t, path, content) do
+    if fs_write?(t),
+      do: client(t, "fs/write_text_file", %{path: path, content: content}),
+      else: Files.write_through(t, path, content)
+  end
+
+  @doc "Whether the app writes files itself, through `fs`."
+  def fs_write?(t), do: fs?(t, "readTextFile") and fs?(t, "writeTextFile")
+
+  defp fs?(%{caps: %{"fs" => %{} = fs}}, what), do: fs[what] == true
+  defp fs?(_, _), do: false
 
   @doc "Asks the app, through the ACP process (`t.main`), and waits for what it says."
   def client(t, method, params, wait \\ 60_000) do

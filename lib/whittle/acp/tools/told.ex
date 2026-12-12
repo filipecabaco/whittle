@@ -148,7 +148,17 @@ defmodule Whittle.ACP.Tools.Told do
 
   def system(t) do
     names = t.builtin ++ Enum.sort(Map.keys(t.lent))
-    run = if "run_command" in t.builtin, do: " Commands run in #{t.cwd}.", else: ""
+
+    run =
+      if "run_command" in t.builtin,
+        do:
+          " Commands run in #{t.cwd}. This is macOS: its tools are BSD's, not GNU's, so sed -i needs '' (sed -i '' -e ...), and GNU-only flags fail." <>
+            if("edit_file" in t.builtin,
+              do:
+                " Change files with edit_file or write_file, not sed, echo or cat in a command, so the person sees each change.",
+              else: ""
+            ),
+        else: ""
 
     skills =
       if "skill" in t.builtin,

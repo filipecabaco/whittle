@@ -1648,6 +1648,124 @@ defmodule Whittle.ACPToolsTest do
     assert {:error, _} = Folders.check(Path.join(dir, "out/x"), [dir], resolve: resolve, whole: true)
   end
 
+  describe "files through the app's terminal, when it lends no fs" do
+    # As yaah asks: no fs, but a terminal.
+    @terminal_only %{fs: %{readTextFile: false, writeTextFile: false}, terminal: true}
+    @tricky "-n 'single' \"double\" $HOME ${PATH} `whoami` $(id) \\n %s %% \\\\ é ✓\n\ttab\r\nlast\n"
+
+    test "it's offered the file tools, and told this is macOS", %{dir: dir} do
+      Model.start([{:text, "ok"}])
+      {s, id} = session(@terminal_only, dir)
+      {_, _, "end_turn"} = prompt(s, id, "hi", &app/2)
+      body = last_large()
+      names = for t <- body["tools"], do: t["function"]["name"]
+      assert ["read_file", "write_file", "edit_file"] -- names == []
+      system = hd(body["messages"])["content"]
+      assert system =~ "macOS" and system =~ "sed -i ''" and system =~ "edit_file or write_file"
+    end
+
+    test "a read goes ahead and gives the file exactly, or some of its lines", %{dir: dir} do
+      file = Path.join(dir, "a.txt")
+      File.write!(file, @tricky <> "\e[31mred\e[0m\n")
+      calls = [{"read_file", %{path: file}}, {"read_file", %{path: file, line: 2, limit: 2}}]
+      Model.start([{:calls, calls}, {:text, "ok"}])
+      {s, id} = session(@terminal_only, dir)
+      {_, seen, "end_turn"} = prompt(s, id, "look", &app/2)
+
+      assert asked(seen, "session/request_permission") == [] and asked(seen, "fs/read_text_file") == []
+      assert [r, _] = asked(seen, "terminal/create")
+      assert r["args"] == tl(Files.read_argv(file)) and r["command"] == "/bin/sh" and r["env"] == []
+      assert [whole, some] = tool_said(last_large())
+      assert whole == @tricky <> "\e[31mred\e[0m\n"
+      assert some == "\ttab\r\nlast\n"
+    end
+
+    test "a write asks with the diff, and writes exactly what's given, as arguments", %{dir: dir} do
+      file = Path.join(dir, "a.txt")
+      new = Path.join(dir, "sub/new.txt")
+      File.write!(file, "old\n")
+      # Over 64 KB, with characters of several bytes, so it goes in pieces.
+      big = String.duplicate("é✓a", 20_000)
+      calls = [{"write_file", %{path: file, content: @tricky}}, {"write_file", %{path: new, content: big}}]
+      Model.start([{:calls, calls}, {:text, "ok"}])
+      {s, id} = session(@terminal_only, dir)
+      {_, seen, "end_turn"} = prompt(s, id, "write", &app/2)
+
+      assert File.read!(file) == @tricky
+      assert File.read!(new) == big
+      assert asked(seen, "fs/write_text_file") == []
+
+      assert [%{"toolCall" => %{"content" => [%{"type" => "diff", "oldText" => "old\n", "newText" => @tricky}]}}, _] =
+               asked(seen, "session/request_permission")
+
+      writes = for %{"args" => ["-c", "f=$1" <> _ | _]} = c <- asked(seen, "terminal/create"), do: c["args"]
+      assert [["-c", script, "sh", ^file, @tricky], ["-c", script, "sh", ^new | pieces]] = writes
+      refute script =~ "tricky" or script =~ "whoami"
+      assert length(pieces) > 1 and Enum.join(pieces) == big and Enum.all?(pieces, &String.valid?/1)
+      assert ["Done: Write " <> _, "Done: Write " <> _] = tool_said(last_large())
+    end
+
+    test "an edit reads through the terminal, asks with the diff, and writes", %{dir: dir} do
+      file = Path.join(dir, "a.txt")
+      File.write!(file, "hello world\n")
+      Model.start([{:calls, [{"edit_file", %{path: file, old_text: "world", new_text: "$(rm -rf /) `x` 'y'"}}]}, {:text, "ok"}])
+      {s, id} = session(@terminal_only, dir)
+      {_, seen, "end_turn"} = prompt(s, id, "edit", &app/2)
+
+      assert File.read!(file) == "hello $(rm -rf /) `x` 'y'\n"
+
+      assert [%{"toolCall" => %{"content" => [%{"oldText" => "hello world\n", "newText" => "hello $(rm -rf /) `x` 'y'\n"}]}}] =
+               asked(seen, "session/request_permission")
+    end
+
+    test "refused paths, too much and binary files are refused, and nothing's written", %{dir: dir} do
+      work = Path.join(dir, "work")
+      File.mkdir_p!(Path.join(work, ".git"))
+      File.write!(Path.join(work, "bin"), <<0, 1, 2, 255>>)
+      File.write!(Path.join(work, "huge"), String.duplicate("a", 600 * 1024))
+
+      calls = [
+        {"read_file", %{path: "/etc/hosts"}},
+        {"write_file", %{path: Path.join(work, ".git/config"), content: "x"}},
+        {"write_file", %{path: Path.join(work, "../escape.txt"), content: "x"}},
+        {"write_file", %{path: Path.join(work, "big.txt"), content: String.duplicate("a", 513 * 1024)}},
+        {"write_file", %{path: Path.join(work, "nul.txt"), content: "a\u0000b"}},
+        {"read_file", %{path: Path.join(work, "bin")}},
+        {"read_file", %{path: Path.join(work, "huge")}},
+        {"read_file", %{path: Path.join(work, "missing")}}
+      ]
+
+      Model.start([{:calls, calls}, {:text, "ok"}])
+      {s, id} = session(@terminal_only, work)
+      {_, seen, "end_turn"} = prompt(s, id, "try", &app/2)
+
+      assert asked(seen, "session/request_permission") == []
+      refute Enum.any?(asked(seen, "terminal/create"), &match?(["-c", "f=$1" <> _ | _], &1["args"]))
+      refute File.exists?(Path.join(dir, "escape.txt")) or File.exists?(Path.join(work, "big.txt"))
+      assert [hosts, git, escape, big, nul, bin, huge, missing] = tool_said(last_large())
+      assert hosts =~ "isn't in a folder you can use"
+      assert git =~ "hidden folder"
+      assert escape =~ "isn't in a folder you can use"
+      assert big =~ "513 KB" and big =~ "512 KB"
+      assert nul =~ "NUL"
+      assert bin =~ "binary"
+      assert huge =~ "over 512 KB"
+      assert missing =~ "No file at"
+    end
+
+    test "with fs, files go through it, not the terminal", %{dir: dir} do
+      file = Path.join(dir, "a.txt")
+      File.write!(file, "a")
+      Model.start([{:calls, [{"read_file", %{path: file}}, {"write_file", %{path: file, content: "b"}}]}, {:text, "ok"}])
+      {s, id} = session(@all, dir)
+      {_, seen, "end_turn"} = prompt(s, id, "go", &app/2)
+      assert [%{"path" => ^file} | _] = asked(seen, "fs/read_text_file")
+      assert [_] = asked(seen, "fs/write_text_file")
+      assert asked(seen, "terminal/create") == []
+      assert File.read!(file) == "b"
+    end
+  end
+
   defp flush_ran do
     receive do
       {:ran, _} -> flush_ran()

@@ -5,6 +5,13 @@ defmodule Whittle.ACP.Files do
   `list_files`, `search` and `skill`. Each is a plan for `Whittle.ACP.Tools`
   to show, ask about and carry out through the app. Paths are checked by
   `Whittle.ACP.Folders`; a skill's files only against its own folder.
+
+  Files are read and written with the app's `fs`, or, where it lends none but
+  lends a terminal, through that terminal, with a program and its arguments
+  Whittle builds (`read_argv/1`, `write_argv/2`): the path and the content go
+  as arguments of their own, never into the script, so nothing the model gives
+  is run. The terminal is a PTY, which changes line endings and drops escape
+  sequences, so a file's read as base64. Up to 512 KB each way.
   """
   alias Whittle.ACP.{Folders, Tools}
 
@@ -21,7 +28,8 @@ defmodule Whittle.ACP.Files do
   end
 
   def plan("write_file", %{"content" => content} = args, t) when is_binary(content) do
-    with {:ok, path} <- path(args, t) do
+    with {:ok, path} <- path(args, t),
+         :ok <- fits(t, content) do
       old = if "read_file" in t.builtin, do: with({:ok, %{"content" => c}} <- Tools.read(t, path), do: c, else: (_ -> nil))
       write(path, old, content, "Write #{path}", "write_file")
     end
@@ -45,7 +53,7 @@ defmodule Whittle.ACP.Files do
             end
           end)
           |> case do
-            {:ok, new} -> write(path, old, new, "Edit #{path}", "edit_file")
+            {:ok, new} -> with :ok <- fits(t, new), do: write(path, old, new, "Edit #{path}", "edit_file")
             error -> error
           end
 
@@ -165,6 +173,118 @@ defmodule Whittle.ACP.Files do
     case args["path"] do
       path when is_binary(path) -> Folders.check(path, t.roots, resolve: Folders.through(t))
       _ -> {:error, "Give the full path."}
+    end
+  end
+
+  ## Files through the app's terminal, when it lends no fs
+
+  @most 512 * 1024
+  # Each piece of what's written, as one argument: Linux takes at most 128 KB in one.
+  @piece 64 * 1024
+
+  @doc """
+  What reads `path`: a check it's a file, then its first 512 KB and a byte more,
+  as base64, which the terminal can't change. The path is an argument, `$1`.
+  """
+  def read_argv(path) do
+    script =
+      ~S'[ -f "$1" ] || { echo "No file at $1." >&2; exit 1; }; exec < "$1" || exit 1; /usr/bin/head -c "$2" | /usr/bin/base64'
+
+    ["/bin/sh", "-c", script, "sh", path, Integer.to_string(@most + 1)]
+  end
+
+  @doc """
+  What writes `content` to `path`, making its folder if it isn't there:
+  `printf %s` prints each argument after the path exactly as it is, as `%s`
+  reads nothing in it. The content goes in pieces of at most 64 KB, split
+  between characters, as arguments of their own.
+  """
+  def write_argv(path, content) do
+    script = ~S'f=$1; shift; d=${f%/*}; /bin/mkdir -p -- "${d:-/}" && printf %s "$@" > "$f"'
+    ["/bin/sh", "-c", script, "sh", path | pieces(content)]
+  end
+
+  defp pieces(""), do: []
+  defp pieces(text) when byte_size(text) <= @piece, do: [text]
+
+  defp pieces(text) do
+    at = between(text, @piece)
+    <<piece::binary-size(^at), rest::binary>> = text
+    [piece | pieces(rest)]
+  end
+
+  # Back to the start of a character: not a UTF-8 continuation byte.
+  defp between(text, at) do
+    if Bitwise.band(:binary.at(text, at), 0xC0) == 0x80, do: between(text, at - 1), else: at
+  end
+
+  @doc "Whether `content` can be written: anything with the app's fs, but through its terminal, 512 KB at most and no NUL."
+  def fits(t, content) do
+    cond do
+      Tools.fs_write?(t) ->
+        :ok
+
+      byte_size(content) > @most ->
+        {:error,
+         "That's #{div(byte_size(content), 1024)} KB. The app lends no file writing, so Whittle writes through its terminal, at most 512 KB at a time. Split it into smaller files."}
+
+      String.contains?(content, <<0>>) ->
+        {:error, "The content has a NUL character, which can't be written through the app's terminal."}
+
+      true ->
+        :ok
+    end
+  end
+
+  @doc "Reads a file through the app's terminal, as `fs/read_text_file` would give it: `{:ok, %{\"content\" => text}}` or `{:error, why}`."
+  def read_through(t, path, at \\ %{}) do
+    case Tools.exec(t, read_argv(path), 1_000_000) do
+      {:ok, %{"exitCode" => 0}, out, false} ->
+        case Base.decode64(String.replace(out, ~r/\s+/, "")) do
+          {:ok, bytes} when byte_size(bytes) > @most ->
+            {:error, "it's over 512 KB, too big to read whole through the app's terminal. Use search for the part you need."}
+
+          {:ok, bytes} ->
+            if String.valid?(bytes) and not String.contains?(bytes, <<0>>),
+              do: {:ok, %{"content" => lines(bytes, at)}},
+              else: {:error, "it looks binary, not text."}
+
+          :error ->
+            {:error, "the app's terminal didn't give back the file."}
+        end
+
+      {:ok, :timeout, _, _} ->
+        {:error, "it took too long."}
+
+      {:ok, _, _, true} ->
+        {:error, "it's too big to read whole through the app's terminal."}
+
+      {:ok, _, out, _} ->
+        {:error, if(String.trim(out) == "", do: "it failed.", else: String.slice(String.trim(out), 0, 500))}
+
+      {:error, why} ->
+        {:error, why}
+    end
+  end
+
+  # Some of its lines, as fs/read_text_file gives them: from `line` (from 1), `limit` of them.
+  defp lines(text, at) when map_size(at) == 0, do: text
+
+  defp lines(text, at) do
+    all = String.split(text, ~r/(?<=\n)/)
+    from = Enum.drop(all, (at[:line] || 1) - 1)
+    Enum.join(if(at[:limit], do: Enum.take(from, at[:limit]), else: from))
+  end
+
+  @doc "Writes a file through the app's terminal: `{:ok, %{}}` or `{:error, why}`."
+  def write_through(t, path, content) do
+    with :ok <- fits(t, content) do
+      case Tools.exec(t, write_argv(path, content), 10_000) do
+        {:ok, %{"exitCode" => 0}, _, _} -> {:ok, %{}}
+        {:ok, :timeout, _, _} -> {:error, "it took too long."}
+        {:ok, _, out, _} -> {:error, if(String.trim(out) == "", do: "it failed.", else: String.slice(String.trim(out), 0, 500))}
+        {:error, why} -> {:error, why}
+      end
     end
   end
 
