@@ -16,7 +16,8 @@ defmodule Whittle.Memory do
     * by meaning, with vectors from the medium model: its last hidden states,
       averaged and normalized. They're made only when something's searched, and
       only if the medium model is set up, so without it memories still save and
-      words still find them.
+      words still find them. What only meaning finds must be at least
+      `similar/0` alike, so unrelated memories aren't given just for being nearest.
   """
   alias Exqlite.Sqlite3
   alias Whittle.{Cleaner, Models, Setup, Worker}
@@ -27,6 +28,13 @@ defmodule Whittle.Memory do
   # How far down each list counts, and the constant in 1 / (k + rank).
   @depth 50
   @k 60
+  # The least cosine a memory found only by meaning needs. The vectors are a
+  # language model's last hidden states, mean-pooled and normalized, not a
+  # trained sentence embedder's: those are anisotropic, sharing a large common
+  # direction, so even unrelated texts sit well above 0, often 0.6 to 0.75.
+  # The cut-off goes above that. It's a reasoned guess, to be tuned on the medium
+  # model's own cosines for related and unrelated pairs.
+  @similar 0.8
   # The model process sends one line per reply, so vectors go in small batches.
   @batch 16
   @columns "m.id, m.text, m.kind, m.efforts, m.source, m.link, m.created, m.updated, m.vector_model"
@@ -64,6 +72,33 @@ defmodule Whittle.Memory do
   ]
 
   def kinds, do: @kinds
+  def similar, do: @similar
+
+  @doc """
+  When an agent should use the memory, as `whittle mcp`'s instructions, the
+  large model's system message in `whittle acp` and the whittle-memory skill say it.
+  """
+  def guidance, do: "Every agent on this Mac shares one memory. " <> Enum.join(rules(), " ")
+
+  @doc "The rules `guidance/0` gives, one to a sentence."
+  def rules,
+    do: [
+      "When you start on an effort, search it first (memory_search, or memory_recent for the latest).",
+      "Save, with memory_save: decisions with their reasons, progress when you stop, and facts others will need.",
+      "Write each so it stands alone, as whoever reads it won't have this conversation.",
+      "Never save secrets: keys, tokens, passwords.",
+      "Tag each with its effort, such as the project's name.",
+      "When one is wrong or out of date, forget it with memory_forget, or save it again with its id."
+    ]
+
+  @doc "One memory, by its id, or nil."
+  def get(id) do
+    case id(id, "id") do
+      {:ok, id} when id != nil -> db(&one(&1, id))
+      _ -> nil
+    end
+  end
+
   def most, do: @most
 
   def file, do: Path.join(Models.home(), "memory.db")
@@ -164,11 +199,11 @@ defmodule Whittle.Memory do
          {:ok, where, args} <- filters(opts) do
       db(fn db ->
         words = words(db, query, where, args)
-        {meaning, by_meaning} = meaning(db, query, where, args, opts[:embed] || embedder())
+        {meaning, by_meaning} = meaning(db, query, where, args, opts[:embed] || embedder(), MapSet.new(words))
 
         found =
           [{"words", words}, {"meaning", by_meaning}]
-          |> Enum.flat_map(fn {how, ids} -> ids |> Enum.with_index(1) |> Enum.map(fn {id, rank} -> {id, how, rank} end) end)
+          |> Enum.flat_map(fn {how, ids} -> for {id, rank} <- Enum.with_index(ids, 1), id, do: {id, how, rank} end)
           |> Enum.group_by(&elem(&1, 0))
           |> Enum.map(fn {id, hits} ->
             {id, Enum.sum_by(hits, fn {_, _, rank} -> 1 / (@k + rank) end), for({_, how, _} <- hits, do: how)}
@@ -242,7 +277,9 @@ defmodule Whittle.Memory do
   defp grams(text), do: text |> String.graphemes() |> Enum.chunk_every(3, 1, :discard) |> Enum.map(&Enum.join/1) |> Enum.uniq()
 
   # Fills in what's missing first, in the same call as the query, so the model's asked once.
-  defp meaning(db, query, where, args, embed) do
+  # Ranks are kept as they were, so what words found counts the same, cut-off or not;
+  # what only meaning found is dropped below the cut-off.
+  defp meaning(db, query, where, args, embed, by_words) do
     rows = missing(db, embed, @batch - 1)
 
     case vectors(db, embed, rows, [query]) do
@@ -255,7 +292,7 @@ defmodule Whittle.Memory do
           |> Enum.map(fn [id, vector] -> {id, dot(asked, vector, 0.0)} end)
           |> Enum.sort_by(fn {id, s} -> {-s, -id} end)
           |> Enum.take(@depth)
-          |> Enum.map(&elem(&1, 0))
+          |> Enum.map(fn {id, s} -> if s >= @similar or MapSet.member?(by_words, id), do: id end)
 
         {true, found}
 

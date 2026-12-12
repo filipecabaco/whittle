@@ -68,7 +68,7 @@ defmodule Whittle.MemoryTest do
 
   test "words and meaning are merged, and what both find comes first" do
     words = save!("Moved the widgets to a new folder").id
-    meaning = save!("Where the data is kept", %{"efforts" => ["whittle"]}).id
+    meaning = save!("Where the data is stored", %{"efforts" => ["whittle"]}).id
     both = save!("The sqlite database is stored in the widgets folder").id
 
     {:ok, found, true} = Memory.search("sqlite widgets", embed: @fake)
@@ -78,6 +78,38 @@ defmodule Whittle.MemoryTest do
 
     # The filters hold for both.
     assert ids(Memory.search("sqlite widgets", embed: @fake, effort: "whittle")) == [meaning]
+  end
+
+  test "what only meaning finds must be alike enough; what words find is kept whatever its meaning" do
+    cut = Memory.similar()
+    assert cut > 0.5 and cut < 1
+
+    # Each text's vector at a chosen cosine from the query's, (1, 0).
+    at = fn cos -> [cos, :math.sqrt(1 - cos * cos)] end
+
+    cosines = %{
+      "query" => 1.0,
+      "near" => cut + 0.02,
+      "far" => cut - 0.02,
+      "unrelated" => 0.1,
+      "query and its words, though far in meaning" => 0.1
+    }
+
+    embed = {"angles", fn texts -> {:ok, for(t <- texts, do: at.(cosines[t]))} end}
+    ids = for text <- Map.keys(cosines) -- ["query"], into: %{}, do: {text, save!(text).id}
+
+    {:ok, found, true} = Memory.search("query", embed: embed)
+    by = Map.new(found, &{&1.id, &1.found_by})
+
+    assert by[ids["near"]] == ["meaning"]
+    refute Map.has_key?(by, ids["far"])
+    refute Map.has_key?(by, ids["unrelated"])
+    # Found by words, it's kept, and its meaning still counts for it, as it did before the cut-off.
+    assert by[ids["query and its words, though far in meaning"]] == ["words", "meaning"]
+
+    # The fake model's topics: one about something else entirely is cut off.
+    save!("The raycast extension")
+    assert {:ok, [], true} = Memory.search("storage", embed: @fake)
   end
 
   test "vectors are made later, once there's a model, and again when the text changes" do
@@ -151,6 +183,24 @@ defmodule Whittle.MemoryTest do
     end
 
     defp call(name, arguments), do: mcp("tools/call", %{name: name, arguments: arguments}).result
+
+    test "the instructions say when to use it, as the skill does" do
+      said = mcp("initialize", %{protocolVersion: "2025-06-18"}).result.instructions
+      assert said =~ Memory.guidance()
+
+      skill = File.read!(Path.join(Whittle.Models.priv(), "skills/whittle-memory/SKILL.md"))
+      for rule <- Memory.rules(), do: assert(skill =~ rule)
+
+      for words <- [
+            "search it first",
+            "decisions with their reasons",
+            "progress when you stop",
+            "Never save secrets",
+            "Tag each",
+            "forget it"
+          ],
+          do: assert(said =~ words)
+    end
 
     test "the tools are listed, and those that only look say so" do
       tools = Map.new(mcp("tools/list", %{}).result.tools, &{&1.name, &1})

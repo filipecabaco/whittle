@@ -30,6 +30,8 @@ defmodule Whittle.ACP.Tools.Told do
 
   @path %{type: "string", description: "A full path, starting with /"}
   @string %{type: "string"}
+  @kind %{type: "string", enum: Whittle.Memory.kinds()}
+  @limit %{type: "integer", minimum: 1, maximum: 100}
 
   defp about("read_file"),
     do:
@@ -108,6 +110,32 @@ defmodule Whittle.ACP.Tools.Told do
       {"Asks the person a question, with options to choose from if you give them, and gives their answer.",
        %{question: @string, options: %{type: "array", items: @string}}, ["question"]}
 
+  defp about("memory_search"),
+    do:
+      {"Searches the memory every agent on this Mac shares, by words, even misspelt, and by meaning: decisions, progress, facts and notes. Best first. effort is the session's folder name if left out; give \"\" for every effort.",
+       %{query: @string, effort: @string, kind: @kind, limit: @limit}, ["query"]}
+
+  defp about("memory_recent"),
+    do:
+      {"The newest memories in the memory every agent on this Mac shares. effort is the session's folder name if left out; give \"\" for every effort.",
+       %{effort: @string, kind: @kind, limit: @limit}, []}
+
+  defp about("memory_save"),
+    do:
+      {"Keeps something in the memory every agent on this Mac shares, so the next one knows it. Write it to stand alone. kind is decision, progress, fact or note. efforts tags it, the session's folder name if left out. link is the id of one it follows on from; id changes one rather than keeping a new one. The person approves it first.",
+       %{
+         text: @string,
+         kind: @kind,
+         efforts: %{type: "array", items: @string},
+         link: %{type: "integer"},
+         id: %{type: "integer"}
+       }, ["text"]}
+
+  defp about("memory_forget"),
+    do:
+      {"Removes a memory that's wrong or out of date, by its id, for every agent. The person approves it first.",
+       %{id: %{type: "integer"}}, ["id"]}
+
   defp about("skill"),
     do:
       {"Reads a skill's SKILL.md, by its name, or with file, a file beside it, such as one it mentions.",
@@ -131,7 +159,25 @@ defmodule Whittle.ACP.Tools.Told do
       "Look before you answer, and make the changes you're asked for. The app runs each tool, and the person approves every change, " <>
       "command, web access and outside tool first. If they say no, don't try another way: carry on without it, or ask them. " <>
       "Paths are full paths, in these folders only: #{Enum.join(t.folders, ", ")}. Hidden folders such as .git, and ~/Library, are off limits.#{run}" <>
-      skills
+      memory(t) <> skills
+  end
+
+  # When to use the memory, as every agent's told, or, for a sub-agent, that it only reads it.
+  defp memory(t) do
+    effort = Whittle.ACP.Tools.effort(t)
+    tag = if effort, do: " This session's effort is #{effort}, unless you name another.", else: ""
+
+    cond do
+      "memory_save" in t.builtin ->
+        "\n\n" <> Whittle.Memory.guidance() <> tag
+
+      "memory_search" in t.builtin ->
+        "\n\nSearch the memory every agent on this Mac shares (memory_search, memory_recent) for what was decided before. You can't change it: say in your answer what should be remembered." <>
+          tag
+
+      true ->
+        ""
+    end
   end
 
   # However many skills there are, the list stays short: each with its

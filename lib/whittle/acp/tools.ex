@@ -16,6 +16,11 @@ defmodule Whittle.ACP.Tools do
     * `small_model` asks Whittle's small models, which only look.
     * `task` hands a job to a sub-agent with the same tools but `task`.
     * `question` asks the person, in a form, as choices, or in the chat.
+    * `memory_search` and `memory_recent` read the memory every agent on this
+      Mac shares, so they go ahead. `memory_save` and `memory_forget` change
+      it, so they ask first. Each takes the session's folder name as its effort
+      if it's given none. A sub-agent only reads it. The memory is Whittle's
+      own, kept on this Mac: see `Whittle.Memory`.
     * Each MCP server's tools, as `server__tool`. Those that don't say they
       only read ask first.
 
@@ -67,6 +72,10 @@ defmodule Whittle.ACP.Tools do
               {"small_model", true},
               {"task", true},
               {"question", true},
+              {"memory_search", true},
+              {"memory_recent", true},
+              {"memory_save", true},
+              {"memory_forget", true},
               {"skill", read? and skills != []}
             ],
             yes,
@@ -106,8 +115,31 @@ defmodule Whittle.ACP.Tools do
 
   defp skills(_), do: []
 
-  @doc "The same tools for a sub-agent: all but `task`, with what it does shown as the task's."
-  def nested(t, about), do: %{t | builtin: t.builtin -- ["task"], prefix: "#{t.prefix}Task (#{String.slice(about, 0, 40)}): "}
+  @doc """
+  The same tools for a sub-agent: all but `task`, and the memory only to read,
+  with what it does shown as the task's.
+  """
+  def nested(t, about),
+    do: %{
+      t
+      | builtin: t.builtin -- ["task", "memory_save", "memory_forget"],
+        prefix: "#{t.prefix}Task (#{String.slice(about, 0, 40)}): "
+    }
+
+  @doc "The effort a session's memories are about when the model names none: its folder's name, as a tag."
+  def effort(%{cwd: "/" <> _ = cwd}) do
+    tag =
+      cwd
+      |> Path.basename()
+      |> String.downcase()
+      |> String.replace(~r/[^\p{L}\p{N}._-]+/u, "-")
+      |> String.slice(0, 60)
+      |> String.replace(~r/\A[^\p{L}\p{N}]+|[^\p{L}\p{N}]+\z/u, "")
+
+    if tag != "", do: tag
+  end
+
+  def effort(_), do: nil
 
   ## Running one
 
@@ -218,6 +250,59 @@ defmodule Whittle.ACP.Tools do
        locations: [],
        ask: false
      }}
+  end
+
+  # The memory: reading goes ahead, changing it asks, with what's kept or forgotten.
+  defp builtin(name, args, t) when name in ["memory_search", "memory_recent"] do
+    args = if Map.has_key?(args, "effort"), do: args, else: Map.put(args, "effort", effort(t))
+    of = if args["effort"] in [nil, ""], do: "", else: " (#{args["effort"]})"
+
+    {title, kind} =
+      if name == "memory_search",
+        do: {"Search memory#{of}: #{String.slice(to_string(args["query"]), 0, 100)}", "search"},
+        else: {"Recent memories#{of}", "read"}
+
+    {:ok, %{do: {:memory, name, args}, title: title, kind: kind, locations: [], ask: false}}
+  end
+
+  defp builtin("memory_save", args, t) do
+    args =
+      if Map.has_key?(args, "efforts") or Map.has_key?(args, "effort"),
+        do: args,
+        else: Map.put(args, "efforts", List.wrap(effort(t)))
+
+    text = if is_binary(args["text"]), do: args["text"], else: ""
+    efforts = List.wrap(args["efforts"] || args["effort"])
+    tags = if efforts == [], do: "", else: " [#{Enum.map_join(efforts, ", ", &to_string/1)}]"
+    what = if args["id"], do: "Change memory #{args["id"]}", else: "Remember"
+
+    {:ok,
+     %{
+       do: {:memory, "memory_save", args},
+       title: "#{what}#{tags}: #{String.slice(text, 0, 100)}",
+       kind: "edit",
+       locations: [],
+       ask: "memory_save",
+       content: words("#{args["kind"] || "note"}#{tags}:\n\n#{text}")
+     }}
+  end
+
+  defp builtin("memory_forget", args, _) do
+    case Whittle.Memory.get(args["id"]) do
+      nil ->
+        {:error, "There's no memory #{inspect(args["id"])}."}
+
+      m ->
+        {:ok,
+         %{
+           do: {:memory, "memory_forget", %{"id" => m.id}},
+           title: "Forget memory #{m.id}: #{String.slice(m.text, 0, 100)}",
+           kind: "delete",
+           locations: [],
+           ask: "memory_forget",
+           content: words("Forget this, for every agent:\n\n#{m.text}")
+         }}
+    end
   end
 
   defp builtin(name, args, _) when name in ["web_fetch", "web_search"], do: Web.plan(name, args)
@@ -426,6 +511,15 @@ defmodule Whittle.ACP.Tools do
       {:ok, text} -> {"completed", words(text), text, t}
       {:error, why} -> {"failed", words(why), why, t}
     end
+  end
+
+  defp go(%{do: {:memory, name, args}}, t, _) do
+    case MCP.Memory.call(name, args, "whittle acp") do
+      %{isError: false, content: [%{text: text} | _]} -> {"completed", words(text), text, t}
+      %{content: [%{text: why} | _]} -> {"failed", words(why), why, t}
+    end
+  rescue
+    _ -> {"failed", words("Couldn't reach the memory."), "Couldn't reach the memory.", t}
   end
 
   defp answered(said, t), do: {"completed", words(said), said, t}

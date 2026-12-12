@@ -80,7 +80,8 @@ defmodule Whittle.MCP do
       capabilities: %{tools: %{}},
       serverInfo: %{name: "whittle", version: to_string(Application.spec(:whittle, :vsn))},
       instructions:
-        "Small models on this Mac, which cost nothing to ask and send nothing anywhere. Before working out something they do, such as a time in another place, this Mac's battery or disk, what Docker is running, or turning text into JSON, ask with small_model. If it can't, do it yourself. For a whole self-contained task (draft a doc, explain some code you paste, answer a question), local_agent hands it to a small model or Whittle's large model on this Mac, so it costs you only the answer. memory_save and memory_search keep one memory that every agent on this Mac shares: decisions, progress and facts, by effort. Look there when you start on an effort, and save what the next agent should know."
+        "Small models on this Mac, which cost nothing to ask and send nothing anywhere. Before working out something they do, such as a time in another place, this Mac's battery or disk, what Docker is running, or turning text into JSON, ask with small_model. If it can't, do it yourself. For a whole self-contained task (draft a doc, explain some code you paste, answer a question), local_agent hands it to a small model or Whittle's large model on this Mac, so it costs you only the answer.\n\n" <>
+          Whittle.Memory.guidance()
     }
   end
 

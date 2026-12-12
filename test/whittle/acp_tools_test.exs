@@ -396,7 +396,17 @@ defmodule Whittle.ACPToolsTest do
     {s, id} = session(%{fs: %{readTextFile: true}}, dir)
     {_, _, "end_turn"} = prompt(s, id, "hi", &files/2)
 
-    assert ["read_file", "update_plan", "small_model", "task", "question"] =
+    assert [
+             "read_file",
+             "update_plan",
+             "small_model",
+             "task",
+             "question",
+             "memory_search",
+             "memory_recent",
+             "memory_save",
+             "memory_forget"
+           ] =
              for(t <- last_large()["tools"], do: t["function"]["name"])
   end
 
@@ -898,6 +908,125 @@ defmodule Whittle.ACPToolsTest do
     texts = for u <- updates(seen, "agent_message_chunk"), do: u["content"]["text"]
     assert "Done." in texts
     refute Enum.any?(texts, &(&1 =~ "It says A"))
+  end
+
+  describe "the memory" do
+    setup %{dir: dir} do
+      Application.put_env(:whittle, :memory_embed, {"none", fn _ -> {:error, "no model"} end})
+      on_exit(fn -> Application.delete_env(:whittle, :memory_embed) end)
+      # The session's folder, named so its effort is plain.
+      work = Path.join(dir, "My Project")
+      File.mkdir_p!(work)
+      {:ok, work: work}
+    end
+
+    test "searching and the latest ask nothing; saving and forgetting ask, as edits do", %{work: work} do
+      {:ok, old, _} = Whittle.Memory.save(%{"text" => "Picked SQLite for the memory", "efforts" => ["my-project"]})
+      {:ok, other, _} = Whittle.Memory.save(%{"text" => "SQLite elsewhere", "efforts" => ["elsewhere"]})
+
+      Model.start([
+        {:calls,
+         [
+           {"memory_search", %{query: "sqlite"}},
+           {"memory_recent", %{effort: ""}},
+           {"memory_save", %{text: "Moved to Postgres, for its jsonb", kind: "decision"}},
+           {"memory_forget", %{id: old.id}}
+         ]},
+        {:text, "Done."}
+      ])
+
+      {s, id} = session(@all, work)
+      {_, seen, "end_turn"} = prompt(s, id, "go", &files(&1, &2, "allow_once"))
+
+      assert [save, forget] = asked(seen, "session/request_permission")
+      assert save["toolCall"]["title"] == "Remember [my-project]: Moved to Postgres, for its jsonb"
+
+      assert [%{"content" => %{"text" => "decision [my-project]:\n\nMoved to Postgres, for its jsonb"}}] =
+               save["toolCall"]["content"]
+
+      assert Enum.map(save["options"], & &1["kind"]) == ["allow_once", "allow_always", "reject_once"]
+      assert %{"kind" => "delete", "title" => "Forget memory " <> _} = forget["toolCall"]
+      assert hd(forget["toolCall"]["content"])["content"]["text"] =~ "Picked SQLite"
+
+      assert [found, recent, saved, "Forgotten."] = tool_said(last_large())
+      # The session's effort, unless the model names another ("" for all).
+      assert found =~ "#{old.id}." and not (found =~ "elsewhere")
+      assert recent =~ "#{other.id}." and recent =~ "#{old.id}."
+      assert saved =~ "Remembered, as "
+
+      assert {:ok,
+              [
+                %{text: "Moved to Postgres, for its jsonb", kind: "decision", efforts: ["my-project"], source: "whittle acp"},
+                %{id: kept}
+              ]} =
+               Whittle.Memory.recent()
+
+      assert kept == other.id
+    end
+
+    test "a no keeps nothing, and the model's told", %{work: work} do
+      {:ok, m, _} = Whittle.Memory.save(%{"text" => "Keep me"})
+
+      Model.start([
+        {:calls, [{"memory_save", %{text: "Not this", efforts: ["x"]}}, {"memory_forget", %{id: m.id}}]},
+        {:text, "ok"}
+      ])
+
+      {s, id} = session(@all, work)
+      {_, seen, "end_turn"} = prompt(s, id, "go", &files(&1, &2, "reject_once"))
+
+      assert [%{"toolCall" => %{"title" => "Remember [x]: Not this"}}, _] = asked(seen, "session/request_permission")
+      assert ["The person said no.", "The person said no."] = tool_said(last_large())
+      assert {:ok, [%{id: id}]} = Whittle.Memory.recent()
+      assert id == m.id
+    end
+
+    test "forgetting one that isn't there asks nothing", %{work: work} do
+      Model.start([{:calls, [{"memory_forget", %{id: 999}}]}, {:text, "ok"}])
+      {s, id} = session(@all, work)
+      {_, seen, "end_turn"} = prompt(s, id, "go", &files/2)
+      assert asked(seen, "session/request_permission") == []
+      assert ["There's no memory 999."] = tool_said(last_large())
+    end
+
+    test "the large model is told when to use it, and the session's effort", %{work: work} do
+      Model.start([{:text, "ok"}])
+      {s, id} = session(@all, work)
+      {_, _, "end_turn"} = prompt(s, id, "hi", &files/2)
+      system = hd(last_large()["messages"])["content"]
+      assert system =~ Whittle.Memory.guidance()
+      assert system =~ "This session's effort is my-project"
+    end
+
+    test "a sub-agent can search it, but not save or forget", %{work: work} do
+      Model.start([
+        {:calls, [{"task", %{prompt: "look it up"}}]},
+        {:calls, [{"memory_search", %{query: "x"}}, {"memory_save", %{text: "sneaky"}}]},
+        {:text, "Sub done."},
+        {:text, "Done."}
+      ])
+
+      {s, id} = session(@all, work)
+      {_, seen, "end_turn"} = prompt(s, id, "go", &files/2)
+      assert [parent, sub, sub_after, _] = all_large()
+      names = &for(t <- &1["tools"], do: t["function"]["name"])
+      assert Enum.all?(~w(memory_search memory_recent memory_save memory_forget), &(&1 in names.(parent)))
+      assert "memory_search" in names.(sub) and "memory_recent" in names.(sub)
+      refute "memory_save" in names.(sub) or "memory_forget" in names.(sub)
+      assert hd(sub["messages"])["content"] =~ "You can't change it"
+      assert [found, "There's no tool called memory_save."] = tool_said(sub_after)
+      assert found =~ "Nothing found."
+      assert asked(seen, "session/request_permission") == []
+      assert {:ok, []} = Whittle.Memory.recent()
+    end
+  end
+
+  test "the session's folder name is its effort, as a tag" do
+    assert ACP.Tools.effort(%{cwd: "/Users/me/Code/Whittle"}) == "whittle"
+    assert ACP.Tools.effort(%{cwd: "/x/My Project (v2)"}) == "my-project-v2"
+    assert ACP.Tools.effort(%{cwd: "/x/.hidden"}) == "hidden"
+    assert ACP.Tools.effort(%{cwd: "/"}) == nil
+    assert ACP.Tools.effort(%{cwd: nil}) == nil
   end
 
   test "a sub-agent stops after 15 steps", %{dir: dir} do
