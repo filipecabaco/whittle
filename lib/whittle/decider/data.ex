@@ -7,8 +7,9 @@ defmodule Whittle.Decider.Data do
       with those `whittle retro teach` gave it)
     * its `examples`, where one whose command is `none` is for none
 
-  Then what's for none: Decide's own, and near misses written for each model
-  (see `Whittle.Decider.Generate`), with the requests written for it. Each
+  Then what's for none: Decide's own, near misses written for each model, and
+  everyday requests to a coding assistant that are for no helper (see
+  `Whittle.Decider.Generate`), with the requests written for each. Each
   request is also written with a typo or two, as people type fast: a letter
   dropped, swapped or doubled, the same each time. A request said to be for
   two different ones is left out, and so is any the gate scores it on
@@ -43,21 +44,7 @@ defmodule Whittle.Decider.Data do
     names = Enum.map(offered, &elem(&1, 0))
     gate = gate()
 
-    said =
-      for {name, _, examples} <- offered, name != "none", model = model(name) do
-        pairs = for [asked, did] when is_binary(asked) and is_binary(did) <- model["examples"] || [], do: {asked, did}
-        yours = Models.yours(name)
-
-        Enum.map(examples, &{&1, name, false}) ++
-          Enum.map(Models.requests(name) -- yours, &{&1, name, false}) ++
-          Enum.map(yours, &{&1, name, true}) ++
-          Enum.map(pairs, fn {asked, did} -> {asked, if(did == "none", do: "none", else: name), false} end)
-      end
-
-    none = for {"none", _, examples} <- offered, text <- examples, do: {text, "none", false}
-    generated = for {text, label} <- Generate.rows(offered), do: {text, label, false}
-
-    (List.flatten(said) ++ none ++ generated)
+    sources(offered)
     |> Enum.map(fn {text, label, retro} -> {text |> String.split() |> Enum.join(" "), label, retro} end)
     |> Enum.reject(fn {text, label, _} -> text == "" or label not in names or Generate.normal(text) in gate end)
     |> Enum.group_by(fn {text, _, _} -> String.downcase(text) end)
@@ -74,6 +61,27 @@ defmodule Whittle.Decider.Data do
     end)
     |> Enum.uniq_by(&String.downcase(&1.text))
     |> Enum.reject(&(Generate.normal(&1.text) in gate))
+  end
+
+  @doc """
+  Every request it's taught from, as `{text, label, retro}`, as each source
+  says it, before any is left out: some are said twice, or for two.
+  """
+  def sources(offered \\ Decide.offered()) do
+    said =
+      for {name, _, examples} <- offered, name != "none", model = model(name) do
+        pairs = for [asked, did] when is_binary(asked) and is_binary(did) <- model["examples"] || [], do: {asked, did}
+        yours = Models.yours(name)
+
+        Enum.map(examples, &{&1, name, false}) ++
+          Enum.map(Models.requests(name) -- yours, &{&1, name, false}) ++
+          Enum.map(yours, &{&1, name, true}) ++
+          Enum.map(pairs, fn {asked, did} -> {asked, if(did == "none", do: "none", else: name), false} end)
+      end
+
+    none = for {"none", _, examples} <- offered, text <- examples, do: {text, "none", false}
+    generated = for {text, label} <- Generate.rows(offered), do: {text, label, false}
+    List.flatten(said) ++ none ++ generated
   end
 
   @doc """

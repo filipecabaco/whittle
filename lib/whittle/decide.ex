@@ -11,7 +11,7 @@ defmodule Whittle.Decide do
   only looks alike must be short. Anything else is for the larger one, as a
   wrong answer costs more than a slow one.
   """
-  alias Whittle.{Capabilities, Harness, Kit, Models, Plainly, Router}
+  alias Whittle.{Capabilities, Decider.Rules, Harness, Kit, Models, Plainly, Router}
 
   @groups [
     {"look-up", "Look something up on this Mac"},
@@ -31,16 +31,18 @@ defmodule Whittle.Decide do
   What to use, as a map: `model`, or nil if it's for a larger one, what that
   `needs`, and `why`. What's certain comes first: the words each model's
   model.json says leave no doubt, under `route`, `asks` and `plainly` (see
-  `Whittle.Plainly`). Then a model is asked: the decider in use (see
-  `Whittle.Decider`), or else `:sort`, such as `sort/2`. Only with neither is
-  it guessed, from what it's like. Options `:claim` and `:decider` are for tests.
+  `Whittle.Plainly`), and then the rules learned here (see
+  `Whittle.Decider.Rules`), or `:learned`, as `{name, rules}`. Then a model is
+  asked: the decider in use (see `Whittle.Decider`), or else `:sort`, such as
+  `sort/2`. Only with neither is it guessed, from what it's like. Options
+  `:claim` and `:decider` are for tests.
   """
   def pick(request, opts \\ []) do
     request = String.trim(request)
 
     {name, why} =
       cond do
-        name = plainly(request) ->
+        name = plainly(request, opts) ->
           {name, "That's plainly what it asks."}
 
         long?(request, 40) or String.contains?(request, ["@", "\n", "`"]) ->
@@ -133,10 +135,13 @@ defmodule Whittle.Decide do
     end
   end
 
-  # Words that leave no doubt, each model's own. Those that say what to turn into
-  # something else may be in a whole sentence.
-  defp plainly(request) do
-    asked(request) || (not long?(request, 40) && Plainly.find(request, Plainly.of()))
+  # Words that leave no doubt, each model's own, and then those learned here.
+  # Those that say what to turn into something else may be in a whole sentence.
+  defp plainly(request, opts) do
+    asked(request) ||
+      (not long?(request, 40) &&
+         (Plainly.find(request, Plainly.of()) ||
+            Plainly.find(request, Keyword.get_lazy(opts, :learned, &Rules.of/0))))
   end
 
   # Something to be turned into something else, which is all in the request. The

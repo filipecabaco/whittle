@@ -7,6 +7,7 @@ defmodule Whittle.CLI do
     Connect,
     Decide,
     Decider,
+    Decider.Rules,
     Harness,
     Jq,
     Kit,
@@ -109,6 +110,8 @@ defmodule Whittle.CLI do
     whittle decider laya          use Laya, once it's taught (or: whittle decider off, for the medium model)
     whittle decider systemone --at URL [--key-from FILE]
                                   use a SystemOne-compatible server you run on this Mac, such as Clef
+    whittle decider rules remove [NAME]
+                                  forget the rules teaching learned, all or one model's
 
   Set up
     whittle setup                 start here: says what's missing and sets it up, asking before each download,
@@ -493,13 +496,18 @@ defmodule Whittle.CLI do
     end
   end
 
+  defp run(["decider", "rules", "remove"]), do: Rules.clear()
+  defp run(["decider", "rules", "remove", name]), do: Rules.clear(name)
+
   defp run(["decider", "teach"]) do
     IO.puts("Press Ctrl-C twice to stop; nothing changes until it's scored.")
     Decider.teach(say: &IO.puts/1)
   end
 
   defp run(["decider" | _]),
-    do: {:error, "Try: whittle decider, decider teach, decider laya, decider systemone --at URL, or decider off"}
+    do:
+      {:error,
+       "Try: whittle decider, decider teach, decider laya, decider systemone --at URL, decider rules remove [NAME], or decider off"}
 
   defp run(["folders"]), do: {:ok, Enum.join(Repos.folders(), "\n")}
 

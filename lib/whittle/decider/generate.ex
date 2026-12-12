@@ -10,6 +10,11 @@ defmodule Whittle.Decider.Generate do
       assistant (writing or fixing code about it, explaining, comparing,
       configuring), which are for none
 
+  And, once for the models offered, a few hundred everyday requests to a coding
+  assistant that are for no helper: writing, explaining, refactoring,
+  debugging, comparing tools, how things work, opinions and chit-chat, some
+  about a helper's topic, with typos.
+
   About half of what a model writes is for something else, so each is then
   labelled again, blind, against the whole list of options, and only those
   where both agree are kept.
@@ -17,7 +22,8 @@ defmodule Whittle.Decider.Generate do
   What's kept is in `~/.whittle/decider/data/generated/NAME.jsonl`, under a key
   made from that model's `route` and requests. Only a model that's new, or
   whose key changed, is written for again, and a model that's gone is dropped,
-  so adding one costs one model's worth.
+  so adding one costs one model's worth. The everyday ones are in `none.jsonl`,
+  under a key made from the names of the models offered.
   """
   alias Whittle.{Models, Teacher, Worker}
 
@@ -36,6 +42,19 @@ defmodule Whittle.Decider.Generate do
   @angles [
     "writing or fixing code about it, or configuring it",
     "explaining how it works, or comparing it with something else"
+  ]
+
+  # Everyday requests that are for no helper, @everyday of each.
+  @everyday 25
+  @kinds [
+    "asking it to write something: a function, a script, a commit message, an email, a README section",
+    "asking it to explain some code, an error message, or an idea",
+    "asking it to refactor, rename, tidy or speed up code",
+    "asking it to debug something: a failing test, a crash, a stack trace, something slow",
+    "asking it to compare tools, libraries or languages, such as curl with wget, or postgres with sqlite",
+    "asking how something works, such as docker networking, dns, git rebase or tls",
+    "asking its opinion or advice: which to pick, what's best practice, what to name something",
+    "chit-chat: thanks, hellos, small talk, and reactions to its last answer"
   ]
 
   def dir, do: Path.join([Models.home(), "decider", "data", "generated"])
@@ -65,10 +84,21 @@ defmodule Whittle.Decider.Generate do
     _ -> {nil, []}
   end
 
-  @doc "Every row kept for the models offered, as `{text, label}`."
+  @doc "Every row kept for the models offered, and the everyday ones, as `{text, label}`."
   def rows(offered) do
-    for {name, _, _} <- offered, name != "none", row <- elem(cached(name), 1), do: row
+    for {name, _, _} <- offered, row <- elem(cached(name), 1), do: row
   end
+
+  @doc "What the everyday requests are kept under: a hash of the names of the models offered."
+  def everyday_key(offered) do
+    [@version, offered |> Enum.map(&elem(&1, 0)) |> Enum.sort()]
+    |> JSON.encode!()
+    |> then(&:crypto.hash(:sha256, &1))
+    |> Base.encode16(case: :lower)
+    |> binary_part(0, 16)
+  end
+
+  defp everyday_stale?(offered), do: elem(cached("none"), 0) != everyday_key(offered)
 
   @doc "The models offered whose rows are missing, or were written for what they were before."
   def stale(offered), do: for(m = {name, _, _} <- offered, name != "none", elem(cached(name), 0) != key(m), do: m)
@@ -76,7 +106,7 @@ defmodule Whittle.Decider.Generate do
   @doc """
   Writes rows for each model that's stale, drops the rows of models that are
   gone, and says what it did. `ask` is given instructions, what to say, and
-  `:write` or `:check`, and returns `{:ok, text}` or `{:error, why}`; nil when
+  `:write`, `:check` or `:rules`, and returns `{:ok, text}` or `{:error, why}`; nil when
   there's no model to ask, and what's kept is used as it is.
   """
   def refresh(offered, ask, say \\ fn _ -> :ok end) do
@@ -84,7 +114,9 @@ defmodule Whittle.Decider.Generate do
 
     for f <- Path.wildcard(Path.join(dir(), "*.jsonl")), Path.basename(f, ".jsonl") not in names, do: File.rm(f)
 
-    case stale(offered) do
+    stale = stale(offered) ++ if(everyday_stale?(offered), do: [{"none", nil, nil}], else: [])
+
+    case stale do
       [] ->
         :ok
 
@@ -96,9 +128,11 @@ defmodule Whittle.Decider.Generate do
         say.("Writing requests for #{names(stale)}, and checking each…")
 
         Enum.reduce_while(stale, :ok, fn {name, _, _} = m, :ok ->
-          case write(m, offered, ask) do
+          written = if name == "none", do: everyday(offered, ask), else: write(m, offered, ask)
+
+          case written do
             {:ok, rows} ->
-              save(name, key(m), rows)
+              save(name, if(name == "none", do: everyday_key(offered), else: key(m)), rows)
               say.("  #{name}: kept #{length(rows)}")
               {:cont, :ok}
 
@@ -110,7 +144,8 @@ defmodule Whittle.Decider.Generate do
     end
   end
 
-  defp names(models), do: Enum.map_join(models, ", ", &elem(&1, 0))
+  defp names(models),
+    do: Enum.map_join(models, ", ", fn {name, _, _} -> if name == "none", do: "everyday requests for none", else: name end)
 
   defp save(name, key, rows) do
     lines = [%{"key" => key} | Enum.map(rows, fn {t, l} -> %{"text" => t, "label" => l} end)]
@@ -132,18 +167,43 @@ defmodule Whittle.Decider.Generate do
            "#{helper}\nRequests it takes, for example:\n#{shown}\n\nWrite #{@near} requests someone would type to a coding assistant that mention what it's about, but aren't for it, as it can't do them: #{angle}. Short, as people type. Answer with a numbered list, one request to a line, and nothing else."}
         end)
 
-    with {:ok, written} <- written(asks, ask) do
-      written
-      |> Enum.uniq_by(&normal(elem(&1, 0)))
-      |> Enum.sort_by(&:crypto.hash(:sha256, elem(&1, 0)))
-      |> Enum.chunk_every(@check)
-      |> Enum.reduce_while({:ok, []}, fn batch, {:ok, kept} ->
-        case agreed(batch, offered, ask) do
-          {:ok, more} -> {:cont, {:ok, kept ++ more}}
-          error -> {:halt, error}
-        end
-      end)
-    end
+    with {:ok, written} <- written(asks, ask), do: checked(written, offered, ask)
+  end
+
+  @doc """
+  Writes everyday requests to a coding assistant that are for no helper, some
+  about what a helper does, and keeps those the blind check agrees are for
+  none, as `{text, "none"}`.
+  """
+  def everyday(offered, ask) do
+    topics = for {name, about, _} <- offered, name != "none", do: "- #{about}"
+    style = "Short and casual, as people type, some lowercase without punctuation, some with a typo or two."
+
+    asks =
+      Enum.map(@kinds, fn kind ->
+        {"none",
+         "Write #{@everyday} different requests someone would type to a coding assistant, that belong to no helper: #{kind}. #{style} Answer with a numbered list, one request to a line, and nothing else."}
+      end) ++
+        Enum.map(Enum.chunk_every(topics, max(div(length(topics) + 1, 2), 1)), fn some ->
+          {"none",
+           "Small helpers on a Mac each only look one thing up, or say a few words:\n#{Enum.join(some, "\n")}\n\nWrite #{@everyday} different requests someone would type to a coding assistant that mention one of these topics but belong to no helper: explaining how it works, comparing tools, writing or fixing code about it, or an opinion. #{style} Answer with a numbered list, one request to a line, and nothing else."}
+        end)
+
+    with {:ok, written} <- written(asks, ask), do: checked(written, offered, ask)
+  end
+
+  # Each once, in an order that doesn't depend on what was asked, labelled blind in batches.
+  defp checked(written, offered, ask) do
+    written
+    |> Enum.uniq_by(&normal(elem(&1, 0)))
+    |> Enum.sort_by(&:crypto.hash(:sha256, elem(&1, 0)))
+    |> Enum.chunk_every(@check)
+    |> Enum.reduce_while({:ok, []}, fn batch, {:ok, kept} ->
+      case agreed(batch, offered, ask) do
+        {:ok, more} -> {:cont, {:ok, kept ++ more}}
+        error -> {:halt, error}
+      end
+    end)
   end
 
   @write "You write test data: requests people type, one to a line, numbered."

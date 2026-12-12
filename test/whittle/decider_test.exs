@@ -1,6 +1,6 @@
 defmodule Whittle.DeciderTest do
   use ExUnit.Case, async: false
-  alias Whittle.{CLI, Decide, Decider, Decider.Data, Decider.Generate, Engine, Models}
+  alias Whittle.{CLI, Decide, Decider, Decider.Data, Decider.Generate, Decider.Rules, Engine, Models, Plainly}
   import ExUnit.CaptureIO
 
   # Laya, as laya-serve answers: only with its key, and turning away an empty decision.
@@ -167,14 +167,23 @@ defmodule Whittle.DeciderTest do
   describe "requests written for it" do
     # A writer that writes what it's asked for, numbered, with some lines it can't help, and a
     # checker that labels blind: one written for the model it files under none, and one it skips.
-    defp writer(test) do
+    # Everyday requests are for none, but one it files under timezone. Asked for rules for a
+    # model, it answers what `rules` gives for its name.
+    defp writer(test, rules \\ fn _ -> "[]" end) do
       fn instructions, prompt, how ->
         send(test, {:asked, how, prompt})
+        name = with [_, name] <- Regex.run(~r/called ([a-z0-9-]+):/, prompt), do: name
 
         case how do
-          :write ->
-            name = Regex.run(~r/called ([a-z0-9-]+):/, prompt) |> List.last()
+          :rules ->
+            {:ok, rules.(name)}
 
+          :write when name == nil ->
+            assert prompt =~ "belong to no helper"
+            n = len(prompt)
+            {:ok, "1. zz everyday chat #{n}\n2. zz how does docker networking work, everyday #{n}\n3. timezone sneaky #{n}"}
+
+          :write ->
             if prompt =~ "aren't for it",
               do:
                 {:ok, "Sure! Here they are:\n1. explain how #{name} works #{len(prompt)}\n2) script for #{name} #{len(prompt)}"},
@@ -189,7 +198,7 @@ defmodule Whittle.DeciderTest do
             answers =
               for [_, n, text] <- Regex.scan(~r/^(\d+)\. (.+)$/m, prompt), not (text =~ "skipped") do
                 [first | _] = String.split(text)
-                "#{n}. " <> if(text =~ ~r/explain|script|bad/, do: "none", else: first)
+                "#{n}. " <> if(text =~ ~r/explain|script|bad|everyday/, do: "none", else: first)
               end
 
             {:ok, Enum.join(answers, "\n")}
@@ -256,6 +265,34 @@ defmodule Whittle.DeciderTest do
       assert Generate.cached(name) == before
     end
 
+    test "everyday requests for none are written once for the models offered, checked blind, and taught as none" do
+      offered = two()
+      :ok = Generate.refresh(offered, writer(self()))
+      asked = flush()
+      everyday = for {:asked, :write, p} <- asked, p =~ "belong to no helper", do: p
+      assert length(everyday) >= 8
+      assert Enum.any?(everyday, &(&1 =~ "compare tools"))
+      assert Enum.any?(everyday, &(&1 =~ "mention one of these topics" and &1 =~ elem(hd(offered), 1)))
+
+      {key, rows} = Generate.cached("none")
+      assert key == Generate.everyday_key(offered)
+      assert Enum.any?(rows, &match?({"zz everyday chat " <> _, "none"}, &1))
+      # The check filed it under a helper, so it isn't kept.
+      refute Enum.any?(rows, fn {t, _} -> t =~ "sneaky" end)
+
+      items = Data.items(offered)
+      assert Enum.any?(items, &(&1.text =~ ~r/\Azz everyday chat \d+\z/ and &1.label == "none"))
+
+      # Written again only once the models offered are others.
+      :ok = Generate.refresh(offered, writer(self()))
+      refute Enum.any?(flush(), fn {_, _, p} -> p =~ "belong to no helper" end)
+      Models.add_requests(elem(hd(offered), 0), ["zz something new"])
+      :ok = Generate.refresh(offered, writer(self()))
+      refute Enum.any?(flush(), fn {_, _, p} -> p =~ "belong to no helper" end)
+      :ok = Generate.refresh(offered -- [Enum.at(offered, 1)], writer(self()))
+      assert Enum.any?(flush(), fn {_, _, p} -> p =~ "belong to no helper" end)
+    end
+
     test "numbered answers are read a line at a time, whatever's around them" do
       assert Generate.numbered("Here:\n1. one\n2) \"two\"\n\n3: **three**\nfour\n12 - twelve") ==
                %{1 => "one", 2 => "two", 3 => "three", 12 => "twelve"}
@@ -267,6 +304,122 @@ defmodule Whittle.DeciderTest do
       after
         0 -> acc
       end
+    end
+  end
+
+  describe "learned rules" do
+    @good [["zz gadget"], ["frobnicate", "wobble"]]
+
+    # Three of bluetooth's own the good rule says, and what it mustn't.
+    defp labelled do
+      [
+        {"zz gadget frobnicate now", "bluetooth"},
+        {"please zz gadget wobble", "bluetooth"},
+        {"zz gadget frobnicate it", "bluetooth"},
+        {"zz gadget battery", "bluetooth"},
+        {"zz gizmo frobnicate", nil},
+        {"zz gizmo wobble too", nil},
+        {"zz gizmo frobnicate again", nil},
+        {"zz gadget gizmo", "curl"}
+      ]
+    end
+
+    test "proposals are read from what the writer says, and those that aren't plain words left out" do
+      assert Rules.parse("Here you go:\n```json\n[[[\"zz gadget\"], [\"wobble\"]]]\n```") == {:ok, [[["zz gadget"], ["wobble"]]]}
+      assert Rules.parse(~s({"plainly": [[["a b"]]]})) == {:ok, [[["a b"]]]}
+      assert {:error, _} = Rules.parse("I can't think of any")
+      assert {:error, _} = Rules.parse(~s({"rules": 1}))
+
+      assert {[@good], rejected} = Rules.check([@good, [["what.*time"], ["x"]], [["time"]], "time", [["{home}"], ["x"]]])
+      assert length(rejected) == 4
+      assert Enum.all?(rejected, fn {_, why} -> is_binary(why) end)
+
+      {:ok, bluetooth} = Models.find("bluetooth")
+      [own | _] = bluetooth["route"]["plainly"]
+      me = self()
+
+      ask = fn instructions, prompt, how ->
+        send(me, {:asked, instructions, prompt, how})
+        {:ok, JSON.encode!([@good, own, [["What"], ["x"]]])}
+      end
+
+      # Its own rule isn't proposed back to it.
+      assert {:ok, [@good], [{[["What"], ["x"]], _}]} = Rules.propose(bluetooth, labelled(), ask)
+      assert_received {:asked, instructions, prompt, :rules}
+      assert instructions =~ "{place}" and prompt =~ "called bluetooth:"
+      assert prompt =~ "zz gadget frobnicate now" and prompt =~ "zz gizmo wobble too"
+
+      assert {:error, _} = Rules.propose(bluetooth, labelled(), fn _, _, _ -> {:ok, "no"} end)
+      assert {:error, "down"} = Rules.propose(bluetooth, labelled(), fn _, _, _ -> {:error, "down"} end)
+    end
+
+    test "a rule is kept only if it's never wrong, and says a few of the model's own" do
+      wrong_none = [["frobnicate", "wobble"], ["zz"]]
+      wrong_model = [["zz gadget"]]
+      too_few = [["zz gadget"], ["now", "wobble"]]
+      assert Rules.keep("bluetooth", [wrong_none, @good, wrong_model, too_few], labelled()) == [@good]
+      # A request said for two counts against it.
+      assert Rules.keep("bluetooth", [@good], [{"zz gadget wobble", "curl"} | labelled()]) == []
+    end
+
+    test "they're kept with the model's route, used by pick after a model's own, and dropped once it changes" do
+      offered = Decide.offered()
+      never = fn r -> flunk("#{r} was sorted") end
+
+      assert [{"bluetooth", [@good]}] =
+               Rules.learn(
+                 offered,
+                 fn _, prompt, :rules -> {:ok, if(prompt =~ "called bluetooth:", do: JSON.encode!([@good]), else: "[]")} end,
+                 labelled()
+               )
+
+      assert %{"bluetooth" => %{"key" => key, "rules" => [@good]}} = Rules.stored()
+      {:ok, bluetooth} = Models.find("bluetooth")
+      assert key == Rules.key(bluetooth)
+      assert Bitwise.band(File.stat!(Rules.file()).mode, 0o777) == 0o600
+
+      assert Decide.pick("zz gadget wobble", sort: never, decider: fn _ -> :off end).model == "bluetooth"
+      # Not when it sounds like work, and a model's own rules come first.
+      refute Decide.pick("write a function to zz gadget wobble", sort: fn _ -> nil end, decider: fn _ -> :off end).model
+      {:ok, timezone} = Models.find("timezone")
+      own = Plainly.of([timezone])
+      assert own != []
+
+      assert Decide.pick("what time is it in tokyo", sort: never, learned: [{"bluetooth", [[["what time"], ["tokyo"]]]}]).model ==
+               "timezone"
+
+      # Asked again, it's only checked again, not proposed.
+      assert [{"bluetooth", [@good]}] = Rules.learn(offered, fn _, _, _ -> flunk("proposed again") end, labelled())
+      # And dropped once what it's checked on makes it wrong.
+      assert [] = Rules.learn(offered, nil, [{"zz gadget wobble", nil} | labelled()])
+      assert %{"bluetooth" => %{"rules" => []}} = Rules.stored()
+
+      # A model whose route changed drops its rules, in use at once, and when learned again.
+      Models.write_json(Rules.file(), %{"models" => %{"bluetooth" => %{"key" => "before", "rules" => [@good]}}})
+      assert Rules.of() == []
+      assert Decide.pick("zz gadget wobble", sort: fn _ -> nil end, decider: fn _ -> :off end).model == nil
+      Rules.learn(offered, nil, labelled())
+      assert Rules.stored() == %{}
+      refute Rules.key(bluetooth) == Rules.key(put_in(bluetooth, ["route", "about"], "something else"))
+    end
+
+    test "whittle decider says how many there are, and decider rules remove forgets them" do
+      Rules.learn(
+        Decide.offered(),
+        fn _, p, _ -> {:ok, if(p =~ "called bluetooth:", do: JSON.encode!([@good]), else: "[]")} end,
+        labelled()
+      )
+
+      assert {:ok, said} = CLI.command(["decider"])
+      assert said =~ "Learned rules: 1, for 1 model. To forget them: whittle decider rules remove [NAME]"
+
+      assert {:error, "There are no learned rules for curl."} = CLI.command(["decider", "rules", "remove", "curl"])
+      assert {:ok, "Removed 1 learned rule for bluetooth." <> _} = CLI.command(["decider", "rules", "remove", "bluetooth"])
+      assert Rules.of() == []
+      assert {:ok, "Removed 0 learned rules." <> _} = CLI.command(["decider", "rules", "remove"])
+      refute File.exists?(Rules.file())
+      assert {:ok, said} = CLI.command(["decider"])
+      assert said =~ "Learned rules: none yet."
     end
   end
 
@@ -418,6 +571,46 @@ defmodule Whittle.DeciderTest do
       assert {:ok, said} = Decider.teach(opts(candidate: always_none, current: perfect))
       assert said =~ "the Laya in use still decides"
       assert Decider.taught() == before and Decider.using() == "laya"
+    end
+
+    test "with a writer, rules are learned after the requests are written, and count for both in the gate" do
+      none = fn use -> use.(fn _ -> nil end) end
+      rules = fn name -> JSON.encode!([[[name], ["now", "please"]], [["what.*"], ["x"]]]) end
+      me = self()
+
+      assert {:ok, said} =
+               Decider.teach(
+                 opts(
+                   write: writer(self(), rules),
+                   candidate: candidate(fn _ -> {:ok, "none", 0.9} end),
+                   current: none,
+                   say: &send(me, {:said, &1})
+                 )
+               )
+
+      assert_received {:said, "Proposing rules for each model" <> _}
+      assert [_ | _] = learned = Rules.of()
+      n = Enum.sum_by(learned, &length(elem(&1, 1)))
+      assert said =~ "With the rules and #{n} learned ones, on the same requests"
+      assert %{"learned" => ^n, "scores" => %{"laya" => l, "against" => a}} = Decider.last()
+
+      # Both said what the rules settled, and the same.
+      sets = Decider.sets(Data.items())
+      assert l["total"] == a["total"]
+      assert hd(a["total"]["helpers"]) > hd(Decider.score(sets, fn _ -> nil end, [])["total"]["helpers"])
+      assert a["total"] == Decider.score(sets, fn _ -> nil end, learned)["total"]
+
+      # Each never wrong on anything it was checked on.
+      labelled = Decider.labelled(Data.items(), Decide.offered())
+
+      for {name, rules} <- learned,
+          rule <- rules,
+          {text, want} <- labelled,
+          Plainly.match?(text, [rule]),
+          do: assert(want == name, "#{inspect(rule)} said #{text}")
+
+      # And taught everyday requests, as none.
+      assert Enum.any?(Data.items(), &(&1.text =~ ~r/\Azz everyday chat \d+\z/ and &1.label == "none"))
     end
 
     test "after decider off, it's taught and kept, but stays off" do

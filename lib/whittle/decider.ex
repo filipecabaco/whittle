@@ -19,10 +19,10 @@ defmodule Whittle.Decider do
 
   Everything is kept in `~/.whittle/decider`: Laya's English checkpoint in
   `base/`, the taught one in `model/` with what it scored, the date and what it
-  was taught on (`model/whittle.json`), what to use (`settings.json`), and the
-  last teaching (`last.json`).
+  was taught on (`model/whittle.json`), what to use (`settings.json`), the
+  last teaching (`last.json`), and the rules learned here (`rules.json`).
   """
-  alias Whittle.{Decide, Decider.Data, Decider.Generate, Engine, Engine.Served, Host, Models, Preflight, Worker}
+  alias Whittle.{Decide, Decider.Data, Decider.Generate, Decider.Rules, Engine, Engine.Served, Host, Models, Preflight, Worker}
 
   @repo "convaiinnovations/laya"
   @revision "ed6524f5ce8961e6b8dbd25004fa9b8ac8e80ec5"
@@ -327,7 +327,9 @@ defmodule Whittle.Decider do
   Teaches Laya the models that are installed, and has it decide only if it
   then scores at least as well as what's in use, with the rules: as many
   helpers right, and as many left to none. Requests are written first for
-  models that are new or changed (see `Whittle.Decider.Generate`). After
+  models that are new or changed (see `Whittle.Decider.Generate`), and then
+  `plainly` rules are learned from them (see `Whittle.Decider.Rules`), which
+  count for both, as they do in use. After
   `whittle decider off`, it's kept, but stays off. Options, for tests:
 
     * `:write` asks the model that writes requests, as `Generate.refresh/3`
@@ -347,11 +349,11 @@ defmodule Whittle.Decider do
     with :ok <- (set_up?() && :ok) || {:error, "The decider isn't set up. Run: whittle setup decider"},
          :ok <- (length(offered) > 1 && :ok) || {:error, "There are no helpers for it to choose between. Add some: whittle setup"},
          :ok <- (opts[:ready] || (&ready/0)).() do
-      if Keyword.has_key?(opts, :write),
-        do: Generate.refresh(offered, opts[:write], say),
-        else: Generate.with_writer(fn ask, _ -> Generate.refresh(offered, ask, say) end)
+      {items, learned} =
+        if Keyword.has_key?(opts, :write),
+          do: prepare(offered, opts[:write], say),
+          else: Generate.with_writer(fn ask, _ -> prepare(offered, ask, say) end)
 
-      items = Data.items(offered)
       data = Path.join(dir(), "data")
       for file <- ["train.jsonl", "eval.jsonl"], do: File.rm(Path.join(data, file))
       counts = Data.write(data, items, Data.question(offered))
@@ -364,13 +366,35 @@ defmodule Whittle.Decider do
       case train.(Path.join(data, "train.jsonl"), Path.join(data, "eval.jsonl"), new) do
         :ok ->
           say.("Scoring it against #{against()}…")
-          gate(items, offered, new, opts)
+          gate(items, offered, new, learned, opts)
 
         {:error, _} = error ->
           File.rm_rf(new)
           error
       end
     end
+  end
+
+  # Requests written, then rules learned from them while the writer's at hand.
+  # Rules are kept whatever Laya scores, as each is never wrong.
+  defp prepare(offered, ask, say) do
+    Generate.refresh(offered, ask, say)
+    items = Data.items(offered)
+    {items, Rules.learn(offered, ask, labelled(items, offered), say)}
+  end
+
+  @doc """
+  Every request there's an answer for, as `{text, name}` with nil for none: what
+  the gate scores on, what's taught, and everything written or said for a
+  model, even what was left out for being said for two. A learned rule must
+  never be wrong on any of them.
+  """
+  def labelled(items, offered) do
+    label = fn l -> if l == "none", do: nil, else: l end
+    scored = for {_, rows} <- sets(items), row <- rows, do: row
+    taught = for i <- items, do: {i.text, label.(i.label)}
+    said = for {text, l, _} <- Data.sources(offered), do: {text, label.(l)}
+    Enum.uniq(scored ++ taught ++ said)
   end
 
   defp ready do
@@ -427,7 +451,7 @@ defmodule Whittle.Decider do
   end
 
   # Scores the new one and what's in use on the same requests, and keeps the new one only if it's as good.
-  defp gate(items, offered, new, opts) do
+  defp gate(items, offered, new, learned, opts) do
     sets = sets(items)
     texts = sets |> Enum.flat_map(fn {_, rows} -> Enum.map(rows, &elem(&1, 0)) end) |> Enum.uniq()
     candidate = opts[:candidate] || (&serve(&1, &2, offered))
@@ -444,13 +468,13 @@ defmodule Whittle.Decider do
           end
         end
 
-        {cutoff, score(sets, sort)}
+        {cutoff, score(sets, sort, learned)}
       end)
 
     with {cutoff, laya} when is_map(laya) <- result || {:error, "Laya couldn't be started to score it."},
          current when is_map(current) <-
-           (opts[:current] || current()).(&score(sets, &1)) || {:error, "Couldn't score what's in use."} do
-      record(new, cutoff, laya, current, offered)
+           (opts[:current] || current()).(&score(sets, &1, learned)) || {:error, "Couldn't score what's in use."} do
+      record(new, cutoff, laya, current, offered, learned)
     else
       {:error, _} = error ->
         File.rm_rf(new)
@@ -480,13 +504,17 @@ defmodule Whittle.Decider do
   end
 
   @doc """
-  How the rules and `sort` do on each set: helpers right of those for a helper,
-  and none right of those for none. The decider in use isn't asked.
+  How the whole of `Whittle.Decide.pick/2` does on each set, with `sort` and
+  the `learned` rules: helpers right of those for a helper, and none right of
+  those for none. The decider in use isn't asked.
   """
-  def score(sets, sort) do
+  def score(sets, sort, learned \\ []) do
     scored =
       for {name, rows} <- sets, into: %{} do
-        got = for {text, want} <- rows, do: {want, Decide.pick(text, sort: sort, decider: fn _ -> :off end).model}
+        got =
+          for {text, want} <- rows,
+              do: {want, Decide.pick(text, sort: sort, learned: learned, decider: fn _ -> :off end).model}
+
         {helpers, none} = Enum.split_with(got, fn {want, _} -> want != nil end)
 
         {name,
@@ -573,7 +601,7 @@ defmodule Whittle.Decider do
     end
   end
 
-  defp record(new, cutoff, laya, current, offered) do
+  defp record(new, cutoff, laya, current, offered, learned) do
     {l, c} = {laya["total"], current["total"]}
     passed = hd(l["helpers"]) >= hd(c["helpers"]) and hd(l["none"]) >= hd(c["none"])
 
@@ -583,6 +611,7 @@ defmodule Whittle.Decider do
       "cutoff" => cutoff,
       "scores" => %{"laya" => laya, "against" => current},
       "against" => against(),
+      "learned" => Enum.sum_by(learned, &length(elem(&1, 1))),
       "passed" => passed
     }
 
@@ -623,7 +652,8 @@ defmodule Whittle.Decider do
         "  #{String.pad_trailing(who, width)}#{shown(s["total"])}  (#{Enum.join(sets, "; ")})"
       end
 
-    Enum.join(["With the rules, on the same requests (taught #{r["date"]}):" | rows], "\n")
+    learned = if (r["learned"] || 0) > 0, do: " and #{r["learned"]} learned ones", else: ""
+    Enum.join(["With the rules#{learned}, on the same requests (taught #{r["date"]}):" | rows], "\n")
   end
 
   defp shown(%{"helpers" => [h, ho], "none" => [n, no]}), do: "helpers #{h} of #{ho}, none #{n} of #{no}"
@@ -657,6 +687,17 @@ defmodule Whittle.Decider do
     end
   end
 
+  # The rules learned here, which settle a request before it's decided.
+  defp learned do
+    case Rules.count() do
+      {0, _} ->
+        "Learned rules: none yet. Teaching proposes them."
+
+      {n, m} ->
+        "Learned rules: #{n}, for #{m} #{if m == 1, do: "model", else: "models"}. To forget them: whittle decider rules remove [NAME]"
+    end
+  end
+
   @doc "What `whittle decider` says."
   def said do
     {_, detail, next} = state()
@@ -665,6 +706,7 @@ defmodule Whittle.Decider do
       [
         "Decider: #{detail}." <> if(next, do: "\nNext: #{next}", else: ""),
         last() && said_scores(last()),
+        learned(),
         "To change it: whittle decider laya, whittle decider systemone --at URL [--key-from FILE], or whittle decider off"
       ]
       |> Enum.filter(&is_binary/1),
