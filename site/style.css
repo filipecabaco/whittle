@@ -166,6 +166,11 @@ html:not(.js) .asks { display: none; }
 .takes { display: grid; gap: 28px; }
 .take[hidden] { display: none; }
 html:not(.js) .take[hidden] { display: grid; }
+/* Every example in the same cell, the others kept but unseen, so the bench is
+   as tall as its tallest example and choosing one doesn't move the page. */
+html.js .takes { grid-template-areas: "take"; }
+html.js .take { grid-area: take; align-content: start; }
+html.js .take[hidden] { display: grid; visibility: hidden; }
 .take { display: grid; gap: 10px; }
 .said { font: 500 var(--t-mono)/1.5 var(--mono); overflow-wrap: anywhere; }
 .prompt { color: var(--chalk); }
