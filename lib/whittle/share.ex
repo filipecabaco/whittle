@@ -13,7 +13,7 @@ defmodule Whittle.Share do
   only done once someone's said yes in a terminal. What's agreed to is every
   file in it, so a change to any means adding it again.
   """
-  alias Whittle.{Capabilities, Curl, Folder, Harness, Jq, Lab, Models}
+  alias Whittle.{Capabilities, Curl, Folder, Harness, Jq, Lab, Models, Plainly}
 
   @programs %{
     "git" => "/usr/bin/git",
@@ -262,7 +262,8 @@ defmodule Whittle.Share do
 
   @groups ~w(look-up online words data code)
 
-  # How a request finds it: its group, what the sorter's told, and words that leave no doubt.
+  # How a request finds it: its group, what the sorter's told, and words that leave no doubt
+  # (see `Whittle.Plainly`).
   # Its requests and score are only ever shown, or learned from.
   defp route_wrong(m) do
     r = m["route"]
@@ -277,8 +278,8 @@ defmodule Whittle.Share do
       r == nil ->
         nil
 
-      not is_map(r) or Map.keys(r) -- ~w(group about examples asks) != [] ->
-        "has a route Whittle doesn't know. It can have: group, about, examples and asks"
+      not is_map(r) or Map.keys(r) -- ~w(group about examples asks plainly) != [] ->
+        "has a route Whittle doesn't know. It can have: group, about, examples, asks and plainly"
 
       r["group"] not in [nil | @groups] ->
         "has a route to a group Whittle doesn't have. There's: #{Enum.join(@groups, ", ")}"
@@ -293,6 +294,9 @@ defmodule Whittle.Share do
                (is_list(r["asks"]) and length(r["asks"]) <= 20 and
                   Enum.all?(r["asks"], &(is_binary(&1) and &1 =~ ~r/\A[a-z][a-z -]{1,59}\z/)))) ->
         "has route asks that aren't a few plain words each"
+
+      why = r["plainly"] != nil && Plainly.wrong(r["plainly"]) ->
+        why
 
       true ->
         nil
@@ -528,16 +532,23 @@ defmodule Whittle.Share do
   ## Keeping
 
   @doc "What a model would be able to do, for someone to check."
-  def summary(%{"kind" => kind} = m) when kind in ["tool", "command"] do
+  def summary(m) do
+    case Plainly.said(m) do
+      nil -> summed(m)
+      line -> summed(m) <> "\n  " <> line
+    end
+  end
+
+  defp summed(%{"kind" => kind} = m) when kind in ["tool", "command"] do
     Enum.join(["#{m["name"]}: #{m["about"]}", Capabilities.said_model(m), "Only writes text. It runs nothing."], "\n  ")
   end
 
-  def summary(%{"kind" => kind} = m) when kind in ["text", "writer"] do
+  defp summed(%{"kind" => kind} = m) when kind in ["text", "writer"] do
     runs = if m["lab"], do: [], else: ["Only writes text. It runs nothing."]
     Enum.join(["#{m["name"]}: #{m["about"]}" | runs ++ Folder.said(m, m["files"] || %{})], "\n  ")
   end
 
-  def summary(m) do
+  defp summed(m) do
     {asks, looks} = Enum.split_with(m["commands"], & &1["change"])
 
     show = fn c ->

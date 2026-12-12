@@ -28,5 +28,40 @@
     "Log in to the endpoint with basic auth",
     "Follow redirects and print the final page",
     "Fetch a list from an API and keep only some fields"
-  ]
+  ],
+  "route": {
+    "plainly": [
+      [
+        [
+          "jq command",
+          "jq one-liner",
+          "jq filter",
+          "jq expression",
+          "jq query",
+          "curl command",
+          "curl one-liner",
+          "curl request"
+        ]
+      ],
+      [
+        [
+          "jq for",
+          "jq to",
+          "jq that",
+          "curl for",
+          "curl to",
+          "curl that"
+        ],
+        [
+          "write",
+          "give me",
+          "need",
+          "want",
+          "make",
+          "get me",
+          "show me"
+        ]
+      ]
+    ]
+  }
 }

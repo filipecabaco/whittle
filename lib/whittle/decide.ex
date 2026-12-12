@@ -11,7 +11,7 @@ defmodule Whittle.Decide do
   only looks alike must be short. Anything else is for the larger one, as a
   wrong answer costs more than a slow one.
   """
-  alias Whittle.{Capabilities, Clock, Harness, Kit, Models, Router}
+  alias Whittle.{Capabilities, Harness, Kit, Models, Plainly, Router}
 
   @groups [
     {"look-up", "Look something up on this Mac"},
@@ -24,19 +24,19 @@ defmodule Whittle.Decide do
   # Work on something being made, whatever else it mentions.
   @making ~r/\b(implement\w*|refactor\w*|debug\w*|cod(e|ing)|codebase|functions?|class(es)?|modules?|methods?|tests?|specs?|scripts?|components?|api(?!\.)|endpoints?|librar(y|ies)|packages?|schemas?|columns?|migrations?|apps?|projects?|repos?|pull requests?|prs?|yaml|dockerfile|regex|parser?|bugs?|docs?|readme|draft\w*|article|essay|story|blog|explain|fix(es|ing)?|write|build|create|add|change|rename|compare|review)\b/i
 
-  @one_line ~r/\A.{0,20}\b(jq|curl) (command|one-liner|filter|for|to|that)\b/i
-  @charge ~r/\b(batter(y|ies)|charged?|charging)\b/i
-  @device ~r/\b(mouse|keyboard|trackpad|airpods?|headphones|headset|earbuds)\b/i
+  # Work for a large one, whatever else it mentions, when there's no model to ask.
+  @work ~r/\b(fix|implement|write|draft|refactor|edit|tests?|debug|explain|cod(e|ing)|files?|functions?|class|modules?|bugs?|why|should|(?<!my )review|docs?|document|readme|design|plan|change|add|create|make|update|build|install|remove|rename|compare|summari[sz]e|help|improve|how (to|do|does|can|would|could|should)|(this|the|our|my) (project|app|library|codebase)|and then|script|dockerfile|compose|yaml|manifest)\b/i
 
   @doc """
   What to use, as a map: `model`, or nil if it's for a larger one, what that
-  `needs`, and `why`. Options: `:sort`, for asking a model about one that isn't
-  plain, such as `sort/2`, which the decider in use answers in its place (see
-  `Whittle.Decider`), and `:claim` and `:decider`, for tests.
+  `needs`, and `why`. What's certain comes first: the words each model's
+  model.json says leave no doubt, under `route`, `asks` and `plainly` (see
+  `Whittle.Plainly`). Then a model is asked: the decider in use (see
+  `Whittle.Decider`), or else `:sort`, such as `sort/2`. Only with neither is
+  it guessed, from what it's like. Options `:claim` and `:decider` are for tests.
   """
   def pick(request, opts \\ []) do
     request = String.trim(request)
-    claim = opts[:claim] || (&Kit.claim/1)
 
     {name, why} =
       cond do
@@ -46,14 +46,17 @@ defmodule Whittle.Decide do
         long?(request, 40) or String.contains?(request, ["@", "\n", "`"]) ->
           {nil, "It's too long to be sure a small one would do."}
 
-        name = quick?(request) && claim.(request) ->
+        asked = sorted(request, opts) ->
+          case asked do
+            {:ok, nil} -> {nil, "No small model does that."}
+            {:ok, name} -> {name, "A small model says that's what it's for."}
+          end
+
+        name = quick?(request) && (opts[:claim] || (&Kit.claim/1)).(request) ->
           {name, "It's like what that's for."}
 
         request =~ @making ->
           {nil, "It looks like work for a larger one."}
-
-        name = opts[:sort] && sorted(request, opts) ->
-          {name, "A small model says that's what it's for."}
 
         true ->
           {nil, "No small model does that."}
@@ -62,13 +65,17 @@ defmodule Whittle.Decide do
     Map.merge(of(name), %{model: name, why: why})
   end
 
-  defp quick?(request), do: Whittle.Desk.quick?(request)
+  # Short and plain enough that a small model may be all it needs.
+  defp quick?(request) do
+    length(String.split(request)) in 2..14 and String.length(request) <= 120 and not (request =~ @work)
+  end
 
-  # The decider, when one's in use (see `Whittle.Decider`), or else the sort that was given.
+  # The decider's answer, when one's in use (see `Whittle.Decider`), or else the
+  # sort that was given, as `{:ok, name}`, or nil when there's neither.
   defp sorted(request, opts) do
     case (opts[:decider] || (&Whittle.Decider.decide/1)).(request) do
-      {:ok, name} -> name
-      _ -> opts[:sort].(request)
+      {:ok, name} -> {:ok, name}
+      _ -> if opts[:sort], do: {:ok, opts[:sort].(request)}
     end
   end
 
@@ -126,17 +133,10 @@ defmodule Whittle.Decide do
     end
   end
 
-  # Words that leave no doubt. These may be in a whole sentence.
+  # Words that leave no doubt, each model's own. Those that say what to turn into
+  # something else may be in a whole sentence.
   defp plainly(request) do
-    cond do
-      name = asked(request) -> name
-      long?(request, 40) -> nil
-      name = request =~ @one_line && Capabilities.name("shell") -> name
-      request =~ @making -> nil
-      name = (request =~ @charge and request =~ @device) && Capabilities.reads("devices") -> name
-      name = Clock.plainly?(request) && Capabilities.name("clock") -> name
-      true -> nil
-    end
+    asked(request) || (not long?(request, 40) && Plainly.find(request, Plainly.of()))
   end
 
   # Something to be turned into something else, which is all in the request. The

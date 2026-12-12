@@ -18,13 +18,6 @@ defmodule Whittle.Jobs do
 
   ## What's asked
 
-  def mine?(request),
-    do:
-      request =~
-        ~r/\A\W*(?:please\s+|can you\s+)?remind me\b|\b(?:tell|notify) me (?:at \d|in \d+ (?:min|hour)|tomorrow|tonight)|\b(my |any |what |which |list |show |cancel )(\w+ )?(reminders?|scheduled|schedules?|cron ?jobs?)\b|\bset (a|an) (reminder|alarm)\b|\bcron(tab)?\b/i or
-        (request =~ ~r/\b(every|each) (day|morning|evening|weekday|week|hour|\d+ (minutes|hours)|#{Enum.join(@days, "|")})\b/i and
-           request =~ ~r/\b(tell|show|notify|check|remind|let) ?(me)?\b|\bat \d/i)
-
   @doc "The job that's plainly meant, or nil."
   def hint(request) do
     cond do

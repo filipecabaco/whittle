@@ -10,8 +10,8 @@ defmodule Whittle.Capabilities do
   each command does, and whether it only looks, is Whittle's to say, never the
   model's. Readings, searches and programs are checked in `Whittle.Share`.
 
-  A rule that's about one of these, such as how a time is asked for, only applies
-  once a model that uses it is added.
+  How a request finds a model, such as how a time is asked for, is in the model's
+  own `route`, so it only applies once that model is added: see `Whittle.Plainly`.
   """
   alias Whittle.{Clock, Jobs, Kit, Models, Share}
 

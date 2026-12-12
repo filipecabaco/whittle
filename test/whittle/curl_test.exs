@@ -124,7 +124,7 @@ defmodule Whittle.CurlTest do
   test "the right model is asked" do
     for {request, name} <- [
           {"is example.com up", "curl"},
-          {"names from https://acme.com/users", "curl"},
+          {"fetch https://acme.com/users", "curl"},
           {"when does the certificate of acme.com expire", "curl"},
           {"write a curl command for https://acme.com", nil},
           {"which docker containers are running", "docker"}

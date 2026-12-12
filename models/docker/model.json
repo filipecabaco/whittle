@@ -278,7 +278,28 @@
     "examples": [
       "is the redis container up"
     ],
-    "group": "look-up"
+    "group": "look-up",
+    "plainly": [
+      [
+        [
+          "containers",
+          "container"
+        ],
+        [
+          "running",
+          "stopped",
+          "exited"
+        ],
+        [
+          "which",
+          "what",
+          "are",
+          "is",
+          "list",
+          "show"
+        ]
+      ]
+    ]
   },
   "words": [
     "docker",

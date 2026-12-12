@@ -7,15 +7,6 @@ defmodule Whittle.Desk do
   """
   alias Whittle.{Capabilities, Cleaner, Connect, Jq, Kit, Models, Runner, Screen}
 
-  # Work for a large model, whatever else it mentions.
-  @work ~r/\b(fix|implement|write|draft|refactor|edit|tests?|debug|explain|cod(e|ing)|files?|functions?|class|modules?|bugs?|why|should|(?<!my )review|docs?|document|readme|design|plan|change|add|create|make|update|build|install|remove|rename|compare|summari[sz]e|help|improve|how (to|do|does|can|would|could|should)|(this|the|our|my) (project|app|library|codebase)|and then|script|dockerfile|compose|yaml|manifest)\b/i
-
-  @doc "Whether a request is short and plain enough that a small model may be all it needs."
-  def quick?(request) do
-    length(String.split(request)) in 2..14 and String.length(request) <= 120 and
-      not String.contains?(request, ["\n", "`"]) and not (request =~ @work)
-  end
-
   @doc """
   The small model called `name`'s answer to `text`, as `{:ok, text}` or `{:error,
   why}`. `data` is what the models for Whittle's jq and cleaner take apart.

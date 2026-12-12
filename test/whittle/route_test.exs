@@ -63,5 +63,21 @@ defmodule Whittle.RouteTest do
     })
 
     assert Decide.pick(~s(happy or sad? "I lost my keys")).model == "mood"
+
+    # A model that's added takes part in what's plain, before any model is asked.
+    never = fn r -> flunk("#{r} is plain, so nothing need sort it") end
+    assert Decide.pick("a haiku about the tides of lisbon", sort: fn _ -> nil end).model == nil
+
+    add(%{
+      name: "tides",
+      kind: "text",
+      about: "Tide times",
+      instructions: "Say when the tides are.",
+      examples: [["lisbon", "high at 6"]],
+      route: %{plainly: [[["tide", "tides", "high tide"], ["{place}"]]]}
+    })
+
+    assert Decide.pick("when is hihg tide in lisbon", sort: never).model == "tides"
+    assert Decide.pick("write a function for the tides of lisbon", sort: fn _ -> nil end).model == nil
   end
 end

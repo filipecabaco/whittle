@@ -126,25 +126,8 @@ defmodule Whittle.Clock do
     end
   end
 
-  @doc "Whether a request is about times elsewhere."
-  def mine?(request) do
-    request =~ ~r/\b(time ?zones?|world clock)\b/i or
-      (places(request) != [] and
-         (request =~
-            ~r/\b(what time|time is it|the time|time in|time difference|hours? (ahead|behind|between)|ahead of|behind|clocks?|working hours|overlap|meet|meeting|call with)\b/i or
-            time(request) != nil))
-  end
-
-  @doc "Whether that's all a request is about, however it's put."
-  def plainly?(request) do
-    asks? =
-      request =~
-        ~r/\b(what|when|which) (time|hour)s?\b|\btime is it\b|\bwhat('s| is| would| will)\b.*\b(time|[ap]m)\b|\btime difference\b|\bhours? (ahead|behind|between)\b|\b(convert|in (my|our|local) time|my time|for me)\b/i
-
-    places = length(places(request))
-    together? = places > 1 and request =~ ~r/\b(meet|meeting|call|catch up|all of us|everyone|overlap|hour|time)\b/i
-    (mine?(request) and places > 0 and (asks? or (time(request) != nil and places > 1))) or together?
-  end
+  @doc "Whether a request says a time of day, such as 3pm or 15:00."
+  def time?(request), do: time(request) != nil
 
   @doc "The job that's plainly meant, or nil."
   def hint(request) do

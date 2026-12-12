@@ -169,7 +169,48 @@
     "examples": [
       "is example.org reachable"
     ],
-    "group": "online"
+    "group": "online",
+    "plainly": [
+      [
+        [
+          "{address}"
+        ],
+        [
+          "is",
+          "are"
+        ],
+        [
+          "up",
+          "down",
+          "online",
+          "offline",
+          "reachable"
+        ]
+      ],
+      [
+        [
+          "{address}"
+        ],
+        [
+          "status code",
+          "status",
+          "headers",
+          "certificate",
+          "cert",
+          "ssl",
+          "tls",
+          "redirect",
+          "redirects",
+          "response time",
+          "how fast",
+          "how slow",
+          "what server",
+          "which server",
+          "fetch",
+          "download"
+        ]
+      ]
+    ]
   },
   "words": [
     "curl",

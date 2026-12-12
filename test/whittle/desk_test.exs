@@ -27,19 +27,6 @@ defmodule Whittle.DeskTest do
 
   defp done, do: fn _ -> {:ok, "done"} end
 
-  test "short look-ups are for a small model, and work is for a large one" do
-    for said <- [
-          "which docker containers are running",
-          "how much battery is left",
-          "git status",
-          "any PRs waiting for my review?"
-        ],
-        do: assert(Desk.quick?(said), said)
-
-    for said <- ["fix the docker container", "why is my battery draining", "add a timezone column", "hi", "git status\nthen that"],
-        do: refute(Desk.quick?(said), said)
-  end
-
   test "what only looks at this Mac is answered" do
     plan = fn _, opts ->
       assert opts[:look]

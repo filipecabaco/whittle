@@ -118,11 +118,16 @@ For a few words, or a paragraph, use `"kind": "text"`, with `instructions`, `exa
 
 Whittle has no models of its own, so what routes a request to a model is in its model.json, under `route`. All of it is optional.
 
-    "route": {"group": "look-up", "about": "the time now, here or somewhere else", "examples": ["what's the hour in oslo"], "asks": ["world clock"]}
+    "route": {"group": "look-up", "about": "the time now, here or somewhere else", "examples": ["what's the hour in oslo"], "plainly": [[["what time", "time is it"], ["{place}"]]]}
 
 - `group`: what `whittle list` shows it under: `look-up` (this Mac), `online`, `words`, `data` or `code`. Without it, a `cli` model is `online`, a `writer` or `command` is `code`, and the rest `words`.
 - `about` and `examples`: what the small model that sorts short requests is told it's for, with up to 10 requests. Leave them out and it isn't offered.
 - `asks`: up to 20 phrases, of plain words, that leave no doubt, such as `"plain words"` or `"as json"`, for a `text` model or `writer` given something to change after a colon. One the request starts with settles it.
+- `plainly`: words that leave no doubt, for any kind of model. What they settle never reaches a model, so say only what's certain, and leave the rest to `about` and `examples`. It's a list of up to 8 rules. A rule is a list of up to 4 groups, and every group must be in the request. A group is a list of up to 24 words or phrases, any one of which will do:
+
+      "plainly": [[["what time", "time is it"], ["{place}"]], [["world clock", "my time zones"]]]
+
+  Each is lowercase letters and digits, up to 4 words and 40 letters, never a pattern. A word of 5 letters or more may be off by one letter, as people type fast, and a phrase is matched word by word. A rule of one group has only phrases of two words or more. In braces is something Whittle finds itself, and only these: `{place}`, a place its clock knows, `{time}`, a time of day such as 3pm, and `{address}`, a web address, whose own words don't count. A request that also sounds like work on code or text, such as write, fix, explain or compare, is never plain, unless the rule's own words say it. When more than one model's rules match, none settles it.
 
 A `text` model may also have `requests`, a few more it takes, for the router to learn from, and `score`, how many of its tests were right of how many, such as `[14, 14]`.
 

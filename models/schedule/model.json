@@ -91,7 +91,80 @@
     "examples": [
       "nudge me about lunch at noon"
     ],
-    "group": "look-up"
+    "group": "look-up",
+    "plainly": [
+      [
+        [
+          "remind me",
+          "nudge me",
+          "ping me",
+          "notify me",
+          "set a reminder",
+          "set an alarm",
+          "reminder"
+        ],
+        [
+          "{time}",
+          "tomorrow",
+          "tonight",
+          "minutes",
+          "minute",
+          "hours",
+          "hour",
+          "noon",
+          "midnight",
+          "morning",
+          "evening",
+          "later",
+          "next week",
+          "monday",
+          "tuesday",
+          "wednesday",
+          "thursday",
+          "friday",
+          "saturday",
+          "sunday"
+        ]
+      ],
+      [
+        [
+          "my reminders",
+          "list reminders",
+          "list my reminders",
+          "show reminders",
+          "show my reminders",
+          "any reminders",
+          "what's scheduled",
+          "my scheduled",
+          "cancel my reminder",
+          "cancel the reminder"
+        ]
+      ],
+      [
+        [
+          "every day",
+          "every morning",
+          "every evening",
+          "every weekday",
+          "every week",
+          "every hour",
+          "each morning",
+          "each day",
+          "every monday",
+          "every tuesday",
+          "every wednesday",
+          "every thursday",
+          "every friday"
+        ],
+        [
+          "tell me",
+          "notify me",
+          "remind me",
+          "let me know",
+          "show me"
+        ]
+      ]
+    ]
   },
   "words": [
     "remind",

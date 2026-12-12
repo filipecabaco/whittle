@@ -17,6 +17,7 @@ defmodule Whittle.Kit do
     Jq,
     Models,
     Output,
+    Plainly,
     Readings,
     Repos,
     Router,
@@ -54,29 +55,20 @@ defmodule Whittle.Kit do
   @wants_text ~r/\b(commands?|scripts?|one-liner|regex|write|explain|how (do|can|would|should) (i|you|we))\b/i
 
   @doc """
-  The model that should run something for a request, or nil. Naming what it's
-  about, such as Docker, settles it. Otherwise it must be closer to what that
-  model handles than to any other's, or to what none do.
+  The model that should run something for a request, or nil: a guess, for when
+  there's no model to ask. What a model's `plainly` says settles it, as does
+  naming what it's about, such as Docker. Otherwise it must be closer to what
+  that model handles than to any other's, or to what none do.
   """
   def claim(request) do
     said = words(request)
 
     cond do
       request =~ @wants_text -> nil
-      name = Jobs.mine?(request) && Capabilities.name("jobs") -> name
-      name = site?(request) && Capabilities.name("curl") -> name
-      name = Clock.mine?(request) && Capabilities.name("clock") -> name
+      name = Plainly.find(request, Plainly.of(all()), work: false) -> name
       kit = named(said) -> kit["name"]
       true -> closest(request)
     end
-  end
-
-  # Any address, or a site by name along with something to find out about it.
-  defp site?(request) do
-    request =~ ~r{\bhttps?://}i or
-      (Curl.mine?(request) and
-         request =~
-           ~r/\b(up|down|online|status code|headers?|certificate|ssl|redirects?|fetch|download|curl|how fast|how slow|response time)\b/i)
   end
 
   # The one with the most of its names said. Git and GitHub share some.

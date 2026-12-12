@@ -132,7 +132,74 @@
       "would 8 in the morning in lima be too early for a chat",
       "waht tiem is it"
     ],
-    "group": "look-up"
+    "group": "look-up",
+    "plainly": [
+      [
+        [
+          "what time",
+          "whats the time",
+          "time is it",
+          "the time in",
+          "time in",
+          "what hour",
+          "which time",
+          "time difference",
+          "hours ahead",
+          "hours behind",
+          "hour ahead",
+          "hour behind",
+          "hours between",
+          "ahead of"
+        ],
+        [
+          "{place}"
+        ]
+      ],
+      [
+        [
+          "{time}"
+        ],
+        [
+          "{place}"
+        ],
+        [
+          "in",
+          "to",
+          "convert",
+          "my time",
+          "local time"
+        ]
+      ],
+      [
+        [
+          "meet",
+          "meeting",
+          "call",
+          "catch up",
+          "overlap",
+          "working hours",
+          "good time",
+          "best time"
+        ],
+        [
+          "{place}"
+        ],
+        [
+          "and",
+          "with",
+          "between"
+        ]
+      ],
+      [
+        [
+          "world clock",
+          "my time zones",
+          "my timezones",
+          "my places",
+          "my clocks"
+        ]
+      ]
+    ]
   },
   "words": [
     "timezone",

@@ -93,7 +93,27 @@
       "are my airpods connected",
       "how charged is my keyboard"
     ],
-    "group": "look-up"
+    "group": "look-up",
+    "plainly": [
+      [
+        [
+          "battery",
+          "batteries",
+          "charge",
+          "charged",
+          "charging"
+        ],
+        [
+          "mouse",
+          "keyboard",
+          "trackpad",
+          "airpods",
+          "headphones",
+          "headset",
+          "earbuds"
+        ]
+      ]
+    ]
   },
   "words": [
     "bluetooth",
