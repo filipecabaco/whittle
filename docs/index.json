@@ -171,6 +171,17 @@
       "sha256": "5425272e63e6112f16ff69b56cd19a5b901a5edd1409c681b68f508ffb6ac35a"
     },
     {
+      "about": "Stars, forks, open issues and last push of a public GitHub repository, with no account",
+      "author": "filipecabaco",
+      "commit": "43e8bf3056ba0f3728e28649ba1644568687dd5a",
+      "files": { "tests.json": "d3753fce4c2521a99cf063a53db4566d4fec6a5b345a2b1c18f188644b3c8438" },
+      "kind": "chain",
+      "name": "repo-stats",
+      "path": "models/repo-stats/model.json",
+      "repo": "filipecabaco/whittle",
+      "sha256": "14ec29720f34e9406ba5e411a40d1b04c9c665c293073790e3f0e72957ad044f"
+    },
+    {
       "about": "Write Rust",
       "author": "filipecabaco",
       "commit": "8389cc46e3ca3119a82d63cce2259cb80ccdff3e",
