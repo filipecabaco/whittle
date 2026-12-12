@@ -3,32 +3,32 @@
     {
       "about": "Bluetooth devices",
       "author": "filipecabaco",
-      "commit": "e5f1d1a926572b3dd98021c6df43c1186b174cb3",
+      "commit": "a1adb0cf99e1c3fe395b951c66b1252373896fbf",
       "kind": "cli",
       "name": "bluetooth",
       "path": "models/bluetooth/model.json",
       "repo": "filipecabaco/whittle",
-      "sha256": "521dafd7f0e9ede256e8ed3576870a01f6c14263ce6673e207ce56709f712a6e"
+      "sha256": "beac19930f23bdb918d8a3ed522aead01ca8b655f86887ee1d6021a01d4547c1"
     },
     {
       "about": "web addresses, sites and APIs",
       "author": "filipecabaco",
-      "commit": "e5f1d1a926572b3dd98021c6df43c1186b174cb3",
+      "commit": "a1adb0cf99e1c3fe395b951c66b1252373896fbf",
       "kind": "cli",
       "name": "curl",
       "path": "models/curl/model.json",
       "repo": "filipecabaco/whittle",
-      "sha256": "4119cc9f23b744dfc729054e588b9d425f1712054f6439884343563dd6546864"
+      "sha256": "02959b68cdfc144202e488a9288b31e2a8b6f75930adf4d45fe4dc1d4a9f9db2"
     },
     {
       "about": "Docker containers and OrbStack on this Mac",
       "author": "filipecabaco",
-      "commit": "e5f1d1a926572b3dd98021c6df43c1186b174cb3",
+      "commit": "a1adb0cf99e1c3fe395b951c66b1252373896fbf",
       "kind": "cli",
       "name": "docker",
       "path": "models/docker/model.json",
       "repo": "filipecabaco/whittle",
-      "sha256": "c8a3cc25e8a760f8e577a5d4d3c55d7f8e186fe6104f678d380c1348cf95525a"
+      "sha256": "a81ffcedfe15f58c9d86d456a7e1c791bf4486f5d09b6b438bbc3e1a0ee96674"
     },
     {
       "about": "Write Elixir",
@@ -208,12 +208,12 @@
     {
       "about": "reminders and things to do later, once or regularly",
       "author": "filipecabaco",
-      "commit": "e5f1d1a926572b3dd98021c6df43c1186b174cb3",
+      "commit": "a1adb0cf99e1c3fe395b951c66b1252373896fbf",
       "kind": "cli",
       "name": "schedule",
       "path": "models/schedule/model.json",
       "repo": "filipecabaco/whittle",
-      "sha256": "68ca751cdc09233f689ec01ffb5c4eb35504d190c177caeb46cd6c38c10b0f7d"
+      "sha256": "b49f5d5e288445b0bc9de9051ed65977eb1106558a7b6f951c96a9546f461fb9"
     },
     {
       "about": "Lay out an answer on screen, from a fixed set of parts",
@@ -228,12 +228,12 @@
     {
       "about": "Write one shell command that uses jq or curl: reading, filtering or reshaping JSON, or calling an HTTP API",
       "author": "filipecabaco",
-      "commit": "e5f1d1a926572b3dd98021c6df43c1186b174cb3",
+      "commit": "a1adb0cf99e1c3fe395b951c66b1252373896fbf",
       "kind": "command",
       "name": "shell-helper",
       "path": "models/shell-helper/model.json",
       "repo": "filipecabaco/whittle",
-      "sha256": "3c66963464badff43ab280361c4ea7b4b8212b14d92e0a02381353d6beb727bb"
+      "sha256": "ed7e1ccb054e2455ed4d84c707abca2c86712179297877359f67cc10ad02aeae"
     },
     {
       "about": "Write Postgres queries",
@@ -263,12 +263,12 @@
     {
       "about": "the time here or in other places",
       "author": "filipecabaco",
-      "commit": "e5f1d1a926572b3dd98021c6df43c1186b174cb3",
+      "commit": "a1adb0cf99e1c3fe395b951c66b1252373896fbf",
       "kind": "cli",
       "name": "timezone",
       "path": "models/timezone/model.json",
       "repo": "filipecabaco/whittle",
-      "sha256": "eded279ad1e998790d4b0331aac9994ff1df8ddc6420943c529f330049899e59"
+      "sha256": "320f435d71380b4973a4f762359c6fc7d0bfb8ae7b569412373e5e39e0e59f19"
     },
     {
       "about": "Turn text into JSON",
