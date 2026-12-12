@@ -1,6 +1,36 @@
 {
   "models": [
     {
+      "about": "Bluetooth devices",
+      "author": "filipecabaco",
+      "commit": "e5f1d1a926572b3dd98021c6df43c1186b174cb3",
+      "kind": "cli",
+      "name": "bluetooth",
+      "path": "models/bluetooth/model.json",
+      "repo": "filipecabaco/whittle",
+      "sha256": "521dafd7f0e9ede256e8ed3576870a01f6c14263ce6673e207ce56709f712a6e"
+    },
+    {
+      "about": "web addresses, sites and APIs",
+      "author": "filipecabaco",
+      "commit": "e5f1d1a926572b3dd98021c6df43c1186b174cb3",
+      "kind": "cli",
+      "name": "curl",
+      "path": "models/curl/model.json",
+      "repo": "filipecabaco/whittle",
+      "sha256": "4119cc9f23b744dfc729054e588b9d425f1712054f6439884343563dd6546864"
+    },
+    {
+      "about": "Docker containers and OrbStack on this Mac",
+      "author": "filipecabaco",
+      "commit": "e5f1d1a926572b3dd98021c6df43c1186b174cb3",
+      "kind": "cli",
+      "name": "docker",
+      "path": "models/docker/model.json",
+      "repo": "filipecabaco/whittle",
+      "sha256": "c8a3cc25e8a760f8e577a5d4d3c55d7f8e186fe6104f678d380c1348cf95525a"
+    },
+    {
       "about": "Write Elixir",
       "author": "filipecabaco",
       "commit": "8389cc46e3ca3119a82d63cce2259cb80ccdff3e",
@@ -25,14 +55,24 @@
       "sha256": "06d5661f570d72c4439d16fcb8fa3fe1610a29bbaa25c9c2909b585c92368c9e"
     },
     {
+      "about": "Tell a moment in three emoji",
+      "author": "filipecabaco",
+      "commit": "e5f1d1a926572b3dd98021c6df43c1186b174cb3",
+      "kind": "text",
+      "name": "emoji",
+      "path": "models/emoji/model.json",
+      "repo": "filipecabaco/whittle",
+      "sha256": "f21b0163bfc76f69eaaa6fcc0c6fbea197ac5042138e9cf2c113a61b4ed589b6"
+    },
+    {
       "about": "Git repositories on this Mac",
       "author": "filipecabaco",
-      "commit": "c321bb5bb6b0e9dac6e83cbfb10b54de3e1d5899",
+      "commit": "e5f1d1a926572b3dd98021c6df43c1186b174cb3",
       "kind": "cli",
       "name": "git",
       "path": "models/git/model.json",
       "repo": "filipecabaco/whittle",
-      "sha256": "c9639e222b3eb209174c1e1e8c3d7728d3d423d2029d5ee38cd242cc63a7c1ab"
+      "sha256": "f266ba06991b4c56a841f19e013b2ff6c2c1578f5f1187bb9ee674474299e863"
     },
     {
       "about": "GitHub pull requests, issues and workflow runs",
@@ -45,6 +85,36 @@
       "sha256": "7a2e708be6627d0ae217086006363d2228c7ee8a0a3aac17330543cb29e5c873"
     },
     {
+      "about": "Pick things out of JSON: some rows, a count, a total, or a few fields",
+      "author": "filipecabaco",
+      "commit": "e5f1d1a926572b3dd98021c6df43c1186b174cb3",
+      "kind": "tool",
+      "name": "jq",
+      "path": "models/jq/model.json",
+      "repo": "filipecabaco/whittle",
+      "sha256": "801ea2960c91a0775876c6c6642b53198fa886cd5592ba61f0347833e6818c87"
+    },
+    {
+      "about": "the local Kubernetes cluster on this Mac",
+      "author": "filipecabaco",
+      "commit": "e5f1d1a926572b3dd98021c6df43c1186b174cb3",
+      "kind": "cli",
+      "name": "k8s",
+      "path": "models/k8s/model.json",
+      "repo": "filipecabaco/whittle",
+      "sha256": "f1fa6764bc19fb52cb896f01c2d67e77b8aa6560dfd4299711e6b359d62da8e8"
+    },
+    {
+      "about": "Say whether words in a text are private, before it's shared",
+      "author": "filipecabaco",
+      "commit": "e5f1d1a926572b3dd98021c6df43c1186b174cb3",
+      "kind": "tool",
+      "name": "leak-guard",
+      "path": "models/leak-guard/model.json",
+      "repo": "filipecabaco/whittle",
+      "sha256": "6627b7be3771d3a5ca945fc654be7146da7506243999083c645936de36621965"
+    },
+    {
       "about": "Linear issues, projects and cycles",
       "author": "filipecabaco",
       "commit": "c321bb5bb6b0e9dac6e83cbfb10b54de3e1d5899",
@@ -53,6 +123,36 @@
       "path": "models/linear/model.json",
       "repo": "filipecabaco/whittle",
       "sha256": "1b0c4c51e3dae0f99caa7b5598e75433830575ef0a27bd98a147123949c28a20"
+    },
+    {
+      "about": "this Mac: its sound, screen, sleep, battery, storage and speed",
+      "author": "filipecabaco",
+      "commit": "e5f1d1a926572b3dd98021c6df43c1186b174cb3",
+      "kind": "cli",
+      "name": "mac",
+      "path": "models/mac/model.json",
+      "repo": "filipecabaco/whittle",
+      "sha256": "be3cc4ab1bd5eb5daafead6aa503f334abc2e38f50b5475d8fe42f16e59623f2"
+    },
+    {
+      "about": "Suggest playful names for a project",
+      "author": "filipecabaco",
+      "commit": "e5f1d1a926572b3dd98021c6df43c1186b174cb3",
+      "kind": "text",
+      "name": "namer",
+      "path": "models/namer/model.json",
+      "repo": "filipecabaco/whittle",
+      "sha256": "0ff3cd50159f13a8ec11afcc695b1ce782fac1a2b39f6726737234b469381411"
+    },
+    {
+      "about": "Rewrite something in plain words",
+      "author": "filipecabaco",
+      "commit": "e5f1d1a926572b3dd98021c6df43c1186b174cb3",
+      "kind": "text",
+      "name": "plain",
+      "path": "models/plain/model.json",
+      "repo": "filipecabaco/whittle",
+      "sha256": "82dc98df1f0a57d11e639ac8e98d3c384a2ce996ff6707329eca5d4157718022"
     },
     {
       "about": "Write React components",
@@ -106,6 +206,36 @@
       "sha256": "c688c6960a3ee9c55f6821fbe28bf7b8a9e89c43cebc63c1c3831e1095d5f70d"
     },
     {
+      "about": "reminders and things to do later, once or regularly",
+      "author": "filipecabaco",
+      "commit": "e5f1d1a926572b3dd98021c6df43c1186b174cb3",
+      "kind": "cli",
+      "name": "schedule",
+      "path": "models/schedule/model.json",
+      "repo": "filipecabaco/whittle",
+      "sha256": "68ca751cdc09233f689ec01ffb5c4eb35504d190c177caeb46cd6c38c10b0f7d"
+    },
+    {
+      "about": "Lay out an answer on screen, from a fixed set of parts",
+      "author": "filipecabaco",
+      "commit": "e5f1d1a926572b3dd98021c6df43c1186b174cb3",
+      "kind": "tool",
+      "name": "screen-maker",
+      "path": "models/screen-maker/model.json",
+      "repo": "filipecabaco/whittle",
+      "sha256": "45e4a212652bc2d67943d7a63fe74358c9f9e04cb66f3ec835fe4bc79b46d59d"
+    },
+    {
+      "about": "Write one shell command that uses jq or curl: reading, filtering or reshaping JSON, or calling an HTTP API",
+      "author": "filipecabaco",
+      "commit": "e5f1d1a926572b3dd98021c6df43c1186b174cb3",
+      "kind": "command",
+      "name": "shell-helper",
+      "path": "models/shell-helper/model.json",
+      "repo": "filipecabaco/whittle",
+      "sha256": "3c66963464badff43ab280361c4ea7b4b8212b14d92e0a02381353d6beb727bb"
+    },
+    {
       "about": "Write Postgres queries",
       "author": "filipecabaco",
       "commit": "8389cc46e3ca3119a82d63cce2259cb80ccdff3e",
@@ -131,6 +261,36 @@
       "sha256": "930e928604089105cfb91379513ffa72a99a374aa0fdc83981627474d56e8cc1"
     },
     {
+      "about": "the time here or in other places",
+      "author": "filipecabaco",
+      "commit": "e5f1d1a926572b3dd98021c6df43c1186b174cb3",
+      "kind": "cli",
+      "name": "timezone",
+      "path": "models/timezone/model.json",
+      "repo": "filipecabaco/whittle",
+      "sha256": "eded279ad1e998790d4b0331aac9994ff1df8ddc6420943c529f330049899e59"
+    },
+    {
+      "about": "Turn text into JSON",
+      "author": "filipecabaco",
+      "commit": "e5f1d1a926572b3dd98021c6df43c1186b174cb3",
+      "kind": "writer",
+      "name": "to-json",
+      "path": "models/to-json/model.json",
+      "repo": "filipecabaco/whittle",
+      "sha256": "24023a1931a3783cb9755eb274c5f5ed6d8aca987d71a7bf7de0637c9295ab68"
+    },
+    {
+      "about": "Sort a message into bug, feature, question or thanks",
+      "author": "filipecabaco",
+      "commit": "e5f1d1a926572b3dd98021c6df43c1186b174cb3",
+      "kind": "text",
+      "name": "triage",
+      "path": "models/triage/model.json",
+      "repo": "filipecabaco/whittle",
+      "sha256": "a758eeb6a274da593665a413abb42e6b514c91cb67d0f8a65839b2f1618e3fed"
+    },
+    {
       "about": "Write TypeScript",
       "author": "filipecabaco",
       "commit": "8389cc46e3ca3119a82d63cce2259cb80ccdff3e",
@@ -144,6 +304,16 @@
       "path": "models/typescript/model.json",
       "repo": "filipecabaco/whittle",
       "sha256": "29b928867ae876a1a43de918bf7967419d892561f9789f309a71b5e334c14dfd"
+    },
+    {
+      "about": "Choose what a Raycast widget shows, from a fixed list",
+      "author": "filipecabaco",
+      "commit": "e5f1d1a926572b3dd98021c6df43c1186b174cb3",
+      "kind": "tool",
+      "name": "widget-maker",
+      "path": "models/widget-maker/model.json",
+      "repo": "filipecabaco/whittle",
+      "sha256": "1399e69324f1ffc78d8ccccdd30ed5ab12d5e973fcabfec197882c82f987ce01"
     }
   ]
 }
