@@ -3,7 +3,7 @@ home = "host"
 main = "Whittle.CLI.main"
 
 # Whittle's own start script is in priv/, which needs no entry here.
-# It starts the model process. open is for `whittle attach raycast`.
+# It starts the model process. open is for signing in, in lib/whittle/login.ex and connect.ex.
 # The rest is what widgets read, in lib/whittle/readings.ex, and what models
 # may run, in priv/models/*/model.json.
 [process]

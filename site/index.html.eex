@@ -263,8 +263,7 @@
             <div class="item-name"><h3>Apps</h3><p>Raycast and other apps built on Whittle</p></div>
             <div class="item-body">
               <p>They live in a separate project, <a href="https://filipecabaco.github.io/whittle-apps/">whittle-apps</a>, starting with the Raycast extension: Ask Whittle, Run a Command, Missed Requests, Make a Widget and Clean Clipboard, a widget of recent answers, and widgets you fill with <code>whittle widget "battery and disk"</code>. Apps use only Whittle's public side: ACP, MCP, <code>whittle serve</code>, and the <code>whittle</code> command's <code>--json</code> output, which stays stable for them.</p>
-              <pre class="code"><button class="copy" type="button" data-copy="git clone https://github.com/filipecabaco/whittle-apps &amp;&amp; cd whittle-apps &amp;&amp; elixir install.exs">Copy</button>git clone https://github.com/filipecabaco/whittle-apps
-cd whittle-apps &amp;&amp; elixir install.exs</pre>
+              <pre class="code"><button class="copy" type="button" data-copy="curl -fsSL https://filipecabaco.github.io/whittle-apps/install.sh | sh">Copy</button>curl -fsSL https://filipecabaco.github.io/whittle-apps/install.sh | sh</pre>
             </div>
           </article>
         </div>

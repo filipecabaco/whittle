@@ -267,9 +267,6 @@ defmodule Whittle.CLI do
   defp run(["websearch" | _]),
     do: {:error, "Try: whittle websearch https://searx.example/ --key-from FILE, or whittle websearch duckduckgo"}
 
-  defp run(["attach", "raycast"]),
-    do: {:error, "Whittle in Raycast is now in whittle-apps: https://filipecabaco.github.io/whittle-apps/"}
-
   defp run(["widget", "slots"]), do: {:ok, Widgets.all() |> Map.new(fn {slot, w} -> {slot, w["request"]} end) |> JSON.encode!()}
   defp run(["widget", "draw", slot]), do: drawn(Widgets.draw(slot))
 

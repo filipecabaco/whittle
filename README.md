@@ -110,8 +110,6 @@ Apps and widgets built on Whittle, starting with the Raycast extension (Ask Whit
 - `whittle retro --json`: `{missed}`, the numbered requests no model was right for. `whittle retro teach NAME N...`, `retro new NAME N... --about "..."` and `retro forget N...` act on them, printing a line of text.
 - `whittle widget --json [--slot 1-4] -- REQUEST`: fills a widget slot, `{status, message}`, or `choose`. `whittle widget slots`: `{"1": REQUEST, ...}`. `whittle widget draw N`: what slot N shows, `{template, request, ...}`, where `template` is `empty`, `status`, `stats`, `gauges`, `list` or `timer`. `whittle widget clear N` empties it (text).
 
-`whittle attach raycast` only points to whittle-apps now.
-
 ## Engines
 
 Small models run on MLX, through Whittle's own Python, unless you say otherwise. `whittle engine` says what runs tiny and medium, and `whittle engine SIZE KIND [MODEL]` moves one to `mlx`, `llama.cpp`, `splash` or `openai`:
