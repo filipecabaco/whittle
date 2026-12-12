@@ -173,6 +173,10 @@ defmodule Whittle.ACP do
 
   def handle({:kept, pid, messages}, s), do: if(s.turns[pid], do: put_in(s.turns[pid].messages, messages), else: s)
 
+  # Why the turn ends, when it isn't that the answer's done, such as the step cap: ACP's max_turn_requests.
+  def handle({:stop_reason, pid, why}, s) when is_binary(why),
+    do: if(s.turns[pid], do: put_in(s.turns[pid][:stop], why), else: s)
+
   # An MCP server is connected, or couldn't be. A turn waiting for it hears too.
   def handle({:mcp, session, name, said}, s) do
     case s.sessions[session] do
@@ -207,7 +211,8 @@ defmodule Whittle.ACP do
         if why != :normal, do: update(s, turn.session, text("Something went wrong."))
         # The app shows what was said; one that reads the result, as `whittle mcp` does, sees it broke.
         broke = if why != :normal, do: %{_meta: %{"whittle/broke" => true}}, else: %{}
-        result(s, turn.id, Map.put(broke, :stopReason, "end_turn"))
+        stop = if why == :normal, do: turn[:stop] || "end_turn", else: "end_turn"
+        result(s, turn.id, Map.put(broke, :stopReason, stop))
         s = if why == :normal, do: kept(s, turn), else: unrun(s, turn)
         over(s, pid)
     end

@@ -144,7 +144,8 @@ defmodule Whittle.ACP.Tools.Told do
   @doc "What the large model is told about its tools and folders."
   def system(nil),
     do:
-      "You're the large model on this Mac, answering in an editor or app for Whittle. You have no tools: you can't read files, run anything or change anything, so answer from what you're given, and say what you'd need if it isn't enough."
+      "You're the large model on this Mac, answering in an editor or app for Whittle. You have no tools: you can't read files, run anything or change anything, so answer from what you're given, and say what you'd need if it isn't enough. " <>
+        today()
 
   def system(t) do
     names = t.builtin ++ Enum.sort(Map.keys(t.lent))
@@ -169,7 +170,34 @@ defmodule Whittle.ACP.Tools.Told do
       "Look before you answer, and make the changes you're asked for. The app runs each tool, and the person approves every change, " <>
       "command, web access and outside tool first. If they say no, don't try another way: carry on without it, or ask them. " <>
       "Paths are full paths, in these folders only: #{Enum.join(t.folders, ", ")}. Hidden folders such as .git, and ~/Library, are off limits.#{run}" <>
-      memory(t) <> skills
+      web(names) <> " " <> today() <> memory(t) <> skills
+  end
+
+  # What it found on the web, and only that, is what it may say it found there.
+  defp web(names) do
+    if Enum.any?(names, &(&1 in ["web_fetch", "web_search"])),
+      do: " Cite only pages you fetched in this session. When you're unsure of a fact, fetch a source for it or leave it out.",
+      else: ""
+  end
+
+  @doc "Today's date and the time zone here, so the model doesn't take its training's year for now's."
+  def today(now \\ :calendar.local_time(), utc \\ :calendar.universal_time(), zone \\ zone()) do
+    {date, _} = now
+    minutes = div(:calendar.datetime_to_gregorian_seconds(now) - :calendar.datetime_to_gregorian_seconds(utc), 60)
+    minutes = round(minutes / 15) * 15
+    sign = if minutes < 0, do: "-", else: "+"
+    offset = "UTC#{sign}#{pad(div(abs(minutes), 60))}:#{pad(rem(abs(minutes), 60))}"
+    day = Calendar.strftime(Date.from_erl!(date), "%A %-d %B %Y")
+    "Today is #{day}, and the time zone here is #{if zone, do: "#{zone} (#{offset})", else: offset}."
+  end
+
+  defp pad(n), do: n |> Integer.to_string() |> String.pad_leading(2, "0")
+
+  defp zone do
+    with {:ok, link} <- File.read_link("/etc/localtime"),
+         [_, zone] <- String.split(link, "zoneinfo/", parts: 2),
+         do: zone,
+         else: (_ -> System.get_env("TZ"))
   end
 
   # When to use the memory, as every agent's told, or, for a sub-agent, that it only reads it.

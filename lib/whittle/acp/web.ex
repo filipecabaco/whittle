@@ -7,8 +7,15 @@ defmodule Whittle.ACP.Web do
   Only https, and never this Mac, a private network or a link-local address.
   The name is looked up here, only once the person has said yes, and curl is
   told to use that address, so it can't be sent somewhere else after the
-  check. Redirects aren't followed: the model is told where it moves, and
-  fetching that is asked about and checked again.
+  check. A redirect within the same site (the same name, with or without www.)
+  is followed by Whittle, hop by hop, each checked and pinned the same way, up
+  to 5 hops; one to another site is told to the model, and fetching that is
+  asked about and checked again. A page that isn't there, or a site that
+  fails, is a failed fetch.
+
+  When DuckDuckGo turns searches away (its 202 page), the model is told
+  searching is off for a few minutes and to fetch sites it knows instead, and
+  it isn't asked again until then.
 
   Searches go to DuckDuckGo's HTML page, or to your SearXNG, set with `whittle
   websearch URL` and kept in `~/.whittle/search.json`.
@@ -18,6 +25,9 @@ defmodule Whittle.ACP.Web do
   @most 20_000
   @mark "\n[whittle] "
   @local ~r/(\A|\.)(localhost|local|internal|lan|home\.arpa)\z/i
+  @hops 5
+  # How long searches stay off once DuckDuckGo has turned one away.
+  @pause 180
 
   ## Where searches go
 
@@ -146,7 +156,7 @@ defmodule Whittle.ACP.Web do
     with {:ok, at} <- allowed(url) do
       {:ok,
        %{
-         do: {:exec, fn -> with({:ok, at} <- check(at.url), do: {:ok, fetch(at)}) end, &fetched(&1, &2, at.url)},
+         do: hop(at.url, 0),
          title: "Fetch #{String.slice(short(at.url), 0, 200)}",
          kind: "fetch",
          locations: [],
@@ -160,7 +170,8 @@ defmodule Whittle.ACP.Web do
   def plan("web_search", %{"query" => query}) when is_binary(query) and query != "" do
     query = query |> String.replace(~r/\s+/u, " ") |> String.slice(0, 400)
 
-    with {:ok, url, searx} <- search_url(query) do
+    with :ok <- if(searxng(), do: :ok, else: searching()),
+         {:ok, url, searx} <- search_url(query) do
       where = if searx, do: URI.parse(searx["searxng"]).host, else: "DuckDuckGo"
 
       {:ok,
@@ -178,10 +189,44 @@ defmodule Whittle.ACP.Web do
 
   def plan(name, _), do: {:error, "#{name} needs #{if name == "web_fetch", do: "url", else: "query"}."}
 
-  defp fetched(0, out, url), do: {"completed", page(out, url)}
+  # One fetch, checked and pinned on its own, so a redirect can't reach what the first address couldn't.
+  defp hop(url, n),
+    do: {:exec, fn -> with({:ok, at} <- check(url), do: {:ok, fetch(at)}) end, &fetched(&1, &2, url, n)}
 
-  defp fetched(code, out, _),
+  @doc """
+  What a fetch of `url` came to, after `n` redirects: `{status, said}`, or
+  `{:exec, argv, then}`, another fetch, of where it moved within the same site.
+  """
+  def fetched(0, out, url, n) do
+    case got(out) do
+      {status, _, moved, _} when status in 300..399 and moved != "" ->
+        to = URI.merge(url, moved) |> URI.to_string()
+
+        cond do
+          not same_site?(url, to) -> {"completed", page(out, url)}
+          n >= @hops -> {"failed", "#{url} moved more than #{@hops} times, so Whittle stopped following it."}
+          true -> hop(to, n + 1)
+        end
+
+      {status, _, _, _} when status in 200..299 ->
+        {"completed", if(n > 0, do: "(Fetched from #{url}.)\n\n", else: "") <> page(out, url)}
+
+      _ ->
+        {"failed", page(out, url)}
+    end
+  end
+
+  def fetched(code, out, _, _),
     do: {"failed", "curl stopped, with exit code #{code}: #{out |> String.trim() |> String.slice(-300, 300)}"}
+
+  # The same name, with or without www., and https still.
+  defp same_site?(from, to) do
+    with %{host: a} when is_binary(a) <- URI.parse(from), %{scheme: "https", host: b} when is_binary(b) <- URI.parse(to) do
+      String.replace_prefix(String.downcase(a), "www.", "") == String.replace_prefix(String.downcase(b), "www.", "")
+    else
+      _ -> false
+    end
+  end
 
   # An address as the person reads it: without https:// or a lone /.
   defp short(url), do: url |> String.replace_prefix("https://", "") |> String.replace_suffix("/", "")
@@ -189,12 +234,40 @@ defmodule Whittle.ACP.Web do
   defp searched(url, nil), do: with({:ok, at} <- check(url), do: {:ok, fetch(at)})
   defp searched(url, s), do: {:ok, searx(url, s)}
 
-  defp searched(_, out, searx) do
-    case got(out) do
-      {200, _, _, body} -> {"completed", body |> results(searx) |> listed()}
-      {status, _, _, _} -> {"failed", "The search didn't work: it said #{status}."}
+  @doc "What a search came to: `{status, said}`. DuckDuckGo's 202, or its anomaly page, turns searches off for a while."
+  def searched(_, out, searx) do
+    {status, _, _, body} = got(out)
+    turned_away = searx == nil and (status == 202 or (status == 200 and body =~ ~r/anomaly-modal|class="anomaly/))
+
+    case {turned_away, status, body} do
+      {true, _, _} ->
+        :persistent_term.put({__MODULE__, :paused}, System.monotonic_time(:second) + @pause)
+        {"failed", paused()}
+
+      {_, 200, body} ->
+        {"completed", body |> results(searx) |> listed()}
+
+      _ ->
+        {"failed", "The search didn't work: it said #{status}."}
     end
   end
+
+  # Whether DuckDuckGo may be asked now, or why not.
+  defp searching do
+    case :persistent_term.get({__MODULE__, :paused}, nil) do
+      until when is_integer(until) -> if System.monotonic_time(:second) < until, do: {:error, paused()}, else: :ok
+      _ -> :ok
+    end
+  end
+
+  @doc false
+  def resume_searches, do: :persistent_term.erase({__MODULE__, :paused})
+
+  defp paused,
+    do:
+      "Web search is unavailable right now: DuckDuckGo is turning searches from this Mac away for a few minutes. " <>
+        "Don't search again yet. Use web_fetch on sites you already know instead, such as https://en.wikipedia.org/wiki/TOPIC. " <>
+        "For searches that keep working, the person can set up their own SearXNG with: whittle websearch URL"
 
   defp shown_as(text), do: [%{type: "content", content: %{type: "text", text: text}}]
 
@@ -278,9 +351,16 @@ defmodule Whittle.ACP.Web do
             true -> "It's #{type}, not text."
           end
 
-        if(status >= 400, do: "The site said #{status}.\n\n", else: "") <> cap(text)
+        if(status not in 200..299, do: "#{url} said #{status}#{reason(status)}.\n\n", else: "") <> cap(text)
     end
   end
+
+  defp reason(404), do: " (not found)"
+  defp reason(410), do: " (gone)"
+  defp reason(403), do: " (not allowed)"
+  defp reason(429), do: " (too many requests)"
+  defp reason(s) when s >= 500, do: " (the site failed)"
+  defp reason(_), do: ""
 
   @doc "A search's results, from DuckDuckGo's page or SearXNG's JSON, as `[%{title, url, snippet}]`."
   def results(body, nil), do: duckduckgo(body)

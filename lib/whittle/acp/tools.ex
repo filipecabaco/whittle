@@ -410,14 +410,20 @@ defmodule Whittle.ACP.Tools do
     end
   end
 
-  defp go(%{do: {:exec, [program | args], then}}, t, _) do
+  # What came back can ask for another run, worked out and checked again, such as a redirect's next hop.
+  defp go(%{do: {:exec, [program | args], then}} = p, t, id) do
     case terminal(t, program, args, nil) do
       {:ok, :timeout, _, _} ->
         {"failed", words("It took too long."), "It took too long.", t}
 
       {:ok, ended, output, _} ->
-        {status, said} = then.(ended["exitCode"], output)
-        {status, words(String.slice(said, 0, 4000)), said, t}
+        case then.(ended["exitCode"], output) do
+          {:exec, argv, then} ->
+            go(%{p | do: {:exec, argv, then}}, t, id)
+
+          {status, said} ->
+            {status, words(String.slice(said, 0, 4000)), said, t}
+        end
 
       other ->
         failed("Couldn't run it", other, t)

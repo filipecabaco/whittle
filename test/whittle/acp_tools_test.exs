@@ -423,7 +423,7 @@ defmodule Whittle.ACPToolsTest do
     File.write!(Path.join(dir, "a"), "a")
     Model.start([{:calls, [{"read_file", %{path: Path.join(dir, "a")}}]}])
     {s, id} = session(@all, dir)
-    {_, seen, "end_turn"} = prompt(s, id, "loop", &files/2)
+    {_, seen, "max_turn_requests"} = prompt(s, id, "loop", &files/2)
     assert length(asked(seen, "fs/read_text_file")) == 24
     assert Enum.any?(updates(seen, "agent_message_chunk"), &(&1["content"]["text"] =~ "25 steps"))
     count = fn count -> receive(do: ({:large, _} -> 1 + count.(count)), after: (0 -> 0)) end
@@ -735,6 +735,124 @@ defmodule Whittle.ACPToolsTest do
     assert ["1. T\n   https://t.example/\n   S"] = tool_said(last_large())
   end
 
+  # The app's terminal, printing each of `outputs` in turn, one for each curl.
+  defp terminals(outputs) do
+    Process.put(:outputs, outputs)
+
+    fn
+      "session/request_permission", _ ->
+        %{outcome: %{outcome: "selected", optionId: "allow_always"}}
+
+      "terminal/output", _ ->
+        [o | rest] = Process.get(:outputs)
+        Process.put(:outputs, rest)
+        %{output: o, truncated: false}
+
+      method, p ->
+        terminal("").(method, p)
+    end
+  end
+
+  test "web_fetch follows a redirect within the site, checking and pinning each hop, and fails on 404 and 500", %{dir: dir} do
+    resolve(%{
+      "www.example.com" => [{93, 184, 216, 34}],
+      "example.com" => [{93, 184, 216, 35}],
+      "www.inside.example" => [{93, 184, 216, 36}],
+      "inside.example" => [{10, 0, 0, 5}],
+      "loop.example" => [{93, 184, 216, 37}]
+    })
+
+    urls = ~w(https://www.example.com/a https://www.inside.example/ https://example.com/gone https://example.com/broke
+              https://example.com/away https://loop.example/)
+
+    Model.start([{:calls, for(u <- urls, do: {"web_fetch", %{url: u}})}, {:text, "ok"}])
+    {s, id} = session(@all, dir)
+    loop = for _ <- 1..6, do: "\n[whittle] 302 text/html https://loop.example/"
+
+    client =
+      terminals(
+        [
+          "\n[whittle] 301 text/html https://example.com/a",
+          "<p>Moi</p>\n[whittle] 200 text/html ",
+          "\n[whittle] 301 text/html https://inside.example/",
+          "<p>Not here</p>\n[whittle] 404 text/html ",
+          "oops\n[whittle] 500 text/plain ",
+          "\n[whittle] 302 text/html https://elsewhere.example/b"
+        ] ++ loop
+      )
+
+    {_, seen, "end_turn"} = prompt(s, id, "fetch", client)
+    creates = asked(seen, "terminal/create")
+    pinned = for c <- creates, do: Enum.find(Enum.chunk_every(c["args"], 2, 1), &match?(["--resolve", _], &1))
+    # The hop to example.com is pinned to its own address; the one to a private network never runs.
+    assert [["--resolve", "www.example.com:443:93.184.216.34"], ["--resolve", "example.com:443:93.184.216.35"] | _] = pinned
+    refute Enum.any?(pinned, &(&1 == ["--resolve", "inside.example:443:10.0.0.5"]))
+    assert length(creates) == 2 + 1 + 1 + 1 + 1 + 6
+
+    [moi, inside, gone, broke, away, looped] = tool_said(last_large())
+    assert moi =~ "Fetched from https://example.com/a" and moi =~ "Moi"
+    assert inside =~ "off limits"
+    assert gone =~ "https://example.com/gone said 404 (not found)"
+    assert broke =~ "said 500"
+    assert away =~ "moves to https://elsewhere.example/b. Fetch that"
+    assert looped =~ "moved more than 5 times"
+
+    statuses = for u <- updates(seen, "tool_call_update"), u["status"] in ["completed", "failed"], do: u["status"]
+    assert statuses == ~w(completed failed failed failed completed failed)
+  end
+
+  test "when DuckDuckGo turns a search away, searching stops for a while and the model's told what to do instead", %{dir: dir} do
+    alias Whittle.ACP.Web
+    on_exit(&Web.resume_searches/0)
+    resolve(%{"html.duckduckgo.com" => [{52, 1, 2, 3}]})
+    Model.start([{:calls, [{"web_search", %{query: "finland"}}, {"web_search", %{query: "finland"}}]}, {:text, "ok"}])
+    {s, id} = session(@all, dir)
+
+    {_, seen, "end_turn"} = prompt(s, id, "search", terminals(["<html>anomaly</html>\n[whittle] 202 text/html "]))
+    assert [_] = asked(seen, "terminal/create")
+    assert [first, second] = tool_said(last_large())
+    assert first == second
+    assert first =~ "Web search is unavailable right now" and first =~ "web_fetch" and first =~ "whittle websearch URL"
+
+    # Its anomaly page, given as a 200, is the same.
+    Web.resume_searches()
+    assert {"failed", said} = Web.searched(nil, ~s(<div class="anomaly-modal__title">x</div>\n[whittle] 200 text/html ), nil)
+    assert said =~ "unavailable"
+
+    # Once the pause is over, searching is allowed again.
+    :persistent_term.put({Web, :paused}, System.monotonic_time(:second) - 1)
+    assert {:ok, _} = Web.plan("web_search", %{"query" => "finland"})
+  end
+
+  test "an edit that changes nothing is refused, unasked", %{dir: dir} do
+    file = Path.join(dir, "a.txt")
+    File.write!(file, "hello world")
+    Model.start([{:calls, [{"edit_file", %{path: file, old_text: "world", new_text: "world"}}]}, {:text, "Done."}])
+    {s, id} = session(@all, dir)
+    {_, seen, "end_turn"} = prompt(s, id, "fix it", &files/2)
+    assert asked(seen, "session/request_permission") == []
+    assert [said] = tool_said(last_large())
+    assert said =~ "That edit changes nothing"
+    assert File.read!(file) == "hello world"
+  end
+
+  test "the system message gives today's date and time zone, and, with the web, to cite only what was fetched", %{dir: dir} do
+    alias Whittle.ACP.Tools.Told
+
+    assert Told.today({{2026, 12, 12}, {13, 0, 0}}, {{2026, 12, 12}, {12, 0, 0}}, "Europe/Lisbon") ==
+             "Today is Saturday 12 December 2026, and the time zone here is Europe/Lisbon (UTC+01:00)."
+
+    assert Told.today({{2026, 12, 11}, {20, 30, 0}}, {{2026, 12, 12}, {0, 0, 0}}, nil) ==
+             "Today is Friday 11 December 2026, and the time zone here is UTC-03:30."
+
+    t = %{builtin: ["web_fetch"], lent: %{}, cwd: dir, folders: [dir], skills: []}
+    year = Date.utc_today().year |> to_string()
+    assert Told.system(t) =~ "Today is " and Told.system(t) =~ year
+    assert Told.system(t) =~ "Cite only pages you fetched in this session"
+    refute Told.system(%{t | builtin: ["read_file"]}) =~ "Cite only"
+    assert Told.system(nil) =~ "Today is "
+  end
+
   describe "Whittle.ACP.Web" do
     alias Whittle.ACP.Web
 
@@ -1033,7 +1151,7 @@ defmodule Whittle.ACPToolsTest do
     File.write!(Path.join(dir, "a"), "A")
     Model.start([{:calls, [{"task", %{prompt: "loop"}}]}, {:calls, [{"read_file", %{path: Path.join(dir, "a")}}]}])
     {s, id} = session(@all, dir)
-    {_, seen, "end_turn"} = prompt(s, id, "go", &files/2)
+    {_, seen, "max_turn_requests"} = prompt(s, id, "go", &files/2)
     assert [_ | asked] = all_large()
     # The sub-agent's 15, then the parent's own, reading, until it's stopped too.
     assert Enum.any?(Enum.flat_map(asked, &tool_said/1), &(&1 =~ "[The task was stopped after 15 steps.]"))

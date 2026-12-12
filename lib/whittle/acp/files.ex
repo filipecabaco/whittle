@@ -53,8 +53,15 @@ defmodule Whittle.ACP.Files do
             end
           end)
           |> case do
-            {:ok, new} -> with :ok <- fits(t, new), do: write(path, old, new, "Edit #{path}", "edit_file")
-            error -> error
+            {:ok, ^old} ->
+              {:error,
+               "That edit changes nothing: new_text gives #{path} back as it is. Read it again if you're unsure what's there, and give new_text with the change in it."}
+
+            {:ok, new} ->
+              with :ok <- fits(t, new), do: write(path, old, new, "Edit #{path}", "edit_file")
+
+            error ->
+              error
           end
 
         {:error, why} ->

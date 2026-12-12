@@ -48,6 +48,7 @@ defmodule Whittle.ACP.Answer do
 
           {:stopped, new, _} ->
             say(main, "\n\nWhittle stopped it there: that was #{@steps} steps. Say go on, and it carries on.")
+            send(main, {:stop_reason, self(), "max_turn_requests"})
             kept(main, new)
 
           {:error, why, _} ->
