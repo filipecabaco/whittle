@@ -259,5 +259,5 @@ A table with a visible header naming both sizes. The smaller size is a soft grap
 - `site/assets/brand/wordmark.svg` and `wordmark-on-dark.svg`: the lowercase "whittle" wordmark, drawn as chamfered polygons, with the mark in front. Use it as the only name treatment; in running text the name is "Whittle", capital W.
 - `site/assets/brand/mark.svg`: the block with its top-right corner cut, and the chalk chip that came off it.
 - `site/assets/brand/favicon.svg` (switches with the color scheme), `favicon.ico`, `apple-touch-icon.png`.
-- `site/assets/brand/app-icon.svg`: the mark on planed wood, 512px. Rendered to `priv/raycast/assets/icon.png`.
+- `site/assets/brand/app-icon.svg`: the mark on planed wood, 512px. Rendered to `raycast/assets/icon.png` in whittle-apps.
 - `site/assets/og.png`: the 1200x630 social card, made from `site/og-card.html`.

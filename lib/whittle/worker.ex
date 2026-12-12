@@ -10,6 +10,9 @@ defmodule Whittle.Worker do
 
     if File.lstat(python) |> elem(0) == :ok do
       script = Path.join(Models.home(), "worker/worker.py")
+      # The script is this version's, so what an update adds to it, such as embed, is there.
+      own = Path.join([Models.priv(), "worker", "worker.py"])
+      with {:ok, new} <- File.read(own), false <- File.read(script) == {:ok, new}, do: Models.write(script, new)
 
       {:ok,
        Host.open("/usr/bin/sandbox-exec", ["-p", @no_network, python, script],

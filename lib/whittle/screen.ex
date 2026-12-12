@@ -137,7 +137,7 @@ defmodule Whittle.Screen do
 
   ## Arranging
 
-  @doc "Rows for Raycast, or nil. `pick` is asked for the layout."
+  @doc "Rows for apps to show, the `view` in `whittle run --json`, or nil. `pick` is asked for the layout."
   def view(plan, out, pick \\ &ask_model/2) do
     with {fields, rows} <- table(plan.command, out) do
       shown = Enum.reject(fields, &link?/1)

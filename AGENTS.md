@@ -14,7 +14,7 @@ Check with `whittle verify FILE` and `mix test`.
 
 The site is built into `docs/` from `site/`, with the starter set in `models/` and `docs/index.json`: `mix run --no-start site/build.exs`, to look at it locally. CI builds it again and puts it on GitHub Pages on every push to main, so what it builds isn't committed. The examples in `site/build.exs` are real output; replace them with new runs, never with made-up answers.
 
-`DESIGN.md` has the palette, type, shapes and components. `PRODUCT.md` says who the site is for. The logo, favicons and app icon are in `site/assets/brand/`; the Raycast icon is rendered from `app-icon.svg`. The social card `site/assets/og.png` is a screenshot of `site/og-card.html` (its first line says how). Fonts come from `site/assets/fonts/`, never a CDN.
+`DESIGN.md` has the palette, type, shapes and components. `PRODUCT.md` says who the site is for. The logo, favicons and app icon are in `site/assets/brand/`; the Raycast extension's icon, now in whittle-apps (`raycast/assets/icon.png`), is rendered from `app-icon.svg`. The social card `site/assets/og.png` is a screenshot of `site/og-card.html` (its first line says how). Fonts come from `site/assets/fonts/`, never a CDN.
 
 ## Writing
 

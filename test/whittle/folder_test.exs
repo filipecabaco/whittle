@@ -111,7 +111,7 @@ defmodule Whittle.FolderTest do
     assert why =~ "runs code on this Mac"
     refute File.exists?(Path.join([home, "models", "typescript"]))
 
-    # Not from a script, an agent or Raycast, where nobody's there to read it: stdin isn't a terminal in tests.
+    # Not from a script, an agent or an app, where nobody's there to read it: stdin isn't a terminal in tests.
     said = capture_io("y\n", fn -> CLI.command(["add", "models/typescript"]) end)
     assert said =~ "Not added: typescript has a lab"
     assert {:error, _} = Models.find("typescript")

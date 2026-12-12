@@ -1,6 +1,6 @@
 defmodule Whittle.Service do
   @moduledoc """
-  Lets other programs on this Mac, such as Raycast, use the micro models.
+  Lets other programs on this Mac, such as the apps in whittle-apps, use the micro models.
 
       GET  /models
       POST /ask     {"request": "...", "model": "...", "data": "..."}
@@ -9,7 +9,7 @@ defmodule Whittle.Service do
   It hands back text and never runs it. Web pages are refused.
 
   Anyone on this Mac can reach its address, so every request needs a key.
-  Programs that run as you, such as Whittle itself and Raycast, send the one in
+  Programs that run as you, such as Whittle itself and its apps, send the one in
   `~/.whittle/serve-key`, which only you can read, in the `x-whittle-key` header.
   """
   import Plug.Conn

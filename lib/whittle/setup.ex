@@ -139,9 +139,7 @@ defmodule Whittle.Setup do
       {:medium, question(:medium), fn -> said(say, "Downloading the medium model…", fn -> download("medium", run) end) end},
       {:models, models_question(), fn -> add_starter(opts, say) end},
       {:decider, decider_question(), fn -> said(say, "Setting up the decider…", fn -> decider(run) end) end},
-      {:large, large_question(), fn -> Teacher.add("qwen", "mlx", model: @large) end},
-      {:raycast, "Whittle in Raycast is from an older Whittle. Update it? Raycast asks to import it again. [y/N] ",
-       fn -> (opts[:raycast_update] || (&Whittle.Raycast.update/0)).() end}
+      {:large, large_question(), fn -> Teacher.add("qwen", "mlx", model: @large) end}
     ]
 
     ready = for p <- parts, p.ok, do: p.id
@@ -157,7 +155,6 @@ defmodule Whittle.Setup do
         id == :decider and Decider.set_up?() -> {:cont, skipped}
         # It's optional, so --yes doesn't download it, and it isn't listed as left to do.
         id == :decider and not decider?(opts, question) -> {:cont, skipped}
-        id == :raycast and Whittle.Raycast.state() != :stale -> {:cont, skipped}
         question != nil and not agreed?(opts, id, question) -> {:cont, [id | skipped]}
         true -> with({:ok, done} <- fun.(), do: say.(done)) |> next(skipped)
       end

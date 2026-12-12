@@ -9,6 +9,7 @@ The answer is read straight from the scores of those letters, so it is always a
 valid label and comes with a confidence.
 """
 
+import base64
 import json
 import os
 import random
@@ -22,6 +23,7 @@ REPLIES = os.fdopen(os.dup(1), "w", buffering=1)
 os.dup2(2, 1)
 
 import mlx.core as mx  # noqa: E402
+import numpy as np  # noqa: E402
 import mlx.nn as nn  # noqa: E402
 import mlx.optimizers as optim  # noqa: E402
 from mlx.utils import tree_flatten  # noqa: E402
@@ -222,7 +224,23 @@ def generate(request):
     reply(request["id"], ok=True, texts=texts, seconds=round(time.time() - started, 1), peak_gb=round(mx.get_peak_memory() / 1e9, 2))
 
 
-OPS = {"generate": generate, "predict": predict, "train": train, "ping": lambda request: reply(request["id"], ok=True)}
+def embed(request):
+    """A vector for each input, for Whittle's memory: the last hidden states, averaged and
+    normalized, as little-endian 32-bit floats in base64 so a batch fits on one line."""
+    model, tokenizer = get_model(request["model"])
+    most = request.get("most", 512)
+    vectors = []
+    for text in request["inputs"]:
+        ids = tokenizer.encode(text)[:most] or [0]
+        hidden = model.model(mx.array([ids]))[0].astype(mx.float32)
+        vector = mx.mean(hidden, axis=0)
+        vector = vector / mx.maximum(mx.linalg.norm(vector), 1e-9)
+        mx.eval(vector)
+        vectors.append(base64.b64encode(np.asarray(vector, dtype="<f4").tobytes()).decode("ascii"))
+    reply(request["id"], ok=True, vectors=vectors)
+
+
+OPS = {"embed": embed, "generate": generate, "predict": predict, "train": train, "ping": lambda request: reply(request["id"], ok=True)}
 
 
 def main():

@@ -7,7 +7,7 @@ defmodule Whittle.MixProject do
       version: "0.1.0",
       elixir: "~> 1.20",
       start_permanent: Mix.env() == :prod,
-      deps: [{:bandit, "~> 1.5"}, {:req, "~> 0.7"}],
+      deps: [{:bandit, "~> 1.5"}, {:req, "~> 0.7"}, {:exqlite, "~> 0.44"}],
       releases: [whittle: [include_executables_for: [:unix]]]
     ]
   end

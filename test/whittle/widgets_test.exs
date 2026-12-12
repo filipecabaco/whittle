@@ -213,20 +213,4 @@ defmodule Whittle.WidgetsTest do
     assert {:error, _} = Talk.check(%{"only" => "emoji", "name" => "emoji"}, "no")
     assert {:error, _} = Talk.check(%{"name" => "namer"}, String.duplicate("a", 200))
   end
-
-  # The extension runs outside Whittle's sandbox, so it may only talk to Whittle.
-  test "the Raycast extension has no way out" do
-    for file <- Path.wildcard(Path.join(Models.priv(), "raycast/**/*.js")) do
-      code = File.read!(file)
-
-      # The one way out: opening a page on GitHub or Linear that someone chose, in their browser.
-      code =
-        if Path.basename(file) == "control.js",
-          do: String.replace(code, "/^https:\\/\\/(github\\.com|linear\\.app)\\//.test(row.url) ? h(Action.OpenInBrowser", ""),
-          else: code
-
-      for [_, host] <- Regex.scan(~r{https?://([^/:"'`]+)}, code), do: assert(host == "127.0.0.1", "#{file} names #{host}")
-      refute code =~ ~r/require\("(node:)?(https?|net|dns|tls|dgram)"\)|WebSocket|XMLHttpRequest|OpenInBrowser|\bAI\.ask/, file
-    end
-  end
 end

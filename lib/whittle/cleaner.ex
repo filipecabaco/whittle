@@ -66,6 +66,20 @@ defmodule Whittle.Cleaner do
     |> elem(0)
   end
 
+  @doc """
+  Hides every kind of key and secret the patterns know, and nothing else, for
+  text that's kept, such as a memory. Names, addresses and numbers stay.
+  Returns the text and how many were hidden.
+  """
+  def secrets(text) do
+    {text, seen} =
+      @patterns
+      |> Enum.filter(&(elem(&1, 0) in ["KEY", "SECRET"]))
+      |> Enum.reduce({text, %{}}, &hide_pattern/2)
+
+    {text, map_size(seen)}
+  end
+
   # Runs of words with capitals, and any house number before them. An everyday
   # word at the start is dropped: "The Acme" is Acme.
   defp candidates(line, common) do

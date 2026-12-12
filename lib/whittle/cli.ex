@@ -17,7 +17,6 @@ defmodule Whittle.CLI do
     Models,
     Practice,
     Preflight,
-    Raycast,
     Repos,
     Router,
     Runner,
@@ -57,15 +56,17 @@ defmodule Whittle.CLI do
         --json                    for other programs
     whittle list                  show your models, by what they're for and what they need
     whittle show NAME             what a model is for, some examples, how its answers are checked, and its score
-    whittle widget "REQUEST"      make a Raycast widget of anything Whittle can look up (--slot 1 to 4)
+    whittle widget "REQUEST"      fill one of four widgets apps show, with anything Whittle can look up (--slot 1 to 4)
     whittle clean < FILE          hide private things in text
-    whittle serve                 let Raycast and other programs use them
+    whittle serve                 let apps and other programs on this Mac use them
     whittle connect SITE          connect a site in your browser, such as: whittle connect linear
     whittle connect SITE key      the same, with a key you make
     whittle disconnect SITE       sign out of it
     whittle mcp                   for agents that speak the Model Context Protocol (whittle attach mcp)
+    whittle memory                what agents on this Mac remembered, newest first (recent EFFORT for one effort)
+    whittle memory search WORDS   find memories, even misspelt (--effort NAME, --kind KIND; forget ID drops one)
     whittle acp                   for editors and apps that speak the Agent Client Protocol
-    whittle attach raycast        add them to Raycast
+    Raycast and other apps        are in whittle-apps, a separate project that uses the commands above
 
   Share
     whittle search [WORDS]        find models people have shared
@@ -106,7 +107,9 @@ defmodule Whittle.CLI do
                                   (whittle websearch duckduckgo to go back)
     whittle folders FOLDER        say where your Git repositories are
     whittle decider               what says which small model a request is for, and how it scored
-    whittle decider teach         teach Laya the models you have. It's used if it scores as well as what's in use
+    whittle decider teach         teach Laya the models you have. It's used if it scores as well as the medium model,
+                                  alone or in a cascade with it
+    whittle decider score         score the Laya taught here again, without teaching it
     whittle decider laya          use Laya, once it's taught (or: whittle decider off, for the medium model)
     whittle decider systemone --at URL [--key-from FILE]
                                   use a SystemOne-compatible server you run on this Mac, such as Clef
@@ -246,13 +249,8 @@ defmodule Whittle.CLI do
   defp run(["websearch" | _]),
     do: {:error, "Try: whittle websearch https://searx.example/ --key-from FILE, or whittle websearch duckduckgo"}
 
-  defp run(["attach", "raycast"]) do
-    Raycast.write()
-    System.cmd("open", [Raycast.link()], stderr_to_stdout: true)
-
-    {:ok,
-     "Raycast will ask to import Whittle. For the widget, then run Manage Widgets in Raycast.\nIf nothing opens, run Import Extension in Raycast and choose:\n#{Raycast.dir()}"}
-  end
+  defp run(["attach", "raycast"]),
+    do: {:error, "Whittle in Raycast is now in whittle-apps: https://filipecabaco.github.io/whittle-apps/"}
 
   defp run(["widget", "slots"]), do: {:ok, Widgets.all() |> Map.new(fn {slot, w} -> {slot, w["request"]} end) |> JSON.encode!()}
   defp run(["widget", "draw", slot]), do: drawn(Widgets.draw(slot))
@@ -288,6 +286,31 @@ defmodule Whittle.CLI do
         {:error, ~s(Try: whittle widget "battery and disk")}
     end
   end
+
+  defp run(["memory"]), do: run(["memory", "recent"])
+
+  defp run(["memory", "recent" | effort]) when length(effort) <= 1,
+    do:
+      with(
+        {:ok, found} <- Whittle.Memory.recent(effort: List.first(effort), limit: 20),
+        do: {:ok, Whittle.MCP.Memory.listed(found)}
+      )
+
+  defp run(["memory", "search" | rest]) do
+    case OptionParser.parse(rest, strict: [effort: :string, kind: :string, limit: :integer]) do
+      {opts, [_ | _] = words, []} ->
+        with {:ok, found, meaning} <- Whittle.Memory.search(Enum.join(words, " "), opts) do
+          if not meaning, do: IO.puts(:stderr, "Searched by words only, as the medium model isn't set up.")
+          {:ok, Whittle.MCP.Memory.listed(found)}
+        end
+
+      _ ->
+        {:error, "Try: whittle memory search WORDS"}
+    end
+  end
+
+  defp run(["memory", "forget", id]), do: with(:ok <- Whittle.Memory.forget(id), do: {:ok, "Forgotten."})
+  defp run(["memory" | _]), do: {:error, "Try: whittle memory, whittle memory recent EFFORT, search WORDS or forget ID"}
 
   defp run(["clean" | flags]) when flags in [[], ["--json"]] do
     text = IO.read(:stdio, :eof)
@@ -504,10 +527,15 @@ defmodule Whittle.CLI do
     Decider.teach(say: &IO.puts/1)
   end
 
+  defp run(["decider", "score"]) do
+    IO.puts("Press Ctrl-C twice to stop; nothing changes until it's scored.")
+    Decider.rescore(say: &IO.puts/1)
+  end
+
   defp run(["decider" | _]),
     do:
       {:error,
-       "Try: whittle decider, decider teach, decider laya, decider systemone --at URL, decider rules remove [NAME], or decider off"}
+       "Try: whittle decider, decider teach, decider score, decider laya, decider systemone --at URL, decider rules remove [NAME], or decider off"}
 
   defp run(["folders"]), do: {:ok, Enum.join(Repos.folders(), "\n")}
 

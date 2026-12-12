@@ -121,13 +121,9 @@ defmodule Whittle.Decider.Rules do
             _ ->
               case propose(m, labelled, ask) do
                 {:ok, rules, rejected} ->
-                  kept = keep(name, rules, labelled)
-
-                  say.(
-                    "  #{name}: kept #{rules(length(kept))} of #{length(rules) + length(rejected)} proposed" <>
-                      if(rejected != [], do: " (#{length(rejected)} weren't plain words)", else: "")
-                  )
-
+                  {kept, wrong} = judge(name, rules, labelled)
+                  say.("  #{name}: kept #{rules(length(kept))} of #{length(rules) + length(rejected)} proposed")
+                  for {rule, why} <- rejected ++ wrong, do: say.("    rejected #{shown(rule)}: #{why}")
                   Map.put(acc, name, %{"key" => key, "rules" => kept})
 
                 {:error, why} ->
@@ -141,9 +137,15 @@ defmodule Whittle.Decider.Rules do
     of()
   end
 
+  defp shown(rule) do
+    text = if is_binary(rule), do: inspect(rule), else: JSON.encode!(rule)
+    if String.length(text) > 100, do: String.slice(text, 0, 99) <> "…", else: text
+  end
+
   @doc """
   Asks for rules for a model: `{:ok, rules, rejected}`, the rejected as
-  `{rule, why}`, or `{:error, why}`.
+  `{rule, why}`, or `{:error, why}`. A rule that isn't plain words is left out,
+  not the whole answer.
   """
   def propose(%{"name" => name} = m, labelled, ask) do
     route = m["route"] || %{}
@@ -161,67 +163,146 @@ defmodule Whittle.Decider.Rules do
       #{Enum.map_join(pick.(others, 20), "\n", &"- #{&1}")}
 
       Write up to #{@most} rules that say a request is plainly for #{name}. Only what's certain: a rule must never say a request that isn't for it.
+      Answer with only the JSON list of rules, as in the example.
       """
 
-    case ask.(instructions(), prompt, :rules) do
-      {:ok, text} ->
-        case parse(text) do
-          {:ok, rules} ->
-            {valid, rejected} = check(rules)
-            {:ok, Enum.reject(Enum.uniq(valid), &(&1 in (route["plainly"] || []))), rejected}
-
-          error ->
-            error
-        end
-
-      error ->
-        error
+    with {:ok, text} <- ask.(instructions(), prompt, :rules),
+         {:ok, rules} <- parse(text) do
+      {valid, rejected} = check(rules)
+      own_rules = route["plainly"] || []
+      {:ok, Enum.reject(Enum.uniq(valid), &(&1 in own_rules)), rejected}
     end
   end
 
+  # Every rule here passes `Plainly.wrong/1`, as the test checks.
+  @example ~s([[["what time", "time is it"], ["{place}"]], [["world clock", "my time zones"]]])
+
+  @doc "The example of an answer the writer is shown: rules `Whittle.Plainly` accepts."
+  def example, do: @example
+
   defp instructions do
     """
-    You write routing rules, as JSON, and nothing else. A rule is a list of groups, and every group must be said in the request. A group is a list of words or short phrases, any one of which will do. Each word or phrase is lowercase letters and digits, up to 4 words. Never a pattern. These may stand for what's found in the request: #{Enum.join(Plainly.placeholders(), ", ")} (a place, a time of day, a web address). A rule of one group has only phrases of two words or more. Up to 4 groups, and 24 words or phrases to a group.
+    You write routing rules, as JSON, and nothing else.
 
-    For example, for a helper that says the time somewhere:
-    [[["what time", "time is it"], ["{place}"]], [["world clock", "my time zones"]]]
+    The answer is one JSON list of rules. A rule is a list of groups, and every group must be said in the request. A group is a list of words or short phrases, any one of which will do. For a helper that says the time somewhere, this answer is right, exactly as it is written:
+    #{@example}
+    The first rule says "what time" or "time is it", and a place. The second says "world clock" or "my time zones".
 
-    Answer with one JSON list of rules.
+    Each word or phrase:
+    - is lowercase letters and digits, with spaces between words, and up to 4 words. An apostrophe or hyphen only inside a word, as in "what's" or "wi-fi".
+    - is never a pattern: no . * ? | ( ) \\ or other symbols.
+    - may instead be one of these, which stand for what's found in the request: #{Enum.join(Plainly.placeholders(), ", ")} (a place, a time of day, a web address). No others.
+
+    A rule of only one group has only phrases of two words or more, and no placeholder. Up to #{@most} rules, up to 4 groups to a rule, and up to 24 words or phrases to a group.
+
+    These are wrong, and would be thrown away:
+    [[["What time"], ["{place}"]]]  (capital letters)
+    [[["time.*"], ["{place}"]]]  (a pattern)
+    [[["clock"]]]  (one group with a single word)
+    [[["weather"], ["{city}"]]]  ({city} isn't one of the placeholders)
+
+    Answer with the JSON list only: no words before or after it, and no code block.
     """
   end
 
   @doc """
-  The rules in what the model said: a JSON list of rules, or an object with
-  `plainly`, maybe in a code block. `{:ok, list}` or `{:error, why}`.
+  The rules in what the model said, read leniently: the whole answer as JSON (a
+  list of rules, or an object with `plainly` or `rules`), or else the first JSON
+  list in it, even in a code block, after its thinking, or cut short, when the
+  rules in it that are whole are taken. A single rule on its own is taken as a
+  list of one. Words are lowercased and trimmed. Anything in the list that
+  isn't JSON is kept, as text, for `check/1` to reject. `{:ok, list}` or
+  `{:error, why}`.
   """
   def parse(text) do
-    decoded =
+    # What it thought before it answered isn't the answer.
+    text = text |> String.split("</think>") |> List.last() |> String.replace(~r/<think>.*\z/s, "")
+
+    found =
       case JSON.decode(String.trim(text)) do
-        {:ok, _} = ok ->
-          ok
-
-        _ ->
-          case {:binary.match(text, "["), :binary.matches(text, "]")} do
-            {{at, _}, [_ | _] = ends} ->
-              {last, _} = List.last(ends)
-              if last > at, do: JSON.decode(binary_part(text, at, last - at + 1)), else: :error
-
-            _ ->
-              :error
-          end
+        {:ok, list} when is_list(list) -> list
+        {:ok, %{"plainly" => list}} when is_list(list) -> list
+        {:ok, %{"rules" => list}} when is_list(list) -> list
+        _ -> first_list(text)
       end
 
-    case decoded do
-      {:ok, rules} when is_list(rules) -> {:ok, rules}
-      {:ok, %{"plainly" => rules}} when is_list(rules) -> {:ok, rules}
-      _ -> {:error, "it didn't answer with a list of rules"}
+    case found do
+      list when is_list(list) ->
+        list = if list != [] and Enum.all?(list, &group?/1), do: [list], else: list
+        {:ok, Enum.map(list, &tidy/1)}
+
+      _ ->
+        said = text |> String.trim() |> String.slice(0, 80)
+        {:error, "it didn't answer with a list of rules (it said: #{inspect(said)})"}
+    end
+  end
+
+  defp group?(group), do: is_list(group) and group != [] and Enum.all?(group, &is_binary/1)
+
+  # Case and spaces don't change what's matched, so they're tidied, not rejected.
+  defp tidy(list) when is_list(list), do: Enum.map(list, &tidy/1)
+
+  defp tidy(said) when is_binary(said) do
+    said
+    |> String.downcase()
+    |> String.replace(~r/\s+/u, " ")
+    |> String.trim()
+    |> String.trim_trailing(".")
+    |> String.trim_trailing("?")
+    |> String.trim_trailing("!")
+    |> String.trim_trailing(",")
+  end
+
+  defp tidy(other), do: other
+
+  # The first JSON list in `text` that has a list in it, as far as it goes: what
+  # in it is whole, each as it decodes, or as text when it doesn't.
+  defp first_list(text) do
+    text
+    |> :binary.matches("[")
+    |> Enum.find_value(fn {at, _} ->
+      list = elements(binary_part(text, at + 1, byte_size(text) - at - 1), 0, false, "", [])
+      if Enum.any?(list, &is_list/1), do: list
+    end)
+  end
+
+  # Reads a list's elements: how deep it is, whether in a string, the element so far, and those done.
+  defp elements(<<>>, _, _, _, done), do: Enum.reverse(done)
+
+  defp elements(<<?\\, c, rest::binary>>, depth, true, el, done), do: elements(rest, depth, true, <<el::binary, ?\\, c>>, done)
+  defp elements(<<?", rest::binary>>, depth, string, el, done), do: elements(rest, depth, not string, el <> "\"", done)
+  defp elements(<<c, rest::binary>>, depth, true, el, done), do: elements(rest, depth, true, <<el::binary, c>>, done)
+
+  defp elements(<<c, rest::binary>>, 0, false, el, done) when c in [?,, ?]] do
+    done = if String.trim(el) == "", do: done, else: [decoded(el) | done]
+    if c == ?], do: Enum.reverse(done), else: elements(rest, 0, false, "", done)
+  end
+
+  defp elements(<<c, rest::binary>>, depth, false, el, done) when c in [?[, ?{],
+    do: elements(rest, depth + 1, false, <<el::binary, c>>, done)
+
+  defp elements(<<c, rest::binary>>, depth, false, el, done) when c in [?], ?}],
+    do: elements(rest, depth - 1, false, <<el::binary, c>>, done)
+
+  defp elements(<<c, rest::binary>>, depth, false, el, done), do: elements(rest, depth, false, <<el::binary, c>>, done)
+
+  defp decoded(el) do
+    case JSON.decode(String.trim(el)) do
+      {:ok, value} -> value
+      _ -> String.trim(el)
     end
   end
 
   @doc "Each rule as `Plainly.wrong/1` checks a model's: `{valid, [{rule, why}]}`."
   def check(rules) do
     {valid, rejected} = Enum.split_with(rules, &(Plainly.wrong([&1]) == nil))
-    {valid, Enum.map(rejected, &{&1, Plainly.wrong([&1])})}
+    {valid, Enum.map(rejected, &{&1, why(&1)})}
+  end
+
+  defp why(rule) do
+    if is_list(rule),
+      do: Plainly.wrong([rule]) |> String.replace_prefix("has a ", "") |> String.replace_prefix("has ", ""),
+      else: "isn't a list of groups of words"
   end
 
   @doc """
@@ -229,16 +310,27 @@ defmodule Whittle.Decider.Rules do
   at least #{@least} of its own: those that say most of its own first, up to
   #{@most}.
   """
-  def keep(name, rules, labelled) do
+  def keep(name, rules, labelled), do: elem(judge(name, rules, labelled), 0)
+
+  @doc "As `keep/3`, with those left out and why: `{kept, [{rule, why}]}`."
+  def judge(name, rules, labelled) do
     labelled = Enum.uniq(labelled)
 
-    for rule <- Enum.uniq(rules), Plainly.wrong([rule]) == nil do
-      said = for {text, want} <- labelled, Plainly.match?(text, [rule]), do: want
-      {rule, Enum.all?(said, &(&1 == name)), length(said)}
-    end
-    |> Enum.filter(fn {_, right, n} -> right and n >= @least end)
-    |> Enum.sort_by(fn {_, _, n} -> -n end)
-    |> Enum.map(&elem(&1, 0))
-    |> Enum.take(@most)
+    {right, wrong} =
+      for rule <- Enum.uniq(rules), Plainly.wrong([rule]) == nil do
+        said = for {text, want} <- labelled, Plainly.match?(text, [rule]), do: {text, want}
+        theirs = for {text, want} <- said, want != name, do: text
+        own = length(said) - length(theirs)
+
+        cond do
+          theirs != [] -> {:wrong, rule, "says #{length(theirs)} not for #{name}, such as #{inspect(hd(theirs))}"}
+          own < @least -> {:wrong, rule, "says only #{own} of #{name}'s own, fewer than #{@least}"}
+          true -> {:right, rule, own}
+        end
+      end
+      |> Enum.split_with(&(elem(&1, 0) == :right))
+
+    {kept, extra} = right |> Enum.sort_by(fn {_, _, n} -> -n end) |> Enum.map(&elem(&1, 1)) |> Enum.split(@most)
+    {kept, Enum.map(wrong, fn {_, rule, why} -> {rule, why} end) ++ Enum.map(extra, &{&1, "more than #{@most} were right"})}
   end
 end

@@ -254,15 +254,17 @@
                 <dt><code>local_agent</code></dt><dd>A whole task: a small model if one does it, else the large model, given the task's words and nothing else. A small model asks you through the agent's app before it changes anything or goes online. An app that can't ask gets a no.</dd>
                 <dt><code>pick_model</code></dt><dd>Which model would take a request, and what it needs.</dd>
                 <dt><code>list_models</code></dt><dd>Every model.</dd>
+                <dt><code>memory_save</code>, <code>memory_search</code></dt><dd>One memory every agent on this Mac shares: decisions, progress and facts, by effort. It's kept in <code>~/.whittle/memory.db</code>, keys hidden. Search finds words even misspelt, and by meaning once the medium model is set up. <code>memory_recent</code> and <code>memory_forget</code> too, and <code>whittle memory</code> to look yourself.</dd>
               </dl>
               <pre class="code"><button class="copy" type="button" data-copy="claude mcp add --scope user whittle -- whittle mcp">Copy</button>claude mcp add --scope user whittle -- whittle mcp</pre>
             </div>
           </article>
           <article class="item">
-            <div class="item-name"><h3>Raycast</h3><p>The launcher</p></div>
+            <div class="item-name"><h3>Apps</h3><p>Raycast and other apps built on Whittle</p></div>
             <div class="item-body">
-              <p>Ask Whittle, Run a Command, Missed Requests, Make a Widget and Clean Clipboard, a widget of recent answers, and widgets you fill with <code>whittle widget "battery and disk"</code>. Faster while <code>whittle serve</code> runs.</p>
-              <pre class="code"><button class="copy" type="button" data-copy="whittle attach raycast">Copy</button>whittle attach raycast</pre>
+              <p>They live in a separate project, <a href="https://filipecabaco.github.io/whittle-apps/">whittle-apps</a>, starting with the Raycast extension: Ask Whittle, Run a Command, Missed Requests, Make a Widget and Clean Clipboard, a widget of recent answers, and widgets you fill with <code>whittle widget "battery and disk"</code>. Apps use only Whittle's public side: ACP, MCP, <code>whittle serve</code>, and the <code>whittle</code> command's <code>--json</code> output, which stays stable for them.</p>
+              <pre class="code"><button class="copy" type="button" data-copy="git clone https://github.com/filipecabaco/whittle-apps &amp;&amp; cd whittle-apps &amp;&amp; elixir install.exs">Copy</button>git clone https://github.com/filipecabaco/whittle-apps
+cd whittle-apps &amp;&amp; elixir install.exs</pre>
             </div>
           </article>
         </div>

@@ -41,12 +41,12 @@ defmodule Whittle.Capabilities do
   @web ~w(get up headers redirects certificate send save)
   @web_looks ~w(get up headers redirects certificate)
 
-  # Used by a whole model. Those not `asked` only work for Whittle itself, in Raycast.
+  # Used by a whole model. Those not `asked` only work for Whittle itself, for apps.
   @models %{
     "jq" => %{kind: "tool", about: "picks things out of JSON", asked: true},
     "clean" => %{kind: "tool", about: "hides private things in text", asked: true},
-    "screen" => %{kind: "tool", about: "lays out answers in Raycast", asked: false},
-    "widget" => %{kind: "tool", about: "chooses what a Raycast widget shows", asked: false},
+    "screen" => %{kind: "tool", about: "lays out answers for apps", asked: false},
+    "widget" => %{kind: "tool", about: "chooses what a widget shows", asked: false},
     "shell" => %{kind: "command", about: "writes one jq or curl command", asked: true}
   }
 
@@ -144,7 +144,7 @@ defmodule Whittle.Capabilities do
   defp program(%{"run" => [p | _]}) when is_binary(p), do: Path.basename(p)
   defp program(_), do: nil
 
-  @doc "Whether only Whittle asks it, as for Raycast. Nobody else can name it."
+  @doc "Whether only Whittle asks it, as for an app's widgets. Nobody else can name it."
   def internal?(%{"kind" => "tool", "own" => own}), do: @models[own][:asked] == false
   def internal?(_), do: false
 

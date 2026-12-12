@@ -1,7 +1,8 @@
 defmodule Whittle.Widgets do
   @moduledoc """
-  Makes Raycast widgets from a request. Raycast shows at most four widgets, so
-  there are four slots, and each holds a short description of what to show.
+  Makes widgets from a request, for apps to show through `whittle widget`. There
+  are four slots, as Raycast shows at most four widgets, and each holds a short
+  description of what to show.
   """
   alias Whittle.{Glance, Kit, Models, Readings, Talk, Worker}
 
@@ -80,7 +81,7 @@ defmodule Whittle.Widgets do
     end
   end
 
-  # A timer is the whole card, because Raycast keeps it ticking.
+  # A timer is the whole card, because the app keeps it ticking.
   defp template(names, widget, read) do
     cond do
       names == [] -> %{template: "empty"}

@@ -12,7 +12,7 @@ defmodule Whittle.MCP do
   `Whittle.MCP.Agent`. What a small model would change is put to the person,
   through the client, and refused if the client can't ask them.
   """
-  alias Whittle.{ACP, Capabilities, Decide, Desk, MCP.Agent, Models, Runner, Teacher}
+  alias Whittle.{ACP, Capabilities, Decide, Desk, MCP.Agent, MCP.Memory, Models, Runner, Teacher}
 
   @versions ~w(2025-11-25 2025-06-18 2025-03-26 2024-11-05)
   @most 200_000
@@ -72,13 +72,15 @@ defmodule Whittle.MCP do
   defp reply("initialize", params, _) do
     # Whether the client can put a question to its person.
     Process.put({__MODULE__, :elicit}, is_map(params["capabilities"]) and is_map(params["capabilities"]["elicitation"]))
+    # Who's asking, so what it remembers says so.
+    with %{"name" => name} when is_binary(name) <- params["clientInfo"], do: Process.put({__MODULE__, :client}, name)
 
     %{
       protocolVersion: if(params["protocolVersion"] in @versions, do: params["protocolVersion"], else: hd(@versions)),
       capabilities: %{tools: %{}},
       serverInfo: %{name: "whittle", version: to_string(Application.spec(:whittle, :vsn))},
       instructions:
-        "Small models on this Mac, which cost nothing to ask and send nothing anywhere. Before working out something they do, such as a time in another place, this Mac's battery or disk, what Docker is running, or turning text into JSON, ask with small_model. If it can't, do it yourself. For a whole self-contained task (draft a doc, explain some code you paste, answer a question), local_agent hands it to a small model or Whittle's large model on this Mac, so it costs you only the answer."
+        "Small models on this Mac, which cost nothing to ask and send nothing anywhere. Before working out something they do, such as a time in another place, this Mac's battery or disk, what Docker is running, or turning text into JSON, ask with small_model. If it can't, do it yourself. For a whole self-contained task (draft a doc, explain some code you paste, answer a question), local_agent hands it to a small model or Whittle's large model on this Mac, so it costs you only the answer. memory_save and memory_search keep one memory that every agent on this Mac shares: decisions, progress and facts, by effort. Look there when you start on an effort, and save what the next agent should know."
     }
   end
 
@@ -176,7 +178,7 @@ defmodule Whittle.MCP do
         inputSchema: %{type: "object", properties: %{}},
         annotations: safe
       }
-    ]
+    ] ++ Memory.tools()
   end
 
   # Puts a question to the client's person, if it can. Whatever else it says meanwhile waits.
@@ -240,7 +242,7 @@ defmodule Whittle.MCP do
     end
   end
 
-  # Those only Whittle asks, such as for Raycast, aren't offered.
+  # Those only Whittle asks, such as for widgets, aren't offered.
   defp names do
     inside = for m <- Models.all(), Capabilities.internal?(m), do: m["name"]
     for g <- Decide.all(), m <- g.models, m.name not in inside, do: m.name
@@ -260,6 +262,7 @@ defmodule Whittle.MCP do
     end
   end
 
+  defp call("memory_" <> _ = name, args, _), do: Memory.call(name, args, Process.get({__MODULE__, :client}))
   defp call(name, _, _) when name in ~w(small_model pick_model), do: wrong("Say what's wanted, in request.")
   defp call(_, _, _), do: {:error, -32602, "Whittle has no tool called that."}
 

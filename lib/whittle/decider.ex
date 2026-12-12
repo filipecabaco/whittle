@@ -9,8 +9,10 @@ defmodule Whittle.Decider do
       Whittle starts `laya-serve` when a decision needs it, as it starts its
       own engines (see `Whittle.Engine`): offline, at its own address on this
       Mac, with a key of its own, and stopped after 15 idle minutes. It's only
-      switched on once it scores at least as well as what's in use, with the
-      rules, on the same requests.
+      switched on once it scores at least as well as the medium model, with
+      the rules, on the same requests: alone, or in a cascade, where it
+      decides only what it's sure of and the medium model the rest.
+      `whittle decider score` scores it again without teaching it.
     * `systemone`: a SystemOne-compatible server you run on this Mac, such as
       Clef, trusted as it is.
 
@@ -178,10 +180,10 @@ defmodule Whittle.Decider do
       nil ->
         :off
 
-      {how, cutoff} ->
-        case ask(how, request) do
-          {:ok, choice, confidence} ->
-            {:ok, decision(choice, confidence, cutoff)}
+      {how, rule} ->
+        case answer(ask(how, request)) do
+          %{} = a ->
+            settle(a, rule)
 
           {:error, why} ->
             failed(why)
@@ -192,11 +194,45 @@ defmodule Whittle.Decider do
 
   defp target do
     case using() do
-      "laya" -> {{:laya, engine()}, taught()["cutoff"] || 0}
-      "systemone" -> {{:systemone, settings()}, 0}
+      "laya" -> {{:laya, engine()}, rule(taught())}
+      "systemone" -> {{:systemone, settings()}, {:cutoff, 0}}
       _ -> nil
     end
   end
+
+  # How the taught one's answers are used: alone, below its cut-off left to the
+  # large model, or in a cascade, unsure ones left to the medium model.
+  defp rule(%{"mode" => "cascade", "threshold" => t}) when is_number(t), do: {:cascade, t}
+  defp rule(record), do: {:cutoff, record["cutoff"] || 0}
+
+  @doc """
+  What an answer comes to, as `decide/1` gives it: `{:ok, helper}` with nil for
+  none, or, in a cascade (`{:cascade, threshold}`), `:off` when it isn't sure
+  enough, so the medium model decides.
+  """
+  def settle(answer, {:cutoff, cutoff}), do: {:ok, decision(answer.choice, answer.confidence, cutoff)}
+
+  def settle(answer, {:cascade, threshold}),
+    do: if(sure?(answer, threshold), do: {:ok, decision(answer.choice, 1, 0)}, else: :off)
+
+  @doc """
+  Whether an answer is sure enough for the cascade to take it: its top
+  probability at least `threshold`, not abstaining, and a prediction set of one,
+  if it gives one.
+  """
+  def sure?(%{top: top, abstain: abstain, set: set}, threshold),
+    do: is_number(top) and top >= threshold and abstain != true and (set == nil or length(set) == 1)
+
+  def sure?(_, _), do: false
+
+  @doc """
+  An answer from `ask/3` as a map: `choice`, `confidence`, `top` (its top
+  probability), `abstain` and `set` (its prediction set, nil if it gave none).
+  Anything else is given back as it is.
+  """
+  def answer({:ok, choice, confidence}), do: %{choice: choice, confidence: confidence, top: confidence, abstain: false, set: nil}
+  def answer({:ok, choice, confidence, more}), do: Map.merge(answer({:ok, choice, confidence}), more)
+  def answer(other), do: other
 
   @doc "What its answer comes to: a helper, or nil for none or not sure enough."
   def decision("none", _, _), do: nil
@@ -204,8 +240,8 @@ defmodule Whittle.Decider do
   def decision(choice, _, _), do: choice
 
   @doc """
-  Asks it which of `offered` a request is for: `{:ok, choice, confidence}` or
-  `{:error, why}`. `how` is `{:laya, engine}`, started if need be, or
+  Asks it which of `offered` a request is for: `{:ok, choice, confidence, more}`,
+  `more` as `answer/1` has it, or `{:error, why}`. `how` is `{:laya, engine}`, started if need be, or
   `{:systemone, settings}`.
   """
   def ask(how, request, offered \\ Decide.offered())
@@ -238,7 +274,7 @@ defmodule Whittle.Decider do
         confidence = answer["answer_confidence"] || answer["confidence"] || 1
 
         if choice in names and is_number(confidence),
-          do: {:ok, choice, confidence},
+          do: {:ok, choice, confidence, more(answer, confidence)},
           else: {:error, "it chose something that wasn't offered"}
 
       {:ok, %{status: status}} ->
@@ -249,6 +285,18 @@ defmodule Whittle.Decider do
     end
   rescue
     e -> {:error, "it didn't answer (#{Exception.message(e)})"}
+  end
+
+  # Its top probability, whether it abstains, and its prediction set, which only some give.
+  defp more(answer, confidence) do
+    probabilities = for {_, p} <- answer["probabilities"] || %{}, is_number(p), do: p
+    set = answer["prediction_set"]
+
+    %{
+      top: if(probabilities == [], do: confidence, else: Enum.max(probabilities)),
+      abstain: answer["abstain"] == true,
+      set: if(is_list(set), do: set)
+    }
   end
 
   # Noted for whittle retro, without the request.
@@ -325,22 +373,22 @@ defmodule Whittle.Decider do
 
   @doc """
   Teaches Laya the models that are installed, and has it decide only if it
-  then scores at least as well as what's in use, with the rules: as many
-  helpers right, and as many left to none. Requests are written first for
-  models that are new or changed (see `Whittle.Decider.Generate`), and then
-  `plainly` rules are learned from them (see `Whittle.Decider.Rules`), which
-  count for both, as they do in use. After
-  `whittle decider off`, it's kept, but stays off. Options, for tests:
+  then scores at least as well as the medium model, with the rules: as many
+  helpers right, and as many left to none. It's scored two ways (see
+  `gate/5`): alone, and in a cascade with the medium model. Requests are
+  written first for models that are new or changed (see
+  `Whittle.Decider.Generate`), and then `plainly` rules are learned from them
+  (see `Whittle.Decider.Rules`), which count for both, as they do in use.
+  After `whittle decider off`, it's kept, but stays off. Options, for tests:
 
     * `:write` asks the model that writes requests, as `Generate.refresh/3`
       does, nil for none
     * `:say` prints a line, `:ready` checks the Mac is fit for heavy work, and
       `:unsafe` says why to stop partway (see `Whittle.Preflight`)
     * `:train` teaches it, given the training and held-out files and where to put it
-    * `:candidate` and `:current` each take a function, and call it with a
-      sort for `Whittle.Decide.pick/2`: the new one's, and what's in use's.
-      `:candidate` is also given where the new one is, and gives
-      `{:ok, choice, confidence}`.
+    * `:candidate` and `:sorter` each take a function, and call it with a way
+      to ask: the new Laya, given where it is, which gives what `ask/3` does,
+      and the medium model, which gives a helper or nil.
   """
   def teach(opts \\ []) do
     say = opts[:say] || fn _ -> :ok end
@@ -363,11 +411,11 @@ defmodule Whittle.Decider do
       unsafe = opts[:unsafe] || (&Preflight.unsafe/0)
       train = opts[:train] || (&train(&1, &2, &3, say, unsafe))
 
-      case train.(Path.join(data, "train.jsonl"), Path.join(data, "eval.jsonl"), new) do
-        :ok ->
-          say.("Scoring it against #{against()}…")
-          gate(items, offered, new, learned, opts)
-
+      with :ok <- train.(Path.join(data, "train.jsonl"), Path.join(data, "eval.jsonl"), new),
+           say.("Scoring it, alone and in a cascade, against the medium model…"),
+           {:ok, _} = done <- gate(items, offered, new, learned, opts) do
+        done
+      else
         {:error, _} = error ->
           File.rm_rf(new)
           error
@@ -403,8 +451,6 @@ defmodule Whittle.Decider do
       failed -> {:error, "Not started. " <> Enum.map_join(failed, " ", &"#{&1.name}: #{String.downcase(&1.detail)}.")}
     end
   end
-
-  defp against, do: if(using() == "laya", do: "the Laya in use", else: "the medium model")
 
   # laya-train, offline, as a program that can't outlive Whittle. It stops if the Mac stops being fit for it.
   defp train(data, eval, out, say, unsafe) do
@@ -450,36 +496,171 @@ defmodule Whittle.Decider do
     end
   end
 
-  # Scores the new one and what's in use on the same requests, and keeps the new one only if it's as good.
-  defp gate(items, offered, new, learned, opts) do
+  # Scores the new one, alone and in a cascade, and the medium model, on the same
+  # requests, and keeps the new one only if one way of using it is as good.
+  defp gate(items, offered, from, learned, opts) do
     sets = sets(items)
-    texts = sets |> Enum.flat_map(fn {_, rows} -> Enum.map(rows, &elem(&1, 0)) end) |> Enum.uniq()
+    texts = for {_, rows} <- sets, {text, _} <- rows, uniq: true, do: String.trim(text)
     candidate = opts[:candidate] || (&serve(&1, &2, offered))
+    sorter = opts[:sorter] || (&sorter/1)
 
-    result =
-      candidate.(new, fn ask ->
-        answers = Map.new(texts, &{&1, ask.(&1)})
-        cutoff = cutoff(Enum.filter(items, & &1.eval), answers)
-
-        sort = fn r ->
-          case answers[r] || ask.(r) do
-            {:ok, choice, confidence} -> decision(choice, confidence, cutoff)
-            _ -> nil
-          end
-        end
-
-        {cutoff, score(sets, sort, learned)}
-      end)
-
-    with {cutoff, laya} when is_map(laya) <- result || {:error, "Laya couldn't be started to score it."},
-         current when is_map(current) <-
-           (opts[:current] || current()).(&score(sets, &1, learned)) || {:error, "Couldn't score what's in use."} do
-      record(new, cutoff, laya, current, offered, learned)
-    else
-      {:error, _} = error ->
-        File.rm_rf(new)
-        error
+    with answers when is_map(answers) <-
+           candidate.(from, fn ask -> Map.new(texts, &{&1, answer(ask.(&1))}) end) ||
+             {:error, "Laya couldn't be started to score it."},
+         outcomes = outcomes(texts, learned),
+         sorted when is_map(sorted) <-
+           sorter.(fn sort -> for({text, :asked} <- outcomes, into: %{}, do: {text, sort.(text)}) end) ||
+             {:error, "The medium model couldn't be started to score it."} do
+      record(from, judge(sets, answers, sorted, learned, outcomes), offered, learned)
     end
+  end
+
+  # The medium model, open for as long as it's scored.
+  defp sorter(use) do
+    case Worker.with(fn port -> use.(&Decide.sort(port, &1)) end) do
+      {:error, _} -> nil
+      sorted -> sorted
+    end
+  end
+
+  # How `Whittle.Decide.pick/2` goes for each of `texts`, trimmed, with the
+  # `learned` rules: `:asked` when it goes as far as asking a model, which then
+  # settles it, or else `{:settled, name}`. So each is only picked once,
+  # however many ways it's scored.
+  defp outcomes(texts, learned) do
+    Map.new(texts, fn text ->
+      text = String.trim(text)
+      {me, ref} = {self(), make_ref()}
+
+      model =
+        Decide.pick(text,
+          sort: fn _ ->
+            send(me, ref)
+            nil
+          end,
+          learned: learned,
+          decider: fn _ -> :off end
+        ).model
+
+      receive do
+        ^ref -> {text, :asked}
+      after
+        0 -> {text, {:settled, model}}
+      end
+    end)
+  end
+
+  defp picked(outcomes, text, sort) do
+    text = String.trim(text)
+
+    case outcomes[text] do
+      :asked -> sort.(text)
+      {:settled, name} -> name
+    end
+  end
+
+  defp texts(rows), do: for({text, _} <- rows, uniq: true, do: String.trim(text))
+
+  @thresholds [0.5, 0.6, 0.7, 0.8, 0.9, 0.95]
+
+  @doc """
+  Scores three ways of deciding on `sets`, through the whole of
+  `Whittle.Decide.pick/2` with the `learned` rules:
+
+    * `laya`: Laya alone, given its `answers` by request (as `answer/1` has
+      them), below its cut-off left to the large model
+    * `against`: the medium model alone, given what it `sorted` by request
+    * `cascade`: Laya when it's sure (see `sure?/2`), else the medium model
+
+  Laya's cut-off and the cascade's threshold are chosen on the held-out
+  requests alone, never on the other sets. Then which is used, as `mode`:
+  whichever of `laya` and `cascade` scores at least as well as the medium
+  model, Laya alone if both do and it's right as often, or nil for neither.
+  `deferred` is how many of the requests a model was asked about went to the
+  medium model in the cascade, of how many.
+  """
+  def judge(sets, answers, sorted, learned \\ [], outcomes \\ nil) do
+    outcomes = outcomes || outcomes(texts(for {_, rows} <- sets, row <- rows, do: row), learned)
+    answers = Map.new(answers, fn {text, a} -> {String.trim(text), answer(a)} end)
+    held_out = for {"held-out", rows} <- sets, row <- rows, do: row
+    cutoff = cutoff(held_out, answers)
+
+    laya = fn r ->
+      case answers[r] do
+        %{} = a -> decision(a.choice, a.confidence, cutoff)
+        _ -> nil
+      end
+    end
+
+    cascade = fn t ->
+      fn r ->
+        case answers[r] do
+          %{} = a -> if sure?(a, t), do: decision(a.choice, 1, 0), else: sorted[r]
+          _ -> sorted[r]
+        end
+      end
+    end
+
+    threshold = threshold(held_out, cascade, learned, outcomes)
+    asked = for {text, :asked} <- outcomes, do: text
+
+    scores = %{
+      "laya" => score(sets, laya, learned, outcomes),
+      "cascade" => score(sets, cascade.(threshold), learned, outcomes),
+      "against" => score(sets, fn r -> sorted[r] end, learned, outcomes)
+    }
+
+    %{
+      "cutoff" => cutoff,
+      "threshold" => threshold,
+      "scores" => scores,
+      "deferred" => [Enum.count(asked, &(not sure?(answers[&1], threshold))), length(asked)],
+      "mode" => mode(scores)
+    }
+  end
+
+  @doc """
+  Which way of using Laya to switch on, given what each scored: one that's as
+  good as the medium model, at both helpers and none; Laya alone, the faster,
+  unless the cascade is right more often. Nil for neither.
+  """
+  def mode(%{"laya" => laya, "cascade" => cascade, "against" => against}) do
+    right = fn s -> hd(s["total"]["helpers"]) + hd(s["total"]["none"]) end
+
+    case for({way, s} <- [{"laya", laya}, {"cascade", cascade}], as_good?(s, against), do: way) do
+      [] -> nil
+      ["laya", "cascade"] -> if right.(cascade) > right.(laya), do: "cascade", else: "laya"
+      [way] -> way
+    end
+  end
+
+  defp as_good?(%{"total" => s}, %{"total" => against}),
+    do: hd(s["helpers"]) >= hd(against["helpers"]) and hd(s["none"]) >= hd(against["none"])
+
+  @doc """
+  The cascade's threshold: of #{inspect(@thresholds)}, the one at which
+  `cascade` costs least on the `held_out` requests, `{text, name}`, through
+  `Whittle.Decide.pick/2`, where a wrong helper costs #{@wrong} and one left to
+  the large model 1. The lowest of those that cost as little, as it sends
+  fewest to the medium model.
+  """
+  def threshold(held_out, cascade, learned \\ [], outcomes \\ nil) do
+    outcomes = outcomes || outcomes(texts(held_out), learned)
+
+    @thresholds
+    |> Enum.map(fn t -> {cost(held_out, cascade.(t), outcomes), t} end)
+    |> Enum.min()
+    |> elem(1)
+  end
+
+  defp cost(rows, sort, outcomes) do
+    Enum.sum_by(rows, fn {text, want} ->
+      case picked(outcomes, text, sort) do
+        ^want -> 0
+        nil -> 1
+        _ -> @wrong
+      end
+    end)
   end
 
   @doc """
@@ -508,12 +689,12 @@ defmodule Whittle.Decider do
   the `learned` rules: helpers right of those for a helper, and none right of
   those for none. The decider in use isn't asked.
   """
-  def score(sets, sort, learned \\ []) do
+  def score(sets, sort, learned \\ [], outcomes \\ nil) do
+    outcomes = outcomes || outcomes(texts(for {_, rows} <- sets, row <- rows, do: row), learned)
+
     scored =
       for {name, rows} <- sets, into: %{} do
-        got =
-          for {text, want} <- rows,
-              do: {want, Decide.pick(text, sort: sort, learned: learned, decider: fn _ -> :off end).model}
+        got = for {text, want} <- rows, do: {want, picked(outcomes, text, sort)}
 
         {helpers, none} = Enum.split_with(got, fn {want, _} -> want != nil end)
 
@@ -534,18 +715,17 @@ defmodule Whittle.Decider do
 
   @doc """
   Below what confidence it's left to the large model: the one that costs least
-  on the held-out requests, where a wrong helper costs #{@wrong} and one left
-  to none costs 1. The lowest of those that cost as little.
+  on the `held_out` requests, `{text, name}`, given Laya's `answers` by request,
+  where a wrong helper costs #{@wrong} and one left to none costs 1. The lowest
+  of those that cost as little.
   """
   def cutoff(held_out, answers) do
     for t <- [0.0 | Enum.map(6..19, &Float.round(&1 * 0.05, 2))] do
       cost =
-        Enum.sum_by(held_out, fn i ->
-          want = if i.label == "none", do: nil, else: i.label
-
-          case answers[i.text] do
-            {:ok, choice, confidence} ->
-              case decision(choice, confidence, t) do
+        Enum.sum_by(held_out, fn {text, want} ->
+          case answer(answers[String.trim(text)]) do
+            %{} = a ->
+              case decision(a.choice, a.confidence, t) do
                 ^want -> 0
                 nil -> 1
                 _ -> @wrong
@@ -576,84 +756,130 @@ defmodule Whittle.Decider do
     end
   end
 
-  # What's in use now: the Laya taught before, or the medium model.
-  defp current do
-    case {using(), engine()} do
-      {"laya", %{} = e} ->
-        cutoff = taught()["cutoff"] || 0
+  @doc """
+  Scores the Laya taught here again, as teaching ends, without teaching it:
+  on the requests written before and the rules learned before. It's the one in
+  use, or else the last one taught, kept though it scored lower. Takes the
+  options `teach/1` does for scoring, and `:say` and `:ready`.
+  """
+  def rescore(opts \\ []) do
+    say = opts[:say] || fn _ -> :ok end
+    offered = Decide.offered()
+    from = Enum.find([model_dir(), kept_dir()], &File.exists?(Path.join(&1, "rl_agent_config.json")))
 
-        fn use ->
-          use.(fn r ->
-            case ask({:laya, e}, r) do
-              {:ok, choice, confidence} -> decision(choice, confidence, cutoff)
-              _ -> nil
-            end
-          end)
-        end
+    with :ok <- (set_up?() && :ok) || {:error, "The decider isn't set up. Run: whittle setup decider"},
+         :ok <- (from && :ok) || {:error, "There's no Laya taught here to score. Run: whittle decider teach"},
+         :ok <- (opts[:ready] || (&ready/0)).() do
+      if stale?() or (from == kept_dir() and (last() || %{})["fingerprint"] != fingerprint(offered)),
+        do: say.("The models changed since it was taught, so it may score lower than it would taught again.")
 
-      _ ->
-        fn use ->
-          case Worker.with(fn port -> use.(&Decide.sort(port, &1)) end) do
-            {:error, _} -> nil
-            scored -> scored
-          end
-        end
+      say.("Scoring the Laya taught here, alone and in a cascade, against the medium model…")
+      gate(Data.items(offered), offered, from, Rules.of(), opts)
     end
   end
 
-  defp record(new, cutoff, laya, current, offered, learned) do
-    {l, c} = {laya["total"], current["total"]}
-    passed = hd(l["helpers"]) >= hd(c["helpers"]) and hd(l["none"]) >= hd(c["none"])
+  # Where one that scored lower is kept, to be scored again.
+  defp kept_dir, do: Path.join(dir(), "kept")
 
-    record = %{
-      "date" => Date.to_iso8601(Date.utc_today()),
-      "fingerprint" => fingerprint(offered),
-      "cutoff" => cutoff,
-      "scores" => %{"laya" => laya, "against" => current},
-      "against" => against(),
-      "learned" => Enum.sum_by(learned, &length(elem(&1, 1))),
-      "passed" => passed
-    }
+  defp record(from, result, offered, learned) do
+    record =
+      Map.merge(result, %{
+        "date" => Date.to_iso8601(Date.utc_today()),
+        "fingerprint" => fingerprint(offered),
+        "against" => "the medium model",
+        "learned" => Enum.sum_by(learned, &length(elem(&1, 1))),
+        "passed" => result["mode"] != nil
+      })
 
+    # When it's scored again, it was taught when it was.
+    record = if from == Path.join(dir(), "new"), do: record, else: Map.put(record, "date", taught_on(from, record))
     Models.write_json(last_file(), record)
+    File.rm_rf(Path.join(from, "checkpoint_latest"))
 
-    if passed do
-      stop()
-      File.rm_rf!(model_dir())
-      File.rm_rf(Path.join(new, "checkpoint_latest"))
-      File.rename!(new, model_dir())
-      Models.write_json(record_file(), record)
+    cond do
+      record["passed"] ->
+        if from != model_dir() do
+          stop()
+          File.rm_rf!(model_dir())
+          File.rename!(from, model_dir())
+        end
 
-      cond do
-        using() == "systemone" ->
-          {:ok, said_scores(record) <> "\nIt's kept, but the server you set still decides. To use it: whittle decider laya"}
+        File.rm_rf(kept_dir())
+        Models.write_json(record_file(), record)
 
-        settings()["off"] == true ->
-          {:ok, said_scores(record) <> "\nTaught; still off (whittle decider laya to use it)."}
+        cond do
+          using() == "systemone" ->
+            {:ok, said_scores(record) <> "\nIt's kept, but the server you set still decides. To use it: whittle decider laya"}
 
-        true ->
-          with {:ok, _} <- on(), do: {:ok, said_scores(record) <> "\nLaya decides from now on."}
-      end
-    else
-      File.rm_rf(new)
-      {:ok, said_scores(record) <> "\nIt scored lower, so #{against()} still decides. Nothing changed."}
+          settings()["off"] == true ->
+            {:ok, said_scores(record) <> "\nTaught; still off (whittle decider laya to use it)."}
+
+          true ->
+            with {:ok, _} <- on(), do: {:ok, said_scores(record) <> "\nLaya decides from now on, #{way(record)}."}
+        end
+
+      from == model_dir() ->
+        stop()
+        keep(from)
+
+        {:ok,
+         said_scores(record) <>
+           "\nIt scored lower, so the medium model decides from now on. To score it again: whittle decider score"}
+
+      true ->
+        deciding = deciding()
+        keep(from)
+        {:ok, said_scores(record) <> "\nIt scored lower, so #{deciding} still decides. Nothing changed."}
     end
   end
+
+  # Kept, though it scored lower, to be scored again.
+  defp keep(from) do
+    if from != kept_dir() do
+      File.rm_rf!(kept_dir())
+      File.rename!(from, kept_dir())
+    end
+  end
+
+  defp taught_on(from, record) do
+    was = if from == model_dir(), do: taught(), else: last()
+    (was || %{})["date"] || record["date"]
+  end
+
+  defp deciding do
+    case using() do
+      "laya" -> "the Laya in use"
+      "systemone" -> "the server you set"
+      _ -> "the medium model"
+    end
+  end
+
+  # How it's used, in a few words.
+  defp way(%{"mode" => "cascade", "threshold" => t}), do: "in a cascade: when it's at least #{t} sure, else the medium model"
+  defp way(_), do: "alone"
 
   ## Saying it
 
   @doc "Its scores, for someone to read."
-  def said_scores(%{"scores" => %{"laya" => laya, "against" => against}} = r) do
-    width = String.length(r["against"]) + 2
+  def said_scores(%{"scores" => %{"laya" => laya, "against" => against} = scores} = r) do
+    cascade = if scores["cascade"], do: [{"Cascade at #{r["threshold"]}", scores["cascade"]}], else: []
+    whos = [{"Laya alone", laya}] ++ cascade ++ [{String.capitalize(r["against"]), against}]
+    width = (whos |> Enum.map(&String.length(elem(&1, 0))) |> Enum.max()) + 2
 
     rows =
-      for {who, s} <- [{"Laya", laya}, {String.capitalize(r["against"]), against}] do
+      for {who, s} <- whos do
         sets = for set <- ["held-out", "none", "fresh"], s[set], do: "#{set} #{shown(s[set])}"
         "  #{String.pad_trailing(who, width)}#{shown(s["total"])}  (#{Enum.join(sets, "; ")})"
       end
 
+    deferred =
+      case r["deferred"] do
+        [n, of] -> ["In the cascade, #{n} of the #{of} requests a model was asked about went to the medium model."]
+        _ -> []
+      end
+
     learned = if (r["learned"] || 0) > 0, do: " and #{r["learned"]} learned ones", else: ""
-    Enum.join(["With the rules#{learned}, on the same requests (taught #{r["date"]}):" | rows], "\n")
+    Enum.join(["With the rules#{learned}, on the same requests (taught #{r["date"]}):" | rows] ++ deferred, "\n")
   end
 
   defp shown(%{"helpers" => [h, ho], "none" => [n, no]}), do: "helpers #{h} of #{ho}, none #{n} of #{no}"
@@ -671,10 +897,11 @@ defmodule Whittle.Decider do
         {false, "Not set up. The medium model decides. #{@sizes}", "whittle setup decider"}
 
       using() == "laya" and stale?() ->
-        {false, "Laya, taught #{taught["date"]}, in use but out of date: the models changed since", "whittle decider teach"}
+        {false, "Laya, taught #{taught["date"]}, in use #{way(taught)}, but out of date: the models changed since",
+         "whittle decider teach"}
 
       using() == "laya" ->
-        {true, "Laya, taught #{taught["date"]}, in use", nil}
+        {true, "Laya, taught #{taught["date"]}, in use #{way(taught)}", nil}
 
       last && last["passed"] == false ->
         {false, "Kept off: Laya scored lower than #{last["against"]} on #{last["date"]}", "whittle decider teach"}
@@ -707,6 +934,8 @@ defmodule Whittle.Decider do
         "Decider: #{detail}." <> if(next, do: "\nNext: #{next}", else: ""),
         last() && said_scores(last()),
         learned(),
+        Enum.any?([model_dir(), kept_dir()], &File.exists?(Path.join(&1, "rl_agent_config.json"))) &&
+          "To score the Laya taught here again, without teaching it: whittle decider score",
         "To change it: whittle decider laya, whittle decider systemone --at URL [--key-from FILE], or whittle decider off"
       ]
       |> Enum.filter(&is_binary/1),
