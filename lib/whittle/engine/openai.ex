@@ -134,12 +134,15 @@ defmodule Whittle.Engine.OpenAI do
   end
 
   @doc """
-  The same, for an answer as it's written. `said` is given each part, as
-  `{:text, words}`, or `{:thought, words}` from a model that thinks first.
+  The same, for an answer as it's written, also without thinking first. `said`
+  is given each part, as `{:text, words}`, or `{:thought, words}` from a model
+  that thinks all the same.
   Returns `{:ok, %{text: all_it_wrote, calls: tool_calls}}`, each call put
   together from its parts as `%{id, name, arguments}`, or `{:error, why}`.
   """
   def stream(url, body, req, said) do
+    body = Map.merge(%{chat_template_kwargs: %{enable_thinking: false}}, body)
+
     into = fn {:data, data}, {r, resp} ->
       if resp.status == 200 do
         [rest | lines] = (Req.Response.get_private(resp, :rest, "") <> data) |> String.split("\n") |> Enum.reverse()
@@ -189,8 +192,9 @@ defmodule Whittle.Engine.OpenAI do
   defp part("data: " <> json) do
     case JSON.decode(json) do
       {:ok, %{"choices" => [%{"delta" => delta} | _]}} ->
+        # Thoughts are `reasoning_content` from most servers, `reasoning` from mlx_lm.server.
         words =
-          for {key, kind} <- [{"reasoning_content", :thought}, {"content", :text}],
+          for {key, kind} <- [{"reasoning_content", :thought}, {"reasoning", :thought}, {"content", :text}],
               text = delta[key],
               is_binary(text) and text != "",
               do: {kind, text}

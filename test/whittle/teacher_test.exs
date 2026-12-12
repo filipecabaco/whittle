@@ -289,6 +289,7 @@ defmodule Whittle.TeacherTest do
     me = self()
     assert {:ok, %{text: "Hello", calls: []}} = Teacher.stream([%{role: "user", content: "hi"}], &send(me, &1))
     assert_received {:thought, "hmm"}
+    assert_received {:thought, "so"}
     assert_received {:text, "Hel"}
     assert_received {:text, "lo"}
   end
@@ -316,10 +317,18 @@ defmodule Whittle.TeacherTest do
 
     def call(conn, _) do
       {:ok, body, conn} = read_body(conn)
-      %{"stream" => true, "model" => "big"} = JSON.decode!(body)
+      # Told to write enough, and not to think first: mlx_lm.server stops at 512 tokens otherwise.
+      %{"stream" => true, "model" => "big", "max_tokens" => most, "chat_template_kwargs" => %{"enable_thinking" => false}} =
+        JSON.decode!(body)
+
+      true = most > 512
       conn = conn |> put_resp_content_type("text/event-stream") |> send_chunked(200)
       part = &"data: #{JSON.encode!(%{choices: [%{delta: &1}]})}\n\n"
-      all = part.(%{reasoning_content: "hmm"}) <> part.(%{content: "Hel"}) <> part.(%{content: "lo"}) <> "data: [DONE]\n\n"
+      # Most servers say thoughts as reasoning_content, mlx_lm.server as reasoning.
+      all =
+        part.(%{reasoning_content: "hmm"}) <>
+          part.(%{reasoning: "so"}) <> part.(%{content: "Hel"}) <> part.(%{content: "lo"}) <> "data: [DONE]\n\n"
+
       {a, b} = String.split_at(all, 30)
       {:ok, conn} = chunk(conn, a)
       {:ok, conn} = chunk(conn, b)

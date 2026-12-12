@@ -205,7 +205,9 @@ defmodule Whittle.ACP do
 
       turn ->
         if why != :normal, do: update(s, turn.session, text("Something went wrong."))
-        result(s, turn.id, %{stopReason: "end_turn"})
+        # The app shows what was said; one that reads the result, as `whittle mcp` does, sees it broke.
+        broke = if why != :normal, do: %{_meta: %{"whittle/broke" => true}}, else: %{}
+        result(s, turn.id, Map.put(broke, :stopReason, "end_turn"))
         s = if why == :normal, do: kept(s, turn), else: unrun(s, turn)
         over(s, pid)
     end

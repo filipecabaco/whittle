@@ -1,7 +1,8 @@
 defmodule Whittle.Engine.Served do
   @moduledoc """
   The model servers Whittle starts, by address: started when first wanted, and
-  closed after 15 idle minutes, or when Whittle stops. Only a server that's
+  closed after 15 idle minutes, or when Whittle stops. A request to one that
+  it logs counts, even one that didn't come through Whittle. Only a server that's
   Whittle's is used: one at that address that isn't is someone else's, and is
   sent nothing. See `Whittle.Engine`.
 
@@ -180,6 +181,12 @@ defmodule Whittle.Engine.Served do
   def handle_info(:tick, s) do
     Process.send_after(self(), :tick, 60_000)
     {:noreply, closed(s, fn {_, e} -> now() - e.used > @idle end)}
+  end
+
+  # What it logs says when it was last asked, by Whittle or by anything else using its address.
+  def handle_info({port, {:data, said}}, s) when is_port(port) do
+    asked = is_binary(said) and said =~ ~r{POST /\S*completions}
+    {:noreply, Map.new(s, fn {url, e} -> {url, if(asked and e.port == port, do: %{e | used: now()}, else: e)} end)}
   end
 
   def handle_info({port, {:exit_status, _}}, s), do: {:noreply, Map.reject(s, fn {_, e} -> e.port == port end)}

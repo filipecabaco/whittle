@@ -95,6 +95,8 @@ defmodule Whittle.Engine do
 
     engine =
       %{"kind" => kind, "model" => opts[:model], "at" => opts[:at], "port" => opts[:port], "key_from" => key_from}
+      # Where it was downloaded to, as Whittle may later be started with another cache.
+      |> Map.put("hub", if(kind == "mlx", do: hub(opts[:model])))
       |> Map.reject(fn {_, v} -> v in [nil, ""] end)
 
     cond do
@@ -193,8 +195,8 @@ defmodule Whittle.Engine do
   defp key_file(_), do: "engine-key"
 
   @doc """
-  What's added to a server's environment when Whittle starts it: its key, and
-  for Laya, which checkpoint it serves. Without `LAYA_EXTRA_MODELS` it would
+  What's added to a server's environment when Whittle starts it: its key, for
+  mlx, the cache its model is in, and for Laya, which checkpoint it serves. Without `LAYA_EXTRA_MODELS` it would
   load every checkpoint it comes with, and serve one Whittle didn't teach.
   """
   def env(%{"kind" => "llama.cpp"}), do: [{~c"LLAMA_API_KEY", String.to_charlist(key())}]
@@ -214,7 +216,31 @@ defmodule Whittle.Engine do
         do: {String.to_charlist(k), String.to_charlist(v)}
   end
 
+  # mlx_lm.server is offline, so it's told which cache has its model.
+  def env(%{"kind" => "mlx", "model" => model} = e) do
+    case hub(model, e["hub"]) do
+      nil -> []
+      hub -> [{~c"HF_HUB_CACHE", String.to_charlist(hub)}]
+    end
+  end
+
   def env(_), do: []
+
+  @doc "Hugging Face's cache on this Mac, found as `huggingface_hub` finds it."
+  def hub do
+    set = fn name -> if (v = System.get_env(name)) not in [nil, ""], do: v end
+
+    set.("HF_HUB_CACHE") ||
+      Path.join(set.("HF_HOME") || Path.join(set.("XDG_CACHE_HOME") || Path.expand("~/.cache"), "huggingface"), "hub")
+  end
+
+  @doc "The cache with `model` in it: `hub/0`, else `seen`, where it was before. Nil if neither has it."
+  def hub(model, seen \\ nil) do
+    Enum.find([hub(), seen], fn dir ->
+      is_binary(dir) and is_binary(model) and
+        File.dir?(Path.join([dir, "models--" <> String.replace(model, "/", "--"), "snapshots"]))
+    end)
+  end
 
   @doc "What a request to it carries: Whittle's key for one it starts, or the one in `key_from`."
   def auth(engine) do
@@ -344,15 +370,20 @@ defmodule Whittle.Engine do
   @doc """
   Your processes, in any Whittle, that started a model server at `port`:
   `until_closed.sh` running `serve.sh PORT`. The server is their child while it
-  loads and runs.
+  loads and runs. Each packed Whittle has its own `priv/` folder, so where
+  `until_closed.sh` is doesn't matter, only that it's what runs, as
+  `Whittle.Host` starts it, with Whittle's `serve.sh` and that port.
   """
   def launched(port, table \\ processes()) do
     me = "#{File.stat!(System.user_home!()).uid}"
     launcher = launcher(port)
-    for {pid, p} <- table, p.uid == me, String.contains?(p.command, launcher), do: pid
+    for {pid, p} <- table, p.uid == me, p.command =~ launcher, do: pid
   end
 
-  defp launcher(port), do: "#{Path.join(Models.priv(), "until_closed.sh")} none #{serve_sh()} #{port} "
+  defp launcher(port) do
+    serve = Regex.escape(Whittle.Host.in_priv(serve_sh()))
+    ~r{\A/bin/(?:ba)?sh /.*/priv/until_closed\.sh none #{serve} #{port} }
+  end
 
   @doc "What starts a model server. Tests put something harmless here, so no real one is started."
   def serve_sh, do: Application.get_env(:whittle, :serve_sh, Path.join(Models.priv(), "engine/serve.sh"))
@@ -371,7 +402,7 @@ defmodule Whittle.Engine do
     for {pid, p} <- table,
         p.ppid in launchers,
         table[p.ppid].ppid not in launchers,
-        not String.contains?(p.command, launcher) do
+        not (p.command =~ launcher) do
       # It leads its own process group, so whatever it started goes too.
       System.cmd("/bin/kill", ["-TERM", "--", "-#{pid}"], stderr_to_stdout: true)
       pid

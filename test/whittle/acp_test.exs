@@ -69,12 +69,13 @@ defmodule Whittle.ACPTest do
                       "params" => %{"sessionId" => ^id, "update" => %{"content" => %{"text" => "café “hi”"}}}
                     }}
 
-    assert_receive {:sent, %{"id" => 2, "result" => %{"stopReason" => "end_turn"}}}
+    assert_receive {:sent, %{"id" => 2, "result" => %{"stopReason" => "end_turn"} = done}}
+    refute is_map_key(done, "_meta")
     assert s.turns == %{}
     {s, id} = session(start(fn _, _ -> exit(:broke) end))
     s |> prompt(id, "x") |> settle()
     assert_receive {:sent, %{"params" => %{"update" => %{"content" => %{"text" => "Something went wrong."}}}}}
-    assert_receive {:sent, %{"id" => 2, "result" => %{"stopReason" => "end_turn"}}}
+    assert_receive {:sent, %{"id" => 2, "result" => %{"stopReason" => "end_turn", "_meta" => %{"whittle/broke" => true}}}}
   end
 
   test "one thing at a time, and it can be stopped" do

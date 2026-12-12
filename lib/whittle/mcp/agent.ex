@@ -194,6 +194,7 @@ defmodule Whittle.MCP.Agent do
 
     case done do
       %{"result" => %{"stopReason" => "cancelled"}} -> {:error, "It was stopped."}
+      %{"result" => %{"_meta" => %{"whittle/broke" => true}}} -> {:error, "Something went wrong in the local agent."}
       %{"result" => _} -> {:ok, String.trim(text), %{by: by, answer: String.trim(text), did: tools}}
       %{"error" => %{"message" => why}} -> {:error, why}
     end

@@ -70,6 +70,13 @@ defmodule Whittle.MCPAgentTest do
     assert_receive :gone, 2000
   end
 
+  test "when it breaks, it's an error, not an answer", %{work: work} do
+    Whittle.FakeLarge.start()
+    task = %{"task" => "refactor the parser", "folder" => work, "model" => "large"}
+    # local_agent's {:error, _} is isError: true over MCP.
+    assert {:error, "Something went wrong" <> _} = run(task, io(false), large: fn _, _ -> exit(:broke) end)
+  end
+
   test "a small model's change only happens if the person agrees", %{dir: dir, work: work} do
     places = Path.join([dir, "home", "places.json"])
     task = %{"task" => "keep track of the time in tokyo", "folder" => work, "model" => "timezone"}

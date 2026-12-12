@@ -249,10 +249,7 @@ defmodule Whittle.Setup do
       "#{@large} is already downloaded. Have it be the large model, which takes what no small one does? It runs on MLX, started when it's wanted. [y/N] "
 
   @doc "Whether a model is in Hugging Face's cache on this Mac."
-  def cached?(model) do
-    hub = System.get_env("HF_HUB_CACHE") || Path.join(System.get_env("HF_HOME") || Path.expand("~/.cache/huggingface"), "hub")
-    File.dir?(Path.join([hub, "models--" <> String.replace(model, "/", "--"), "snapshots"]))
-  end
+  def cached?(model), do: Engine.hub(model) != nil
 
   defp question(size), do: "Download the #{size} model (#{size(size)})? #{@for[size]} [y/N] "
 

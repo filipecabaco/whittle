@@ -154,6 +154,9 @@ defmodule Whittle.Teacher do
     end
   end
 
+  # The most an answer that streams may be, in tokens: a long one, with tool calls.
+  @stream_most 8192
+
   @doc "Its answer to `messages`. Options: `:model`, `:temperature`, `:most` and `:wait`."
   def ask(messages, opts \\ []) do
     {:ok, url, engine} = up(opts[:model])
@@ -170,7 +173,8 @@ defmodule Whittle.Teacher do
   """
   def stream(messages, said, tools \\ [], model \\ nil) do
     with {:ok, url, engine} <- up(model) do
-      body = %{model: name(url, engine), messages: messages}
+      # Servers stop at a few hundred words unless told more: mlx_lm.server at 512.
+      body = %{model: name(url, engine), messages: messages, max_tokens: @stream_most}
       tools = if tools?(model), do: tools, else: []
 
       case OpenAI.stream(url, if(tools == [], do: body, else: Map.put(body, :tools, tools)), Engine.auth(engine), said) do

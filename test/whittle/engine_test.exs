@@ -205,4 +205,62 @@ defmodule Whittle.EngineTest do
     assert {:ok, %{"said" => "mine"}} = Worker.call(port, "ping", %{}, fn e -> flunk("not this job's: #{inspect(e)}") end)
     Port.close(port)
   end
+
+  test "a model server another Whittle of yours started is known by what started it, wherever its priv is" do
+    me = "#{File.stat!(System.user_home!()).uid}"
+    serve = Whittle.Host.in_priv(Engine.serve_sh())
+    launcher = &"/bin/bash /var/folders/x/T/ampoule-#{&1}/whittle/priv/until_closed.sh none #{serve} 8093 /py -m mlx_lm.server"
+
+    table = %{
+      # Two Whittles, each with priv in a folder of its own.
+      10 => %{ppid: 1, uid: me, command: launcher.(111)},
+      11 => %{ppid: 1, uid: me, command: launcher.(222)},
+      # Someone else's, another port, and one that only mentions it.
+      12 => %{ppid: 1, uid: "0", command: launcher.(333)},
+      13 => %{ppid: 1, uid: me, command: String.replace(launcher.(444), " 8093 ", " 8094 ")},
+      14 => %{ppid: 1, uid: me, command: "grep " <> launcher.(555)},
+      15 => %{ppid: 1, uid: me, command: "/bin/bash /tmp/until_closed.sh none #{serve} 8093 x"}
+    }
+
+    assert Enum.sort(Engine.launched(8093, table)) == [10, 11]
+  end
+
+  test "mlx is told the cache its model was downloaded to, even when Whittle's is another" do
+    dir = Path.join(System.tmp_dir!(), "hub #{System.unique_integer([:positive])}")
+    on_exit(fn -> File.rm_rf!(dir) end)
+    model = "org/m-MLX"
+    snapshots = Path.join([dir, "first/hub/models--org--m-MLX/snapshots"])
+    File.mkdir_p!(snapshots)
+
+    Whittle.TestEnv.put(%{"HF_HOME" => Path.join(dir, "first"), "HF_HUB_CACHE" => ""})
+    assert {:ok, engine} = Engine.build("mlx", model: model, port: 8093)
+    assert engine["hub"] == Path.join(dir, "first/hub")
+    assert Engine.env(engine) == [{~c"HF_HUB_CACHE", String.to_charlist(engine["hub"])}]
+
+    # Started from somewhere with another cache, it still finds it.
+    Whittle.TestEnv.put(%{"HF_HOME" => Path.join(dir, "second")})
+    assert Engine.env(engine) == [{~c"HF_HUB_CACHE", String.to_charlist(Path.join(dir, "first/hub"))}]
+    assert Engine.env(Map.delete(engine, "hub")) == []
+
+    # XDG_CACHE_HOME counts, as it does for huggingface_hub.
+    System.delete_env("HF_HOME")
+    Whittle.TestEnv.put(%{"XDG_CACHE_HOME" => dir})
+    File.mkdir_p!(Path.join(dir, "huggingface/hub/models--org--m-MLX/snapshots"))
+    assert Engine.hub() == Path.join(dir, "huggingface/hub")
+    assert Engine.hub(model) == Engine.hub()
+  end
+
+  test "a request a model server logs counts as use, whoever sent it" do
+    port = Port.open({:spawn_executable, "/bin/cat"}, [:binary])
+    on_exit(fn -> Whittle.Host.close(port) end)
+    long_ago = System.monotonic_time(:millisecond) - 3_600_000
+    s = %{"http://127.0.0.1:8093/v1" => %{port: port, used: long_ago, large: true}}
+
+    {:noreply, same} = Engine.Served.handle_info({port, {:data, "INFO loading\n"}}, s)
+    assert same == s
+
+    said = ~s(127.0.0.1 - - [12/Dec/2026 10:00:00] "POST /v1/chat/completions HTTP/1.1" 200 -\n)
+    {:noreply, used} = Engine.Served.handle_info({port, {:data, said}}, s)
+    assert used["http://127.0.0.1:8093/v1"].used > long_ago
+  end
 end
