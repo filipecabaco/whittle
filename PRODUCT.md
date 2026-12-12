@@ -51,7 +51,7 @@ It decides per request which size is enough, says why, and checks every answer i
 
 - The starter set and their scores: `models/*/model.json`, shared like any other model and offered by `whittle setup`, shown by `whittle list` once added (`lib/whittle/decide.ex`). Whittle has no models of its own.
 - Shared models: `docs/index.json`.
-- Measured numbers in README.md and the site: routing (15 of 20 right, 1 wrong, 18 of 20 left alone), the ladder experiment (tiny got 16, 8 and 9 right against medium's 20, 14 and 14).
+- Measured numbers in README.md (the site shows no figures, only real commands and output): routing (15 of 20 right, 1 wrong, 18 of 20 left alone), the ladder experiment (tiny got 16, 8 and 9 right against medium's 20, 14 and 14).
 - Real command output, captured on 2026-12-11 from this repository: `whittle run --why` and `whittle run` for timezone, to-json, triage and plain.
 - No testimonials, users, customers, download counts or benchmarks beyond the above. Don't invent any.
 

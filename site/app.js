@@ -1,29 +1,19 @@
 // The examples, light or dark, search, copy buttons, and the newest list of shared models.
 // Without it the page still has everything: every example is shown, one under another.
 
-// Examples: choosing a request shaves off the sizes it didn't need.
-const sizes = ["none", "tiny", "medium", "large"];
+// Examples: choosing a request shows how it was routed.
 const bench = document.querySelector("[data-bench]");
 
 if (bench) {
   const asks = [...bench.querySelectorAll(".ask")];
   const takes = [...bench.querySelectorAll(".take")];
-  const rungs = [...bench.querySelectorAll(".rung")];
 
   const choose = (i, focus) => {
-    const need = sizes.indexOf(asks[i].dataset.need);
     asks.forEach((a, j) => {
       a.setAttribute("aria-selected", String(i === j));
       a.tabIndex = i === j ? 0 : -1;
     });
     takes.forEach((t, j) => (t.hidden = i !== j));
-    rungs.forEach((r) => {
-      const at = sizes.indexOf(r.dataset.size);
-      r.classList.toggle("is-under", at < need);
-      r.classList.toggle("is-took", at === need);
-      r.classList.toggle("is-over", at > need);
-      r.querySelector(".rung-state").textContent = at === need ? "takes it" : at > need ? "not needed" : "";
-    });
     if (focus) asks[i].focus();
   };
 
@@ -59,7 +49,6 @@ if (themeButton) {
 // Shared models
 const gallery = document.getElementById("gallery");
 const q = document.getElementById("q");
-const found = document.getElementById("found");
 const none = document.getElementById("none");
 
 function filter() {
@@ -70,7 +59,6 @@ function filter() {
     card.hidden = !hit;
     if (hit) shown++;
   }
-  found.textContent = words.length ? `${shown} found` : `${gallery.children.length} shared`;
   none.hidden = shown > 0;
 }
 

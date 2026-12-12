@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Whittle: small models for small jobs, on your Mac</title>
-  <meta name="description" content="Whittle answers what doesn't need a large model with a program, a 0.8B model or a 4B model on your Mac, offline, and hands the rest to a large model it starts when it's wanted.">
+  <title>Whittle: a harness for local AI, on your Mac</title>
+  <meta name="description" content="Whittle is a harness for local AI. Its agents are models of every size, tiny to large, each tuned on your Mac for its own job, and they get better as you use them.">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#F5EEDF" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#17130F" media="(prefers-color-scheme: dark)">
@@ -14,8 +14,8 @@
   <link rel="apple-touch-icon" href="assets/brand/apple-touch-icon.png">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Whittle">
-  <meta property="og:title" content="Whittle: small models for small jobs">
-  <meta property="og:description" content="A macOS command that answers small requests with small offline models, and hands the rest to a large model it starts when it's wanted.">
+  <meta property="og:title" content="Whittle: a harness for local AI">
+  <meta property="og:description" content="Agents of every size, tiny to large, each tuned on your Mac for its own job, that get better as you use them.">
   <meta property="og:url" content="https://filipecabaco.github.io/whittle/">
   <meta property="og:image" content="https://filipecabaco.github.io/whittle/assets/og.png">
   <meta property="og:image:width" content="1200">
@@ -37,11 +37,11 @@
       <svg class="logo" viewBox="0 -2 81 19" aria-hidden="true"><path class="logo-mark" d="M0 0H10L17 7V17H0Z"/><path class="logo-chip" d="M11.6 -1.6H18.6V5.4Z"/><g transform="translate(24 0)"><path d="M0 5H2.6V14.4H4.6V8H7.2V14.4H9.2V5H11.8V14.4L9.2 17H2.6L0 14.4Z"/><path d="M13.3 2.6L15.9 0V17H13.3Z"/><path d="M15.9 5H19.3L21.9 7.6V17H19.3V7.6H15.9Z"/><path d="M23.4 5H26V17H23.4Z"/><path d="M24.7 0.2L26.3 1.8L24.7 3.4L23.1 1.8Z"/><path d="M28.7 2.6L31.3 0V14.4H33.9V17H31.3L28.7 14.4Z"/><path d="M36.6 2.6L39.2 0V14.4H41.8V17H39.2L36.6 14.4Z"/><path d="M27.5 5H41.8V7.6H27.5Z"/><path d="M43.3 2.6L45.9 0V17H43.3Z"/><path fill-rule="evenodd" d="M47.4 7.6L50 5H53.4L56 7.6V12H50V14.4H56V17H50L47.4 14.4Z M50 7.6H53.4V9.6H50Z"/></g></svg>
     </a>
     <nav aria-label="Sections">
-      <a href="#picks">How it picks</a>
-      <a href="#models">Models</a>
-      <a href="#integrations">Integrations</a>
-      <a href="#engines">Engines</a>
-      <a href="#sharing">Sharing</a>
+      <a href="#routing">Routing</a>
+      <a href="#better">Getting better</a>
+      <a href="#models">Agents</a>
+      <a href="#make">Make and share</a>
+      <a href="#connect">Connect</a>
     </nav>
     <div class="nav-end">
       <button class="theme" type="button" aria-label="Switch between light and dark" title="Light or dark">
@@ -54,33 +54,26 @@
   <main id="main">
     <section class="hero" id="top">
       <div class="hero-copy">
-        <h1>Small models for small jobs.</h1>
-        <p class="lede">The time in Tokyo, which containers are up, text into JSON: most of what you ask an agent doesn't need a large model. Whittle answers it on your Mac with a program, a 0.8B model or a 4B one, offline, and hands the rest to a large model it starts when it's wanted.</p>
+        <h1>A harness for local AI.</h1>
+        <p class="lede">Whittle's agents are models of every size, tiny to large, each tuned on your Mac for its own job. A request goes to the smallest one that does it, every answer is checked before you see it, and they get better as you use them.</p>
         <div class="cta">
           <a class="button" href="#install">Get started</a>
-          <a class="button quiet" href="#models">See the <%= @count %> models</a>
+          <a class="button quiet" href="#models">See the starter agents</a>
         </div>
-        <p class="fine">macOS on Apple silicon. Models run with the network off.</p>
+        <p class="fine">macOS on Apple silicon. Models run with the network off. Whittle ships no models: they're shared through an index.</p>
       </div>
 
       <div class="bench" data-bench>
-        <p class="bench-title" id="bench-title">Six requests, as Whittle answered them</p>
+        <p class="bench-title" id="bench-title">Requests, as Whittle routed them</p>
         <div class="asks" role="tablist" aria-labelledby="bench-title">
           <%= for {e, i} <- Enum.with_index(@examples) do %>
-          <button class="ask" type="button" role="tab" id="ask-<%= i %>" aria-controls="take-<%= i %>" aria-selected="<%= i == 0 %>" tabindex="<%= if i == 0, do: 0, else: -1 %>" data-need="<%= e.needs %>"><%= Site.h(e.request) %></button>
+          <button class="ask" type="button" role="tab" id="ask-<%= i %>" aria-controls="take-<%= i %>" aria-selected="<%= i == 0 %>" tabindex="<%= if i == 0, do: 0, else: -1 %>"><%= Site.h(e.request) %></button>
           <% end %>
         </div>
 
-        <ol class="rail" aria-label="The sizes Whittle can use, least work first">
-          <li class="rung" data-size="none"><span class="rung-name">Program</span><span class="rung-size">no model</span><span class="bar"><i></i></span><span class="rung-state"></span></li>
-          <li class="rung" data-size="tiny"><span class="rung-name">Tiny</span><span class="rung-size">0.8B</span><span class="bar"><i></i></span><span class="rung-state"></span></li>
-          <li class="rung" data-size="medium"><span class="rung-name">Medium</span><span class="rung-size">4B</span><span class="bar"><i></i></span><span class="rung-state"></span></li>
-          <li class="rung" data-size="large"><span class="rung-name">Large</span><span class="rung-size">yours</span><span class="bar"><i></i></span><span class="rung-state"></span></li>
-        </ol>
-
         <div class="takes">
           <%= for {e, i} <- Enum.with_index(@examples) do %>
-          <div class="take" role="tabpanel" id="take-<%= i %>" aria-labelledby="ask-<%= i %>" data-need="<%= e.needs %>"<%= if i > 0, do: " hidden" %>>
+          <div class="take" role="tabpanel" id="take-<%= i %>" aria-labelledby="ask-<%= i %>"<%= if i > 0, do: " hidden" %>>
             <p class="said"><span class="prompt" aria-hidden="true">$</span> whittle run "<%= Site.h(e.request) %>" --why</p>
             <p class="why"><%= Site.h(e.why) %></p>
             <p class="took"><span class="took-label">Taken by</span> <code><%= Site.h(e.model || "none") %></code> <span class="took-size"><%= Site.needs(e.needs) %></span></p>
@@ -91,46 +84,69 @@
       </div>
     </section>
 
-    <section id="picks" class="band cut">
+    <section id="routing" class="band cut">
       <div class="wrap split">
         <div class="head">
-          <h2>The least work that answers it.</h2>
-          <p>Every model says what it needs to run. <code>whittle run --why</code> says which would take a request, and why. It isn't a language model: it compares the request with the ones each model is known to handle.</p>
+          <h2>Each request finds its agent.</h2>
+          <p>The harness tries four things in order, and the first that's sure settles it. <code>whittle run "REQUEST" --why</code> says which agent would take a request, and why, without running it.</p>
         </div>
         <ol class="rules">
-          <li><h3>Plain from the words</h3><p>Rules settle it, however long the request. "In plain words:", "as json", a time in another place.</p></li>
-          <li><h3>Short, but not plain</h3><p>The 4B model sorts it, in about half a second. It has to say the same twice. Or Laya, a small decision model, once <code>whittle decider teach</code> shows it does as well.</p></li>
-          <li><h3>Anything else</h3><p>Left to the large model. A wrong answer costs more than a slow one.</p></li>
+          <li>
+            <h3>The model's own rules</h3>
+            <p>Each model declares in its <code>model.json</code>, under <code>route.plainly</code>, the words that leave no doubt. Words only, never a pattern, as a shared model isn't trusted. <code>{place}</code>, <code>{time}</code> and <code>{address}</code> are found by Whittle itself. A request that sounds like work on code is never plain, and when two models' rules match, the rules settle nothing.</p>
+            <pre class="code">"route": {"plainly": [[["what time", "time is it"], ["{place}"]]]}</pre>
+          </li>
+          <li>
+            <h3>Rules learned here</h3>
+            <p>Rules of the same kind that <code>whittle decider teach</code> learned on your Mac. They're never shared, and are dropped when a model's <code>route</code> changes.</p>
+          </li>
+          <li>
+            <h3>The decision model, behind a gate</h3>
+            <p>Laya, a small decision model taught the models you have (<code>whittle setup decider</code>). It's switched on only if it does at least as well as what's in use, on requests it was never taught. When it isn't sure, the request goes on. Until it passes, the medium model sorts, and has to say the same twice.</p>
+          </li>
+          <li>
+            <h3>Otherwise, the large model</h3>
+            <p>A wrong small model costs more than a slow answer. Whittle downloads no large model: you name one you have with <code>whittle large add</code>, and it's started only when it's wanted.</p>
+          </li>
         </ol>
       </div>
-      <div class="wrap">
-        <div class="routing">
-          <p class="routing-big"><b>15</b> of 20</p>
-          <p>Of 40 requests nobody had tuned it on, 20 were for a small model: it sent 15 to the right one and 1 to the wrong one. Of the 20 that needed the large model, it left 18 alone. With rules alone it got 14 of 20.</p>
+    </section>
+
+    <section id="better" class="band wood">
+      <div class="wrap split">
+        <div class="head">
+          <h2>They get better on your Mac.</h2>
+          <p>Whittle notes, on this Mac, which agent answered and whether its checks passed. What it learns from that stays here, and nothing changes unless you say yes.</p>
         </div>
+        <dl class="tools">
+          <dt><code>whittle retro</code></dt><dd>What went wrong: failed checks, and the requests no agent was right for.</dd>
+          <dt><code>whittle retro NAME</code></dt><dd>The large model suggests better words or examples for one agent. It's only offered if it does better on requests it never saw.</dd>
+          <dt><code>whittle retro teach NAME 1 2</code></dt><dd>An agent takes those missed requests from now on.</dd>
+          <dt><code>whittle retro new NAME 1 2</code></dt><dd>Start a new agent for them.</dd>
+          <dt><code>whittle decider teach</code></dt><dd>Reteaches the decision model and learns new rules for the agents you have now. Whittle says when it's due, after you add, remove or change one.</dd>
+        </dl>
       </div>
     </section>
 
     <section id="models" class="band">
       <div class="wrap">
         <div class="head">
-          <h2>The starter set, by what it's for.</h2>
-          <p>Whittle has no models of its own. <code>whittle setup</code> offers these, from the shared models below, and adds them as <code>whittle add</code> adds any. Least work first. Each runs inside a harness that checks every answer before you see it: JSON must parse, and a command must be on its list. Scores are from each model's own tests.</p>
+          <h2>The starter agents.</h2>
+          <p>Smallest first. They live in the repository's <code>models/</code> and are listed in the index like anyone's. <code>whittle setup</code> offers them, and adds them as <code>whittle add</code> adds any. The harness checks every answer before you see it: JSON must parse, and a command must be on the agent's list.</p>
         </div>
         <div class="tally">
           <%= for g <- @groups do %>
           <div class="group">
             <h3><%= Site.h(g.about) %></h3>
             <table>
-              <colgroup><col class="c-name"><col class="c-needs"><col><col class="c-score"></colgroup>
-              <thead class="vh"><tr><th scope="col">Model</th><th scope="col">Needs</th><th scope="col">What it does</th><th scope="col">Score</th></tr></thead>
+              <colgroup><col class="c-name"><col class="c-needs"><col></colgroup>
+              <thead class="vh"><tr><th scope="col">Agent</th><th scope="col">Needs</th><th scope="col">What it does</th></tr></thead>
               <tbody>
                 <%= for m <- g.models do %>
                 <tr>
                   <th scope="row"><code><%= Site.h(m.name) %></code></th>
-                  <td class="needs"><span class="pips" data-size="<%= m.needs %>" aria-hidden="true"><i></i><i></i><i></i><i></i></span><%= Site.needs(m.needs) %></td>
+                  <td class="needs"><%= Site.needs(m.needs) %></td>
                   <td class="about"><%= Site.h(Site.sentence(m.about)) %></td>
-                  <td class="score"><%= if m.score do %><%= Site.h(m.score) %><small>own tests</small><% end %></td>
                 </tr>
                 <% end %>
               </tbody>
@@ -141,146 +157,63 @@
       </div>
     </section>
 
-    <section id="measured" class="band wood">
-      <div class="wrap">
-        <div class="head">
-          <h2>Measured, with the misses.</h2>
-          <p>Each model at two sizes, on its own tests.</p>
-        </div>
-        <div class="charts">
-          <figure class="chart">
-            <figcaption><h3>Passing its checks isn't being right</h3><p>Tried first, the 0.8B model passed the checks, and was still wrong more often.</p></figcaption>
-            <table class="pairs">
-              <thead><tr><th scope="col"><span class="vh">Model</span></th><th scope="col">0.8B, tiny</th><th scope="col">4B, medium</th></tr></thead>
-              <tbody>
-                <%= for {name, small, medium, of} <- [{"triage", 16, 20, 20}, {"to-json", 8, 14, 16}, {"plain", 9, 14, 14}] do %>
-                <tr>
-                  <th scope="row"><code><%= name %></code></th>
-                  <td><span class="pair" data-tone="less" style="--v: <%= Float.round(small / of, 3) %>"><span class="vh">0.8B: </span><%= small %> of <%= of %></span></td>
-                  <td><span class="pair" data-tone="more" style="--v: <%= Float.round(medium / of, 3) %>"><span class="vh">4B: </span><%= medium %> of <%= of %></span></td>
-                </tr>
-                <% end %>
-              </tbody>
-            </table>
-            <p class="note">So no model in the starter set tries a smaller size first. <code>whittle retro</code> only offers one once the smaller size has given the same answers on 19 of 20 requests.</p>
-          </figure>
-        </div>
-      </div>
-    </section>
-
-    <section id="integrations" class="band">
-      <div class="wrap">
-        <div class="head">
-          <h2>In the tools you already use.</h2>
-          <p>Each hands Whittle what a small model can do, and keeps the rest where it was.</p>
-        </div>
-        <div class="list">
-          <article class="item">
-            <div class="item-name"><h3>MCP</h3><p>Claude Code, opencode and any agent that speaks the <a href="https://modelcontextprotocol.io">Model Context Protocol</a></p></div>
-            <div class="item-body">
-              <dl class="tools">
-                <dt><code>small_model</code></dt><dd>A small model answers. Whoever asks is another model, so it only looks: it changes nothing, goes nowhere online, and uses none of your accounts.</dd>
-                <dt><code>local_agent</code></dt><dd>A whole task: a small model if one does it, or else Whittle's large model, which is given the task's words and nothing else. A small model asks you first, through the agent's app, before it changes anything. An app that can't ask gets a no.</dd>
-                <dt><code>pick_model</code></dt><dd>Which model would take a request, and what it needs.</dd>
-                <dt><code>list_models</code></dt><dd>Every model.</dd>
-              </dl>
-              <pre class="code"><button class="copy" type="button" data-copy="claude mcp add --scope user whittle -- whittle mcp">Copy</button>claude mcp add --scope user whittle -- whittle mcp</pre>
-            </div>
-          </article>
-          <article class="item">
-            <div class="item-name"><h3>ACP</h3><p>Zed and any editor that speaks the <a href="https://agentclientprotocol.com">Agent Client Protocol</a></p></div>
-            <div class="item-body">
-              <p>Whittle as an agent. Each prompt goes to the smallest model that would do, and the rest to the large model, which works through the editor's files, terminal and MCP tools, and can fetch pages and search the web. Pick the large model in the editor, or send one prompt with <code>/large:NAME</code>. The editor asks you before anything changes, goes online or runs, and chats can be opened again.</p>
-              <pre class="code">"agent_servers": {"Whittle": {"type": "custom",
-  "command": "/full/path/to/whittle", "args": ["acp"]}}</pre>
-            </div>
-          </article>
-          <article class="item">
-            <div class="item-name"><h3>Raycast</h3><p>The launcher</p></div>
-            <div class="item-body">
-              <p>Ask Whittle, Run a Command, Missed Requests, Make a Widget and Clean Clipboard, plus a widget of recent answers and four you fill: <code>whittle widget "battery and disk"</code>. Faster while <code>whittle serve</code> runs.</p>
-              <pre class="code"><button class="copy" type="button" data-copy="whittle attach raycast">Copy</button>whittle attach raycast</pre>
-            </div>
-          </article>
-          <article class="item">
-            <div class="item-name"><h3>yaah</h3><p>The desktop app for agents</p></div>
-            <div class="item-body">
-              <p>yaah speaks ACP, so add <code>whittle acp</code> as an agent. What yaah adds to the system prompt goes to the large model, which works through yaah's files, terminal and MCP tools, and yaah asks you first.</p>
-              <pre class="code">whittle acp</pre>
-            </div>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <section id="engines" class="band cut">
+    <section id="make" class="band">
       <div class="wrap split">
         <div class="head">
-          <h2>Run them on what you have.</h2>
-          <p>Small models run on MLX unless you say otherwise. <code>whittle engine</code> says what runs tiny and medium, and moves one. Large models are added with <code>whittle large add</code>, on any of the four, and only one Whittle starts runs at a time. Trained models, and models made from something else, always run on MLX, the only one that trains. Training is off for now.</p>
+          <h2>Make, test and share one.</h2>
+          <p>An agent is a folder. Only <code>model.json</code> is required: what it's for, its instructions or commands, its harness and its <code>route</code>. One that writes code brings a lab that tries what it writes, its own skills and its tests.</p>
         </div>
-        <div>
-          <table class="engines">
-            <thead><tr><th scope="col">Engine</th><th scope="col">Who starts it</th></tr></thead>
-            <tbody>
-              <tr><th scope="row">MLX</th><td>Whittle, through its own Python. The default for small models; <code>mlx_lm.server</code> for large ones, started like llama.cpp.</td></tr>
-              <tr><th scope="row">llama.cpp</th><td>Whittle, when it's wanted: offline, in a sandbox that may only listen on this Mac. Stopped after 15 idle minutes.</td></tr>
-              <tr><th scope="row">splash</th><td>The same. It won't say how likely each answer is, so it still sorts, but sure of nothing.</td></tr>
-              <tr><th scope="row">openai</th><td>You: any OpenAI-style server on this Mac, such as Ollama, LM Studio or vLLM.</td></tr>
-            </tbody>
-          </table>
-          <pre class="code">whittle engine tiny llama.cpp unsloth/Qwen3.5-0.8B-GGUF:Q8_0
-whittle engine medium splash unsloth/Qwen3.5-4B-GGUF:Q4_K_M
-whittle engine tiny openai qwen3.5:0.8b --at http://localhost:11434/v1
-whittle engine tiny mlx
-whittle large add qwen mlx mlx-community/Qwen3.5-9B-MLX-4bit</pre>
-        </div>
+        <pre class="code">models/NAME/
+  model.json   what it's for, its harness, its route, "lab" and "needs"
+  lab/         the program that tries each answer: "lab": "run.mjs"
+  skills/      its own skills, each a folder with a SKILL.md
+  tests.json   its tests: a request, and what tries the answer</pre>
       </div>
-    </section>
-
-    <section id="asks" class="band">
       <div class="wrap">
-        <div class="head">
-          <h2>What runs, and what asks first.</h2>
-          <p>A person agrees to changes, going online and connecting. Another model can't agree for them.</p>
-        </div>
+        <ol class="steps">
+          <li><h3>Make it</h3><p><code>whittle make "answer questions about our releases"</code> has your large model write one. Or start from what no agent took: <code>whittle retro new NAME 1 2</code>.</p></li>
+          <li><h3>Test it</h3><p><code>whittle verify FOLDER/</code> checks it without adding it, and <code>whittle test NAME</code> runs its tests.</p></li>
+          <li><h3>Share it</h3><p><code>whittle publish NAME</code> puts it in your public <code>whittle-models</code> repository with <code>gh</code>, asking before each step, and opens a pull request to list it in the index.</p></li>
+        </ol>
+
         <div class="asks-grid">
           <div>
-            <h3>Runs straight away</h3>
+            <h3>The lab runs in a sandbox</h3>
             <ul class="ticks">
-              <li>Looking: battery, disk, containers, pods, a time somewhere.</li>
-              <li>Answers in words or JSON, checked by the harness.</li>
+              <li>New each time, with no network.</li>
+              <li>It reads only its own <code>lab/</code> and what runs it, and writes only a folder of its own, removed after.</li>
+              <li>It has a time limit and an output limit.</li>
             </ul>
           </div>
           <div>
-            <h3>Asks you first</h3>
+            <h3>The index pins every file</h3>
             <ul class="ticks">
-              <li>Anything that changes something, every time, unless Whittle knows it's harmless.</li>
-              <li>Through <code>local_agent</code>: <code>curl</code>, and any model you've added that runs commands, such as <code>git</code>, <code>github</code>, <code>linear</code> or <code>supabase</code>. They can go online, use your accounts or run programs in the folder. <code>mac</code>, <code>bluetooth</code>, <code>docker</code>, <code>k8s</code>, <code>timezone</code> and <code>schedule</code> only need this Mac.</li>
+              <li>Each model stays in its author's GitHub repository.</li>
+              <li>The index pins it to a commit and the SHA-256 of every file in its folder, so what you add is what was listed.</li>
+              <li>If a file changes, its lab isn't run until it's added again.</li>
             </ul>
           </div>
           <div>
-            <h3>Where <code>local_agent</code> won't work</h3>
+            <h3>Adding one asks first</h3>
             <ul class="ticks">
-              <li><code>/</code>, your home folder, or any folder above it.</li>
-              <li>Hidden folders in your home, such as <code>~/.ssh</code>, and <code>~/Library</code>.</li>
-              <li>Links are followed first, so the folder it shows you is where it works.</li>
+              <li><code>whittle add</code> shows every command it could run, and what its lab runs and installs.</li>
+              <li>A model with a lab is only added from a terminal, never by a script or an agent.</li>
+              <li>Lab packages come from npm only, with <code>npm ci --ignore-scripts</code>.</li>
             </ul>
           </div>
         </div>
       </div>
     </section>
 
-    <section id="sharing" class="band wood">
+    <section id="shared" class="band wood">
       <div class="wrap">
         <div class="head">
-          <h2>Shared models, pinned by checksum.</h2>
-          <p>A model is a JSON file: words and checks. One that writes code is a folder, with a lab that tries the code in a sandbox, with no network. Each stays in its author's GitHub repository. The index pins it to a commit and the SHA-256 of every file in it, so what you add is what was listed. Adding one shows every command it could run, and what its lab runs, first.</p>
+          <h2>Shared agents.</h2>
+          <p>Everything in the index, starter agents included. <code>whittle search</code> lists them from the terminal.</p>
         </div>
         <div class="search">
-          <label class="vh" for="q">Search shared models</label>
-          <input id="q" type="search" placeholder="Search shared models" autocomplete="off">
-          <span id="found" aria-live="polite"><%= length(@shared) %> shared</span>
+          <label class="vh" for="q">Search shared agents</label>
+          <input id="q" type="search" placeholder="Search shared agents" autocomplete="off">
         </div>
         <div id="gallery" class="gallery">
           <%= for e <- @shared do %>
@@ -294,14 +227,45 @@ whittle large add qwen mlx mlx-community/Qwen3.5-9B-MLX-4bit</pre>
           </article>
           <% end %>
         </div>
-        <p class="empty" id="none" hidden>No shared model matches that. Try fewer words.</p>
-        <script id="shared-data" type="application/json"><%= @shared_json %></script>
+        <p class="empty" id="none" role="status" hidden>No shared agent matches that. Try fewer words.</p>
+      </div>
+    </section>
 
-        <ol class="steps">
-          <li><h3>Make one</h3><p><code>whittle make "answer questions about our releases"</code> has your large model write and score it. Or start from requests no model took: <code>whittle retro</code>, then <code>whittle retro new</code>.</p></li>
-          <li><h3>Publish it</h3><p><code>whittle publish NAME</code> puts it in your public <code>whittle-models</code> repository with <code>gh</code>, asking before each step.</p></li>
-          <li><h3>Get it listed</h3><p>It opens a pull request adding it to the index, pinned to that commit. Once merged, anyone can <code>whittle add</code> it.</p></li>
-        </ol>
+    <section id="connect" class="band">
+      <div class="wrap">
+        <div class="head">
+          <h2>The harness, in the tools you use.</h2>
+          <p>Each hands the local agents what they can do, and keeps the rest where it was. A person agrees to changes, going online and connecting. Another model can't agree for them.</p>
+        </div>
+        <div class="list">
+          <article class="item">
+            <div class="item-name"><h3>ACP</h3><p>yaah, Zed and any app that speaks the <a href="https://agentclientprotocol.com">Agent Client Protocol</a></p></div>
+            <div class="item-body">
+              <p>Whittle as an agent. Each prompt goes to the smallest agent that does it, and the rest to the large model, which works through the app's files, terminal and MCP tools. The app asks you before anything is written, run or fetched. Pick the large model in the app, or send one prompt with <code>/large:NAME</code>. In yaah, add <code>whittle acp</code> as an agent. In Zed:</p>
+              <pre class="code">"agent_servers": {"Whittle": {"type": "custom",
+  "command": "/full/path/to/whittle", "args": ["acp"]}}</pre>
+            </div>
+          </article>
+          <article class="item">
+            <div class="item-name"><h3>MCP</h3><p>Claude Code, opencode and any agent that speaks the <a href="https://modelcontextprotocol.io">Model Context Protocol</a></p></div>
+            <div class="item-body">
+              <dl class="tools">
+                <dt><code>small_model</code></dt><dd>A small model answers. Whoever asks is another model, so it only looks: it changes nothing, goes nowhere online, and uses none of your accounts.</dd>
+                <dt><code>local_agent</code></dt><dd>A whole task: a small model if one does it, else the large model, given the task's words and nothing else. A small model asks you through the agent's app before it changes anything or goes online. An app that can't ask gets a no.</dd>
+                <dt><code>pick_model</code></dt><dd>Which model would take a request, and what it needs.</dd>
+                <dt><code>list_models</code></dt><dd>Every model.</dd>
+              </dl>
+              <pre class="code"><button class="copy" type="button" data-copy="claude mcp add --scope user whittle -- whittle mcp">Copy</button>claude mcp add --scope user whittle -- whittle mcp</pre>
+            </div>
+          </article>
+          <article class="item">
+            <div class="item-name"><h3>Raycast</h3><p>The launcher</p></div>
+            <div class="item-body">
+              <p>Ask Whittle, Run a Command, Missed Requests, Make a Widget and Clean Clipboard, a widget of recent answers, and widgets you fill with <code>whittle widget "battery and disk"</code>. Faster while <code>whittle serve</code> runs.</p>
+              <pre class="code"><button class="copy" type="button" data-copy="whittle attach raycast">Copy</button>whittle attach raycast</pre>
+            </div>
+          </article>
+        </div>
       </div>
     </section>
 
@@ -309,10 +273,10 @@ whittle large add qwen mlx mlx-community/Qwen3.5-9B-MLX-4bit</pre>
       <div class="wrap split">
         <div class="head">
           <h2>Install it</h2>
-          <p>For macOS on Apple silicon. The script is short: <a href="install.sh">read it first</a>. It checks the download against its SHA-256, puts <code>whittle</code> in <code>~/.local/bin</code>, and changes nothing else. Then <code>whittle setup</code> shows what's missing, how big each part is, and asks before each download, and before adding the starter set of models.</p>
+          <p>For macOS on Apple silicon. The script is short: <a href="install.sh">read it first</a>. It checks the download against its SHA-256, puts <code>whittle</code> in <code>~/.local/bin</code>, and changes nothing else. <code>whittle setup</code> shows what's missing and how big each part is, and asks before each download and before adding the starter agents.</p>
         </div>
         <pre class="code"><button class="copy" type="button" data-copy="curl -fsSL https://filipecabaco.github.io/whittle/install.sh | sh">Copy</button>curl -fsSL https://filipecabaco.github.io/whittle/install.sh | sh
-whittle setup    <span class="dim"># MLX 400 MB, tiny 1.7 GB, medium 3 GB, the starter set: each asked</span>
+whittle setup    <span class="dim"># asks before each download</span>
 whittle check    <span class="dim"># what's ready, and what to run next</span>
 whittle run "what time is it in tokyo"</pre>
       </div>
@@ -322,7 +286,7 @@ whittle run "what time is it in tokyo"</pre>
   <footer class="foot">
     <div class="wrap foot-in">
       <svg class="logo" viewBox="0 -2 81 19" role="img" aria-label="Whittle"><path class="logo-mark" d="M0 0H10L17 7V17H0Z"/><path class="logo-chip" d="M11.6 -1.6H18.6V5.4Z"/><g transform="translate(24 0)"><path d="M0 5H2.6V14.4H4.6V8H7.2V14.4H9.2V5H11.8V14.4L9.2 17H2.6L0 14.4Z"/><path d="M13.3 2.6L15.9 0V17H13.3Z"/><path d="M15.9 5H19.3L21.9 7.6V17H19.3V7.6H15.9Z"/><path d="M23.4 5H26V17H23.4Z"/><path d="M24.7 0.2L26.3 1.8L24.7 3.4L23.1 1.8Z"/><path d="M28.7 2.6L31.3 0V14.4H33.9V17H31.3L28.7 14.4Z"/><path d="M36.6 2.6L39.2 0V14.4H41.8V17H39.2L36.6 14.4Z"/><path d="M27.5 5H41.8V7.6H27.5Z"/><path d="M43.3 2.6L45.9 0V17H43.3Z"/><path fill-rule="evenodd" d="M47.4 7.6L50 5H53.4L56 7.6V12H50V14.4H56V17H50L47.4 14.4Z M50 7.6H53.4V9.6H50Z"/></g></svg>
-      <p>Nothing is trained on what you ask. Models run with the network off.</p>
+      <p>Models run with the network off. What they learn stays on your Mac.</p>
       <a href="https://github.com/filipecabaco/whittle">GitHub</a>
     </div>
   </footer>

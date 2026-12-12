@@ -25,10 +25,11 @@ defmodule Site do
   def sentence(<<first::utf8, rest::binary>>), do: String.upcase(<<first::utf8>>) <> rest
 end
 
-# What Whittle said, copied from runs of this repository on 11 December 2026:
-# `whittle run --why` for the why, and for the answer `whittle run` (`--model NAME`
-# for the medium ones) or the command it picks. Change them only by
-# running them again.
+# What Whittle said, copied from runs of this repository: the answers on 11
+# December 2026, with `whittle run` (`--model NAME` for the medium ones) or the
+# command it picks, and the why on 12 December 2026, from `Whittle.Decide.pick/2`, which
+# `whittle run --why` prints, once each model's `route` settled them. Change them only by running
+# them again.
 examples = [
   %{
     request: "what time is 3pm in tokyo in lisbon",
@@ -41,7 +42,7 @@ examples = [
     request: "which docker containers are running",
     model: "docker",
     needs: "tiny",
-    why: "It's like what that's for. It needs a tiny model.",
+    why: "That's plainly what it asks. It needs a tiny model.",
     answer: "It picks one command from its list, and runs it straight away, as it only looks:\ndocker ps --format 'table {{.Names}}\\t{{.Status}}\\t{{.Ports}}'"
   },
   %{
@@ -83,11 +84,9 @@ html =
     assigns: [
       groups: groups,
       shared: shared,
-      count: count,
       examples: examples,
       # Changes when the CSS or script does, so a browser doesn't keep an old copy.
-      v: :crypto.hash(:sha256, File.read!("site/style.css") <> File.read!("site/app.js")) |> Base.encode16(case: :lower) |> binary_part(0, 8),
-      shared_json: shared |> JSON.encode!() |> String.replace("<", "\\u003c")
+      v: :crypto.hash(:sha256, File.read!("site/style.css") <> File.read!("site/app.js")) |> Base.encode16(case: :lower) |> binary_part(0, 8)
     ],
     engine: EEx.SmartEngine
   )
