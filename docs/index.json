@@ -13,12 +13,13 @@
     {
       "about": "web addresses, sites and APIs",
       "author": "filipecabaco",
-      "commit": "a1adb0cf99e1c3fe395b951c66b1252373896fbf",
+      "commit": "2bf4d3db26d49b65af2706135dbafc53b5c54e62",
+      "files": { "tests.json": "ce6d939825a4e6c83da4d29f8867772dd3b3fbdae1ba67ecc2fa1e7a63b8b987" },
       "kind": "cli",
       "name": "curl",
       "path": "models/curl/model.json",
       "repo": "filipecabaco/whittle",
-      "sha256": "02959b68cdfc144202e488a9288b31e2a8b6f75930adf4d45fe4dc1d4a9f9db2"
+      "sha256": "190bf6ac7c439f6a9480a055c0211020b646c55a9fe5aba80b33cd91967ece61"
     },
     {
       "about": "Docker containers and OrbStack on this Mac",
@@ -219,12 +220,13 @@
     {
       "about": "reminders and things to do later, once or regularly",
       "author": "filipecabaco",
-      "commit": "a1adb0cf99e1c3fe395b951c66b1252373896fbf",
+      "commit": "2bf4d3db26d49b65af2706135dbafc53b5c54e62",
+      "files": { "tests.json": "941e973c097bd521677d9bf45dcc87b1575a1fbb047c84721d9646ccbfde29f4" },
       "kind": "cli",
       "name": "schedule",
       "path": "models/schedule/model.json",
       "repo": "filipecabaco/whittle",
-      "sha256": "b49f5d5e288445b0bc9de9051ed65977eb1106558a7b6f951c96a9546f461fb9"
+      "sha256": "569741983733cc1c2cae6a3a820b5f25c323dc89d9a6c50b4cbb2eefb6e5a145"
     },
     {
       "about": "Lay out an answer on screen, from a fixed set of parts",
@@ -274,12 +276,13 @@
     {
       "about": "the time here or in other places",
       "author": "filipecabaco",
-      "commit": "a1adb0cf99e1c3fe395b951c66b1252373896fbf",
+      "commit": "2bf4d3db26d49b65af2706135dbafc53b5c54e62",
+      "files": { "tests.json": "957241c27250d5e95d216602d512632264ce230718845847d27a1c8aeb8150a4" },
       "kind": "cli",
       "name": "timezone",
       "path": "models/timezone/model.json",
       "repo": "filipecabaco/whittle",
-      "sha256": "320f435d71380b4973a4f762359c6fc7d0bfb8ae7b569412373e5e39e0e59f19"
+      "sha256": "6429c3b76b48c4942d38926f578b41a783615b3c2984e06c777173355e71eee1"
     },
     {
       "about": "Turn text into JSON",
