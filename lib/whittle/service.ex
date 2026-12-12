@@ -6,13 +6,30 @@ defmodule Whittle.Service do
       POST /ask     {"request": "...", "model": "...", "data": "..."}
       POST /sort    {"request": "..."}, which model a small one says it's for
 
+  And, for agents such as opencode and pi (`whittle attach opencode`), the
+  large models behind an OpenAI-style address:
+
+      GET  /v1/models             each large model, and `whittle`, the default
+      POST /v1/chat/completions   passed on to the large model's server, which
+                                  Whittle starts if it isn't loaded, as it's written
+                                  with "stream": true. Tools and tool calls pass through.
+
+  Qwen models are told not to think first, as Whittle asks them, unless the
+  request says otherwise (`chat_template_kwargs`, `enable_thinking` or
+  `reasoning_effort`).
+
   It hands back text and never runs it. Web pages are refused.
 
   Anyone on this Mac can reach its address, so every request needs a key.
   Programs that run as you, such as Whittle itself and its apps, send the one in
-  `~/.whittle/serve-key`, which only you can read, in the `x-whittle-key` header.
+  `~/.whittle/serve-key`, which only you can read, in the `x-whittle-key` header,
+  or as `Authorization: Bearer KEY`, as OpenAI clients do.
   """
   import Plug.Conn
+  alias Whittle.{Engine, Teacher}
+
+  # An agent sends the whole conversation each time, with its tools.
+  @most_asked 32_000_000
 
   @port 4748
   def port, do: @port
@@ -27,6 +44,19 @@ defmodule Whittle.Service do
     with {:ok, _} <- Whittle.Runner.start_link(),
          {:ok, _} <- Bandit.start_link(plug: __MODULE__, port: @port, ip: :loopback, startup_log: false),
          do: :ok
+  end
+
+  @doc "Whether a Whittle is serving at its address, and takes this key."
+  def serving? do
+    match?(
+      {:ok, %{status: 200}},
+      Req.get("http://127.0.0.1:#{@port}/v1/models",
+        headers: [{"x-whittle-key", key()}],
+        retry: false,
+        receive_timeout: 1000,
+        connect_options: [timeout: 300]
+      )
+    )
   end
 
   @doc "Asks a Whittle that's already serving."
@@ -69,11 +99,28 @@ defmodule Whittle.Service do
       get_req_header(conn, "origin") != [] or conn.host not in ["localhost", "127.0.0.1"] ->
         json(conn, 403, %{error: "Not allowed."})
 
-      mine?(conn |> get_req_header("x-whittle-key") |> List.first()) ->
+      mine?(given(conn)) ->
         route(conn, conn.method, conn.path_info)
 
       true ->
         refused(conn)
+    end
+  end
+
+  # In x-whittle-key, or as a bearer token.
+  defp given(conn) do
+    case {get_req_header(conn, "x-whittle-key"), get_req_header(conn, "authorization")} do
+      {[key | _], _} ->
+        key
+
+      {[], [auth | _]} ->
+        with [scheme, key] <- String.split(auth, " ", parts: 2),
+             "bearer" <- String.downcase(scheme),
+             do: String.trim(key),
+             else: (_ -> nil)
+
+      _ ->
+        nil
     end
   end
 
@@ -109,9 +156,137 @@ defmodule Whittle.Service do
     end
   end
 
+  defp route(conn, "GET", ["v1", "models"]) do
+    named = for {name, _} <- Enum.sort(Teacher.all()), do: name
+    ids = if Teacher.default() && "whittle" not in named, do: ["whittle" | named], else: named
+    json(conn, 200, %{object: "list", data: for(id <- ids, do: %{id: id, object: "model", created: 0, owned_by: "whittle"})})
+  end
+
+  defp route(conn, "POST", ["v1", "chat", "completions"]) do
+    case read_body(conn, length: @most_asked) do
+      {:ok, body, conn} ->
+        case JSON.decode(body) do
+          {:ok, %{"messages" => [_ | _]} = asked} -> completions(conn, asked)
+          _ -> failed(conn, 400, "Send JSON with messages.")
+        end
+
+      {:more, _, conn} ->
+        failed(conn, 413, "That's more than Whittle takes in one request.")
+
+      {:error, _} ->
+        failed(conn, 400, "Send JSON with messages.")
+    end
+  end
+
+  defp route(conn, _, ["v1" | _]), do: failed(conn, 404, "Not found.")
   defp route(conn, _, _), do: json(conn, 404, %{error: "Not found."})
 
+  defp refused(%{path_info: ["v1" | _]} = conn),
+    do: failed(conn, 401, "Send Whittle's key, from ~/.whittle/serve-key, as Authorization: Bearer KEY.")
+
   defp refused(conn), do: json(conn, 401, %{error: "Send Whittle's key, from ~/.whittle/serve-key, in x-whittle-key."})
+
+  # `whittle` is the default large model. Small models aren't offered here yet.
+  defp completions(conn, asked) do
+    name = if asked["model"] in [nil, "", "whittle"] and not is_map_key(Teacher.all(), "whittle"), do: nil, else: asked["model"]
+
+    cond do
+      not is_binary(name || "") ->
+        failed(conn, 400, "Say which model, as a name from /v1/models.")
+
+      name == nil and Teacher.default() == nil ->
+        failed(conn, 404, "There's no large model yet. Add one with: whittle large add NAME mlx MODEL")
+
+      Teacher.engine(name) == nil ->
+        failed(conn, 404, "There's no large model called #{String.slice(to_string(name), 0, 40)}. See: whittle large")
+
+      true ->
+        # Readied for each request, so it counts as a use and stays loaded.
+        case Teacher.up(name) do
+          {:ok, url, engine} ->
+            body = asked |> Map.put("model", Teacher.name(url, engine)) |> thinking()
+
+            req =
+              [url: url <> "/chat/completions", json: body, retry: false, redirect: false, compressed: false] ++
+                [receive_timeout: 600_000, decode_body: false] ++ Engine.auth(engine)
+
+            if body["stream"] == true, do: streamed(conn, req), else: whole(conn, req)
+
+          {:error, why} ->
+            failed(conn, 503, why)
+        end
+    end
+  end
+
+  @doc false
+  # Qwen thinks first unless told not to, as Whittle tells it. A client that says otherwise is listened to.
+  def thinking(body) do
+    kwargs = if is_map(body["chat_template_kwargs"]), do: body["chat_template_kwargs"], else: %{}
+
+    cond do
+      is_map_key(kwargs, "enable_thinking") or is_map_key(body, "enable_thinking") ->
+        body
+
+      body["reasoning_effort"] not in [nil, "none"] ->
+        Map.put(body, "chat_template_kwargs", Map.put(kwargs, "enable_thinking", true))
+
+      true ->
+        Map.put(body, "chat_template_kwargs", Map.put(kwargs, "enable_thinking", false))
+    end
+  end
+
+  defp whole(conn, req) do
+    case Req.post(req) do
+      {:ok, %{status: status, body: said}} -> conn |> put_resp_content_type("application/json") |> send_resp(status, said)
+      {:error, _} -> failed(conn, 502, "The large model's server didn't answer.")
+    end
+  end
+
+  # Each part is passed on as it comes. Once the agent has gone, the model is stopped writing.
+  # The connection, once it's streaming, is kept aside: an answer cut off part way has no response.
+  defp streamed(conn, req) do
+    Process.put(__MODULE__, conn)
+
+    into = fn {:data, data}, {r, resp} ->
+      if resp.status == 200 do
+        c = started(Process.get(__MODULE__))
+        Process.put(__MODULE__, c)
+
+        case chunk(c, data) do
+          {:ok, c} ->
+            Process.put(__MODULE__, c)
+            {:cont, {r, resp}}
+
+          {:error, _} ->
+            {:halt, {r, resp}}
+        end
+      else
+        {:cont, {r, %{resp | body: resp.body <> data}}}
+      end
+    end
+
+    reply = Req.post(Keyword.put(req, :into, into))
+    conn = Process.delete(__MODULE__)
+
+    case reply do
+      {:ok, %{status: 200}} -> started(conn)
+      {:ok, %{status: status, body: said}} -> conn |> put_resp_content_type("application/json") |> send_resp(status, said)
+      {:error, _} when conn.state == :chunked -> conn
+      {:error, _} -> failed(conn, 502, "The large model's server didn't answer.")
+    end
+  end
+
+  defp started(%{state: :chunked} = conn), do: conn
+
+  defp started(conn) do
+    conn |> put_resp_content_type("text/event-stream") |> put_resp_header("cache-control", "no-cache") |> send_chunked(200)
+  end
+
+  # As OpenAI says what went wrong.
+  defp failed(conn, status, why) do
+    type = if status >= 500, do: "server_error", else: "invalid_request_error"
+    json(conn, status, %{error: %{message: why, type: type}})
+  end
 
   defp text(value) when is_binary(value) and value != "", do: value
   defp text(_), do: nil

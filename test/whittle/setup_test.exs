@@ -249,8 +249,22 @@ defmodule Whittle.SetupTest do
 
   test "whittle check says what to run next for each that isn't ready", %{home: home} do
     parts = Preflight.parts(find: fn _ -> nil end)
-    assert Enum.map(parts, & &1.id) == [:uv, :mlx, :tiny, :medium, :models, :large, :loaded, :decider, :memory]
+
+    assert Enum.map(parts, & &1.id) -- [:serving] == [
+             :uv,
+             :mlx,
+             :tiny,
+             :medium,
+             :models,
+             :large,
+             :loaded,
+             :decider,
+             :memory,
+             :mcp_web
+           ]
+
     shown = Preflight.shown(parts)
+    assert shown =~ "Web pages for MCP agents: Off. Turn it on with: whittle mcp web on"
     assert shown =~ "Not yet  uv: Not found, about 20 MB\n           Next: whittle setup"
     assert shown =~ "Not yet  Medium model: Not downloaded, about 3 GB\n           Next: whittle setup medium"
     assert shown =~ "Next: whittle large add NAME mlx MODEL"

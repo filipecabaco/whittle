@@ -250,13 +250,22 @@
             <div class="item-name"><h3>MCP</h3><p>Claude Code, opencode and any agent that speaks the <a href="https://modelcontextprotocol.io">Model Context Protocol</a></p></div>
             <div class="item-body">
               <dl class="tools">
+                <dt><code>timezone</code>, <code>mac</code>, <code>jq</code>…</dt><dd>One tool for each small model, named for it and described by the requests it takes. Every answer says which model gave it and how long it took.</dd>
                 <dt><code>small_model</code></dt><dd>A small model answers. Whoever asks is another model, so it only looks: it changes nothing, goes nowhere online, and uses none of your accounts.</dd>
                 <dt><code>local_agent</code></dt><dd>A whole task: a small model if one does it, else the large model, given the task's words and nothing else. A small model asks you through the agent's app before it changes anything or goes online. An app that can't ask gets a no.</dd>
                 <dt><code>pick_model</code></dt><dd>Which model would take a request, and what it needs.</dd>
                 <dt><code>list_models</code></dt><dd>Every model.</dd>
+                <dt><code>web_fetch</code></dt><dd>A public web page as readable text, or only the part about a <code>question</code>. Off until you run <code>whittle mcp web on</code>.</dd>
                 <dt><code>memory_save</code>, <code>memory_search</code></dt><dd>One memory every agent on this Mac shares: decisions, progress and facts, by effort. It's kept in <code>~/.whittle/memory.db</code>, keys hidden. Search finds words even misspelt, and by meaning once the medium model is set up. <code>memory_recent</code> and <code>memory_forget</code> too, and <code>whittle memory</code> to look yourself.</dd>
               </dl>
               <pre class="code"><button class="copy" type="button" data-copy="claude mcp add --scope user whittle -- whittle mcp">Copy</button>claude mcp add --scope user whittle -- whittle mcp</pre>
+            </div>
+          </article>
+          <article class="item">
+            <div class="item-name"><h3>opencode and pi</h3><p>With Whittle's large models as their model</p></div>
+            <div class="item-body">
+              <p><code>whittle attach opencode</code> or <code>whittle attach pi</code> adds Whittle as their model provider, with its large models, and <code>whittle mcp</code> for its tools. It shows what changes and asks first, keeps a copy of the old file, and <code>--remove</code> undoes it. They reach the models through <code>whittle serve</code>, which you keep running; Whittle starts the large model on the first request and keeps it loaded. The key stays in <code>~/.whittle/serve-key</code>: they read it from there.</p>
+              <pre class="code"><button class="copy" type="button" data-copy="whittle attach opencode">Copy</button>whittle attach opencode</pre>
             </div>
           </article>
           <article class="item">

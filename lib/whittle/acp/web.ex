@@ -152,11 +152,11 @@ defmodule Whittle.ACP.Web do
 
   @doc "What `web_fetch` or `web_search` would do, for `Whittle.ACP.Tools` to ask about and run in the app's terminal."
   # The name's looked up, and the key read, in `do`, which is only run after a yes.
-  def plan("web_fetch", %{"url" => url}) when is_binary(url) do
+  def plan("web_fetch", %{"url" => url} = args) when is_binary(url) do
     with {:ok, at} <- allowed(url) do
       {:ok,
        %{
-         do: hop(at.url, 0),
+         do: hop(at.url, 0, question(args)),
          title: "Fetch #{String.slice(short(at.url), 0, 200)}",
          kind: "fetch",
          locations: [],
@@ -189,35 +189,102 @@ defmodule Whittle.ACP.Web do
 
   def plan(name, _), do: {:error, "#{name} needs #{if name == "web_fetch", do: "url", else: "query"}."}
 
+  defp question(%{"question" => q}) when is_binary(q), do: if(String.trim(q) == "", do: nil, else: String.slice(q, 0, 500))
+  defp question(_), do: nil
+
   # One fetch, checked and pinned on its own, so a redirect can't reach what the first address couldn't.
-  defp hop(url, n),
-    do: {:exec, fn -> with({:ok, at} <- check(url), do: {:ok, fetch(at)}) end, &fetched(&1, &2, url, n)}
+  defp hop(url, n, q),
+    do: {:exec, fn -> with({:ok, at} <- check(url), do: {:ok, fetch(at)}) end, &fetched(&1, &2, url, n, q)}
 
   @doc """
   What a fetch of `url` came to, after `n` redirects: `{status, said}`, or
   `{:exec, argv, then}`, another fetch, of where it moved within the same site.
+  With a `question`, only the parts of the page about it are said.
   """
-  def fetched(0, out, url, n) do
-    case got(out) do
-      {status, _, moved, _} when status in 300..399 and moved != "" ->
-        to = URI.merge(url, moved) |> URI.to_string()
+  def fetched(code, out, url, n, question \\ nil)
 
-        cond do
-          not same_site?(url, to) -> {"completed", page(out, url)}
-          n >= @hops -> {"failed", "#{url} moved more than #{@hops} times, so Whittle stopped following it."}
-          true -> hop(to, n + 1)
-        end
-
-      {status, _, _, _} when status in 200..299 ->
-        {"completed", if(n > 0, do: "(Fetched from #{url}.)\n\n", else: "") <> page(out, url)}
-
-      _ ->
-        {"failed", page(out, url)}
+  def fetched(0, out, url, n, q) do
+    case moved(out, url, n) do
+      {:hop, to} -> hop(to, n + 1, q)
+      {:failed, why} -> {"failed", why}
+      :elsewhere -> {"completed", page(out, url)}
+      :ok -> {"completed", if(n > 0, do: "(Fetched from #{url}.)\n\n", else: "") <> said(out, url, q)}
+      :failed -> {"failed", page(out, url)}
     end
   end
 
-  def fetched(code, out, _, _),
-    do: {"failed", "curl stopped, with exit code #{code}: #{out |> String.trim() |> String.slice(-300, 300)}"}
+  def fetched(code, out, _, _, _), do: {"failed", stopped(code, out)}
+
+  defp stopped(code, out), do: "curl stopped, with exit code #{code}: #{out |> String.trim() |> String.slice(-300, 300)}"
+
+  # Where a fetch that worked leaves things: a hop within the same site, another site, or done.
+  defp moved(out, url, n) do
+    case got(out) do
+      {status, _, moved, _} when status in 300..399 and moved != "" ->
+        to =
+          try do
+            URI.merge(url, moved) |> URI.to_string()
+          rescue
+            _ -> nil
+          end
+
+        cond do
+          to == nil or not same_site?(url, to) -> :elsewhere
+          n >= @hops -> {:failed, "#{url} moved more than #{@hops} times, so Whittle stopped following it."}
+          true -> {:hop, to}
+        end
+
+      {status, _, _, _} when status in 200..299 ->
+        :ok
+
+      _ ->
+        :failed
+    end
+  end
+
+  defp said(out, url, nil), do: page(out, url)
+  defp said(out, url, q), do: relevant(readable(out, url), q)
+
+  @doc """
+  Fetches `url` here, as `whittle mcp`'s web_fetch does, rather than in an
+  app's terminal, with the same checks: each hop is checked and pinned, only
+  within the same site. `{:ok, %{url, title, text}}`, with the whole page as
+  text and `url` where it was got from, or `{:error, why}`. A move to another
+  site is said, not followed. Options `run` (curl) and `resolve` are for tests.
+  """
+  def get(url, opts \\ []) do
+    run = opts[:run] || fn program, args -> System.cmd(program, args, stderr_to_stdout: true) end
+    resolve = opts[:resolve] || Application.get_env(:whittle, :resolve, &resolve/1)
+    get(url, 0, run, resolve)
+  end
+
+  defp get(url, n, run, resolve) do
+    with {:ok, at} <- check(url, resolve) do
+      [program | args] = fetch(at)
+      {out, code} = run.(program, args)
+      out = String.replace_invalid(out, "")
+
+      case if(code == 0, do: moved(out, at.url, n), else: {:failed, stopped(code, out)}) do
+        {:hop, to} -> get(to, n + 1, run, resolve)
+        {:failed, why} -> {:error, why}
+        :elsewhere -> {:ok, %{url: at.url, title: nil, text: page(out, at.url)}}
+        :failed -> {:error, page(out, at.url)}
+        :ok -> {:ok, %{url: at.url, title: title(out), text: readable(out, at.url)}}
+      end
+    end
+  end
+
+  # A fetched page's title, if it's HTML and has one.
+  defp title(out) do
+    with {_, type, _, body} <- got(out),
+         true <- type =~ ~r/html/i or type == "",
+         [_, t] <- Regex.run(~r/<title\b[^>]*>(.*?)<\/title>/is, body),
+         t when t != "" <- words(t) do
+      t
+    else
+      _ -> nil
+    end
+  end
 
   # The same name, with or without www., and https still.
   defp same_site?(from, to) do
@@ -343,15 +410,19 @@ defmodule Whittle.ACP.Web do
       {status, _, moved, _} when status in 300..399 ->
         "#{url} moves to #{if moved == "", do: "another address", else: moved}. Fetch that if you want it."
 
-      {status, type, _, body} ->
-        text =
-          cond do
-            type =~ ~r/html/i or (type == "" and body =~ ~r/<html|<body|<p\b/i) -> text(body, url)
-            type == "" or type =~ ~r/\A(text\/|application\/(json|xml|[\w.+-]*\+(json|xml)))/i -> body
-            true -> "It's #{type}, not text."
-          end
+      {status, _, _, _} ->
+        if(status not in 200..299, do: "#{url} said #{status}#{reason(status)}.\n\n", else: "") <> cap(readable(output, url))
+    end
+  end
 
-        if(status not in 200..299, do: "#{url} said #{status}#{reason(status)}.\n\n", else: "") <> cap(text)
+  @doc "A fetched page's body as text, all of it: HTML made readable, other text as it is."
+  def readable(output, url) do
+    {_, type, _, body} = got(String.replace_invalid(output, ""))
+
+    cond do
+      type =~ ~r/html/i or (type == "" and body =~ ~r/<html|<body|<p\b/i) -> text(body, url)
+      type == "" or type =~ ~r/\A(text\/|application\/(json|xml|[\w.+-]*\+(json|xml)))/i -> body
+      true -> "It's #{type}, not text."
     end
   end
 
@@ -501,6 +572,87 @@ defmodule Whittle.ACP.Web do
       end
     end)
   end
+
+  ## Only what's asked about
+
+  @stop ~w(the and for are was were what which who whom whose when where why how does did this that these those with from into about have has had its there their they them then than you your can could would should will just only also any some more most other such not but our out all one does doing page site tell give find show list please)
+
+  @doc """
+  Only the parts of `text` about `question`, in the order they're in, up to
+  `most` characters: each paragraph is scored by how many of the question's
+  words it has, and a heading goes along with what's under it. Nothing is
+  made up, as nothing's written: it's the page's own words. With nothing that
+  matches, it says so and gives the start of the page.
+  """
+  def relevant(text, question, most \\ 6000) do
+    words =
+      question
+      |> String.downcase()
+      |> String.split(~r/[^\p{L}\p{N}]+/u, trim: true)
+      |> Enum.reject(&(String.length(&1) < 3 or &1 in @stop))
+      |> Enum.map(&String.slice(&1, 0, 5))
+      |> Enum.uniq()
+
+    blocks = blocks(text)
+    scored = for {b, i} <- Enum.with_index(blocks), s = score(b, words), s > 0, do: {s, i}
+
+    if scored == [] do
+      "Nothing on the page plainly matches the question, so this is its start.\n\n" <> cut(text, most)
+    else
+      chosen =
+        scored
+        |> Enum.sort_by(fn {s, i} -> {-s, i} end)
+        |> Enum.reduce_while({MapSet.new(), 0}, fn {_, i}, {set, size} ->
+          # A heading just above goes along with it.
+          with_heading = if i > 0 and String.starts_with?(Enum.at(blocks, i - 1), "#"), do: [i - 1, i], else: [i]
+          added = Enum.reject(with_heading, &MapSet.member?(set, &1))
+          more = Enum.sum(Enum.map(added, &(String.length(Enum.at(blocks, &1)) + 2)))
+
+          cond do
+            size + more <= most -> {:cont, {Enum.into(added, set), size + more}}
+            size == 0 -> {:halt, {MapSet.new([i]), more}}
+            true -> {:halt, {set, size}}
+          end
+        end)
+        |> elem(0)
+
+      chosen |> Enum.sort() |> Enum.map_join("\n\n", &Enum.at(blocks, &1)) |> cut(most)
+    end
+  end
+
+  # Paragraphs, with any too long to pick from cut into parts of a few lines.
+  defp blocks(text) do
+    text
+    |> String.split(~r/\n{2,}/)
+    |> Enum.flat_map(fn b ->
+      if String.length(b) <= 1500,
+        do: [b],
+        else: b |> String.split("\n") |> Enum.flat_map(&chunks(&1, 1500)) |> join_up([], "")
+    end)
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+  end
+
+  defp chunks(line, n), do: line |> String.graphemes() |> Enum.chunk_every(n) |> Enum.map(&Enum.join/1)
+
+  defp join_up([], done, ""), do: Enum.reverse(done)
+  defp join_up([], done, part), do: Enum.reverse([part | done])
+
+  defp join_up([line | rest], done, part) do
+    if String.length(part) + String.length(line) > 1500 and part != "",
+      do: join_up(rest, [part | done], line),
+      else: join_up(rest, done, if(part == "", do: line, else: part <> "\n" <> line))
+  end
+
+  # Each of the question's words found counts most; how often, a little.
+  defp score(block, words) do
+    lower = String.downcase(block)
+    found = for w <- words, n = length(:binary.matches(lower, w)), n > 0, do: n
+    length(found) * 10 + min(Enum.sum(found), 10)
+  end
+
+  defp cut(text, most),
+    do: if(String.length(text) > most, do: String.slice(text, 0, most) <> "\n[… the rest was cut]", else: text)
 
   @doc "Cut to what the model's given."
   def cap(text), do: if(String.length(text) > @most, do: String.slice(text, 0, @most) <> "\n[… the rest was cut]", else: text)

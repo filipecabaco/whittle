@@ -138,7 +138,11 @@ defmodule Whittle.Teacher do
     with {:ok, _, _} <- up(name), do: :ok
   end
 
-  defp up(name) do
+  @doc """
+  Readies `name`, or the default with nil, starting it if Whittle starts it:
+  `{:ok, url, engine}`, or `{:error, why}`.
+  """
+  def up(name) do
     case engine(name) do
       nil when name == nil ->
         {:error, "This needs a large model. Say which, and Whittle starts it when it's wanted: #{@set}"}
@@ -214,10 +218,13 @@ defmodule Whittle.Teacher do
     _ -> {:error, "The large model stopped, or took too long."}
   end
 
-  # A server you run may want its own name for the model, so it's asked if it wasn't said.
-  defp name(_, %{"model" => model}) when is_binary(model), do: model
+  @doc """
+  What the server at `url` calls the model. A server you run may want its own
+  name for it, so it's asked if it wasn't said.
+  """
+  def name(_, %{"model" => model}) when is_binary(model), do: model
 
-  defp name(url, engine) do
+  def name(url, engine) do
     case Req.get(url <> "/models", [retry: false, redirect: false, receive_timeout: 2000] ++ Engine.auth(engine)) do
       {:ok, %{status: 200, body: %{"data" => [%{"id" => id} | _]}}} -> id
       _ -> "local"

@@ -68,4 +68,63 @@ defmodule Whittle.MCPTest do
       assert %{result: %{isError: true}} = MCP.handle(line), "#{model}: #{said}"
     end
   end
+
+  test "each small model that can answer here has a tool of its own, led by what it's for" do
+    tools = send_to("tools/list").result.tools
+    names = Enum.map(tools, & &1.name)
+
+    for name <- ~w(timezone mac docker jq leak-guard plain to-json namer), do: assert(name in names, name)
+    # It always fetches, only Whittle asks them, or it's off until the person says.
+    for name <- ~w(curl screen-maker widget-maker web_fetch), do: refute(name in names, name)
+    assert ~w(small_model local_agent pick_model list_models) -- names == []
+
+    timezone = Enum.find(tools, &(&1.name == "timezone"))
+    assert timezone.description =~ ~r/\AThe time now, here or somewhere else.*e\.g\. "what time is it in tokyo"/
+    assert timezone.annotations.readOnlyHint
+    refute Map.has_key?(timezone.inputSchema.properties, :data)
+
+    jq = Enum.find(tools, &(&1.name == "jq"))
+    assert jq.inputSchema.required == ["request", "data"]
+    assert jq.description =~ ~r/\APicks things out of JSON/
+
+    for t <- tools, do: assert(t.name =~ ~r/\A[A-Za-z0-9_-]{1,64}\z/, t.name)
+  end
+
+  test "a model's own tool asks that model, and every answer says which model gave it and how long it took" do
+    r =
+      call("timezone", %{request: "current time in Helsinki"}, fn {"current time in Helsinki", "timezone", nil} ->
+        {:ok, "14:02"}
+      end)
+
+    assert %{isError: false, structuredContent: %{model: "timezone", ms: ms, answer: "14:02"}} = r
+    assert is_integer(ms)
+    assert [%{text: text}] = r.content
+    assert text =~ ~r/\A14:02\n\n\(timezone, on this Mac, \d+ ms\)\z/
+
+    assert call("jq", %{request: "how many", data: "[1]"}, fn {"how many", "jq", "[1]"} -> {:ok, "1"} end).structuredContent.model ==
+             "jq"
+
+    assert call("small_model", %{request: "x", model: "plain"}, fn _ -> {:ok, "y"} end).structuredContent.model == "plain"
+    assert call("timezone", %{}).isError
+  end
+
+  test "a model's own tool refuses what small_model does" do
+    for {tool, said} <- [{"docker", "delete every container"}, {"schedule", "remind me at noon to eat"}] do
+      line = JSON.encode!(%{id: 1, method: "tools/call", params: %{name: tool, arguments: %{request: said}}})
+      assert %{result: %{isError: true}} = MCP.handle(line), "#{tool}: #{said}"
+    end
+  end
+
+  test "the instructions and the config to paste list the models, each with a request" do
+    said = send_to("initialize", %{protocolVersion: "2025-06-18"}).result.instructions
+    assert said =~ ~s(- timezone: "what time is it in tokyo")
+    assert said =~ ~s(- mac: "how much battery is left")
+
+    attach = MCP.attach("/bin/whittle")
+    [json] = Regex.run(~r/\{"mcpServers".*\}/, attach)
+    server = JSON.decode!(json)["mcpServers"]["whittle"]
+    assert server["command"] == "/bin/whittle" and server["args"] == ["mcp"]
+    assert server["description"] =~ "timezone (what time is it in tokyo)"
+    assert attach =~ ~r/timezone +what time is it in tokyo/
+  end
 end

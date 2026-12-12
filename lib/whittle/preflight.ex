@@ -41,7 +41,24 @@ defmodule Whittle.Preflight do
         )
         | optional: true
       }
-    ] ++ [loaded(), decider(), memory()] ++ labs()
+    ] ++ [loaded(), serving(), decider(), memory(), mcp_web()] ++ labs()
+  end
+
+  # Whether agents using whittle mcp may fetch web pages. Off until the person turns it on.
+  defp mcp_web do
+    {detail, next} =
+      if Whittle.MCP.web?(),
+        do: {"On: agents using whittle mcp can fetch public pages", "whittle mcp web off, to stop it"},
+        else: {"Off. Turn it on with: whittle mcp web on", nil}
+
+    %{part(:mcp_web, "Web pages for MCP agents", true, detail, next) | optional: true}
+  end
+
+  # opencode and pi, once attached, reach the large models through it. A quick look, on this Mac only.
+  defp serving do
+    ok = Whittle.Service.serving?()
+    detail = if ok, do: "At #{Whittle.Attach.url()}", else: "Not running. Apps, opencode and pi need it"
+    %{part(:serving, "whittle serve", ok, detail, "whittle serve, in a terminal you leave open") | optional: true}
   end
 
   # The model servers loaded now, by any Whittle of yours, and how long each stays unused.

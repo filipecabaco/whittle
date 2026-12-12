@@ -222,7 +222,9 @@ defmodule Whittle.Decide do
 
     for {group, about} <- @groups do
       list =
-        for m <- models, group(m) == group, do: %{name: m["name"], about: m["about"], needs: needs(m), score: score(m)}
+        for m <- models,
+            group(m) == group,
+            do: %{name: m["name"], about: m["about"], kind: m["kind"], needs: needs(m), score: score(m)}
 
       %{
         group: group,
@@ -245,13 +247,15 @@ defmodule Whittle.Decide do
     Enum.map_join(all(), "\n\n", fn g ->
       "#{g.about}\n" <>
         Enum.map_join(g.models, "\n", fn m ->
-          "  #{String.pad_trailing(m.name, 14)}#{String.pad_trailing(needed(m.needs), 14)}#{m.about}#{if m.score, do: " (#{m.score} right)"}"
+          "  #{String.pad_trailing(m.name, 14)}#{String.pad_trailing(needed(m), 14)}#{m.about}#{if m.score, do: " (#{m.score} right)"}"
         end)
     end)
   end
 
-  defp needed("none"), do: "no model"
-  defp needed(size), do: "#{size} model"
+  # A chain is other models in turn, so it's that, whatever they need.
+  defp needed(%{kind: "chain"}), do: "chain"
+  defp needed(%{needs: "none"}), do: "no model"
+  defp needed(%{needs: size}), do: "#{size} model"
 
   @doc """
   What `whittle run` uses, and `whittle run --why` explains: `pick/2`'s, or, when that leaves

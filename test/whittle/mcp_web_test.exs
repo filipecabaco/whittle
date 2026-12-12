@@ -1,0 +1,117 @@
+defmodule Whittle.MCPWebTest do
+  # It changes a setting in WHITTLE_HOME.
+  use ExUnit.Case, async: false
+  alias Whittle.{ACP.Web, CLI, MCP}
+
+  setup do
+    Whittle.TestEnv.home("mcp web", models: ~w(timezone))
+    :ok
+  end
+
+  defp send_to(method, params) do
+    %{jsonrpc: "2.0", id: 1, method: method, params: params} |> JSON.encode!() |> MCP.handle()
+  end
+
+  defp tools, do: Enum.map(send_to("tools/list", %{}).result.tools, & &1.name)
+
+  test "web_fetch is off, and not listed, until the person turns it on" do
+    refute "web_fetch" in tools()
+
+    assert send_to("tools/call", %{name: "web_fetch", arguments: %{url: "https://example.com/"}}).error.message =~
+             "whittle mcp web on"
+
+    assert CLI.command(["mcp", "web"]) == {:ok, MCP.web_said()}
+    refute MCP.instructions() =~ "web_fetch"
+
+    assert {:ok, said} = CLI.command(["mcp", "web", "on"])
+    assert said =~ "can fetch"
+    assert "web_fetch" in tools()
+    assert MCP.instructions() =~ "web_fetch"
+
+    # Names aren't looked up in tests, so it can't be found, and nothing goes online.
+    r = send_to("tools/call", %{name: "web_fetch", arguments: %{url: "https://example.com/"}}).result
+    assert r.isError and hd(r.content).text =~ "can't be found"
+
+    for url <- ["http://example.com/", "https://127.0.0.1/", "https://localhost/", "https://10.0.0.1/", "file:///etc/hosts"] do
+      r = send_to("tools/call", %{name: "web_fetch", arguments: %{url: url}}).result
+      assert r.isError, url
+    end
+
+    assert {:ok, _} = CLI.command(["mcp", "web", "off"])
+    refute "web_fetch" in tools()
+    assert {:error, _} = CLI.command(["mcp", "web", "maybe"])
+  end
+
+  @html ~s{<html><head><title>Elixir &amp; you</title><script>x()</script></head><body><h1>Intro</h1><p>Elixir runs on the BEAM.</p><h2>Install</h2><p>Install Elixir with mise or Homebrew.</p><p>Unrelated footer.</p></body></html>}
+
+  defp curl(pages) do
+    me = self()
+
+    fn "/usr/bin/curl", args ->
+      url = List.last(args)
+      send(me, {:fetched, url, args})
+      Map.fetch!(pages, url)
+    end
+  end
+
+  defp resolve(ips), do: fn host -> Map.get(ips, host, []) end
+
+  test "a page is fetched here, pinned to the address checked, as readable text with its title" do
+    run = curl(%{"https://example.com/a" => {@html <> "\n[whittle] 200 text/html; charset=utf-8 ", 0}})
+
+    assert {:ok, page} = Web.get("https://example.com/a", run: run, resolve: resolve(%{"example.com" => [{93, 184, 216, 34}]}))
+    assert page.url == "https://example.com/a"
+    assert page.title == "Elixir & you"
+    assert page.text =~ "## Install\n\nInstall Elixir with mise or Homebrew."
+    refute page.text =~ "x()"
+    assert_received {:fetched, _, args}
+    assert ["--resolve", "example.com:443:93.184.216.34"] in Enum.chunk_every(args, 2, 1)
+    refute "--location" in args
+  end
+
+  test "redirects are followed hop by hop within the same site, each checked again, and not to another" do
+    ips =
+      resolve(%{"example.com" => [{93, 184, 216, 34}], "www.example.com" => [{10, 0, 0, 1}], "other.example" => [{93, 1, 1, 1}]})
+
+    run =
+      curl(%{
+        "https://example.com/a" => {"\n[whittle] 301 text/html https://example.com/b", 0},
+        "https://example.com/b" => {"hi\n[whittle] 200 text/plain ", 0},
+        "https://example.com/rebind" => {"\n[whittle] 302 text/html https://www.example.com/x", 0},
+        "https://example.com/away" => {"\n[whittle] 302 text/html https://other.example/", 0},
+        "https://example.com/gone" => {"nope\n[whittle] 404 text/plain ", 0},
+        "https://example.com/slow" => {"curl: (28) timed out", 28}
+      })
+
+    assert {:ok, %{url: "https://example.com/b", text: "hi"}} = Web.get("https://example.com/a", run: run, resolve: ips)
+    # The same site, but now at a private address.
+    assert {:error, why} = Web.get("https://example.com/rebind", run: run, resolve: ips)
+    assert why =~ "off limits"
+    assert {:ok, %{text: text}} = Web.get("https://example.com/away", run: run, resolve: ips)
+    assert text =~ "moves to https://other.example/. Fetch that"
+    refute_received {:fetched, "https://other.example/", _}
+
+    assert {:error, "https://example.com/gone said 404 (not found)." <> _} =
+             Web.get("https://example.com/gone", run: run, resolve: ips)
+
+    assert {:error, "curl stopped, with exit code 28" <> _} = Web.get("https://example.com/slow", run: run, resolve: ips)
+  end
+
+  test "with a question, only the parts of the page about it come back, with their headings" do
+    text = Web.text(@html, "https://e.example/")
+    part = Web.relevant(text, "how do I install it?")
+    assert part == "## Install\n\nInstall Elixir with mise or Homebrew."
+
+    assert Web.relevant(text, "zebra migration") =~ ~r/\ANothing on the page plainly matches/
+    big = String.duplicate("install words here and there\n\n", 2000)
+    assert String.length(Web.relevant(big, "install")) < 6100
+
+    # The large model's web_fetch takes a question too.
+    out = @html <> "\n[whittle] 200 text/html "
+
+    assert {"completed", "## Install\n\nInstall Elixir with mise or Homebrew."} =
+             Web.fetched(0, out, "https://e.example/", 0, "install")
+
+    assert {"completed", "# Elixir & you" <> _} = Web.fetched(0, out, "https://e.example/", 0)
+  end
+end

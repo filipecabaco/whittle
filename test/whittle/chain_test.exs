@@ -8,6 +8,14 @@ defmodule Whittle.ChainTest do
     :ok
   end
 
+  test "a chain is listed as one, and has an MCP tool only if each step could answer there" do
+    assert Whittle.Decide.said() =~ ~r/repo-stats +chain +Stars/
+    # Its first step always fetches, which only the person can have done.
+    names = Enum.map(MCP.model_tools(), & &1.tool)
+    refute "repo-stats" in names or "curl" in names
+    assert "plain" in names and "schedule" in names
+  end
+
   @repo ~s({"full_name":"filipecabaco/whittle","stargazers_count":12,"forks_count":3,"open_issues_count":4,"pushed_at":"2026-12-01T10:00:00Z","owner":{"login":"filipecabaco"},"description":"x"})
 
   defp chain(more \\ %{}) do

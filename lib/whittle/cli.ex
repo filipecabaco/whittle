@@ -65,7 +65,11 @@ defmodule Whittle.CLI do
     whittle connect SITE          connect a site in your browser, such as: whittle connect linear
     whittle connect SITE key      the same, with a key you make
     whittle disconnect SITE       sign out of it
-    whittle mcp                   for agents that speak the Model Context Protocol (whittle attach mcp)
+    whittle mcp                   for agents that speak the Model Context Protocol (whittle attach mcp):
+                                  a tool for each small model, such as timezone, and small_model to pick one
+    whittle mcp web on            let those agents fetch public web pages as text, with web_fetch (off to stop)
+    whittle attach opencode       have opencode use Whittle's large models and tools, through whittle serve
+                                  (also: pi). Shows what changes and asks first. --remove undoes it
     whittle memory                what agents on this Mac remembered, newest first (recent EFFORT for one effort)
     whittle memory search WORDS   find memories, even misspelt (--effort NAME, --kind KIND; forget ID drops one)
     whittle acp                   for editors and apps that speak the Agent Client Protocol
@@ -215,7 +219,23 @@ defmodule Whittle.CLI do
 
   defp run(["acp"]), do: ACP.serve()
   defp run(["mcp"]), do: Whittle.MCP.serve()
+  defp run(["mcp", "web"]), do: {:ok, Whittle.MCP.web_said()}
+  defp run(["mcp", "web", on_off]) when on_off in ["on", "off"], do: Whittle.MCP.web(on_off == "on")
+  defp run(["mcp" | _]), do: {:error, "Try: whittle mcp, or whittle mcp web on (or off) to let agents fetch web pages"}
   defp run(["attach", "mcp"]), do: {:ok, Whittle.MCP.attach(System.find_executable("whittle") || "whittle")}
+
+  defp run(["attach", harness | rest]) when harness in ["opencode", "pi"] do
+    case OptionParser.parse(rest, strict: [yes: :boolean, remove: :boolean]) do
+      {opts, [], []} ->
+        ask = if terminal?(), do: &yes?/1
+        Whittle.Attach.run(harness, opts ++ [ask: ask, program: System.find_executable("whittle") || "whittle"])
+
+      _ ->
+        {:error, "Try: whittle attach #{harness}, with --yes to agree without being asked, or --remove to undo it"}
+    end
+  end
+
+  defp run(["attach" | _]), do: {:error, "Try: whittle attach opencode, whittle attach pi, or whittle attach mcp"}
 
   defp run(["engine"]), do: {:ok, Whittle.Engine.said()}
 

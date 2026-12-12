@@ -8,11 +8,21 @@ defmodule Whittle.MCP do
   refused whatever changes something, goes online, or uses your accounts: those
   are for a person to ask for. See `Whittle.Desk`.
 
+  Each small model that could ever answer here also has a tool of its own,
+  named for it, such as `timezone`, described by what it's for in the words
+  someone would ask with, so an agent sees it where it fits. Every answer says
+  which model gave it and how long it took.
+
   `local_agent` takes a whole task, as `whittle acp` does: see
   `Whittle.MCP.Agent`. What a small model would change is put to the person,
   through the client, and refused if the client can't ask them.
+
+  `web_fetch` gets a public web page as readable text, with Whittle's own
+  checks (see `Whittle.ACP.Web`). It's off, and not listed, until the person
+  runs `whittle mcp web on`.
   """
   alias Whittle.{ACP, Capabilities, Decide, Desk, MCP.Agent, MCP.Memory, Models, Runner, Teacher}
+  alias Whittle.ACP.Web
 
   @versions ~w(2025-11-25 2025-06-18 2025-03-26 2024-11-05)
   @most 200_000
@@ -79,9 +89,7 @@ defmodule Whittle.MCP do
       protocolVersion: if(params["protocolVersion"] in @versions, do: params["protocolVersion"], else: hd(@versions)),
       capabilities: %{tools: %{}},
       serverInfo: %{name: "whittle", version: to_string(Application.spec(:whittle, :vsn))},
-      instructions:
-        "Small models on this Mac, which cost nothing to ask and send nothing anywhere. Before working out something they do, such as a time in another place, this Mac's battery or disk, what Docker is running, or turning text into JSON, ask with small_model. If it can't, do it yourself. For a whole self-contained task (draft a doc, explain some code you paste, answer a question), local_agent hands it to a small model or Whittle's large model on this Mac, so it costs you only the answer.\n\n" <>
-          Whittle.Memory.guidance()
+      instructions: instructions() <> "\n\n" <> Whittle.Memory.guidance()
     }
   end
 
@@ -120,9 +128,37 @@ defmodule Whittle.MCP do
     Process.delete({__MODULE__, :busy})
   end
 
+  @doc "What an agent's told Whittle is for, and when to use each tool, with the models that are here."
+  def instructions do
+    listed =
+      case model_tools() do
+        [] ->
+          ""
+
+        tools ->
+          "Each has a tool of its own. Use it before working the answer out yourself:\n" <>
+            Enum.map_join(tools, "\n", &"- #{&1.tool}: \"#{&1.example}\"") <> "\n\n"
+      end
+
+    web =
+      if web?(),
+        do:
+          "web_fetch gets a public web page as clean text, with its title and address. Pass question to get back only the part about it.\n\n",
+        else: ""
+
+    "Small models on this Mac, which cost nothing to ask and send nothing anywhere. They only look: they change nothing and don't go online.\n\n" <>
+      listed <>
+      "For anything else a small model might do, small_model picks one. If none can, do it yourself. For a whole self-contained task (draft a doc, explain some code you paste, answer a question), local_agent hands it to a small model or Whittle's large model on this Mac, so it costs you only the answer." <>
+      String.trim_trailing("\n\n" <> web)
+  end
+
   ## Tools
 
   defp tools do
+    fixed() ++ Enum.map(model_tools(), & &1.spec) ++ if(web?(), do: [web_tool()], else: []) ++ Memory.tools()
+  end
+
+  defp fixed do
     request = %{type: "string", description: "What's wanted, in plain words, such as: 3pm in tokyo in lisbon time"}
     safe = %{readOnlyHint: true, destructiveHint: false, openWorldHint: false}
 
@@ -183,8 +219,181 @@ defmodule Whittle.MCP do
         inputSchema: %{type: "object", properties: %{}},
         annotations: safe
       }
-    ] ++ Memory.tools()
+    ]
   end
+
+  @fixed ~w(small_model local_agent pick_model list_models web_fetch)
+
+  @doc """
+  The small models with a tool of their own: each that could ever answer here
+  (see `Whittle.Desk.ever?/1`), but not those that need the large model, which
+  `local_agent` takes. Each is `%{tool, model, example, spec}`.
+  """
+  def model_tools do
+    for name <- names(), {:ok, m} <- [Models.get(name)], Desk.ever?(m), Decide.of(name).needs != "large" do
+      examples = examples(m)
+
+      %{
+        tool: tool_name(name),
+        model: name,
+        example: List.first(examples) || name,
+        spec: %{
+          name: tool_name(name),
+          title: m["about"] |> to_string() |> capitalized() |> String.slice(0, 80),
+          description: described(m, examples),
+          inputSchema: %{
+            type: "object",
+            properties:
+              Map.merge(%{request: %{type: "string", description: "What's wanted, in plain words#{such(examples)}"}}, data(m)),
+            required: ["request" | if(own(m) == "jq", do: ["data"], else: [])]
+          },
+          annotations: %{readOnlyHint: true, destructiveHint: false, openWorldHint: false}
+        }
+      }
+    end
+    |> Enum.uniq_by(& &1.tool)
+  end
+
+  # Its name, as tools may be named. One that'd be taken for one of Whittle's own tools has model_ before it.
+  defp tool_name(name) do
+    safe = name |> String.replace(~r/[^A-Za-z0-9_-]/, "_") |> String.slice(0, 48)
+    if safe in @fixed or String.starts_with?(safe, "memory_"), do: "model_" <> safe, else: safe
+  end
+
+  defp own(%{"kind" => "tool", "own" => own}), do: own
+  defp own(_), do: nil
+
+  # What it's for, first, in the words people ask with, so a description cut short still says it.
+  defp described(m, examples) do
+    lead =
+      case own(m) do
+        "jq" ->
+          "Picks things out of JSON you give in data: some rows, a count, a total, or a few fields"
+
+        "clean" ->
+          "Hides private things in text you give in data, such as names, emails and keys, before it's shared"
+
+        # Whichever says more of what it's for.
+        _ ->
+          [get_in(m, ["route", "about"]), m["about"], m["name"]]
+          |> Enum.filter(&is_binary/1)
+          |> Enum.max_by(&String.length/1)
+          |> capitalized()
+      end
+
+    first = String.trim_trailing(lead, ".") <> if(examples == [], do: ".", else: ", e.g. " <> quoted(examples) <> ".")
+
+    how =
+      case {m["kind"], Decide.of(m["name"]).needs} do
+        {"chain", _} -> "Whittle's #{m["name"]} chain answers: models on this Mac, each working on what the one before gave."
+        {_, "none"} -> "A program on this Mac answers, not a model, in well under a second."
+        {_, size} -> "Whittle's #{m["name"]} model answers, a #{size} model on this Mac."
+      end
+
+    looks =
+      if m["kind"] == "cli" and Enum.any?(m["commands"] || [], & &1["change"]),
+        do: " It only looks: asking it to change something is refused, and the person can do that with whittle run.",
+        else: ""
+
+    "#{first} #{how} Free and private: nothing leaves this Mac.#{looks}"
+  end
+
+  # Requests it takes, as people put them: for one that runs commands, one for
+  # each thing it only looks at; for the rest, what its model.json says it's asked.
+  defp examples(%{"kind" => "cli"} = m) do
+    looking = for c <- m["commands"] || [], !c["change"], do: c["name"]
+    asked = for [asked, command] when is_binary(asked) <- List.wrap(m["examples"]), command in looking, do: {command, asked}
+
+    case asked |> Enum.uniq_by(&elem(&1, 0)) |> Enum.map(&elem(&1, 1)) do
+      [] -> some(get_in(m, ["route", "examples"]))
+      said -> some(said)
+    end
+  end
+
+  defp examples(m) do
+    case own(m) do
+      "jq" -> ["how many are open", "the names of the admins"]
+      "clean" -> ["hide what's private in this"]
+      _ -> some(List.wrap(get_in(m, ["route", "examples"])) ++ List.wrap(m["requests"]) ++ asks(m))
+    end
+  end
+
+  defp some(said),
+    do: said |> List.wrap() |> Enum.filter(&is_binary/1) |> Enum.map(&shortened(&1, 100)) |> Enum.uniq() |> Enum.take(3)
+
+  # For one asked with set words, such as "plain words:", those and the start of its first example.
+  defp asks(%{"route" => %{"asks" => [ask | _]}, "examples" => [[about, _] | _]}) when is_binary(ask) and is_binary(about),
+    do: ["#{ask}: #{shortened(about, 60)}"]
+
+  defp asks(_), do: []
+
+  # Cut at a word, so it still reads.
+  defp shortened(text, most) do
+    text = String.replace(text, ~r/\s+/, " ")
+
+    if String.length(text) <= most,
+      do: text,
+      else: (text |> String.slice(0, most) |> String.replace(~r/\s+\S*\z/, "")) <> "…"
+  end
+
+  defp quoted(examples), do: Enum.map_join(examples, ", ", &"\"#{&1}\"")
+  defp such([]), do: "."
+  defp such([e | _]), do: ", such as: #{e}"
+
+  # What it's about, for those that take something apart, pass it on, or work on text.
+  defp data(m) do
+    about =
+      case {own(m), m["kind"]} do
+        {"jq", _} -> "The JSON to pick from."
+        {"clean", _} -> "The text to hide private things in."
+        {_, "chain"} -> "What its first step is about, if anything."
+        {_, kind} when kind in ["text", "writer", "command"] -> "The text it's about, if it isn't in request."
+        _ -> nil
+      end
+
+    if about, do: %{data: %{type: "string", description: about}}, else: %{}
+  end
+
+  defp capitalized(""), do: ""
+  defp capitalized(text), do: String.upcase(String.first(text)) <> String.slice(text, 1..-1//1)
+
+  defp web_tool do
+    %{
+      name: "web_fetch",
+      title: "Fetch a web page as text",
+      description:
+        "Gets a public https web page and gives it as clean readable text, with its title and the address it came from, at most 20,000 characters, so you don't read raw HTML. Pass question to get back only the parts of the page about it. It only reads: a GET, nothing on this Mac or a private network, and redirects followed only within the same site.",
+      inputSchema: %{
+        type: "object",
+        properties: %{
+          url: %{type: "string", description: "The https address, such as https://hexdocs.pm/elixir/Enum.html"},
+          question: %{type: "string", description: "What you want from the page, to get only the parts about it."}
+        },
+        required: ["url"]
+      },
+      annotations: %{readOnlyHint: true, destructiveHint: false, openWorldHint: true}
+    }
+  end
+
+  ## Web fetching, which the person turns on
+
+  @doc "Whether `web_fetch` is offered, as the person said with `whittle mcp web on`."
+  def web?, do: Models.read_json(settings(), %{})["web"] == true
+
+  @doc "Turns `web_fetch` on or off for agents that use `whittle mcp`."
+  def web(on?) do
+    Models.write_json(settings(), Map.put(Models.read_json(settings(), %{}), "web", on?))
+    {:ok, web_said()}
+  end
+
+  @doc "Whether it's on, for someone to read."
+  def web_said do
+    if web?(),
+      do: "Agents using whittle mcp can fetch public web pages, with web_fetch. To stop that: whittle mcp web off",
+      else: "Agents using whittle mcp can't fetch web pages. To let them, with web_fetch: whittle mcp web on"
+  end
+
+  defp settings, do: Path.join(Models.home(), "mcp.json")
 
   # Puts a question to the client's person, if it can. Whatever else it says meanwhile waits.
   defp elicit(message) do
@@ -260,16 +469,66 @@ defmodule Whittle.MCP do
     right("#{d.model || "none"}: #{d.why}", d)
   end
 
-  defp call("small_model", %{"request" => request} = a, ask) when is_binary(request) do
-    case small(request, if(is_binary(a["model"]), do: a["model"]), if(is_binary(a["data"]), do: a["data"]), ask) do
-      {:ok, text, model} -> right(text, %{model: model, needs: Decide.of(model).needs, answer: text})
-      {:error, why} -> wrong(why)
+  defp call("small_model", %{"request" => request} = a, ask) when is_binary(request),
+    do: answered(request, if(is_binary(a["model"]), do: a["model"]), a["data"], ask)
+
+  defp call("web_fetch", args, _) do
+    cond do
+      not web?() -> {:error, -32602, "Whittle's web_fetch is off. The person can turn it on with: whittle mcp web on"}
+      not is_binary(args["url"]) -> wrong("Say which page, in url.")
+      true -> fetched(args["url"], args["question"])
     end
   end
 
   defp call("memory_" <> _ = name, args, _), do: Memory.call(name, args, Process.get({__MODULE__, :client}))
   defp call(name, _, _) when name in ~w(small_model pick_model), do: wrong("Say what's wanted, in request.")
-  defp call(_, _, _), do: {:error, -32602, "Whittle has no tool called that."}
+
+  defp call(name, args, ask) do
+    case {Enum.find(model_tools(), &(&1.tool == name)), args["request"]} do
+      {nil, _} -> {:error, -32602, "Whittle has no tool called that."}
+      {t, request} when is_binary(request) -> answered(request, t.model, args["data"], ask)
+      _ -> wrong("Say what's wanted, in request.")
+    end
+  end
+
+  # The answer, saying which model gave it and how long it took.
+  defp answered(request, model, data, ask) do
+    {us, said} = :timer.tc(fn -> small(request, model, if(is_binary(data), do: data), ask) end)
+    ms = div(us, 1000)
+
+    case said do
+      {:ok, text, model} ->
+        right("#{text}\n\n(#{model}, on this Mac, #{ms} ms)", %{model: model, ms: ms, needs: Decide.of(model).needs, answer: text})
+
+      {:error, why} ->
+        wrong(why)
+    end
+  end
+
+  defp fetched(url, question) do
+    {us, got} = :timer.tc(fn -> Web.get(url) end)
+    ms = div(us, 1000)
+
+    case got do
+      {:ok, page} ->
+        whole = String.length(page.text)
+        q = if is_binary(question) and String.trim(question) != "", do: String.slice(question, 0, 500)
+        text = if q, do: Web.relevant(page.text, q), else: Web.cap(page.text)
+        title = if page.title && not String.starts_with?(text, "# "), do: "# #{page.title}\n\n", else: ""
+
+        right("#{title}#{text}\n\n(From #{page.url}, #{ms} ms)", %{
+          url: page.url,
+          title: page.title,
+          text: text,
+          chars: whole,
+          cut: String.length(text) < whole,
+          ms: ms
+        })
+
+      {:error, why} ->
+        wrong(why)
+    end
+  end
 
   defp pick(request), do: Decide.pick(request, sort: &Runner.sort/1)
 
@@ -309,7 +568,30 @@ defmodule Whittle.MCP do
 
   @doc "How to add it to an agent. It's theirs to run."
   def attach(program) do
+    tools =
+      case model_tools() do
+        [] ->
+          "No small models have been added yet. To add the starter set: whittle setup"
+
+        list ->
+          "Its tools for the small models here, each with a request it takes:\n" <>
+            Enum.map_join(list, "\n", &"  #{String.pad_trailing(&1.tool, 14)}#{&1.example}")
+      end
+
     "To add Whittle to Claude Code:\n  claude mcp add --scope user whittle -- #{program} mcp\n\nFor anything else that takes MCP servers:\n  " <>
-      JSON.encode!(%{mcpServers: %{whittle: %{command: program, args: ["mcp"]}}}) <> "\n\nModels are kept in #{Models.home()}."
+      JSON.encode!(%{mcpServers: %{whittle: %{command: program, args: ["mcp"], description: description()}}}) <>
+      "\n\n#{tools}\n\n#{web_said()}\n\nModels are kept in #{Models.home()}."
+  end
+
+  @doc "One line on what Whittle's for, for an agent's list of MCP servers."
+  def description do
+    case model_tools() do
+      [] ->
+        "Small models on this Mac: free, private answers. Ask them before working something out yourself."
+
+      tools ->
+        "Small models on this Mac, free and private. Ask them before working it out yourself: " <>
+          Enum.map_join(Enum.take(tools, 8), ", ", &"#{&1.tool} (#{&1.example})") <> "."
+    end
   end
 end

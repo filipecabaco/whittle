@@ -73,8 +73,8 @@ defmodule Whittle.ACP.Tools.Told do
 
   defp about("web_fetch"),
     do:
-      {"Gets a web page (https only, nothing on this Mac or a private network) and gives it as text. The person approves each site first.",
-       %{url: @string}, ["url"]}
+      {"Gets a web page (https only, nothing on this Mac or a private network) and gives it as text. question, if given, has only the parts of the page about it given back. The person approves each site first.",
+       %{url: @string, question: @string}, ["url"]}
 
   defp about("web_search"),
     do:

@@ -28,6 +28,29 @@ defmodule Whittle.Desk do
     end
   end
 
+  @doc """
+  Whether a model could ever answer here. One that always fetches an address,
+  runs Git, goes online or uses an account can't, as that's always refused,
+  nor can one only Whittle asks. A chain can if each of its steps can.
+  """
+  def ever?(%{"kind" => "cli"} = m),
+    do:
+      Capabilities.local?(m) and not Capabilities.runs?(m, "git") and not Capabilities.uses?(m, "curl") and
+        Connect.needed(m) == nil
+
+  def ever?(%{"kind" => "chain", "steps" => [_ | _] = steps}), do: Enum.all?(steps, &step_ever?/1)
+  def ever?(%{"kind" => "chain"}), do: false
+  def ever?(m), do: not Capabilities.internal?(m)
+
+  defp step_ever?(%{"model" => name}) when is_binary(name) do
+    case Models.get(name) do
+      {:ok, m} -> m["kind"] != "chain" and ever?(m)
+      _ -> false
+    end
+  end
+
+  defp step_ever?(_), do: false
+
   defp needed(name), do: Kit.all() |> Enum.find(%{}, &(&1["name"] == name)) |> Connect.needed()
 
   defp ask(text, name) do
