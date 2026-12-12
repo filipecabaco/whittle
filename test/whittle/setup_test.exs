@@ -67,7 +67,10 @@ defmodule Whittle.SetupTest do
     # No model's been added, so there's nothing to try that one would take.
     refute tries =~ ~s(whittle run "what time is it in tokyo")
     assert Models.all() == []
-    assert tries =~ "Not set up yet. When you want it:\n  whittle setup tiny\n  whittle setup medium\n  whittle setup --models"
+
+    assert tries =~
+             "Not set up yet. When you want it:\n  whittle setup tiny\n  whittle setup medium\n  whittle setup memory\n  whittle setup --models"
+
     assert tries =~ "whittle check"
     refute tries =~ "turn this into json"
     assert_received {:said, "What runs the models:\n" <> shown}
@@ -95,7 +98,8 @@ defmodule Whittle.SetupTest do
              )
 
     assert ran() == [:uv, :mlx, Models.base(%{"size" => "medium"})]
-    assert [uv, tiny, medium, models, decider] = questions()
+    assert [uv, tiny, medium, memory, models, decider] = questions()
+    assert memory =~ "embedding model for memory (about 350 MB)" and memory =~ "Qwen3-Embedding" and memory =~ "[y/N]"
     assert decider =~ "Laya, about 0.8 GB, and PyTorch" and decider =~ "[y/N]"
     refute Whittle.Decider.wanted?()
     assert models =~ "starter set" and models =~ "to-json" and models =~ "[y/N]"
@@ -105,6 +109,8 @@ defmodule Whittle.SetupTest do
     assert Setup.uv(fn _ -> nil end) == Path.join(home, "bin/uv")
     assert Setup.downloaded?("medium")
     refute Setup.downloaded?("tiny")
+    refute Setup.downloaded?("memory")
+    assert tries =~ "whittle setup memory"
     assert tries =~ "turn this into json"
     assert tries =~ "whittle setup tiny"
     refute tries =~ "whittle setup medium"
@@ -113,7 +119,8 @@ defmodule Whittle.SetupTest do
   test "--yes does it all without asking, and what's done isn't done again", %{home: home} do
     never = fn q -> flunk("asked: #{q}") end
     assert {:ok, tries} = Setup.start(run: uv(home), find: fn _ -> nil end, ask: never, yes: true, say: said(self()))
-    assert ran() == [:uv, :mlx, Models.base(%{"size" => "tiny"}), Models.base(%{"size" => "medium"})]
+    assert ran() == [:uv, :mlx, Models.base(%{"size" => "tiny"}), Models.base(%{"size" => "medium"}), Whittle.Memory.model()]
+    assert Setup.downloaded?("memory")
     refute tries =~ "Not set up yet"
     assert tries =~ ~s(whittle run "what time is it in tokyo")
     assert Enum.sort(Enum.map(Models.all(), & &1["name"])) == Setup.starter()
@@ -214,8 +221,22 @@ defmodule Whittle.SetupTest do
   defp home, do: Models.home()
 
   test "a flag says yes or no to one, whatever --yes says", %{home: home} do
-    assert {:ok, _} = Setup.start(run: uv(home), find: fn _ -> "/x/uv" end, yes: true, medium: false, say: said(self()))
+    assert {:ok, _} =
+             Setup.start(run: uv(home), find: fn _ -> "/x/uv" end, yes: true, medium: false, memory: false, say: said(self()))
+
     assert ran() == [:mlx, Models.base(%{"size" => "tiny"})]
+  end
+
+  test "the memory's embedding model downloads as a size does, and check says meaning search is ready", %{home: home} do
+    assert {:ok, _} = Setup.mlx(uv(home))
+    _ = ran()
+    assert {:ok, "Memory's meaning search is ready."} = Setup.download("memory", uv(home))
+    assert ran() == [Whittle.Memory.model()]
+    assert Setup.downloaded?("memory")
+    refute Setup.downloaded?("medium")
+
+    assert Preflight.shown(Preflight.parts(find: fn _ -> "/x/uv" end)) =~
+             "Ready    Memory's meaning search: Searched by meaning and words"
   end
 
   test "what goes wrong is said, and stops it", %{home: home} do
@@ -228,11 +249,14 @@ defmodule Whittle.SetupTest do
 
   test "whittle check says what to run next for each that isn't ready", %{home: home} do
     parts = Preflight.parts(find: fn _ -> nil end)
-    assert Enum.map(parts, & &1.id) == [:uv, :mlx, :tiny, :medium, :models, :large, :decider]
+    assert Enum.map(parts, & &1.id) == [:uv, :mlx, :tiny, :medium, :models, :large, :decider, :memory]
     shown = Preflight.shown(parts)
     assert shown =~ "Not yet  uv: Not found, about 20 MB\n           Next: whittle setup"
     assert shown =~ "Not yet  Medium model: Not downloaded, about 3 GB\n           Next: whittle setup medium"
     assert shown =~ "Next: whittle large add NAME mlx MODEL"
+
+    assert shown =~
+             "Not yet  Memory's meaning search: Words only. The embedding model isn't downloaded, about 350 MB\n           Next: whittle setup memory"
 
     # Another engine needs nothing downloaded.
     Engine.put("medium", "openai", at: "http://localhost:11434/v1", model: "qwen3.5:4b")

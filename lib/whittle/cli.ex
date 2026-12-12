@@ -120,8 +120,9 @@ defmodule Whittle.CLI do
     whittle setup                 start here: says what's missing and sets it up, asking before each download,
                                   and offers the starter models, from the shared index
         --yes                     agree to everything but a lab, for scripts and editors
-                                  (or --uv, --tiny, --medium, --models, --decider, --no-medium)
+                                  (or --uv, --tiny, --medium, --memory, --models, --decider, --no-medium)
     whittle setup medium          download what medium models are made from (also: tiny)
+    whittle setup memory          download the embedding model memory is searched by meaning with (about 350 MB)
     whittle setup decider         set up Laya, which says which small model a request is for (about 1.4 GB)
     whittle setup NAME            install what a model's lab uses, from its lockfile
     whittle check                 what's set up, what to run next, and is the Mac ready for heavy work?
@@ -401,7 +402,15 @@ defmodule Whittle.CLI do
 
   defp run(["setup" | flags]) when flags == [] or hd(flags) |> binary_part(0, 1) == "-" do
     case OptionParser.parse(flags,
-           strict: [yes: :boolean, uv: :boolean, tiny: :boolean, medium: :boolean, models: :boolean, decider: :boolean]
+           strict: [
+             yes: :boolean,
+             uv: :boolean,
+             tiny: :boolean,
+             medium: :boolean,
+             memory: :boolean,
+             models: :boolean,
+             decider: :boolean
+           ]
          ) do
       # Someone who isn't there can't be asked, so it's no.
       {opts, [], []} -> Setup.start([ask: if(terminal?(), do: &yes?/1, else: fn _ -> false end)] ++ opts)
@@ -410,6 +419,12 @@ defmodule Whittle.CLI do
   end
 
   defp run(["setup", size]) when size in ["tiny", "medium"], do: Setup.download(size)
+
+  defp run(["setup", "memory"]) do
+    IO.puts("Downloading #{Whittle.Memory.model()}, #{Setup.size(:memory)}, so memory is searched by meaning too…")
+    Setup.download("memory")
+  end
+
   defp run(["setup", "decider"]), do: Setup.decider()
 
   # What a lab uses is someone else's, so it's only installed once someone here says so.
@@ -432,7 +447,7 @@ defmodule Whittle.CLI do
     end
   end
 
-  defp run(["setup" | _]), do: {:error, "Try: whittle setup, or whittle setup tiny or medium"}
+  defp run(["setup" | _]), do: {:error, "Try: whittle setup, or whittle setup tiny, medium or memory"}
 
   defp run(["retro"]) do
     IO.puts(Whittle.Retro.report())

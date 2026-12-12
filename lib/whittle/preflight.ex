@@ -41,7 +41,17 @@ defmodule Whittle.Preflight do
         )
         | optional: true
       }
-    ] ++ [decider()] ++ labs()
+    ] ++ [decider(), memory()] ++ labs()
+  end
+
+  # Without its embedding model, the shared memory is searched by words only.
+  defp memory do
+    {ok, detail} =
+      if Setup.downloaded?("memory"),
+        do: {true, "Searched by meaning and words"},
+        else: {false, missing(:memory, "Words only. The embedding model isn't downloaded")}
+
+    %{part(:memory, "Memory's meaning search", ok, detail, "whittle setup memory") | optional: true}
   end
 
   # What decides which helper a request is for, when the rules don't.

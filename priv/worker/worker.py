@@ -224,19 +224,41 @@ def generate(request):
     reply(request["id"], ok=True, texts=texts, seconds=round(time.time() - started, 1), peak_gb=round(mx.get_peak_memory() / 1e9, 2))
 
 
+# Qwen3-Embedding's recipe: a query is told what it's for, a document is embedded as it is.
+QUERY = "Instruct: Given a question, find the notes that answer it\nQuery:"
+END = "<|endoftext|>"
+
+
 def embed(request):
-    """A vector for each input, for Whittle's memory: the last hidden states, averaged and
-    normalized, as little-endian 32-bit floats in base64 so a batch fits on one line."""
+    """A vector for each input, for Whittle's memory, from an embedding model such as
+    Qwen3-Embedding: the hidden state of the last token, the end token appended to each
+    text, normalized. `kinds` says which inputs are a "query" and which a "document"
+    (all documents if left out). Sent as little-endian 32-bit floats in base64, so a
+    batch fits on one line."""
     model, tokenizer = get_model(request["model"])
     most = request.get("most", 512)
-    vectors = []
-    for text in request["inputs"]:
-        ids = tokenizer.encode(text)[:most] or [0]
-        hidden = model.model(mx.array([ids]))[0].astype(mx.float32)
-        vector = mx.mean(hidden, axis=0)
-        vector = vector / mx.maximum(mx.linalg.norm(vector), 1e-9)
-        mx.eval(vector)
-        vectors.append(base64.b64encode(np.asarray(vector, dtype="<f4").tobytes()).decode("ascii"))
+    texts = request["inputs"]
+    kinds = request.get("kinds") or ["document"] * len(texts)
+    end = tokenizer.convert_tokens_to_ids(END)
+    rows = []
+    for text, kind in zip(texts, kinds):
+        ids = tokenizer.encode((QUERY if kind == "query" else "") + text, add_special_tokens=False)
+        # The tokenizer's own template appends the end token; it's added here so it's there
+        # whatever the tokenizer does, and kept when a long text is cut.
+        rows.append(ids[: most - 1] + [end])
+
+    # Right padding is safe: attention is causal, so no real token sees a pad after it,
+    # and each row's vector is taken at its own last real token.
+    vectors = [None] * len(rows)
+    order = sorted(range(len(rows)), key=lambda i: len(rows[i]))
+    for start in range(0, len(order), 8):
+        chunk = order[start : start + 8]
+        batch, last = pad([rows[i] for i in chunk])
+        hidden = model.model(batch)[mx.arange(batch.shape[0]), last].astype(mx.float32)
+        hidden = hidden / mx.maximum(mx.linalg.norm(hidden, axis=-1, keepdims=True), 1e-9)
+        mx.eval(hidden)
+        for i, vector in zip(chunk, np.asarray(hidden, dtype="<f4")):
+            vectors[i] = base64.b64encode(vector.tobytes()).decode("ascii")
     reply(request["id"], ok=True, vectors=vectors)
 
 

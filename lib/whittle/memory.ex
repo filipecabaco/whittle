@@ -13,11 +13,14 @@ defmodule Whittle.Memory do
       (the trigram tokenizer). A query is asked for any of its pieces and ranked
       by how many match, so "decison" still finds "decision", and part of a word
       or a file name finds the whole.
-    * by meaning, with vectors from the medium model: its last hidden states,
-      averaged and normalized. They're made only when something's searched, and
-      only if the medium model is set up, so without it memories still save and
-      words still find them. What only meaning finds must be at least
-      `similar/0` alike, so unrelated memories aren't given just for being nearest.
+    * by meaning, with vectors from an embedding model, `model/0`
+      (Qwen3-Embedding 0.6B): the last token's hidden state, normalized, with
+      the query told what it's for and memories embedded as they are. They're
+      made only when something's searched, and only if `whittle setup memory`
+      has downloaded it, so without it memories still save and words still find
+      them. A memory embedded by another model is embedded again, lazily. What
+      only meaning finds must be at least `similar/0` alike, so unrelated
+      memories aren't given just for being nearest.
   """
   alias Exqlite.Sqlite3
   alias Whittle.{Cleaner, Models, Setup, Worker}
@@ -28,13 +31,14 @@ defmodule Whittle.Memory do
   # How far down each list counts, and the constant in 1 / (k + rank).
   @depth 50
   @k 60
-  # The least cosine a memory found only by meaning needs. The vectors are a
-  # language model's last hidden states, mean-pooled and normalized, not a
-  # trained sentence embedder's: those are anisotropic, sharing a large common
-  # direction, so even unrelated texts sit well above 0, often 0.6 to 0.75.
-  # The cut-off goes above that. It's a reasoned guess, to be tuned on the medium
-  # model's own cosines for related and unrelated pairs.
-  @similar 0.8
+  # The embedding model, downloaded by `whittle setup memory`, about 350 MB.
+  @model "mlx-community/Qwen3-Embedding-0.6B-4bit-DWQ"
+  # The least cosine a memory found only by meaning needs, between a query
+  # (with its instruction) and a memory. Measured on this model with five
+  # memories and eight questions: each question scored highest on its own
+  # memory (0.50 to 0.82), and unrelated ones, even a question about CI
+  # among notes about Whittle, stayed under 0.47.
+  @similar 0.48
   # The model process sends one line per reply, so vectors go in small batches.
   @batch 16
   @columns "m.id, m.text, m.kind, m.efforts, m.source, m.link, m.created, m.updated, m.vector_model"
@@ -73,6 +77,7 @@ defmodule Whittle.Memory do
 
   def kinds, do: @kinds
   def similar, do: @similar
+  def model, do: @model
 
   @doc """
   When an agent should use the memory, as `whittle mcp`'s instructions, the
@@ -187,7 +192,8 @@ defmodule Whittle.Memory do
   @doc """
   The best matches for `query`, by words and by meaning, merged. Options:
   `:effort`, `:kind`, `:limit`, and `:embed`, which is `{name, fun}`: `fun`
-  takes a list of texts and gives `{:ok, vectors}` or `{:error, why}`. Each
+  takes a list of `{kind, text}`, where kind is "query" or "document", and gives
+  `{:ok, vectors}`, one for each, or `{:error, why}`. Each
   memory found says how, in `found_by`. `meaning` is false if vectors couldn't
   be made, so only words were searched.
   """
@@ -305,9 +311,9 @@ defmodule Whittle.Memory do
     all(db, "select id, text from memories where vector_model is not ? order by updated desc limit ?", [name, most])
   end
 
-  # Vectors for `rows`, which are kept, and for `extra`, which are returned.
+  # Vectors for `rows`, memories, which are kept, and for `extra`, queries, which are returned.
   defp vectors(db, {name, fun}, rows, extra) do
-    texts = extra ++ Enum.map(rows, &Enum.at(&1, 1))
+    texts = Enum.map(extra, &{"query", &1}) ++ Enum.map(rows, &{"document", Enum.at(&1, 1)})
 
     texts
     |> Enum.chunk_every(@batch)
@@ -360,22 +366,22 @@ defmodule Whittle.Memory do
   # Different sizes: not from the same model.
   defp dot(_, _, _), do: -1.0
 
-  @doc "The medium model's, if it's set up. It's run in the model process, as any other."
+  @doc "The embedding model's, if it's downloaded. It's run in the model process, as any other."
   def embedder do
-    Application.get_env(:whittle, :memory_embed) || {Models.base(%{"size" => "medium"}), &medium/1}
+    Application.get_env(:whittle, :memory_embed) || {@model, &embed/1}
   end
 
-  defp medium(texts) do
-    if Setup.downloaded?("medium") do
-      model = Models.base(%{"size" => "medium"})
+  defp embed(items) do
+    if Setup.downloaded?("memory") do
+      {kinds, texts} = Enum.unzip(items)
 
-      case Worker.with(&Worker.call(&1, "embed", %{model: model, inputs: texts})) do
+      case Worker.with(&Worker.call(&1, "embed", %{model: @model, inputs: texts, kinds: kinds})) do
         {:ok, %{"vectors" => vectors}} -> {:ok, vectors}
         {:ok, _} -> {:error, "The model process can't make vectors. Run: whittle setup"}
         error -> error
       end
     else
-      {:error, "The medium model isn't set up."}
+      {:error, "Memory's meaning search isn't set up. Run: whittle setup memory"}
     end
   end
 

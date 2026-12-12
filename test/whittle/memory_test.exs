@@ -9,15 +9,17 @@ defmodule Whittle.MemoryTest do
   @fake {"fake", &__MODULE__.vectors/1}
   @none {"none", &__MODULE__.no_model/1}
 
-  def vectors(texts) do
+  def vectors(items) do
     {:ok,
-     for text <- texts do
+     for {_kind, text} <- items do
        words = text |> String.downcase() |> String.split(~r/\W+/)
-       for topic <- @topics, do: if(Enum.any?(topic, &(&1 in words)), do: 1.0, else: 0.05)
+       about = for topic <- @topics, do: if(Enum.any?(topic, &(&1 in words)), do: 1.0, else: 0.0)
+       # One about none of them is about something else, as far from each as they are from each other.
+       about ++ [if(Enum.sum(about) == 0, do: 1.0, else: 0.0)]
      end}
   end
 
-  def no_model(_), do: {:error, "The medium model isn't set up."}
+  def no_model(_), do: {:error, "Memory's meaning search isn't set up."}
 
   setup do
     home = Whittle.TestEnv.home("memory", models: [])
@@ -82,7 +84,7 @@ defmodule Whittle.MemoryTest do
 
   test "what only meaning finds must be alike enough; what words find is kept whatever its meaning" do
     cut = Memory.similar()
-    assert cut > 0.5 and cut < 1
+    assert cut > 0.3 and cut < 0.8
 
     # Each text's vector at a chosen cosine from the query's, (1, 0).
     at = fn cos -> [cos, :math.sqrt(1 - cos * cos)] end
@@ -95,7 +97,7 @@ defmodule Whittle.MemoryTest do
       "query and its words, though far in meaning" => 0.1
     }
 
-    embed = {"angles", fn texts -> {:ok, for(t <- texts, do: at.(cosines[t]))} end}
+    embed = {"angles", fn items -> {:ok, for({_, t} <- items, do: at.(cosines[t]))} end}
     ids = for text <- Map.keys(cosines) -- ["query"], into: %{}, do: {text, save!(text).id}
 
     {:ok, found, true} = Memory.search("query", embed: embed)
@@ -110,6 +112,36 @@ defmodule Whittle.MemoryTest do
     # The fake model's topics: one about something else entirely is cut off.
     save!("The raycast extension")
     assert {:ok, [], true} = Memory.search("storage", embed: @fake)
+  end
+
+  test "the query is embedded as one, and memories as documents, in the same call" do
+    me = self()
+
+    embed =
+      {"kinds",
+       fn items ->
+         send(me, {:embedded, items})
+         vectors(items)
+       end}
+
+    save!("Docs live on the site")
+    save!("The raycast extension")
+    assert {:ok, [_ | _], true} = Memory.search("where are the docs", embed: embed)
+    assert_received {:embedded, [{"query", "where are the docs"} | memories]}
+    assert Enum.sort(memories) == [{"document", "Docs live on the site"}, {"document", "The raycast extension"}]
+
+    # Embedded once, they're only the query after.
+    assert {:ok, _, true} = Memory.search("docs", embed: embed)
+    assert_received {:embedded, [{"query", "docs"}]}
+  end
+
+  test "without its embedding model, it says how to set it up, and memory is searched by words" do
+    Application.delete_env(:whittle, :memory_embed)
+    assert {name, _} = Memory.embedder()
+    assert name == Memory.model() and name =~ "Qwen3-Embedding"
+    save!("Kept without a model")
+    assert {:ok, [_], false} = Memory.search("kept")
+    assert {:error, "Memory's meaning search isn't set up. Run: whittle setup memory"} = Memory.fill()
   end
 
   test "vectors are made later, once there's a model, and again when the text changes" do
@@ -229,7 +261,7 @@ defmodule Whittle.MemoryTest do
       assert hd(call("memory_recent", %{}).content).text == "Nothing found."
     end
 
-    test "without the medium model, it says only words were searched" do
+    test "without the embedding model, it says only words were searched" do
       Application.put_env(:whittle, :memory_embed, @none)
       call("memory_save", %{text: "Kept without a model"})
 

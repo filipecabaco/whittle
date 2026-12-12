@@ -9,9 +9,9 @@ defmodule Whittle.Setup do
   the index of shared models as `whittle add` adds any. One with a lab, which
   runs code on this Mac, is always asked about on its own, whatever else was agreed.
   """
-  alias Whittle.{Capabilities, Decide, Decider, Engine, Models, Preflight, Share, Teacher}
+  alias Whittle.{Capabilities, Decide, Decider, Engine, Memory, Models, Preflight, Share, Teacher}
 
-  @sizes %{uv: "about 20 MB", mlx: "about 400 MB", tiny: "about 1.7 GB", medium: "about 3 GB"}
+  @sizes %{uv: "about 20 MB", mlx: "about 400 MB", tiny: "about 1.7 GB", medium: "about 3 GB", memory: "about 350 MB"}
 
   # A large model setup can offer, if it's already downloaded. It downloads none.
   @large "mlx-community/Qwen3.5-9B-MLX-4bit"
@@ -28,10 +28,11 @@ defmodule Whittle.Setup do
   # Why a size is worth the download.
   @for %{
     tiny: "Most small models use it, such as those that pick a command to run.",
-    medium: "Models that write more, such as to-json, plain and triage in the starter set, use it."
+    medium: "Models that write more, such as to-json, plain and triage in the starter set, use it.",
+    memory: "It's an embedding model, Qwen3-Embedding 0.6B, so the memory agents share is searched by meaning as well as words."
   }
 
-  @doc "How big a download is: `:uv`, `:mlx`, `:tiny` or `:medium`."
+  @doc "How big a download is: `:uv`, `:mlx`, `:tiny`, `:medium` or `:memory`."
   def size(what), do: @sizes[what]
 
   @doc "Where uv is: on PATH, or Whittle's own. Nil if neither."
@@ -43,7 +44,12 @@ defmodule Whittle.Setup do
   # Its python links to one of uv's, which Whittle can't see from inside its sandbox.
   def mlx?, do: match?({:ok, _}, File.lstat(Path.join(worker(), ".venv/bin/python")))
 
-  def downloaded?(size), do: File.read(marker(size)) == {:ok, Models.base(%{"size" => size})}
+  @doc "Whether a size's model, or `\"memory\"`'s embedding model, is downloaded."
+  def downloaded?(size), do: File.read(marker(size)) == {:ok, base(size)}
+
+  # What's downloaded for each: a size's base, or the memory's embedding model.
+  defp base("memory"), do: Memory.model()
+  defp base(size), do: Models.base(%{"size" => size})
 
   @doc "Runs uv, through `priv/uv.sh`, as Whittle's own isn't on PATH."
   def run_uv(args),
@@ -101,27 +107,30 @@ defmodule Whittle.Setup do
   end
 
   # What's downloaded can't run anything: it's only numbers and words.
-  @doc "Downloads what models of a size are made from."
+  @doc "Downloads what models of a size are made from, or, for `\"memory\"`, the memory's embedding model."
   def download(size, run \\ &run_uv/1) do
-    base = Models.base(%{"size" => size})
+    base = base(size)
 
     with true <- mlx?() || {:error, "Install MLX first. Run: whittle setup"},
          {_, 0} <- run.(["run", "--quiet", "--project", worker()] ++ extras() ++ ["hf", "download", "--quiet", base]) do
       File.write!(marker(size), base)
-      {:ok, "#{String.capitalize(size)} models are ready."}
+      {:ok, ready(size)}
     else
       {:error, _} = error -> error
       {out, _} -> {:error, "Couldn't download it: #{String.slice(out, 0, 500)}"}
     end
   end
 
+  defp ready("memory"), do: "Memory's meaning search is ready."
+  defp ready(size), do: "#{String.capitalize(size)} models are ready."
+
   @doc """
   The first run. Options:
 
     * `:ask`, given a question, says whether it's agreed to. By default nothing is,
       so it never waits for someone who isn't there.
-    * `:yes` agrees to everything but a model's lab. `:uv`, `:tiny`, `:medium`
-      and `:models` say yes or no to one.
+    * `:yes` agrees to everything but a model's lab and the decider. `:uv`,
+      `:tiny`, `:medium`, `:memory`, `:models` and `:decider` say yes or no to one.
     * `:say` prints a line, `:run` runs uv, `:find` finds a program and
       `:fetch` gets a shared model as `Whittle.Share.fetch/1` does, for tests.
   """
@@ -137,6 +146,8 @@ defmodule Whittle.Setup do
       {:mlx, nil, fn -> said(say, "Installing MLX, #{size(:mlx)}…", fn -> mlx(run) end) end},
       {:tiny, question(:tiny), fn -> said(say, "Downloading the tiny model…", fn -> download("tiny", run) end) end},
       {:medium, question(:medium), fn -> said(say, "Downloading the medium model…", fn -> download("medium", run) end) end},
+      {:memory, memory_question(),
+       fn -> said(say, "Downloading the embedding model, #{size(:memory)}…", fn -> download("memory", run) end) end},
       {:models, models_question(), fn -> add_starter(opts, say) end},
       {:decider, decider_question(), fn -> said(say, "Setting up the decider…", fn -> decider(run) end) end},
       {:large, large_question(), fn -> Teacher.add("qwen", "mlx", model: @large) end}
@@ -153,6 +164,8 @@ defmodule Whittle.Setup do
         :uv in skipped -> {:cont, skipped}
         id == :large and not (Teacher.all() == %{} and mlx?() and cached?(@large)) -> {:cont, skipped}
         id == :decider and Decider.set_up?() -> {:cont, skipped}
+        # It's optional, so it isn't in what was shown as ready.
+        id == :memory and downloaded?("memory") -> {:cont, skipped}
         # It's optional, so --yes doesn't download it, and it isn't listed as left to do.
         id == :decider and not decider?(opts, question) -> {:cont, skipped}
         question != nil and not agreed?(opts, id, question) -> {:cont, [id | skipped]}
@@ -242,6 +255,9 @@ defmodule Whittle.Setup do
   end
 
   defp question(size), do: "Download the #{size} model (#{size(size)})? #{@for[size]} [y/N] "
+
+  defp memory_question,
+    do: "Download the embedding model for memory (#{size(:memory)}), #{Memory.model()}? #{@for[:memory]} It's optional. [y/N] "
 
   # Only what a model that's been added would take.
   defp tries(skipped) do
