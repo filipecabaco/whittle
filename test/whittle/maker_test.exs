@@ -206,7 +206,7 @@ defmodule Whittle.MakerTest do
 
   describe "harnesses that are linked" do
     @writes %{"kind" => "writer", "about" => "x", "instructions" => "x", "tests" => for(n <- 1..12, do: ["do #{n}", "try #{n}"])}
-    @base Map.merge(@writes, %{"name" => "base", "harness" => %{"check" => ["react"], "tries" => 0}})
+    @base Map.merge(@writes, %{"name" => "base", "harness" => %{"check" => ["json"], "tries" => 0}})
     @forms Map.merge(@writes, %{"name" => "forms", "harness" => %{"like" => "base"}})
 
     # The linked one only works while the other's harness has it try three times.
@@ -251,7 +251,7 @@ defmodule Whittle.MakerTest do
       assert {:error, why} = Share.remove("base")
       assert why =~ "forms gets its harness"
       {:ok, text} = Share.export("forms")
-      assert JSON.decode!(text)["harness"] == %{"check" => ["react"], "tries" => 0}
+      assert JSON.decode!(text)["harness"] == %{"check" => ["json"], "tries" => 0}
       assert {:ok, _} = Share.remove("forms")
       assert {:ok, _} = Share.remove("base")
     end

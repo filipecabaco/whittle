@@ -21,7 +21,7 @@ defmodule Whittle.Harness do
   alias Whittle.Teacher
   alias Whittle.{Cleaner, CSS, Lab, Look, Models, Shell, Skills, Talk, Worker}
 
-  @checks ~w(listed line text emoji command code react usable style same json grounded elixir rust sql typescript voice agree private)
+  @checks ~w(listed line text emoji command code json grounded voice agree private)
   @kinds %{
     "cli" => %{check: ["listed"], tries: 1},
     # Going back was never found to help these two much.
@@ -437,24 +437,6 @@ defmodule Whittle.Harness do
     end
   end
 
-  # Leaving out an import is a slip that needs no second try.
-  def check("react", text, opts) do
-    code = Lab.code(text)
-    better = code && Lab.mend(code)
-    text = if better && better != code, do: String.replace(text, code, better, global: false), else: text
-    lab("react", text, opts)
-  end
-
-  # Only a finishing pass has something to be the same as.
-  def check("same", text, opts) do
-    case opts[:before] && Lab.same(Lab.code(opts[:before]), Lab.code(text)) do
-      same when same in [nil, :ok] -> {:ok, text}
-      other -> other
-    end
-  end
-
-  def check(name, text, opts) when name in ~w(usable style elixir rust sql typescript), do: lab(name, text, opts)
-
   defp alike(text), do: text |> String.downcase() |> String.replace(~r/[\s.!]+/, " ") |> String.trim()
 
   defp voice do
@@ -464,24 +446,6 @@ defmodule Whittle.Harness do
         line = String.trim(line),
         line != "" and not String.starts_with?(line, "#"),
         do: line
-  end
-
-  defp lab(lab, text, opts) do
-    case Lab.check(lab, Lab.code(text) || text, nil, opts[:request]) do
-      :ok -> {:ok, text}
-      # They asked for it, so it's right to use it.
-      {:needs, name} -> needed(name, opts[:request] || "")
-      other -> other
-    end
-  end
-
-  defp needed(name, request) do
-    first = name |> String.split(".") |> hd()
-
-    # A name this short could be in anything.
-    if String.length(first) > 2 and String.downcase(request) =~ ~r/\b#{Regex.escape(String.downcase(first))}\b/,
-      do: :unready,
-      else: {:error, "It uses #{name}, which isn't part of the language. Use only what is."}
   end
 
   @doc "What one does, for someone to read."

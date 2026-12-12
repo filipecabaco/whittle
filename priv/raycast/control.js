@@ -9,7 +9,7 @@ const fenced = (text) => {
 
 // The same request again, with what's been settled so far.
 function settled({ model, command, target, repo, count, request }, more) {
-  const args = ["do", "--json", "--model", model, "--command", more.command ?? command];
+  const args = ["run", "--json", "--model", model, "--command", more.command ?? command];
   if (more.target ?? target) args.push(`--target=${more.target ?? target}`);
   if (more.repo ?? repo) args.push(`--repo=${more.repo ?? repo}`);
   if (count !== null) args.push("--count", String(count));
@@ -19,7 +19,7 @@ function settled({ model, command, target, repo, count, request }, more) {
 
 // What a request led to, starting from its first result, or by running something.
 function Result({ request, first, start }) {
-  const [args, setArgs] = useState(first ? null : (start ?? ["do", "--json", "--", request]));
+  const [args, setArgs] = useState(first ? null : (start ?? ["run", "--json", "--", request]));
   const [result, setResult] = useState(first);
 
   useEffect(() => {
@@ -52,6 +52,14 @@ function Result({ request, first, start }) {
     });
 
   if (result.status === "error") return h(Detail, { markdown: `# Nothing ran\n\n${fenced(result.why)}` });
+
+  // No command was for it, so a model that answers did.
+  if (!result.status)
+    return h(Detail, {
+      markdown: fenced(String(result.answer ?? "")),
+      metadata: h(Detail.Metadata, null, h(Detail.Metadata.Label, { title: "Answered by", text: result.model })),
+      actions: h(ActionPanel, null, h(Action.CopyToClipboard, { title: "Copy Answer", content: String(result.answer ?? "") })),
+    });
 
   const again = () => setArgs(settled(result, {}));
   if (result.view) return h(Rows, { result, again });

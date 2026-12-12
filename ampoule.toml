@@ -7,7 +7,7 @@ main = "Whittle.CLI.main"
 # The rest is what widgets read, in lib/whittle/readings.ex, and what models
 # may run, in priv/models/*/model.json.
 [process]
-allow = ["/usr/bin/perl", "/usr/bin/pmset", "/usr/bin/memory_pressure", "/usr/sbin/sysctl", "/usr/bin/open", "uv", "node", "npm", "elixir", "rustc", "/usr/bin/xcrun", "/usr/bin/env", "/bin/cat",
+allow = ["/usr/bin/perl", "/usr/bin/pmset", "/usr/bin/memory_pressure", "/usr/sbin/sysctl", "/usr/bin/open", "uv", "/usr/bin/env", "/bin/cat",
   "/usr/sbin/lsof", "/bin/ps", "/bin/df", "/usr/local/bin/docker", "/usr/bin/osascript", "/usr/sbin/system_profiler",
   "/usr/sbin/scutil", "/usr/bin/fdesetup", "/usr/libexec/ApplicationFirewall/socketfilterfw", "/usr/bin/csrutil", "/usr/sbin/spctl",
   "/bin/kill", "/usr/local/bin/kubectl", "/usr/local/bin/orb", "/usr/bin/git", "/usr/bin/find", "gh", "supabase",

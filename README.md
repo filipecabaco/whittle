@@ -24,20 +24,21 @@ The [script](docs/install.sh) downloads the latest release, checks its SHA-256, 
 It then runs `whittle setup`, which lists what's missing and how big each part is (uv 20 MB, MLX 400 MB, the tiny model 1.7 GB, the medium one 3 GB) and asks before each download. `whittle setup --yes` agrees to all of it, for scripts. `whittle check` says what's ready and what to run next. A few things work with nothing set up:
 
     whittle run "what time is it in tokyo"
-    echo '{"users": [{"name": "Ada"}, {"name": "Lin"}]}' | whittle jq "how many users"
+    echo '{"users": [{"name": "Ada"}, {"name": "Lin"}]}' | whittle run "how many users" --file -
 
 To build it yourself instead: `mise exec -- ampoule release` in a clone, which leaves the binary in `_build/prod/ampoule/`.
 
 Then:
 
-    whittle route "name and age as json from: Ana is 30"    # which model would take it, and why
-    whittle run "what time is 3pm in tokyo in lisbon"       # an answer (--model NAME to choose the model)
-    whittle do "which docker containers are running"        # run a command: Docker, Kubernetes, Bluetooth, this Mac
-    whittle models                                          # every model, by what it's for
+    whittle run "name and age as json from: Ana is 30" --why  # which model would take it, and why
+    whittle run "what time is 3pm in tokyo in lisbon"         # an answer (--model NAME to choose the model)
+    whittle run "which docker containers are running"         # runs a command: Docker, Kubernetes, Bluetooth, this Mac
+    whittle list                                              # every model, by what it's for
+    whittle show to-json                                      # one model: examples, checks and score
 
 ## How it picks
 
-Each model says what it needs to run: no model at all (a program such as `date` works it out), a `tiny` model (0.8B), a `medium` one (4B), or the `large` one. Whittle uses the one that needs least. `whittle route` says which, and why:
+Each model says what it needs to run: no model at all (a program such as `date` works it out), a `tiny` model (0.8B), a `medium` one (4B), or the `large` one. Whittle uses the one that needs least. `whittle run "REQUEST" --why` says which, and why:
 
 - What's plain from the words is settled by rules, however long the request.
 - A short request that isn't plain is put to the medium model, which takes about half a second. It has to say the same twice.
@@ -47,7 +48,7 @@ It isn't a language model: it compares the request with ones each model is known
 
 ## Models
 
-Built in, from `whittle models`. Scores are from tests: for the code models, tasks someone else wrote; for the medium ones, tests written alongside them, so they're kinder.
+Built in, from `whittle list`. Scores are from tests written alongside each model.
 
 | For | No model | Tiny | Medium | Large |
 | --- | --- | --- | --- | --- |
@@ -55,11 +56,9 @@ Built in, from `whittle models`. Scores are from tests: for the code models, tas
 | Looking things up online | `curl` | | | |
 | Saying or sorting a few words | | `emoji`, `namer`, `screen-maker`, `widget-maker` | `plain` (14 of 14), `triage` (20 of 20) | |
 | Picking apart or tidying data | | `jq`, `leak-guard` | `to-json` (14 of 16) | |
-| Writing code | | `shell-helper` | | `elixir` (12 of 24), `react` (31 of 38), `rust` (20 of 24), `sql` (21 of 24), `typescript` (20 of 24) |
+| Writing code | | `shell-helper` | | |
 
-The code models try what they write in a lab: a sandbox with no network and none of your files, once you've run `whittle setup react` (or `elixir`, `rust`, `sql`, `typescript`). Queries are tried in a Postgres made for the purpose, never your own: `whittle tables FILE` tells it what tables you have. What couldn't be checked, it says so.
-
-Also: `whittle widget "battery and disk"` fills one of four Raycast widgets, from what's listed in `lib/whittle/readings.ex`. `whittle jq "how many" file.json` picks things out of JSON. `whittle clean < FILE` hides private things in text before you share it. Built-in models are in `priv/models`, and everything Whittle writes is in `~/.whittle`.
+Also: `whittle widget "battery and disk"` fills one of four Raycast widgets, from what's listed in `lib/whittle/readings.ex`. `whittle run "how many" --file data.json` picks things out of JSON with `jq` (`--file -` reads the JSON from stdin). `whittle clean < FILE` hides private things in text before you share it. Built-in models are in `priv/models`, and everything Whittle writes is in `~/.whittle`.
 
 ## From other tools
 
@@ -126,7 +125,7 @@ A person agrees to changes, going online and connecting. Another model can't agr
 
 ## Looking back
 
-Each time a text model or writer answers, Whittle notes on this Mac which size answered, whether its checks passed, and why not, with keys and the like hidden. `whittle retro` shows it, as "passed its checks N of M times", and offers changes:
+Each time a text model or writer answers, Whittle notes on this Mac which size answered, whether its checks passed, and why not, with keys and the like hidden. `whittle retro` shows it, as "passed its checks N of M times", along with the requests no model was right for (see [Making models](#making-models)), and offers changes:
 
 - A model can try a smaller size first (its `ladder`), and move up when the smaller one fails its checks. A size that's mostly wrong is mostly skipped, and `whittle retro` offers to stop trying it.
 - A model whose checks nearly always pass might do with a size smaller. That's only offered once the smaller one has given the same answers as its own on 19 of 20 requests it got right, because checks only tell that an answer's in the right form. Tried first, tiny passed the triage, to-json and plain checks, yet got 16 of 20, 8 of 16 and 9 of 14 right, against 20, 14 and 14 for medium, and saved no time. So no built-in model has a ladder.
@@ -137,11 +136,11 @@ Only words change, kept in `~/.whittle/tuned`, never a model's checks. Nothing i
 ## Making models
 
 - `whittle make "answer questions about our releases"` has the large model build one. Any other model or agent can too: `whittle make --brief` prints what to ask it, and `whittle make --draft FILE` checks and scores what it wrote. Either way it's only added if you say so, and nothing is trained.
-- `whittle missed` shows requests no model was right for, which Whittle keeps on this Mac. `whittle teach NAME 1 2` gives them to a model you have, and `whittle new NAME 1 2` starts building one for them.
+- `whittle retro` also lists, numbered, the requests no model was right for, which Whittle keeps on this Mac. `whittle retro teach NAME 1 2` gives them to a model you have, `whittle retro new NAME 1 2` starts building one for them, and `whittle retro forget 1 2` drops them.
 - `whittle practice` has the default large model write examples for a small one. Add one with `whittle large add`: see [Engines](#engines).
-- `whittle harness NAME` shows how a model's answers are checked and put right. Harnesses can be linked, so several models share one. Whoever changes one is told which others are linked, and those are scored again before it's called ready.
-- `whittle looks` lists the ways components can look ("a login form in the linear style"), and `whittle look NAME` prints the rules, for you or any agent to design by. Add your own in `~/.whittle/looks/NAME`, with a `look.css` and a `rules.md`.
-- Models can take advice from skills. Whittle comes with `elixir-recipes` and `rust-recipes`, and `whittle skill add NAME` copies one of yours. They haven't reliably helped so far (the large model got 21 of 24 Rust tasks with `rust-recipes` and 20 without, and 13 and 12 in Elixir), so score yours with and without.
+- `whittle show NAME` shows what a model is for, a few examples, how its answers are checked and put right, and its score. Harnesses can be linked, so several models share one. Whoever changes one is told which others are linked, and those are scored again before it's called ready.
+- `whittle guide` ends with the ways components can look ("a login form in the linear style"), and `whittle guide look NAME` prints one's rules, for you or any agent to design by. Add your own in `~/.whittle/looks/NAME`, with a `look.css` and a `rules.md`.
+- Models can take advice from skills: `whittle skill add NAME` copies one of yours. Skills haven't reliably helped so far, so score yours with and without.
 
 Read `whittle guide` first, or point your agent at it: it's a skill, in `priv/skills/whittle-model`. `whittle verify FILE` checks a model without adding it.
 

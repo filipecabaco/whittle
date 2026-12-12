@@ -8,7 +8,7 @@ description: Design rules to follow when making anything people look at, such as
 Whittle has a set of looks. Each is a short list of rules, with exact colours, sizes and type.
 
 1. If the project has a design of its own, follow that and stop here.
-2. Run `whittle looks` to see them all, then `whittle look NAME` for one's rules. Without a terminal, ask Whittle for `look NAME` instead.
+2. Run `whittle guide` to see them all (they're at the end), then `whittle guide look NAME` for one's rules. Without a terminal, ask Whittle for `look NAME` instead.
 3. Choose one and keep to it. If the person named a style, use that. If not, choose what suits who it's for, and say which. Never mix two.
 4. Make it, then look at a picture of it, in light and dark, and at the width of a phone. Put right what's wrong before showing anyone.
 

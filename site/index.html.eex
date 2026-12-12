@@ -81,7 +81,7 @@
         <div class="takes">
           <%= for {e, i} <- Enum.with_index(@examples) do %>
           <div class="take" role="tabpanel" id="take-<%= i %>" aria-labelledby="ask-<%= i %>" data-need="<%= e.needs %>"<%= if i > 0, do: " hidden" %>>
-            <p class="said"><span class="prompt" aria-hidden="true">$</span> whittle route "<%= Site.h(e.request) %>"</p>
+            <p class="said"><span class="prompt" aria-hidden="true">$</span> whittle run "<%= Site.h(e.request) %>" --why</p>
             <p class="why"><%= Site.h(e.why) %></p>
             <p class="took"><span class="took-label">Taken by</span> <code><%= Site.h(e.model || "none") %></code> <span class="took-size"><%= Site.needs(e.needs) %></span></p>
             <pre class="answer"><%= Site.h(e.answer) %></pre>
@@ -95,7 +95,7 @@
       <div class="wrap split">
         <div class="head">
           <h2>The least work that answers it.</h2>
-          <p>Every model says what it needs to run. <code>whittle route</code> says which would take a request, and why. It isn't a language model: it compares the request with the ones each model is known to handle.</p>
+          <p>Every model says what it needs to run. <code>whittle run --why</code> says which would take a request, and why. It isn't a language model: it compares the request with the ones each model is known to handle.</p>
         </div>
         <ol class="rules">
           <li><h3>Plain from the words</h3><p>Rules settle it, however long the request. "In plain words:", "as json", a time in another place.</p></li>
@@ -115,7 +115,7 @@
       <div class="wrap">
         <div class="head">
           <h2>Every model, by what it's for.</h2>
-          <p>Built in, least work first. Each runs inside a harness that checks every answer before you see it: JSON must parse, a command must be on its list, code must pass in a lab with no network and none of your files. Scores marked <em>blind</em> are from tasks someone else wrote.</p>
+          <p>Built in, least work first. Each runs inside a harness that checks every answer before you see it: JSON must parse, and a command must be on its list. Scores are from each model's own tests.</p>
         </div>
         <div class="tally">
           <%= for g <- @groups do %>
@@ -130,7 +130,7 @@
                   <th scope="row"><code><%= Site.h(m.name) %></code></th>
                   <td class="needs"><span class="pips" data-size="<%= m.needs %>" aria-hidden="true"><i></i><i></i><i></i><i></i></span><%= Site.needs(m.needs) %></td>
                   <td class="about"><%= Site.h(Site.sentence(m.about)) %></td>
-                  <td class="score"><%= if m.score do %><%= Site.h(m.score) %><small><%= if Site.blind?(m.name), do: "blind", else: "own tests" %></small><% end %></td>
+                  <td class="score"><%= if m.score do %><%= Site.h(m.score) %><small>own tests</small><% end %></td>
                 </tr>
                 <% end %>
               </tbody>
@@ -145,24 +145,9 @@
       <div class="wrap">
         <div class="head">
           <h2>Measured, with the misses.</h2>
-          <p>On tasks someone else wrote, so nobody could tune for them.</p>
+          <p>Each model at two sizes, on its own tests.</p>
         </div>
         <div class="charts">
-          <figure class="chart">
-            <figcaption><h3>Code needs the large model</h3><p>Tasks passed, out of each set.</p></figcaption>
-            <table class="pairs">
-              <thead><tr><th scope="col"><span class="vh">Language</span></th><th scope="col">4B, medium</th><th scope="col">35B, large</th></tr></thead>
-              <tbody>
-                <%= for {lang, small, large, of} <- [{"Rust", 8, 20, 24}, {"Elixir", 0, 12, 24}, {"SQL", 6, 21, 24}, {"React", 13, 31, 38}] do %>
-                <tr>
-                  <th scope="row"><%= lang %></th>
-                  <td><span class="pair" data-tone="less" style="--v: <%= Float.round(small / of, 3) %>"><span class="vh">4B: </span><%= small %> of <%= of %></span></td>
-                  <td><span class="pair" data-tone="more" style="--v: <%= Float.round(large / of, 3) %>"><span class="vh">35B: </span><%= large %> of <%= of %></span></td>
-                </tr>
-                <% end %>
-              </tbody>
-            </table>
-          </figure>
           <figure class="chart">
             <figcaption><h3>Passing its checks isn't being right</h3><p>Tried first, the 0.8B model passed the checks, and was still wrong more often.</p></figcaption>
             <table class="pairs">
@@ -265,7 +250,6 @@ whittle large add qwen mlx mlx-community/Qwen3.5-9B-MLX-4bit</pre>
             <ul class="ticks">
               <li>Looking: battery, disk, containers, pods, a time somewhere.</li>
               <li>Answers in words or JSON, checked by the harness.</li>
-              <li>Code a model writes, tried in a lab with no network and none of your files.</li>
             </ul>
           </div>
           <div>
@@ -314,7 +298,7 @@ whittle large add qwen mlx mlx-community/Qwen3.5-9B-MLX-4bit</pre>
         <script id="shared-data" type="application/json"><%= @shared_json %></script>
 
         <ol class="steps">
-          <li><h3>Make one</h3><p><code>whittle make "answer questions about our releases"</code> has your large model write and score it. Or start from requests no model took: <code>whittle missed</code>, then <code>whittle new</code>.</p></li>
+          <li><h3>Make one</h3><p><code>whittle make "answer questions about our releases"</code> has your large model write and score it. Or start from requests no model took: <code>whittle retro</code>, then <code>whittle retro new</code>.</p></li>
           <li><h3>Publish it</h3><p><code>whittle publish NAME</code> puts it in your public <code>whittle-models</code> repository with <code>gh</code>, asking before each step.</p></li>
           <li><h3>Get it listed</h3><p>It opens a pull request adding it to the index, pinned to that commit. Once merged, anyone can <code>whittle add</code> it.</p></li>
         </ol>

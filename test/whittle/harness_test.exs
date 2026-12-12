@@ -28,7 +28,7 @@ defmodule Whittle.HarnessTest do
              h(%{hint: "x", tries: 0, missing: nil, skills: []})
 
     # It can add to what its kind is checked for, but not take from it.
-    assert Harness.of(%{"kind" => "writer", "harness" => %{"check" => ["react"]}}).check == ["code", "react"]
+    assert Harness.of(%{"kind" => "writer", "harness" => %{"check" => ["json"]}}).check == ["code", "json"]
   end
 
   test "a wrong answer goes back, with why" do
@@ -47,11 +47,11 @@ defmodule Whittle.HarnessTest do
   end
 
   test "a finishing pass is kept only if nothing's spoilt" do
-    h = h(%{check: ["code"], finish: [%{say: "Make it pretty", check: ["style"]}]})
+    h = h(%{check: ["code"], finish: [%{say: "Make it pretty", check: ["voice"]}]})
     ok = fn n -> "```jsx\n#{n}\n```" end
 
     check = fn name, text, _ ->
-      if name == "style" and text =~ "ugly", do: {:error, "ugly"}, else: Harness.check("code", text, [])
+      if name == "voice" and text =~ "ugly", do: {:error, "ugly"}, else: Harness.check("code", text, [])
     end
 
     assert {:ok, text, %{finished: 1}} = Harness.run(h, "x", says([ok.(1), ok.("pretty")]), check: check)
@@ -66,8 +66,8 @@ defmodule Whittle.HarnessTest do
 
   test "what can't be checked is said, not passed over" do
     check = fn _, _, _ -> :unready end
-    assert {:ok, "x", %{unchecked: ["react"]}} = Harness.run(h(%{check: ["react"]}), "r", says(["x"]), check: check)
-    m = %{"name" => "r", "kind" => "writer", "instructions" => "x", "harness" => %{"check" => ["react"]}}
+    assert {:ok, "x", %{unchecked: ["json"]}} = Harness.run(h(%{check: ["json"]}), "r", says(["x"]), check: check)
+    m = %{"name" => "r", "kind" => "writer", "instructions" => "x", "harness" => %{"check" => ["json"]}}
     assert {:ok, said} = Writer.say(nil, m, "r", ask: says(["x"]), check: check)
     assert said =~ "couldn't check"
     bad = fn _, _, _ -> {:error, "it broke"} end
@@ -84,7 +84,7 @@ defmodule Whittle.HarnessTest do
   test "a model can't bring its own ways to check" do
     for bad <- [
           %{"check" => ["rm -rf"]},
-          %{"check" => "react"},
+          %{"check" => "json"},
           %{"run" => ["sh"]},
           %{"tries" => 99},
           %{"tries" => "1"},
@@ -95,17 +95,17 @@ defmodule Whittle.HarnessTest do
       assert is_binary(Harness.wrong(bad, "cli"))
     end
 
-    assert Harness.wrong(%{"finish" => [%{"say" => "x", "check" => ["style"]}]}, "writer") == nil
+    assert Harness.wrong(%{"finish" => [%{"say" => "x", "check" => ["voice"]}]}, "writer") == nil
     assert Harness.wrong(%{"finish" => [%{"say" => "x", "check" => ["sh"]}]}, "writer") != nil
   end
 
   @writer %{
-    "name" => "reacty",
+    "name" => "notes",
     "kind" => "writer",
-    "about" => "React",
+    "about" => "Notes as JSON",
     "size" => "medium",
     "instructions" => "Write.\n\n\tWell.",
-    "harness" => %{"check" => ["react"]}
+    "harness" => %{"check" => ["json"]}
   }
 
   test "a writer can be shared, but not what it's made from" do
@@ -193,32 +193,20 @@ defmodule Whittle.HarnessTest do
     assert {:error, "48 isn't" <> _} = Harness.check("grounded", "They rose 48%.", request: request)
   end
 
-  test "an import that was left out is put in" do
-    code = "export default function App() { const [a] = useState(0); const r = useRef(); return <Fragment>{a}</Fragment>; }"
-    assert "import { useState, useRef, Fragment } from \"react\";\n" <> _ = Lab.mend(code)
-
-    for fine <- [
-          "import { useState } from 'react';\nuseState(0)",
-          "import React from 'react';\nReact.useState(0)",
-          "const useId = () => 1;\nuseId()"
-        ],
-        do: assert(Lab.mend(fine) == fine)
-  end
-
   describe "linked" do
     @base %{
       "name" => "base",
       "kind" => "writer",
-      "harness" => %{"check" => ["react"], "tries" => 2, "finish" => [%{"say" => "Style it"}]}
+      "harness" => %{"check" => ["json"], "tries" => 2, "finish" => [%{"say" => "Style it"}]}
     }
-    @forms %{"name" => "forms", "kind" => "writer", "harness" => %{"like" => "base", "check" => ["style"], "tries" => 0}}
+    @forms %{"name" => "forms", "kind" => "writer", "harness" => %{"like" => "base", "check" => ["voice"], "tries" => 0}}
 
     defp find(models),
       do: fn name -> with nil <- Enum.find(models, &(&1["name"] == name)), do: {:error, "none"}, else: (m -> {:ok, m}) end
 
     test "it gets what the other has, and keeps its own" do
       h = Harness.flat(@forms, find([@base]))["harness"]
-      assert h == %{"check" => ["react", "style"], "tries" => 0, "finish" => [%{"say" => "Style it"}]}
+      assert h == %{"check" => ["json", "voice"], "tries" => 0, "finish" => [%{"say" => "Style it"}]}
       # So changing one changes the other.
       changed = put_in(@base, ["harness", "finish"], [])
       assert Harness.flat(@forms, find([changed]))["harness"]["finish"] == []
@@ -231,7 +219,7 @@ defmodule Whittle.HarnessTest do
       loop = put_in(@base, ["harness", "like"], "forms")
       assert Harness.broken(@forms, find([loop, @forms])) =~ "linked back"
       # And it ends, saying what's missing.
-      assert Harness.flat(@forms, find([loop, @forms]))["harness"]["check"] == ["react", "style"]
+      assert Harness.flat(@forms, find([loop, @forms]))["harness"]["check"] == ["json", "voice"]
       gone = Harness.of(@forms)
       assert gone.missing == "base"
       assert {:ok, _, %{unchecked: ["what base would"]}} = Harness.run(gone, "x", says(["a"]), check: fn _, t, _ -> {:ok, t} end)
@@ -270,12 +258,13 @@ defmodule Whittle.HarnessTest do
     assert Harness.of(%{"kind" => "text", "harness" => %{"check" => ~w(private agree json)}}).check == ~w(line json agree private)
   end
 
-  test "every check is used by a model Whittle comes with" do
+  test "every check but private is used by a model Whittle comes with" do
     models = Path.wildcard(Path.join(Models.priv(), "models/*/model.json")) |> Enum.map(&(&1 |> File.read!() |> JSON.decode!()))
     for m <- models, do: assert(Harness.wrong(m["harness"], m["kind"]) == nil)
     finished = for m <- models, f <- m["harness"]["finish"] || [], c <- f["check"] || [], do: c
     used = Enum.flat_map(models, &if(&1["kind"] == "tool", do: [], else: Harness.of(&1).check)) ++ finished
-    assert Harness.checks() -- used == []
+    # Since the sql model went, only models people make hide what's private in what they write.
+    assert Harness.checks() -- used == ["private"]
   end
 
   test "words that sound like a machine" do

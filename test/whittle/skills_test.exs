@@ -50,44 +50,6 @@ defmodule Whittle.SkillsTest do
     assert {:error, _} = Skills.remove("../from")
   end
 
-  test "Whittle's own recipes are whole, short and listed" do
-    for skill <- ~w(elixir-recipes rust-recipes) do
-      dir = Path.join([Whittle.Models.priv(), "recipes", skill])
-      files = Path.wildcard(Path.join(dir, "*.md")) -- [Path.join(dir, "SKILL.md")]
-      index = File.read!(Path.join(dir, "SKILL.md"))
-      # One to a file, and none cut short.
-      notes = Skills.notes([skill])
-      assert length(notes) == length(files)
-
-      for file <- files do
-        [title, text] = file |> File.read!() |> String.split("\n", parts: 2)
-        assert index =~ "[#{String.trim_leading(title, "# ")}](#{Path.basename(file)})"
-        assert {file, true} == {file, Enum.any?(notes, &(&1["text"] == String.trim(text)))}
-      end
-
-      assert {:error, _} = Skills.remove(skill)
-    end
-
-    for n <- Skills.notes(["elixir-recipes"]),
-        [_, code] <- Regex.scan(~r/```elixir\n(.*?)```/s, n["text"]),
-        do: Code.string_to_quoted!(code)
-
-    suited = fn skill, ask -> [skill] |> Skills.notes() |> Writer.suited(ask) |> Enum.map(& &1["title"]) end
-    assert ["A protocol" <> _] = suited.("elixir-recipes", "a protocol Sound, and structs that implement it")
-    assert ["A trait" <> _] = suited.("rust-recipes", "a trait Sound, and structs that implement it")
-  end
-
-  if File.exists?(Path.expand("~/.whittle/labs/rust/ready")) do
-    @tag timeout: 120_000
-    test "the Rust ones compile" do
-      System.put_env("WHITTLE_HOME", Path.expand("~/.whittle"))
-
-      for n <- Skills.notes(["rust-recipes"]),
-          [_, code] <- Regex.scan(~r/```rust\n(.*?)```/s, n["text"]),
-          do: assert({n["title"], Whittle.Lab.check("rust", code)} == {n["title"], :ok})
-    end
-  end
-
   test "a long section ends at a paragraph, outside any code" do
     long = "# T\n" <> String.duplicate("A paragraph of words.\n\n", 50) <> "```\n" <> String.duplicate("x\n\n", 900) <> "```\n"
     assert [%{"text" => text}] = Skills.sections(long)
@@ -130,7 +92,7 @@ defmodule Whittle.SkillsTest do
     Skills.add(from)
     tests = for n <- 1..12, do: ["do #{n}", "t"]
     m = %{"name" => "r", "kind" => "writer", "about" => "x", "instructions" => "x", "tests" => tests}
-    m = JSON.encode!(Map.put(m, "harness", %{"check" => ["rust"], "skills" => ["borrow"]}))
+    m = JSON.encode!(Map.put(m, "harness", %{"check" => ["json"], "skills" => ["borrow"]}))
     right = [write: fn _ -> {:ok, "```\nx\n```", %{}} end, try: fn _, _ -> :ok end]
     wrong = [write: right[:write], try: fn _, _ -> {:error, "no"} end]
     assert {:ok, made} = Maker.check(m, right ++ [without: wrong])

@@ -18,14 +18,14 @@ defmodule Whittle.Skills do
 
   def name?(name), do: is_binary(name) and name =~ @name
 
-  @doc "The skills models can use: yours, and those Whittle comes with."
+  @doc "The skills models can use: those you've added."
   def names do
     for(root <- roots(), file <- Path.wildcard(Path.join(root, "*/SKILL.md")), do: file |> Path.dirname() |> Path.basename())
     |> Enum.uniq()
     |> Enum.sort()
   end
 
-  defp roots, do: [dir(), Path.join(Models.priv(), "recipes")]
+  defp roots, do: [dir()]
   defp at(skill), do: Enum.find(Enum.map(roots(), &Path.join(&1, skill)), &File.exists?(Path.join(&1, "SKILL.md")))
 
   @doc "One line for each."

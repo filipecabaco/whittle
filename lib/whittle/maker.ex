@@ -298,7 +298,7 @@ defmodule Whittle.Maker do
     asked = if lab, do: &Writer.write/3, else: &Talk.write/3
 
     if opts[:write] == nil and lab != nil and not Lab.ready?(lab) do
-      {:error, "It's scored in the #{lab} lab. First run: whittle setup #{lab}"}
+      {:error, "It's scored in the #{lab} lab, which Whittle doesn't have."}
     else
       score = fn write ->
         rows =
@@ -370,9 +370,7 @@ defmodule Whittle.Maker do
 
   defp tried(:ok, _), do: nil
   defp tried({:error, why}, _), do: why
-  # Not a wrong answer, so it mustn't count as one.
-  defp tried({:needs, name}, _), do: "It uses #{name}, which isn't part of the language."
-  defp tried(:unready, lab), do: throw({:error, "the #{lab} lab isn't working. Try: whittle setup #{lab}"})
+  defp tried(:unready, lab), do: throw({:error, "the #{lab} lab isn't working."})
 
   defp tiny(model, tests, pick) when is_function(pick), do: {:ok, rows(model, tests, pick)}
 

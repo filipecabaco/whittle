@@ -8,7 +8,6 @@ defmodule Whittle.CLI do
     Harness,
     Jq,
     Kit,
-    Lab,
     Look,
     Maker,
     Missed,
@@ -31,22 +30,31 @@ defmodule Whittle.CLI do
   }
 
   @default "shell-helper"
+  @settled [:command, :target, :repo, :count]
+
+  # What retro's own words are for, so a model named like one isn't mistaken for it.
+  @retro %{
+    "teach" => "whittle retro teach NAME 1 2",
+    "new" => ~s(whittle retro new NAME 1 2 --about "what it's for"),
+    "forget" => "whittle retro forget 1 2",
+    "undo" => "whittle retro undo NAME",
+    "clear" => "whittle retro clear"
+  }
 
   @help """
   Whittle makes and runs micro models: small, offline, and good at one job.
 
   Use
-    whittle route "REQUEST"       say which model would take it
-    whittle run "REQUEST"         answer a request (Whittle picks the model)
+    whittle run "REQUEST"         answer a request, or run a command: Docker, Kubernetes, Bluetooth, this Mac
         --model NAME              use this model
-        --file FILE               what the request is about, such as a JSON file
+        --file FILE               what the request is about. JSON goes to jq (--file - reads it from stdin)
+        --why                     say which model would take it, and why, without running it
+        --yes                     run a command that changes something without asking first
+        --command NAME            which of the model's commands (and --target, --repo, --count N for what on)
         --json                    for other programs
-    whittle list                  show your models
-    whittle models                the same, by what they're for and what they need
+    whittle list                  show your models, by what they're for and what they need
+    whittle show NAME             what a model is for, some examples, how its answers are checked, and its score
     whittle widget "REQUEST"      make a Raycast widget of anything Whittle can look up (--slot 1 to 4)
-    whittle do "REQUEST"          run a command: Docker, Kubernetes, Bluetooth, or this Mac
-    whittle jq "REQUEST" [FILE]   pick things out of JSON, from a file or | whittle jq
-    whittle folders FOLDER        say where your Git repositories are
     whittle clean < FILE          hide private things in text
     whittle serve                 let Raycast and other programs use them
     whittle connect SITE          connect a site in your browser, such as: whittle connect linear
@@ -64,22 +72,24 @@ defmodule Whittle.CLI do
     whittle publish NAME          share it with everyone, from your GitHub, and ask for it to be listed
 
   Build
-    whittle missed                show requests no model was right for
-    whittle teach NAME 1 2        have a model take requests 1 and 2 from now on
-    whittle new NAME 1 2          start building a model from them (--about "what it's for")
-    whittle forget 1 2            drop them
     whittle make "WHAT IT'S FOR"   have the large model build a small one
         --brief                   or print what to ask of any other model
         --draft FILE              and check and score what it wrote (--json)
-    whittle guide                 how to build a model safely, for people and agents
+    whittle guide                 how to build a model safely, and the ways things can look
+    whittle guide look NAME       the rules to design by, for any agent
     whittle verify FILE           check a model, without adding it
-    whittle looks                 list the ways things can look
-    whittle look NAME             the rules to design by, for any agent
     whittle skills                list the skills models can use
     whittle skill add NAME        let models use one of yours (remove NAME to stop)
-    whittle retro                 what went wrong, and what might help (retro NAME, retro undo NAME, retro clear)
-    whittle harness [NAME]        show how a model's answers are checked and put right
+    whittle retro                 what went wrong: failed checks, and numbered requests no model was right for
+    whittle retro NAME            have the large model suggest better words for one (retro undo NAME, retro clear)
+    whittle retro teach NAME 1 2  have a model take requests 1 and 2 from now on
+    whittle retro new NAME 1 2    start building a model from them (--about "what it's for")
+    whittle retro forget 1 2      drop them
     whittle practice [NAME]       have the large model write examples (--count 500)
+    whittle review [NAME]         check the examples
+    whittle test [NAME]           score a model, or the router: whittle test router
+
+  Settings
     whittle engine                what runs tiny and medium (mlx, llama.cpp, splash or openai)
     whittle engine SIZE KIND [MODEL] [--at URL] [--port N] [--key-from FILE]
                                   such as: whittle engine tiny llama.cpp unsloth/Qwen3.5-0.8B-GGUF:Q8_0
@@ -91,16 +101,12 @@ defmodule Whittle.CLI do
     whittle websearch             where the agent searches the web
     whittle websearch URL         have it search with your SearXNG (--key-from FILE), not DuckDuckGo
                                   (whittle websearch duckduckgo to go back)
-    whittle review [NAME]         check the examples
-    whittle test [NAME]           score a model, or the router: whittle test router
-    whittle train [NAME]          switched off for now
+    whittle folders FOLDER        say where your Git repositories are
 
   Set up
     whittle setup                 start here: says what's missing and sets it up, asking before each download
         --yes                     agree to everything, for scripts and editors (or --uv, --tiny, --medium, --no-medium)
     whittle setup medium          download what medium models are made from (also: tiny)
-    whittle setup react           install what tries out React code (also: elixir, rust, sql, typescript)
-    whittle tables FILE           say what your database's tables are, so queries can be tried
     whittle check                 what's set up, what to run next, and is the Mac ready for heavy work?
   """
 
@@ -126,28 +132,39 @@ defmodule Whittle.CLI do
   defp run([version]) when version in ["version", "--version"], do: IO.puts(Application.spec(:whittle, :vsn))
 
   defp run(["list"]) do
-    for m <- Models.all() do
-      examples = m["name"] |> Practice.load() |> Practice.kept() |> length()
-      trained = if Models.adapter(m), do: "trained", else: "not trained"
-      IO.puts("#{m["name"]}  (#{trained}, #{examples} examples#{last_score(m["name"])})\n  #{m["about"]}")
-    end
+    drafts =
+      for m <- Models.drafts(),
+          do:
+            "  #{String.pad_trailing(m["name"], 14)}#{plural(length(Models.requests(m["name"])), "request")} so far  #{m["about"]}"
 
-    for m <- Models.drafts() do
-      IO.puts("#{m["name"]}  (being built, #{plural(length(Models.requests(m["name"])), "request")})\n  #{m["about"]}")
-    end
-
-    :ok
+    {:ok, Enum.join([Decide.said() | if(drafts == [], do: [], else: ["Being built\n" <> Enum.join(drafts, "\n")])], "\n\n")}
   end
 
   defp run(["run" | rest]) do
-    case OptionParser.parse(rest, strict: [model: :string, file: :string, json: :boolean]) do
+    case OptionParser.parse(rest,
+           strict: [
+             model: :string,
+             file: :string,
+             json: :boolean,
+             why: :boolean,
+             yes: :boolean,
+             command: :string,
+             target: :string,
+             repo: :string,
+             count: :integer
+           ]
+         ) do
       {opts, [request], []} ->
-        name = run_model(request, opts)
-
-        # A model that runs commands may have one for it. If not, the others are asked.
-        case commanded(request, name, opts) do
-          nil -> answered(request, name, opts)
-          plan -> doing(plan, nil, opts[:json])
+        # Stdin is only read when it's asked for: what starts Whittle may leave it open.
+        with {:ok, text} <- given(opts[:file]) do
+          cond do
+            opts[:why] -> why(request, text, opts)
+            # What a command runs on, once it's settled, is only for a model that runs commands.
+            Enum.any?(@settled, &opts[&1]) -> request |> Kit.plan(opts) |> doing(opts[:yes], opts[:json])
+            opts[:model] in [nil, "jq"] and json?(text) -> picked(request, text, opts[:json])
+            opts[:model] == "jq" -> {:error, ~s(jq needs JSON. Try: whittle run "how many" --file data.json)}
+            true -> running(request, text, opts)
+          end
         end
 
       _ ->
@@ -155,11 +172,8 @@ defmodule Whittle.CLI do
     end
   end
 
-  defp run(["route", request]) do
-    d = chosen(request)
-    IO.puts(:stderr, "#{d.why} It needs #{if d.needs == "none", do: "no model", else: "a #{d.needs} model"}.")
-    {:ok, d.model || "none"}
-  end
+  defp run(["show", name]), do: with({:ok, m} <- Models.find(name), do: {:ok, shown(m)})
+  defp run(["show" | _]), do: {:error, "Say which model, such as: whittle show jq. To see them all: whittle list"}
 
   defp run(["serve"]), do: serve()
 
@@ -175,7 +189,6 @@ defmodule Whittle.CLI do
   defp run(["acp"]), do: ACP.serve()
   defp run(["mcp"]), do: Whittle.MCP.serve()
   defp run(["attach", "mcp"]), do: {:ok, Whittle.MCP.attach(System.find_executable("whittle") || "whittle")}
-  defp run(["models"]), do: {:ok, Decide.said()}
 
   defp run(["engine"]), do: {:ok, Whittle.Engine.said()}
 
@@ -261,32 +274,6 @@ defmodule Whittle.CLI do
     end
   end
 
-  defp run(["do" | rest]) do
-    case OptionParser.parse(rest,
-           strict: [
-             model: :string,
-             command: :string,
-             target: :string,
-             repo: :string,
-             count: :integer,
-             yes: :boolean,
-             json: :boolean
-           ]
-         ) do
-      {opts, [request], []} -> request |> Kit.plan(opts) |> doing(opts[:yes], opts[:json])
-      _ -> {:error, ~s(Try: whittle do "which containers are running")}
-    end
-  end
-
-  defp run(["jq", request]), do: picked(request, IO.read(:stdio, :eof))
-
-  defp run(["jq", request, file]) do
-    case File.read(file) do
-      {:ok, text} -> picked(request, text)
-      _ -> {:error, "Can't read #{file}."}
-    end
-  end
-
   defp run(["clean" | flags]) when flags in [[], ["--json"]] do
     text = IO.read(:stdio, :eof)
     result = Cleaner.clean(if(is_binary(text), do: text, else: ""))
@@ -302,49 +289,6 @@ defmodule Whittle.CLI do
 
   # launchd runs this, at the time that was asked for.
   defp run(["job", "run", id]), do: Whittle.Jobs.run(id)
-
-  defp run(["missed"]) do
-    case Missed.groups() do
-      [] -> {:ok, "Nothing missed yet."}
-      groups -> {:ok, Enum.map_join(groups, "\n\n", &show_group/1)}
-    end
-  end
-
-  defp run(["missed", "--json"]), do: {:ok, JSON.encode!(Missed.groups())}
-
-  defp run(["teach", name | numbers]) do
-    with {:ok, ids} <- ids(numbers), {:ok, requests} <- Missed.teach(name, ids) do
-      case Models.get(name) do
-        {:ok, _} ->
-          router = Router.build()
-          taken = Enum.count(requests, &(elem(Router.pick(router, &1), 0) == name))
-
-          {:ok,
-           "#{name} now takes #{taken} of #{length(requests)}." <>
-             if(taken < length(requests), do: " Teach it a few more like the rest.", else: "")}
-
-        _ ->
-          {:ok, "Added to #{name}, which is still being built."}
-      end
-    end
-  end
-
-  defp run(["new", name | rest]) do
-    case OptionParser.parse(rest, strict: [about: :string]) do
-      {[about: about], numbers, []} ->
-        with {:ok, ids} <- ids(numbers), {:ok, count} <- Missed.start(name, about, ids) do
-          {:ok,
-           "Started #{name} from #{plural(count, "request")}. Next it needs tests and a way to check its answers. Nothing has been trained. First read: whittle guide"}
-        end
-
-      _ ->
-        {:error, ~s(Try: whittle new git-helper 1 2 --about "Write one git command")}
-    end
-  end
-
-  defp run(["forget" | numbers]) do
-    with {:ok, ids} <- ids(numbers), do: Missed.forget(ids)
-  end
 
   defp run(["list", "--json"]),
     do: {:ok, (Models.all() ++ Models.drafts()) |> Enum.map(&Map.take(&1, ["name", "about", "draft", "kind"])) |> JSON.encode!()}
@@ -398,8 +342,6 @@ defmodule Whittle.CLI do
     end
   end
 
-  defp run(["train" | _]), do: {:error, "Training is switched off for now."}
-
   defp run(["check"]) do
     {needed, optional} = Enum.split_with(Preflight.parts(), &(not &1.optional))
 
@@ -423,10 +365,11 @@ defmodule Whittle.CLI do
   end
 
   defp run(["setup", size]) when size in ["tiny", "medium"], do: Setup.download(size)
-  defp run(["setup", lab]), do: Lab.setup(lab)
+  defp run(["setup" | _]), do: {:error, "Try: whittle setup, or whittle setup tiny or medium"}
 
   defp run(["retro"]) do
     IO.puts(Whittle.Retro.report())
+    IO.puts("\n" <> missed())
 
     for p <- Whittle.Retro.proposals(), p = shadowed(p) do
       sizes = if p.ladder == [], do: "only its own size", else: "#{Enum.join(p.ladder, " and ")} first"
@@ -440,51 +383,55 @@ defmodule Whittle.CLI do
     {:ok, "\nTo have the larger model suggest better words for one: whittle retro NAME"}
   end
 
+  defp run(["retro", "--json"]), do: {:ok, JSON.encode!(%{missed: Missed.groups()})}
   defp run(["retro", "clear"]), do: with(:ok <- Whittle.Retro.clear(), do: {:ok, "Forgotten."})
   defp run(["retro", "undo", name]), do: Whittle.Retro.undo(name)
 
-  defp run(["retro", name]) do
-    with {:ok, model} <- Models.get(name),
-         true <- model["kind"] in ["text", "writer"] || {:error, "Only text models and writers can be tuned."},
-         {:ok, change, scores} <- Worker.with(fn port -> Whittle.Retro.tune(model, &tried(port, &1, &2)) end) do
-      IO.puts(
-        "The larger model suggests adding#{if change["more_instructions"], do: " to its instructions:\n  #{change["more_instructions"]}", else: ":"}"
-      )
+  defp run(["retro", "teach", name | numbers]) when numbers != [] do
+    with {:ok, ids} <- ids(numbers), {:ok, requests} <- Missed.teach(name, ids) do
+      case Models.get(name) do
+        {:ok, _} ->
+          router = Router.build()
+          taken = Enum.count(requests, &(elem(Router.pick(router, &1), 0) == name))
 
-      for [a, b] <- change["more_examples"] || [], do: IO.puts("  Example: #{a}\n    #{b}")
-      IO.puts(Whittle.Retro.said(scores))
+          {:ok,
+           "#{name} now takes #{taken} of #{length(requests)}." <>
+             if(taken < length(requests), do: " Teach it a few more like the rest.", else: "")}
 
-      if yes?("Keep it? [y/N] "),
-        do: with(:ok <- Whittle.Retro.keep(name, change), do: {:ok, "Kept. To put it back: whittle retro undo #{name}"}),
-        else: {:ok, "Nothing changed."}
+        _ ->
+          {:ok, "Added to #{name}, which is still being built."}
+      end
     end
   end
 
-  defp run(["looks"]), do: {:ok, Look.list()}
+  defp run(["retro", "new", name | rest]) do
+    case OptionParser.parse(rest, strict: [about: :string]) do
+      {[about: about], [_ | _] = numbers, []} ->
+        with {:ok, ids} <- ids(numbers), {:ok, count} <- Missed.start(name, about, ids) do
+          {:ok,
+           "Started #{name} from #{plural(count, "request")}. Next it needs tests and a way to check its answers. Nothing has been trained. First read: whittle guide"}
+        end
 
-  defp run(["look", name]) do
-    if name in Look.names(),
-      do: {:ok, Look.rules(name)},
-      else: {:error, "There's no look called #{name}. There's: #{Enum.join(Look.names(), ", ")}."}
+      _ ->
+        run(["retro", "new"])
+    end
   end
+
+  defp run(["retro", "forget" | numbers]) when numbers != [] do
+    with {:ok, ids} <- ids(numbers), do: Missed.forget(ids)
+  end
+
+  # These words always mean what they do here. A model named like one is tuned with --model.
+  defp run(["retro", word | _]) when is_map_key(@retro, word),
+    do: {:error, "Try: #{@retro[word]}. For a model called #{word}: whittle retro --model #{word}"}
+
+  defp run(["retro", "--model", name]), do: tune(name)
+  defp run(["retro", "-" <> _ | _]), do: {:error, "Try: whittle retro, or whittle retro NAME"}
+  defp run(["retro", name]), do: tune(name)
 
   defp run(["skills"]), do: {:ok, Skills.list()}
   defp run(["skill", "add", name]), do: Skills.add(name)
   defp run(["skill", "remove", name]), do: Skills.remove(name)
-
-  defp run(["tables", file]) do
-    case File.read(file) do
-      {:ok, sql} -> Lab.tables(sql)
-      _ -> {:error, "There's no file called #{file}."}
-    end
-  end
-
-  defp run(["harness"]) do
-    for m <- Models.all(), do: IO.puts("#{m["name"]}\n#{harness(m)}\n")
-    :ok
-  end
-
-  defp run(["harness", name]), do: with({:ok, m} <- Models.find(name), do: {:ok, harness(m)})
 
   defp run(["folders"]), do: {:ok, Enum.join(Repos.folders(), "\n")}
 
@@ -495,7 +442,17 @@ defmodule Whittle.CLI do
 
   defp run(["guide"]) do
     [_, _, guide] = Path.join(Models.priv(), "skills/whittle-model/SKILL.md") |> File.read!() |> String.split("---\n", parts: 3)
-    {:ok, String.trim(guide)}
+
+    {:ok,
+     "#{String.trim(guide)}\n\n## Looks\n\nThe ways things can look. For one's rules to design by: whittle guide look NAME\n\n#{Look.list()}"}
+  end
+
+  defp run(["guide", "look"]), do: {:ok, Look.list()}
+
+  defp run(["guide", "look", name]) do
+    if name in Look.names(),
+      do: {:ok, Look.rules(name)},
+      else: {:error, "There's no look called #{name}. There's: #{Enum.join(Look.names(), ", ")}."}
   end
 
   defp run(["make" | rest]) do
@@ -578,6 +535,23 @@ defmodule Whittle.CLI do
 
   ## Helpers
 
+  defp tune(name) do
+    with {:ok, model} <- Models.get(name),
+         true <- model["kind"] in ["text", "writer"] || {:error, "Only text models and writers can be tuned."},
+         {:ok, change, scores} <- Worker.with(fn port -> Whittle.Retro.tune(model, &tried(port, &1, &2)) end) do
+      IO.puts(
+        "The larger model suggests adding#{if change["more_instructions"], do: " to its instructions:\n  #{change["more_instructions"]}", else: ":"}"
+      )
+
+      for [a, b] <- change["more_examples"] || [], do: IO.puts("  Example: #{a}\n    #{b}")
+      IO.puts(Whittle.Retro.said(scores))
+
+      if yes?("Keep it? [y/N] "),
+        do: with(:ok <- Whittle.Retro.keep(name, change), do: {:ok, "Kept. To put it back: whittle retro undo #{name}"}),
+        else: {:ok, "Nothing changed."}
+    end
+  end
+
   # Trying a smaller size is only offered once it's been seen to say the same.
   defp shadowed(%{shadow: size} = p) do
     {:ok, model} = Models.get(p.model)
@@ -607,14 +581,65 @@ defmodule Whittle.CLI do
   defp tried(port, %{"kind" => "text"} = m, request), do: Whittle.Talk.write(port, m, request)
   defp tried(port, m, request), do: Whittle.Writer.write(port, m, request)
 
-  defp picked(request, text) when is_binary(text) do
+  # JSON is for the jq model.
+  defp picked(request, text, json) do
     with {:ok, filter, out} <- Jq.ask(request, text, &System.cmd(&1, &2, stderr_to_stdout: true)) do
-      IO.puts(:stderr, "jq '#{filter}'")
-      {:ok, Jq.shown(out)}
+      if json do
+        {:ok, JSON.encode!(%{model: "jq", filter: filter, answer: Jq.shown(out)})}
+      else
+        IO.puts(:stderr, "jq '#{filter}'")
+        {:ok, Jq.shown(out)}
+      end
     end
   end
 
-  defp picked(_, _), do: {:error, "Give some JSON, such as: whittle jq \"how many\" file.json"}
+  # What --file names. `-` is stdin, and only then is it read.
+  defp given(nil), do: {:ok, nil}
+
+  defp given("-") do
+    case IO.read(:stdio, :eof) do
+      text when is_binary(text) -> {:ok, text}
+      _ -> {:ok, ""}
+    end
+  end
+
+  defp given(file) do
+    case File.read(file) do
+      {:ok, text} -> {:ok, text}
+      _ -> {:error, "Can't read #{file}."}
+    end
+  end
+
+  defp json?(text) when is_binary(text), do: match?({:ok, v} when is_map(v) or is_list(v), JSON.decode(text))
+  defp json?(_), do: false
+
+  defp running(request, text, opts) do
+    name = run_model(request, opts)
+
+    # A model that runs commands may have one for it. If not, the others are asked.
+    case commanded(request, name, opts) do
+      nil -> answered(request, name, text, opts)
+      plan -> doing(plan, opts[:yes], opts[:json])
+    end
+  end
+
+  # Which model would take it, and why, without running it.
+  defp why(request, text, opts) do
+    d =
+      cond do
+        opts[:model] -> Map.merge(Decide.of(opts[:model]), %{model: opts[:model], why: "It was named."})
+        json?(text) -> Map.merge(Decide.of("jq"), %{model: "jq", why: "It's about JSON, which jq picks from."})
+        Look.asked(request) -> %{model: nil, needs: "none", why: "It asks about the looks, which Whittle lists itself."}
+        true -> chosen(request)
+      end
+
+    if opts[:json] do
+      {:ok, JSON.encode!(%{model: d.model, needs: d.needs, why: d.why})}
+    else
+      IO.puts(:stderr, "#{d.why} It needs #{if d.needs == "none", do: "no model", else: "a #{d.needs} model"}.")
+      {:ok, d.model || "none"}
+    end
+  end
 
   defp serve do
     case Service.start() do
@@ -634,13 +659,17 @@ defmodule Whittle.CLI do
   end
 
   @doc false
-  # Which model `run` hands a request to: --model, or else as `route` picks it.
+  # What a command returns, without printing it or stopping, for tests.
+  def command(argv), do: run(argv)
+
+  @doc false
+  # Which model `run` hands a request to: --model, or else as `run --why` says.
   # Looks are left for the runner to list.
   def run_model(request, opts \\ []) do
     opts[:model] || if(!Look.asked(request), do: chosen(request, opts[:sort]).model)
   end
 
-  # What run and route pick. A small model sorts what isn't plain: the one
+  # What run picks, and run --why explains. A small model sorts what isn't plain: the one
   # `whittle serve` has open, if it's running.
   defp chosen(request, sort \\ nil) do
     sort =
@@ -661,8 +690,8 @@ defmodule Whittle.CLI do
       do: Kit.plan(request, model: name)
   end
 
-  defp answered(request, name, opts) do
-    with {:ok, data} <- sample(opts[:file]),
+  defp answered(request, name, text, opts) do
+    with {:ok, data} <- sample(opts[:file], text),
          {:ok, result} <- ask(request, model: name, data: data) do
       if opts[:json] do
         {:ok, JSON.encode!(result)}
@@ -690,13 +719,48 @@ defmodule Whittle.CLI do
   defp doing({:choose, plan, names}, _, true), do: {:ok, JSON.encode!(Map.merge(told(plan), %{status: "choose", names: names}))}
 
   defp doing({:choose, plan, names}, _, _),
-    do: {:error, "Which one? Use whittle do, with --#{plan[:choosing] || "target"} and one of:\n  #{Enum.join(names, "\n  ")}"}
+    do: {:error, "Which one? Ask again with --#{plan[:choosing] || "target"} and one of:\n  #{Enum.join(names, "\n  ")}"}
 
   defp doing({:none, why}, _, _), do: {:error, why}
   defp doing({:error, _} = error, _, _), do: error
 
-  defp harness(%{"kind" => "tool"} = m), do: "It's checked by its own rules: #{m["use"]}"
+  defp harness(%{"kind" => "tool"} = m), do: "It's checked by its own rules. Use it with: #{m["use"]}"
   defp harness(m), do: Enum.join([Harness.said(Harness.of(m)) | Harness.news(m)], "\n")
+
+  # What `whittle show` says of one.
+  defp shown(m) do
+    line = fn text -> text |> String.replace(~r/\s+/, " ") |> String.slice(0, 120) end
+    pairs = for [asked, said] when is_binary(asked) and is_binary(said) <- m["examples"] || [], do: {asked, said}
+
+    examples =
+      case Enum.take(pairs, 3) do
+        [] -> m["name"] |> Models.requests() |> Enum.take(3) |> Enum.map(&"  #{line.(&1)}")
+        some -> Enum.map(some, fn {asked, said} -> "  #{line.(asked)}\n    #{line.(said)}" end)
+      end
+
+    [
+      "#{m["name"]}: #{m["about"]}",
+      examples != [] && "Examples\n" <> Enum.join(examples, "\n"),
+      "How its answers are checked and put right\n" <> (m |> harness() |> String.replace(~r/^/m, "  ")),
+      "Score: " <> score(m)
+    ]
+    |> Enum.filter(&is_binary/1)
+    |> Enum.join("\n\n")
+  end
+
+  defp score(m) do
+    ours = with [passed, of] <- m["score"], do: "#{passed} of #{of} right in Whittle's tests", else: (_ -> nil)
+
+    here =
+      with %{"rows" => rows} = r <- Shell.Score.last(m["name"]),
+           do: "passed #{r["passed"]} of #{length(rows)} when last tested here",
+           else: (_ -> nil)
+
+    case Enum.filter([ours, here], & &1) do
+      [] -> "not scored yet"
+      said -> Enum.join(said, ", ")
+    end
+  end
 
   defp unlinked(model),
     do: with(why when is_binary(why) <- Harness.broken(model), do: {:error, "The #{model["name"]} model #{why}."})
@@ -796,7 +860,20 @@ defmodule Whittle.CLI do
 
     if numbers != [] and Enum.all?(parsed, &match?({_, ""}, &1)),
       do: {:ok, parsed |> Enum.map(&elem(&1, 0)) |> Enum.uniq()},
-      else: {:error, "Give the numbers of the requests. Try: whittle missed"}
+      else: {:error, "Give the numbers of the requests. Try: whittle retro"}
+  end
+
+  # What retro says of requests no model took, numbered for teach, new and forget.
+  defp missed do
+    case Missed.groups() do
+      [] ->
+        "No requests missed."
+
+      groups ->
+        "Requests no model was right for\n" <>
+          Enum.map_join(groups, "\n\n", &show_group/1) <>
+          "\n\nTo have a model take some: whittle retro teach NAME 1 2. To drop them: whittle retro forget 1 2"
+    end
   end
 
   # A handful of like requests is worth a model.
@@ -813,7 +890,7 @@ defmodule Whittle.CLI do
     if length(misses) >= 5,
       do:
         lines <>
-          "\n      These look alike. To build a model for them:\n      whittle new NAME #{numbers} --about \"what it's for\"",
+          "\n      These look alike. To build a model for them:\n      whittle retro new NAME #{numbers} --about \"what it's for\"",
       else: lines
   end
 
@@ -864,26 +941,13 @@ defmodule Whittle.CLI do
     end
   end
 
-  defp sample(nil), do: {:ok, nil}
+  defp sample(nil, _), do: {:ok, nil}
 
-  defp sample(file) do
-    case File.read(file) do
-      {:ok, text} ->
-        short = if String.ends_with?(file, ".json"), do: Shell.shorten(text), else: text
-        {:ok, "#{file} contains: #{String.slice(short, 0, 2000)}"}
-
-      _ ->
-        {:error, "Can't read #{file}."}
-    end
+  defp sample(file, text) do
+    short = if String.ends_with?(file, ".json") or (file == "-" and json?(text)), do: Shell.shorten(text), else: text
+    {:ok, "#{if file == "-", do: "What was piped in", else: file} contains: #{String.slice(short, 0, 2000)}"}
   rescue
     _ -> {:error, "#{file} isn't valid JSON."}
-  end
-
-  defp last_score(name) do
-    case Shell.Score.last(name) do
-      nil -> ""
-      r -> ", passed #{r["passed"]} of #{length(r["rows"])}"
-    end
   end
 
   defp say(%{error: why}), do: IO.puts("skipped a batch: #{why}")

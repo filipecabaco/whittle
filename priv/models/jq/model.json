@@ -2,7 +2,7 @@
   "name": "jq",
   "kind": "tool",
   "about": "Pick things out of JSON: some rows, a count, a total, or a few fields",
-  "use": "whittle jq",
+  "use": "whittle run \"REQUEST\" --file FILE.json, or --file - for JSON piped in",
   "base": "mlx-community/Qwen3.5-0.8B-bf16",
   "field": "You get the fields of some JSON, each with an example, and a request. Reply with the one field that answers the request, exactly as written. If none does, reply none.",
   "fields": [

@@ -31,7 +31,6 @@ defmodule Whittle.Decide do
   @one_line ~r/\A.{0,20}\b(jq|curl) (command|one-liner|filter|for|to|that)\b/i
   @charge ~r/\b(batter(y|ies)|charged?|charging)\b/i
   @device ~r/\b(mouse|keyboard|trackpad|airpods?|headphones|headset|earbuds)\b/i
-  @languages ~w(elixir rust typescript sql react)
 
   @doc """
   What to use, as a map: `model`, or nil if it's for a larger one, what that
@@ -185,7 +184,6 @@ defmodule Whittle.Decide do
 
   # What sort of thing a model does.
   defp group(%{"name" => name}) when name in @data, do: "data"
-  defp group(%{"name" => name}) when name in @languages, do: "code"
   defp group(%{"name" => name}) when name in @here, do: "look-up"
   defp group(%{"kind" => "cli"}), do: "online"
   defp group(%{"kind" => "writer"}), do: "code"
@@ -226,7 +224,7 @@ defmodule Whittle.Decide do
   defp needed(size), do: "#{size} model"
 
   @doc """
-  What `whittle route` and `whittle run` use: `pick/2`'s, or, when that leaves
+  What `whittle run` uses, and `whittle run --why` explains: `pick/2`'s, or, when that leaves
   it to a larger model, the one that says a few words if any would.
   """
   def choose(request, opts \\ []) do

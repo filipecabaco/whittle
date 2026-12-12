@@ -1,9 +1,9 @@
 {
   "name": "timezone",
   "kind": "cli",
-  "about": "the time in other places",
+  "about": "the time here or in other places",
   "commands": [
-    {"name": "now", "about": "what time it is somewhere", "own": "clock", "columns": ["name", "value"]},
+    {"name": "now", "about": "what time it is here or somewhere else", "own": "clock", "columns": ["name", "value"]},
     {"name": "convert", "about": "a time somewhere, in another place's time", "own": "clock", "columns": ["name", "value"]},
     {"name": "difference", "about": "how many hours ahead or behind a place is", "own": "clock", "columns": ["name", "value"]},
     {"name": "meet", "about": "when working hours overlap, for a meeting", "own": "clock", "columns": ["name", "value"]},

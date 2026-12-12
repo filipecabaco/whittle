@@ -19,9 +19,9 @@ async function tell(title, args) {
 
 // What can be done about a missed request. `group` is the ones like it.
 function missedActions({ miss, group, models, done }) {
-  const teach = async (name) => (await tell("Teaching…", ["teach", name, String(miss.id)])) && done();
+  const teach = async (name) => (await tell("Teaching…", ["retro", "teach", name, String(miss.id)])) && done();
   const drop = async () =>
-    (await confirmAlert({ title: "Forget this request?" })) && (await tell("Forgetting…", ["forget", String(miss.id)])) && done();
+    (await confirmAlert({ title: "Forget this request?" })) && (await tell("Forgetting…", ["retro", "forget", String(miss.id)])) && done();
 
   return [
     h(Action.Push, { key: "new", title: "Start a New Model", icon: Icon.PlusCircle, target: h(NewModel, { group, done }) }),
@@ -38,7 +38,7 @@ function NewModel({ group, done }) {
   const { pop } = useNavigation();
 
   async function submit({ name, about, requests }) {
-    if (await tell("Starting…", ["new", name.trim(), `--about=${about}`, ...requests])) {
+    if (await tell("Starting…", ["retro", "new", name.trim(), `--about=${about}`, ...requests])) {
       pop();
       done();
     }
@@ -59,7 +59,7 @@ function NewModel({ group, done }) {
 }
 
 // The groups of missed requests, and every model.
-const load = () => Promise.all([whittle(["missed", "--json"]), whittle(["list", "--json"]).then((all) => all.filter((m) => !["tool", "cli"].includes(m.kind)))]);
+const load = () => Promise.all([whittle(["retro", "--json"]).then((retro) => retro.missed), whittle(["list", "--json"]).then((all) => all.filter((m) => !["tool", "cli"].includes(m.kind)))]);
 
 function Missed() {
   const [state, setState] = useState({ groups: [], models: [], loading: true });

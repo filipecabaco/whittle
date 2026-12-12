@@ -78,8 +78,8 @@ defmodule Whittle.Missed do
 
     case ids -- Enum.map(misses, & &1["id"]) do
       [] when ids != [] -> {:ok, misses}
-      [] -> {:error, "Give the numbers of the requests. Try: whittle missed"}
-      gone -> {:error, "There's no missed request #{Enum.join(gone, ", ")}. Try: whittle missed"}
+      [] -> {:error, "Give the numbers of the requests. Try: whittle retro"}
+      gone -> {:error, "There's no missed request #{Enum.join(gone, ", ")}. Try: whittle retro"}
     end
   end
 

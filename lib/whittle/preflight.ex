@@ -3,7 +3,7 @@ defmodule Whittle.Preflight do
   What's set up for the small models, and whether the Mac is in a fit state for
   heavy work. Each that isn't ready says what to do next. Reads only; starts nothing.
   """
-  alias Whittle.{Engine, Lab, Raycast, Setup, Teacher}
+  alias Whittle.{Engine, Raycast, Setup, Teacher}
 
   @min_battery 50
   @min_memory 50
@@ -15,7 +15,6 @@ defmodule Whittle.Preflight do
   def parts(opts \\ []) do
     uv = Setup.uv(opts[:find] || (&System.find_executable/1))
     mlx = Setup.mlx?()
-    labs = Enum.filter(Lab.all() -- ["json"], &Lab.ready?/1)
     default = Teacher.default()
     running = Whittle.Engine.Served.running()
 
@@ -30,16 +29,6 @@ defmodule Whittle.Preflight do
       part(:mlx, "MLX", mlx, if(mlx, do: "Installed", else: missing(:mlx, "Not installed")), "whittle setup"),
       base(:tiny),
       base(:medium),
-      %{
-        part(
-          :labs,
-          "Code labs",
-          labs != [],
-          if(labs == [], do: "None set up", else: Enum.join(labs, ", ")),
-          "whittle setup react (or elixir, rust, sql, typescript)"
-        )
-        | optional: true
-      },
       %{
         part(
           :large,

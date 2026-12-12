@@ -7,7 +7,7 @@ defmodule Whittle.Runner do
 
   @doc """
   Options: :model, to skip picking one, and :data, a sample of what the request
-  is about. It's picked as `whittle route` picks, by `Whittle.Decide.choose/2`.
+  is about. It's picked as `whittle run --why` says, by `Whittle.Decide.choose/2`.
   The answer is only text; nothing here runs it.
   """
   def ask(request, opts \\ []) do
@@ -125,7 +125,9 @@ defmodule Whittle.Runner do
   end
 
   # Each kind has its own way to ask and check.
-  defp answer(_, %{"kind" => "cli"}, request, _), do: {:error, "Run it with: whittle do \"#{request}\""}
+  defp answer(_, %{"kind" => "cli"}, request, _),
+    do: {:error, "Run it with: whittle run \"#{request}\""}
+
   defp answer(_, %{"kind" => "tool"} = model, _, _), do: {:error, "Use #{model["name"]} with: #{model["use"]}"}
   defp answer(port, %{"kind" => "text"} = model, request, _), do: Talk.say(port, model, request)
 

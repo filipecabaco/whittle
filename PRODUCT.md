@@ -19,22 +19,22 @@ Whittle makes and runs micro models: small, offline models that each do one job.
 
 ## Positioning
 
-It decides per request which size is enough, says why, and checks every answer in a harness before anyone sees it. It publishes its own misses: scores are from tasks someone else wrote where possible, and the docs say when a small model passed its checks and was still wrong.
+It decides per request which size is enough, says why, and checks every answer in a harness before anyone sees it. It publishes its own misses: scores are from each model's tests, and the docs say when a small model passed its checks and was still wrong.
 
 ## Operating Context
 
-- Terminal first: `whittle route`, `whittle run`, `whittle do`, `whittle models`.
+- Terminal first: `whittle run` (`--why` says which model would take it; it runs commands too), `whittle list`, `whittle show NAME`.
 - From other tools: `whittle mcp` (tools `small_model`, `local_agent`, `pick_model`, `list_models`), `whittle acp` (an agent for ACP apps such as yaah and Zed; the large model takes what no small model does, through the app's files, terminal, MCP tools and the web), `whittle attach raycast`.
 - Engines: tiny and medium run on MLX by default, or llama.cpp, splash or any OpenAI-style server on the Mac (`whittle engine`). Large models are added with `whittle large add` on any of those, and there are none until someone adds one.
 - Sharing: a public index in `docs/index.json`; `whittle search`, `whittle add`, `whittle publish`.
-- Looking back: `whittle retro`.
+- Looking back: `whittle retro`, which also lists the requests no model took, to teach a model, start a new one, or forget.
 
 ## Capabilities and Constraints
 
 - macOS on Apple silicon only.
-- Models run with the network off, in a sandbox. Code a model writes is tried in a lab with no network and none of the person's files.
+- Models run with the network off, in a sandbox.
 - A person agrees to anything that changes something, goes online, or connects an account. Another model can't agree for them.
-- Training is switched off for now (`whittle train`).
+- Training is switched off for now.
 - Installation is being redone separately. The install steps on the site and in the README are placeholders until then.
 - The repository is private and the site isn't live yet. It will be served by GitHub Pages from `docs/` at https://filipecabaco.github.io/whittle/.
 
@@ -47,10 +47,10 @@ It decides per request which size is enough, says why, and checks every answer i
 
 ## Evidence on Hand
 
-- Built-in models and their scores: `priv/models/*/model.json`, shown by `whittle models` (`lib/whittle/decide.ex`).
+- Built-in models and their scores: `priv/models/*/model.json`, shown by `whittle list` (`lib/whittle/decide.ex`).
 - Shared models: `docs/index.json`.
-- Measured numbers in README.md and the site: routing (15 of 20 right, 1 wrong, 18 of 20 left alone), code scores at 4B and 35B, the ladder experiment (tiny got 16, 8 and 9 right against medium's 20, 14 and 14).
-- Real command output, captured on 2026-12-11 from this repository: `whittle route` and `whittle run` for timezone, to-json, triage and plain.
+- Measured numbers in README.md and the site: routing (15 of 20 right, 1 wrong, 18 of 20 left alone), the ladder experiment (tiny got 16, 8 and 9 right against medium's 20, 14 and 14).
+- Real command output, captured on 2026-12-11 from this repository: `whittle run --why` and `whittle run` for timezone, to-json, triage and plain.
 - No testimonials, users, customers, download counts or benchmarks beyond the above. Don't invent any.
 
 ## Product Principles

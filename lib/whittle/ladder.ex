@@ -15,7 +15,7 @@ defmodule Whittle.Ladder do
 
   @order ~w(tiny medium large)
   # Checks a program does, which tell a wrong answer from a right one.
-  @telling ~w(listed json agree grounded command emoji react usable elixir rust sql typescript same)
+  @telling ~w(listed json agree grounded command emoji)
   @enough 10
   @now_and_then 20
 

@@ -157,8 +157,8 @@ defmodule Whittle.Setup do
     try =
       [
         ~s(whittle run "what time is it in tokyo"),
-        ~s(echo '{"users": [{"name": "Ada"}, {"name": "Lin"}]}' | whittle jq "how many users"),
-        "whittle models"
+        ~s(echo '{"users": [{"name": "Ada"}, {"name": "Lin"}]}' | whittle run "how many users" --file -),
+        "whittle list"
       ] ++ medium
 
     later =

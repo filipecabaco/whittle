@@ -42,6 +42,6 @@ defmodule Whittle.DecideTest do
     assert said == Enum.uniq(said)
     for m <- Models.all(), m["kind"] != "cli", do: assert(m["name"] in said)
     for g <- Decide.all(), m <- g.models, do: assert(m.needs in ~w(none tiny medium large))
-    assert Decide.said() =~ ~r/rust +large model/
+    assert Decide.said() =~ ~r/to-json +medium model/
   end
 end

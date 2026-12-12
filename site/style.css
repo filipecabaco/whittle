@@ -231,7 +231,7 @@ html:not(.js) .take[hidden] { display: grid; }
 .score small { display: block; color: var(--ink-2); font: 400 0.75rem var(--sans); }
 
 /* Charts */
-.charts { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(24px, 3vw, 40px); align-items: start; }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: clamp(24px, 3vw, 40px); align-items: start; }
 .chart { margin: 0; background: var(--raised); padding: clamp(20px, 2.4vw, 32px); clip-path: polygon(0 0, calc(100% - var(--chamfer)) 0, 100% var(--chamfer), 100% 100%, 0 100%); }
 .chart figcaption p { color: var(--ink-2); font-size: var(--t-small); margin-top: 4px; }
 .pairs thead th { font-weight: 600; color: var(--ink-2); font-size: 0.8125rem; border-bottom: 3px solid var(--ink); }

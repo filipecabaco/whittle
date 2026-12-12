@@ -56,19 +56,19 @@ Any model or agent can write one. `format.md`, beside this file, says how, and `
 
 If you can't run `whittle`, as in a sandbox, give the person the file and that command.
 
-Don't read `whittle missed` to write one unless the person asked you to: those are their own requests. Never put them in a model's examples, as models get shared.
+Don't read the missed requests in `whittle retro` to write one unless the person asked you to: those are their own requests. Never put them in a model's examples, as models get shared.
 
 ## Its harness
 
-Every model has one: what it's reminded of, how each answer's checked, and what's done to it last. `whittle harness NAME` shows it, and `format.md` says how to add to it.
+Every model has one: what it's reminded of, how each answer's checked, and what's done to it last. `whittle show NAME` shows it, and `format.md` says how to add to it.
 
 - Prefer checking to asking nicely. If a program can tell that an answer's wrong, have the harness do it, rather than adding another rule to the instructions.
 - Measure it. Score the model without a check, try or pass, then with it, and leave out what doesn't help.
-- If it keeps making the same mistakes, try a skill. `whittle skills` lists those here. Small models are easily distracted, so `whittle make --draft` scores it without as well. Only keep one that scores better: none has clearly done so yet. On tasks someone else wrote, without seeing the recipes, the medium model got 8 of 24 in Rust without `rust-recipes` and 6 with, and 0 of 24 in Elixir either way. The large model got 20 and 21 in Rust, and 12 and 13 in Elixir: one task each, which is within chance. Recipes had seemed to help when the same author wrote them and the tests, so have someone else write the tests.
-- Look at the others first: `whittle harness`. If one suits, link to it with `like`, rather than copying it. The brief lists them too.
+- If it keeps making the same mistakes, try a skill. `whittle skills` lists those here. Small models are easily distracted, so `whittle make --draft` scores it without as well. Only keep one that scores better: none has clearly done so yet. Skills had seemed to help when the same author wrote them and the tests, so have someone else write the tests.
+- Look at the others first: `whittle show NAME` for each in `whittle list`. If one suits, link to it with `like`, rather than copying it. The brief lists them too.
 - Changing one changes every model linked to it. `whittle make --draft` scores those as well, and it isn't ready if any gets worse. Tell the person which they are.
 - What can't be checked is said to the person. Never hide it.
-- A new kind of check goes in `lib/whittle/harness.ex`, for every model, with tests. Anything a model wrote is only ever run in a lab: see `lib/whittle/lab.ex`. A model.json can name a check, but never bring one.
+- A new kind of check goes in `lib/whittle/harness.ex`, for every model, with tests. What a writer wrote is only ever parsed, never run: see `lib/whittle/lab.ex`. A model.json can name a check, but never bring one.
 
 ## Agreeing is for the person
 

@@ -10,7 +10,7 @@ related_targets: ["site/style.css","site/app.js"]
 Mode: Persuade. A developer lands from a link, decides whether Whittle is worth installing, and either copies a command or browses models.
 
 Audience and job: developers on Apple-silicon Macs who use a coding agent and a local large model. They need to see, within a viewport, that small jobs get answered by small local models, with real output.
-Proof on hand: real `whittle route` / `whittle run` output (captured 2026-12-11), `whittle models` scores, docs/index.json, measured numbers in README. Nothing else; invent no users, timings or benchmarks.
+Proof on hand: real `whittle run --why` / `whittle run` output (captured 2026-12-11), `whittle list` scores, docs/index.json, measured numbers in README. Nothing else; invent no users, timings or benchmarks.
 Constraints: no external requests (self-hosted Archivo and JetBrains Mono, OFL), light and dark, works without JS, install box is a placeholder owned by another agent.
 Unresolved: the yaah setup steps; the final install commands.
 

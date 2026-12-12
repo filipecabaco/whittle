@@ -10,10 +10,6 @@ defmodule Site do
   def h(nil), do: ""
   def h(text), do: text |> to_string() |> Plug.HTML.html_escape()
 
-  # Scores from tasks someone else wrote, and the rest.
-  @blind ~w(elixir react rust sql typescript)
-  def blind?(name), do: name in @blind
-
   def needs("none"), do: "No model"
   def needs(size), do: String.capitalize(size)
 
@@ -23,8 +19,8 @@ defmodule Site do
 end
 
 # What Whittle said, copied from runs of this repository on 11 December 2026:
-# `whittle route` for the why, and for the answer `whittle run` (`--model NAME`
-# for the medium ones) or the command `whittle do` picks. Change them only by
+# `whittle run --why` for the why, and for the answer `whittle run` (`--model NAME`
+# for the medium ones) or the command it picks. Change them only by
 # running them again.
 examples = [
   %{
