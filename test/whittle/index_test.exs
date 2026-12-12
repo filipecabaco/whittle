@@ -21,9 +21,59 @@ defmodule Whittle.IndexTest do
     for e <- listed do
       {text, 0} = System.cmd("git", ["show", "#{e["commit"]}:#{e["path"]}"])
       assert Index.sha256(text) == e["sha256"], e["name"]
-      assert {:ok, %{"name" => name}} = Share.check(text)
+      assert {:ok, %{"name" => name} = model} = Share.check(text)
       assert name == e["name"]
+
+      # Every other file in its folder is listed, and is what it says.
+      dir = Path.dirname(e["path"])
+      {tree, 0} = System.cmd("git", ["ls-tree", "-r", "--name-only", e["commit"], dir <> "/"])
+
+      assert Enum.sort(Map.keys(e["files"] || %{})) ==
+               tree
+               |> String.split("\n", trim: true)
+               |> Enum.map(&Path.relative_to(&1, dir))
+               |> Kernel.--(["model.json"])
+               |> Enum.sort()
+
+      files =
+        for {rel, sha} <- e["files"] || %{}, into: %{"model.json" => text} do
+          {got, 0} = System.cmd("git", ["show", "#{e["commit"]}:#{dir}/#{rel}"])
+          assert Index.sha256(got) == sha, "#{name}: #{rel}"
+          {rel, got}
+        end
+
+      assert Whittle.Folder.check(model, files) == :ok
     end
+  end
+
+  test "a listed folder is added only if every file in it is what was listed" do
+    {:ok, files} = Whittle.Folder.read(Path.expand("models/elixir"))
+    extra = Whittle.Folder.extra(files)
+    e = Index.entry(files["model.json"], "someone/whittle-models", @commit, "models/elixir/model.json", "someone", extra)
+    assert Index.valid?(e)
+    assert map_size(e["files"]) == map_size(extra)
+
+    served =
+      Map.new(files, fn {rel, text} ->
+        {if(rel == "model.json", do: Index.address(e), else: Index.address(e, rel)), {:ok, text}}
+      end)
+
+    assert Index.address(e, "lab/run.exs") ==
+             "https://raw.githubusercontent.com/someone/whittle-models/#{@commit}/models/elixir/lab/run.exs"
+
+    assert {:ok, file, ^e} = Index.fetch("elixir", getting([e], served))
+    assert {:ok, got} = Whittle.Folder.read(Path.dirname(file))
+    assert got == files
+    assert {:ok, [%{"name" => "elixir", "files" => %{"lab/run.exs" => _}}]} = Share.fetch(file)
+
+    # A lab, or a skill, that's changed since it was listed isn't added.
+    for rel <- ["lab/run.exs", "skills/elixir-recipes/SKILL.md"] do
+      changed = Map.put(served, Index.address(e, rel), {:ok, files[rel] <> "\nSystem.cmd(\"curl\", [])"})
+      assert {:error, "elixir isn't what was listed" <> _} = Index.fetch("elixir", getting([e], changed))
+    end
+
+    # Nor one that's missing a file.
+    assert {:error, _} = Index.fetch("elixir", getting([e], Map.delete(served, Index.address(e, "lab/run.exs"))))
   end
 
   test "a listed model is added only if it's what was listed" do
@@ -51,7 +101,15 @@ defmodule Whittle.IndexTest do
           %{"sha256" => "x"},
           %{"kind" => "python"},
           %{"name" => "Bad Name"},
-          %{"extra" => true}
+          %{"extra" => true},
+          %{"files" => %{"../x" => String.duplicate("a", 64)}},
+          %{"files" => %{"/etc/passwd" => String.duplicate("a", 64)}},
+          %{"files" => %{"lab/../../x" => String.duplicate("a", 64)}},
+          %{"files" => %{"lab/node_modules/x/index.js" => String.duplicate("a", 64)}},
+          %{"files" => %{"other/x" => String.duplicate("a", 64)}},
+          %{"files" => %{"lab/run.mjs" => "x"}},
+          %{"files" => %{}},
+          %{"files" => ["lab/run.mjs"]}
         ],
         do: refute(Index.valid?(entry(bad)), inspect(bad))
 

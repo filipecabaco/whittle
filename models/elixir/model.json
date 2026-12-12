@@ -1,0 +1,18 @@
+{
+  "about": "Write Elixir",
+  "harness": {
+    "check": [
+      "lab",
+      "private"
+    ],
+    "tries": 1
+  },
+  "instructions": "You write Elixir. Reply with one elixir code block, and nothing else. Use only what comes with Elixir. Name modules and functions exactly as asked.",
+  "kind": "writer",
+  "lab": "run.exs",
+  "name": "elixir",
+  "needs": [
+    "elixir"
+  ],
+  "size": "large"
+}

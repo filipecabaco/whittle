@@ -1,0 +1,18 @@
+{
+  "about": "Write TypeScript",
+  "harness": {
+    "check": [
+      "lab",
+      "private"
+    ],
+    "tries": 1
+  },
+  "instructions": "You write TypeScript that passes strict checking. Reply with one ts code block, and nothing else. Use only what comes with Node. Export what's asked for, and name it exactly as asked.",
+  "kind": "writer",
+  "lab": "run.mjs",
+  "name": "typescript",
+  "needs": [
+    "node"
+  ],
+  "size": "large"
+}

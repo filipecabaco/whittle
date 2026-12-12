@@ -68,7 +68,15 @@ Every model has one: what it's reminded of, how each answer's checked, and what'
 - Look at the others first: `whittle show NAME` for each in `whittle list`. If one suits, link to it with `like`, rather than copying it. The brief lists them too.
 - Changing one changes every model linked to it. `whittle make --draft` scores those as well, and it isn't ready if any gets worse. Tell the person which they are.
 - What can't be checked is said to the person. Never hide it.
-- A new kind of check goes in `lib/whittle/harness.ex`, for every model, with tests. What a writer wrote is only ever parsed, never run: see `lib/whittle/lab.ex`. A model.json can name a check, but never bring one.
+- A new kind of check goes in `lib/whittle/harness.ex`, for every model, with tests. A model.json can name a check, but never bring one, except its own lab.
+
+## Its lab
+
+A `writer` of code tries what it wrote in its own lab: a program in its folder's `lab/`, which Whittle runs in a sandbox with no network, nothing of the person's to read, and only a folder of its own to write. `format.md` says how it's laid out and what it's told. Someone else's lab is someone else's code on the person's Mac, so:
+
+- Keep it to what tries the answer. It never reaches the internet, installs anything as it runs, or reads anything but what it's given.
+- What it uses is locked in a `package-lock.json`, from npm, with no install scripts. Never share `node_modules`.
+- `whittle verify FOLDER/` shows what it runs. Adding it asks the person, in a terminal, and a change to any file in it means agreeing again. Don't loosen any of that to get one through.
 
 ## Agreeing is for the person
 
@@ -76,7 +84,7 @@ Don't agree for them: no answering `whittle add` or `whittle connect` yourself, 
 
 ## Before you say it's done
 
-1. `whittle verify FILE` passes. It shows what the model can do, and how it gets in. Show that to the person.
+1. `whittle verify FILE` (or `FOLDER/`, for one with a lab) passes. It shows what the model can do, and how it gets in. Show that to the person.
 2. `mix test` passes, with tests for what the model runs and for what it refuses.
 3. Nothing signed in to a real account to test it, unless the person said so.
 4. Tell the person which of the four ways it gets in, what it may do there, and anything you couldn't check.

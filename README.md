@@ -146,9 +146,25 @@ Read `whittle guide` first, or point your agent at it: it's a skill, in `priv/sk
 
 ## Sharing
 
-A model is one JSON file: words and checks, never code. `whittle share NAME` saves one, without your own requests, and `whittle add FILE` adds one. So does `whittle add someone/their-models`, for a GitHub repository with models in `models/NAME/model.json`. The ones in `models/` here are added the same way.
+A model is a JSON file: words and checks. `whittle share NAME` saves one, without your own requests, and `whittle add FILE` adds one. So does `whittle add someone/their-models`, for a GitHub repository with models in `models/NAME/model.json`. The ones in `models/` here are added the same way.
 
-`whittle search` lists models people have shared, and `whittle add NAME` adds one. They're listed in `docs/index.json`, which the website shows too. Each stays in its author's GitHub repository, and the list pins it to a commit and the file's SHA-256, so what's added is what was listed, whatever changes there later. Being listed isn't being trusted: it's checked like any other, and every command it has is shown before it's added.
+A model that writes code is a folder, with what tries that code:
+
+    models/NAME/
+      model.json   what it's for, its instructions, its harness, and what its lab needs: "needs": ["node"]
+      lab/         the program that tries its answers, named in model.json: "lab": "run.mjs"
+      skills/      its own skills, each a folder with a SKILL.md
+      tests.json   its tests, each a request and what tries the answer
+
+`models/elixir`, `rust`, `sql`, `typescript` and `react` are these. Its harness checks with `"lab"`. The lab gets a line of JSON, `{"code", "test", "request", "before", "token"}`, and answers with the token and `{"ok": true}`, or `{"ok": false, "why": "..."}`; `whittle guide` has the rest. A lab is someone else's code, so:
+
+- It runs in a sandbox, new each time: no network, nothing to read in your home folder but its own lab and what runs it, nothing to write but a folder of its own that's removed after, 40 seconds and 2 MB of output.
+- `whittle add` shows what it runs, with what, and what it installs, and asks. It's only added from a terminal, never from a script, an agent or Raycast.
+- What it uses is only installed from its `package-lock.json`, from npm, with `npm ci --ignore-scripts`, into Whittle's copy, once you've said yes. `whittle setup NAME` does it again, once node is here. `whittle check` says what each lab still needs.
+- `whittle verify FOLDER/` refuses links, anything that isn't text, files marked to run, a way in other than the one model.json names, install scripts, and dependencies from anywhere but npm. Skills are only Markdown.
+- Every file is agreed to: if any changes, its lab isn't run until it's added again. `whittle share NAME` saves the folder, and `whittle publish NAME` puts all of it in your repository.
+
+`whittle search` lists models people have shared, and `whittle add NAME` adds one. They're listed in `docs/index.json`, which the website shows too. Each stays in its author's GitHub repository, and the list pins it to a commit and the SHA-256 of its model.json and of every file in its folder, so what's added is what was listed, whatever changes there later. `mix run --no-start site/pin.exs NAME` lists one from `models/` here, once it's committed. Being listed isn't being trusted: it's checked like any other, and every command it has is shown before it's added.
 
 `whittle publish NAME` shares one of yours. It saves the file for you to read first, then, with `gh` and asking before each step, puts it in your public `whittle-models` repository and opens a pull request to list it.
 

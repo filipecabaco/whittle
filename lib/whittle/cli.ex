@@ -66,9 +66,9 @@ defmodule Whittle.CLI do
 
   Share
     whittle search [WORDS]        find models people have shared
-    whittle add NAME              add one of those (or a FILE, or a GitHub repository of them)
+    whittle add NAME              add one of those (or a FILE, a FOLDER/, or a GitHub repository of them)
     whittle remove NAME           remove one you added
-    whittle share NAME            save a model as a file to give someone
+    whittle share NAME            save a model as a file, or a folder with its lab, to give someone
     whittle publish NAME          share it with everyone, from your GitHub, and ask for it to be listed
 
   Build
@@ -77,7 +77,7 @@ defmodule Whittle.CLI do
         --draft FILE              and check and score what it wrote (--json)
     whittle guide                 how to build a model safely, and the ways things can look
     whittle guide look NAME       the rules to design by, for any agent
-    whittle verify FILE           check a model, without adding it
+    whittle verify FILE           check a model, or a model's FOLDER/, without adding it
     whittle skills                list the skills models can use
     whittle skill add NAME        let models use one of yours (remove NAME to stop)
     whittle retro                 what went wrong: failed checks, and numbered requests no model was right for
@@ -107,6 +107,7 @@ defmodule Whittle.CLI do
     whittle setup                 start here: says what's missing and sets it up, asking before each download
         --yes                     agree to everything, for scripts and editors (or --uv, --tiny, --medium, --no-medium)
     whittle setup medium          download what medium models are made from (also: tiny)
+    whittle setup NAME            install what a model's lab uses, from its lockfile
     whittle check                 what's set up, what to run next, and is the Mac ready for heavy work?
   """
 
@@ -365,6 +366,27 @@ defmodule Whittle.CLI do
   end
 
   defp run(["setup", size]) when size in ["tiny", "medium"], do: Setup.download(size)
+
+  # What a lab uses is someone else's, so it's only installed once someone here says so.
+  defp run(["setup", name]) do
+    with {:ok, %{"lab" => _} = model} <- Models.find(name) |> lab_or(name),
+         true <- File.exists?(Path.join([model["dir"], "lab", "package.json"])) || :nothing do
+      cond do
+        not terminal?() ->
+          {:error, "Run this in a terminal, so you can say yes: whittle setup #{name}"}
+
+        yes?("Install what #{name}'s lab uses, from its package-lock.json, with npm ci --ignore-scripts? [y/N] ") ->
+          Share.install(name)
+
+        true ->
+          {:ok, "Nothing was installed."}
+      end
+    else
+      :nothing -> with({:ok, m} <- Models.find(name), do: lab_ready(m))
+      error -> error
+    end
+  end
+
   defp run(["setup" | _]), do: {:error, "Try: whittle setup, or whittle setup tiny or medium"}
 
   defp run(["retro"]) do
@@ -465,8 +487,8 @@ defmodule Whittle.CLI do
   end
 
   defp run(["verify", file]) do
-    with true <- File.regular?(file) || {:error, "There's no file called #{file}."},
-         {:ok, [model]} <- Share.fetch(file),
+    with true <- (File.regular?(file) or File.dir?(file)) || {:error, "There's no file called #{file}."},
+         {:ok, [model]} <- Share.fetch(Path.expand(file)),
          nil <- unlinked(model) do
       {:ok,
        Enum.join(
@@ -480,16 +502,22 @@ defmodule Whittle.CLI do
   defp run(["add", source]) do
     with {:ok, models} <- Share.fetch(source) do
       Enum.each(models, fn model ->
-        answer =
-          IO.gets(
-            "#{Enum.join([Share.summary(model) | Harness.news(model)], "\n")}\n\nOnly add models from people you trust. Add #{model["name"]}? [y/N] "
-          )
+        about = Enum.join([Share.summary(model) | Harness.news(model)], "\n")
 
-        if is_binary(answer) and answer =~ ~r/\Ay/i do
-          {_, message} = Share.add(model)
-          IO.puts(message)
-        else
-          IO.puts("Not added.")
+        cond do
+          # Its lab would run on this Mac, so only someone who's here and has read it can say yes.
+          model["lab"] && not terminal?() ->
+            IO.puts("#{about}\n\nNot added: #{model["name"]} has a lab, which runs code on this Mac. Add it in a terminal.")
+
+          agree?(
+            "#{about}\n\nOnly add models from people you trust. " <>
+                if(model["lab"], do: "Add #{model["name"]}, and let its lab run? [y/N] ", else: "Add #{model["name"]}? [y/N] ")
+          ) ->
+            {_, message} = Share.add(model, lab: :agreed)
+            IO.puts(message)
+
+          true ->
+            IO.puts("Not added.")
         end
       end)
     end
@@ -523,11 +551,26 @@ defmodule Whittle.CLI do
   defp run(["share", name]) do
     file = "#{name}.model.json"
 
-    with {:ok, text} <- Share.export(name) do
-      case File.write(file, text, [:exclusive]) do
-        :ok -> {:ok, "Saved #{file}. Whoever you give it to runs: whittle add #{file}"}
-        _ -> {:error, "Couldn't save #{file}. Is there one here already?"}
-      end
+    case Share.export_files(name) do
+      {:ok, %{"model.json" => text} = files} when map_size(files) == 1 ->
+        case File.write(file, text, [:exclusive]) do
+          :ok -> {:ok, "Saved #{file}. Whoever you give it to runs: whittle add #{file}"}
+          _ -> {:error, "Couldn't save #{file}. Is there one here already?"}
+        end
+
+      # Its lab, skills and tests go with it, in a folder.
+      {:ok, files} ->
+        case File.mkdir(name) do
+          :ok ->
+            Whittle.Folder.write(name, files)
+            {:ok, "Saved #{name}/, with #{map_size(files)} files. Whoever you give it to runs: whittle add ./#{name}"}
+
+          _ ->
+            {:error, "Couldn't save #{name}/. Is there one here already?"}
+        end
+
+      error ->
+        error
     end
   end
 
@@ -574,6 +617,12 @@ defmodule Whittle.CLI do
   defp shadowed(p), do: p
 
   defp yes?(question), do: match?("y" <> _, IO.gets(question))
+
+  # As adding always took it: any y, or Y.
+  defp agree?(question) do
+    answer = IO.gets(question)
+    is_binary(answer) and answer =~ ~r/\Ay/i
+  end
 
   # Run from an editor or a script, nobody's there to ask. Packed, this needs Ampoule 0.1.17 or later.
   defp terminal?, do: :prim_tty.isatty(:stdin) == true
@@ -725,7 +774,7 @@ defmodule Whittle.CLI do
   defp doing({:error, _} = error, _, _), do: error
 
   defp harness(%{"kind" => "tool"} = m), do: "It's checked by its own rules. Use it with: #{m["use"]}"
-  defp harness(m), do: Enum.join([Harness.said(Harness.of(m)) | Harness.news(m)], "\n")
+  defp harness(m), do: Enum.join([Harness.said(Harness.of(m), m) | Harness.news(m)], "\n")
 
   # What `whittle show` says of one.
   defp shown(m) do
@@ -759,6 +808,17 @@ defmodule Whittle.CLI do
     case Enum.filter([ours, here], & &1) do
       [] -> "not scored yet"
       said -> Enum.join(said, ", ")
+    end
+  end
+
+  defp lab_or({:ok, %{"lab" => _}} = found, _), do: found
+  defp lab_or({:ok, _}, name), do: {:error, "#{name} has no lab. To download a size: whittle setup tiny, or medium"}
+  defp lab_or(error, _), do: error
+
+  defp lab_ready(model) do
+    case Whittle.Lab.ready(model) do
+      {:ok, _} -> {:ok, "#{model["name"]}'s lab is ready."}
+      {:unready, why} -> {:error, why}
     end
   end
 

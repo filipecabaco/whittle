@@ -5,13 +5,17 @@ defmodule Whittle.Index do
 
   Each model stays in its author's own GitHub repository. The list pins it to
   a commit and the SHA-256 of its file, so what's added is what was listed,
-  whatever changes there later. Being listed isn't being trusted: a model's
-  checked like any other, and shown to whoever adds it first.
+  whatever changes there later. A model that's a folder has the SHA-256 of
+  every other file in it too, in `files`: its lab, skills and tests. Being
+  listed isn't being trusted: a model's checked like any other, and shown to
+  whoever adds it first.
   """
 
   @upstream "filipecabaco/whittle"
   @path "docs/index.json"
   @biggest 500_000
+  @biggest_folder 6_000_000
+  @most_files 300
 
   def upstream, do: @upstream
   def path, do: @path
@@ -41,7 +45,8 @@ defmodule Whittle.Index do
 
   @doc "Whether a listing has everything, and nothing that could lead anywhere else."
   def valid?(%{} = e) do
-    Map.keys(e) -- ~w(name about kind repo path commit sha256 author) == [] and
+    Map.keys(e) -- ~w(name about kind repo path commit sha256 author files) == [] and
+      files?(e["files"]) and
       is_binary(e["name"]) and e["name"] =~ ~r/\A[a-z][a-z0-9-]{0,39}\z/ and
       is_binary(e["about"]) and String.length(e["about"]) in 1..200 and
       e["kind"] in ~w(text writer cli) and
@@ -55,6 +60,20 @@ defmodule Whittle.Index do
 
   def valid?(_), do: false
 
+  # Only what a model's folder can have, each by where it is in there.
+  defp files?(nil), do: true
+
+  defp files?(files) when is_map(files) and map_size(files) in 1..@most_files,
+    do:
+      Enum.all?(files, fn {rel, sha} ->
+        is_binary(sha) and sha =~ ~r/\A[0-9a-f]{64}\z/ and
+          (rel in ["tests.json", "README.md"] or
+             (rel =~ ~r"\A(lab|skills)(/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}){1,5}\z" and rel != "lab/node_modules" and
+                not String.starts_with?(rel, "lab/node_modules/")))
+      end)
+
+  defp files?(_), do: false
+
   @doc "Those whose name or what they're for has every word."
   def search(list, words) do
     words = words |> String.downcase() |> String.split()
@@ -64,33 +83,52 @@ defmodule Whittle.Index do
   @doc "The address of a listed model's file, at the commit it's pinned to."
   def address(e), do: "https://raw.githubusercontent.com/#{e["repo"]}/#{e["commit"]}/#{e["path"]}"
 
-  # A listed model's text, if it's what was listed.
+  @doc "The address of another file in a listed model's folder."
+  def address(e, rel) do
+    dir = Path.dirname(e["path"])
+    "https://raw.githubusercontent.com/#{e["repo"]}/#{e["commit"]}/#{if dir == ".", do: rel, else: Path.join(dir, rel)}"
+  end
+
+  # A listed model's files, if they're each what was listed.
   defp download(e, get) do
-    with {:ok, text} <- get.(address(e)) do
-      if sha256(text) == e["sha256"],
-        do: {:ok, text},
-        else: {:error, "#{e["name"]} isn't what was listed, so it wasn't added."}
+    wanted = Map.put(e["files"] || %{}, "model.json", e["sha256"])
+
+    Enum.reduce_while(Enum.sort(wanted), {:ok, %{}, 0}, fn {rel, sha}, {:ok, got, size} ->
+      with {:ok, text} <- get.(if(rel == "model.json", do: address(e), else: address(e, rel))),
+           true <- sha256(text) == sha || {:error, "#{e["name"]} isn't what was listed, so it wasn't added."},
+           true <- size + byte_size(text) <= @biggest_folder || {:error, "#{e["name"]} is too big to be a model."} do
+        {:cont, {:ok, Map.put(got, rel, text), size + byte_size(text)}}
+      else
+        error -> {:halt, error}
+      end
+    end)
+    |> case do
+      {:ok, got, _} -> {:ok, got}
+      error -> error
     end
   end
 
-  @doc "A listed model, as a file to add, and where it's from."
+  @doc "A listed model, as its model.json to add, in a folder with the rest of it, and where it's from."
   def fetch(name, get \\ &get/1) do
     with {:ok, list} <- all(get),
          %{} = e <-
            Enum.find(list, &(&1["name"] == name)) || {:error, "There's no shared model called #{name}. Try: whittle search"},
-         {:ok, text} <- download(e, get) do
-      file = Path.join([Whittle.Models.home(), "tmp", "add", "#{name}.model.json"])
-      File.rm_rf!(Path.dirname(file))
-      File.mkdir_p!(Path.dirname(file))
-      File.write!(file, text)
-      {:ok, file, e}
+         {:ok, files} <- download(e, get) do
+      dir = Path.join([Whittle.Models.home(), "tmp", "add", name])
+      File.rm_rf!(Path.dirname(dir))
+      File.mkdir_p!(dir)
+      Whittle.Folder.write(dir, files)
+      {:ok, Path.join(dir, "model.json"), e}
     end
   end
 
   def sha256(text), do: :crypto.hash(:sha256, text) |> Base.encode16(case: :lower)
 
-  @doc "A listing for a model's text, kept in a repository at a commit."
-  def entry(text, repo, commit, path, author) do
+  @doc """
+  A listing for a model's text, kept in a repository at a commit. `files` is
+  the rest of its folder, by where each is in there.
+  """
+  def entry(text, repo, commit, path, author, files \\ %{}) do
     m = JSON.decode!(text)
 
     %{
@@ -103,6 +141,7 @@ defmodule Whittle.Index do
       "sha256" => sha256(text),
       "author" => author
     }
+    |> then(&if(files == %{}, do: &1, else: Map.put(&1, "files", Map.new(files, fn {rel, t} -> {rel, sha256(t)} end))))
   end
 
   @doc "The list with a listing added, or put in place of its author's last one."

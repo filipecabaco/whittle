@@ -35,11 +35,17 @@ defmodule Whittle.Writer do
   @doc "The same, as `Whittle.Harness.run/4` says it. Its options can be given too."
   def write(port, model, request, opts \\ []) do
     h = Harness.of(model)
-    notes = opts[:notes] || notes(model) ++ Skills.notes(h.skills)
+    notes = opts[:notes] || notes(model) ++ Skills.notes(h.skills, model)
     fields = fields(model, request, notes)
     # What it's told of at first was chosen by what was asked. This is by what went wrong.
     help = fn why -> with([note | _] <- suited(notes, why), do: said(note), else: (_ -> nil)) end
-    Harness.run(h, request, opts[:ask] || Harness.asking(port, Map.delete(fields, :inputs)), Keyword.merge([help: help], opts))
+
+    Harness.run(
+      h,
+      request,
+      opts[:ask] || Harness.asking(port, Map.delete(fields, :inputs)),
+      Keyword.merge([help: help, model: model], opts)
+    )
   end
 
   @doc "What it's asked."

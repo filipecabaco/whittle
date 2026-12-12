@@ -4,10 +4,11 @@ defmodule Whittle.Publish do
 
   It goes in the person's own public GitHub repository, `whittle-models`, and a
   pull request asks for it to be listed in Whittle's index, pinned to that
-  commit. It's all done with `gh`, as them, and each step is asked first:
-  what's public can't be taken back.
+  commit. One that's a folder goes with its lab, skills and tests, each pinned
+  by its SHA-256 too. It's all done with `gh`, as them, and each step is asked
+  first: what's public can't be taken back.
   """
-  alias Whittle.{Index, Share}
+  alias Whittle.{Folder, Index, Share}
 
   @repo "whittle-models"
 
@@ -17,15 +18,16 @@ defmodule Whittle.Publish do
   returning `{output, status}`.
   """
   def run(name, ask, say, gh \\ &gh/1) do
-    with {:ok, text} <- Share.export(name),
+    with {:ok, files} <- Share.export_files(name),
+         text = files["model.json"],
          {:ok, _} <- Share.check(text),
          {:ok, login} <- login(gh),
          repo = "#{login}/#{@repo}",
-         path = "models/#{name}/model.json",
+         dir = "models/#{name}",
          :ok <- repo(repo, ask, gh),
-         {:ok, commit} <- put_model(repo, path, text, name, ask, gh) do
+         {:ok, commit} <- put_model(repo, dir, files, name, ask, gh) do
       say.("#{name} is in https://github.com/#{repo}, at #{String.slice(commit, 0, 7)}.")
-      list(Index.entry(text, repo, commit, path, login), login, ask, gh)
+      list(Index.entry(text, repo, commit, "#{dir}/model.json", login, Folder.extra(files)), login, ask, gh)
     end
   end
 
@@ -63,23 +65,42 @@ defmodule Whittle.Publish do
     end
   end
 
-  defp put_model(repo, path, text, name, ask, gh) do
+  # model.json goes last, so the commit it's in has all the rest too.
+  defp put_model(repo, dir, files, name, ask, gh) do
+    order = Enum.sort(Map.keys(Folder.extra(files))) ++ ["model.json"]
+
     # Changing one that's there needs what's there now.
     before =
-      case gh.(["api", "repos/#{repo}/contents/#{path}", "--jq", ".sha"]) do
-        {sha, 0} -> String.trim(sha)
-        _ -> nil
-      end
+      Map.new(order, fn rel ->
+        case gh.(["api", "repos/#{repo}/contents/#{dir}/#{rel}", "--jq", ".sha"]) do
+          {sha, 0} -> {rel, String.trim(sha)}
+          _ -> {rel, nil}
+        end
+      end)
 
-    if ask.("Put #{name} in #{repo}, for anyone to see?") do
-      args =
-        ["api", "-X", "PUT", "repos/#{repo}/contents/#{path}", "-f", "message=#{if before, do: "Update", else: "Add"} #{name}"] ++
-          ["-f", "content=#{Base.encode64(text)}"] ++ if(before, do: ["-f", "sha=#{before}"], else: []) ++ ["--jq", ".commit.sha"]
+    more = if length(order) > 1, do: ", with its #{length(order) - 1} other files,", else: ""
 
-      case gh.(args) do
-        {sha, 0} -> {:ok, String.trim(sha)}
-        {out, _} -> {:error, "Couldn't put it there: #{String.slice(out, 0, 300)}"}
-      end
+    if ask.("Put #{name}#{more} in #{repo}, for anyone to see?") do
+      Enum.reduce_while(order, nil, fn rel, _ ->
+        was = before[rel]
+
+        args =
+          [
+            "api",
+            "-X",
+            "PUT",
+            "repos/#{repo}/contents/#{dir}/#{rel}",
+            "-f",
+            "message=#{if was, do: "Update", else: "Add"} #{name}"
+          ] ++
+            ["-f", "content=#{Base.encode64(files[rel])}"] ++
+            if(was, do: ["-f", "sha=#{was}"], else: []) ++ ["--jq", ".commit.sha"]
+
+        case gh.(args) do
+          {sha, 0} -> {:cont, {:ok, String.trim(sha)}}
+          {out, _} -> {:halt, {:error, "Couldn't put #{rel} there: #{String.slice(out, 0, 300)}"}}
+        end
+      end)
     else
       {:error, "Nothing was published."}
     end

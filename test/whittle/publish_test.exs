@@ -67,6 +67,25 @@ defmodule Whittle.PublishTest do
            )
   end
 
+  test "a model with a lab goes with all of its folder, and each file is pinned" do
+    {:ok, [m]} = Share.fetch(Path.expand("models/elixir"))
+    {:ok, _} = Share.add(m, lab: :agreed)
+    on_exit(fn -> Share.remove("elixir") end)
+
+    assert {:ok, "Asked for it to be listed" <> _} = Publish.run("elixir", fn _ -> true end, fn _ -> :ok end, gh("someone"))
+    all = calls()
+    puts = for ["api", "-X", "PUT", "repos/someone/whittle-models/contents/models/elixir/" <> rel | args] <- all, do: {rel, args}
+    {:ok, files} = Share.export_files("elixir")
+    assert Enum.map(puts, &elem(&1, 0)) == Enum.sort(Map.keys(Whittle.Folder.extra(files))) ++ ["model.json"]
+    for {rel, args} <- puts, do: assert("content=#{Base.encode64(files[rel])}" in args)
+
+    index = Enum.find(all, &match?(["api", "-X", "PUT", "repos/someone/whittle/contents/docs/index.json" | _], &1))
+    "content=" <> listed = Enum.find(index, &String.starts_with?(&1, "content="))
+    assert {:ok, [e]} = listed |> Base.decode64!() |> Index.parse()
+    assert e["files"]["lab/run.exs"] == Index.sha256(files["lab/run.exs"])
+    assert e["path"] == "models/elixir/model.json"
+  end
+
   test "nothing's done without a yes" do
     assert {:error, "Nothing was published."} = Publish.run("linear", fn _ -> false end, fn _ -> :ok end, gh("someone"))
     refute Enum.any?(calls(), &match?(["api", "-X", "PUT" | _], &1))

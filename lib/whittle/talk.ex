@@ -19,12 +19,12 @@ defmodule Whittle.Talk do
     fields = %{
       model: Models.base(model),
       adapter: Models.adapter(model),
-      instructions: Writer.instructions(model, h.skills |> Skills.notes() |> Writer.suited(request)),
+      instructions: Writer.instructions(model, h.skills |> Skills.notes(model) |> Writer.suited(request)),
       examples: model["examples"] || [],
       most: if(model["only"] == "text", do: 1000, else: 200)
     }
 
-    Harness.run(h, request, opts[:ask] || Harness.asking(port, fields), opts)
+    Harness.run(h, request, opts[:ask] || Harness.asking(port, fields), Keyword.put_new(opts, :model, model))
   end
 
   def check(%{"only" => "emoji"} = model, text) do

@@ -14,14 +14,15 @@ defmodule Whittle.Harness do
       `add`, it only writes something to be added, `css`, or
       with `look` nothing: it gets one of the looks in `Whittle.Look`. `look`
       says which, unless the request does.
-    * `skills`: skills to take advice from, the part that suits. See `Whittle.Skills`
+    * `skills`: skills to take advice from, the part that suits. See `Whittle.Skills`.
+      Those in the model's own `skills/` folder are always used.
     * `like`: another model's harness to start from. A change to that one
       changes this one too.
   """
   alias Whittle.Teacher
   alias Whittle.{Cleaner, CSS, Lab, Look, Models, Shell, Skills, Talk, Worker}
 
-  @checks ~w(listed line text emoji command code json grounded voice agree private)
+  @checks ~w(listed line text emoji command code json lab grounded voice agree private)
   @kinds %{
     "cli" => %{check: ["listed"], tries: 1},
     # Going back was never found to help these two much.
@@ -41,7 +42,7 @@ defmodule Whittle.Harness do
       check:
         Enum.uniq(base.check ++ (said["check"] || []))
         |> Enum.sort_by(&Enum.find_index(~w(agree private), fn x -> x == &1 end), &later/2),
-      skills: said["skills"] || [],
+      skills: Enum.uniq((said["skills"] || []) ++ Skills.own(model)),
       tries: said["tries"] || base.tries,
       finish: for(f <- said["finish"] || [], do: %{say: f["say"], check: f["check"] || [], add: f["add"], look: f["look"]}),
       missing: said["missing"]
@@ -163,6 +164,9 @@ defmodule Whittle.Harness do
 
       kind not in ["text", "writer"] and Enum.any?(h["check"] || [], &(&1 in ~w(voice private))) ->
         "is checked for how it's said, and says nothing"
+
+      kind != "writer" and "lab" in (h["check"] || []) ->
+        "is checked in a lab, and only what writes code has one"
 
       kind == "writer" and "agree" in (h["check"] || []) ->
         "must agree with itself, which what's written at length never does"
@@ -383,6 +387,21 @@ defmodule Whittle.Harness do
     if match?({:ok, _}, JSON.decode(text)), do: {:ok, text}, else: {:error, "It must be JSON, and nothing else."}
   end
 
+  # The model's own lab tries it, as its folder says. An import it left out it can put right.
+  def check("lab", text, opts) do
+    code = Lab.code(text) || text
+    before = opts[:before] && (Lab.code(opts[:before]) || opts[:before])
+
+    case Lab.try(opts[:model] || %{}, code, request: opts[:request], before: before) do
+      :ok -> {:ok, text}
+      {:ok, better} -> {:ok, if(better == code, do: text, else: String.replace(text, code, better, global: false))}
+      # They asked for it, so it's right to use it.
+      {:needs, name} -> needed(name, opts[:request] || "")
+      {:unready, _} -> :unready
+      other -> other
+    end
+  end
+
   # A small model's likeliest lie is a number nobody gave it.
   def check("grounded", text, opts) do
     numbers = fn t ->
@@ -437,6 +456,15 @@ defmodule Whittle.Harness do
     end
   end
 
+  defp needed(name, request) do
+    first = name |> String.split(".") |> hd()
+
+    # A name this short could be in anything.
+    if String.length(first) > 2 and String.downcase(request) =~ ~r/\b#{Regex.escape(String.downcase(first))}\b/,
+      do: :unready,
+      else: {:error, "It uses #{name}, which isn't part of the language. Use only what is."}
+  end
+
   defp alike(text), do: text |> String.downcase() |> String.replace(~r/[\s.!]+/, " ") |> String.trim()
 
   defp voice do
@@ -448,14 +476,14 @@ defmodule Whittle.Harness do
         do: line
   end
 
-  @doc "What one does, for someone to read."
-  def said(h) do
+  @doc "What one does, for someone to read. With the model, its own skills are found."
+  def said(h, model \\ nil) do
     [
       h[:missing] && "Some of it is missing: there's no model called #{h.missing} to link to",
       h.hint && "Reminded: #{h.hint}",
       "Checked: #{Enum.join(h.check, ", ")}",
       h.skills != [] &&
-        "Skills: #{Enum.join(h.skills, ", ")}#{case Skills.missing(h.skills) do
+        "Skills: #{Enum.join(h.skills, ", ")}#{case Skills.missing(h.skills, model) do
           [] -> ""
           gone -> ". Not here yet, so add with: " <> Enum.map_join(gone, ", ", &"whittle skill add #{&1}")
         end}",

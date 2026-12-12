@@ -6,8 +6,13 @@ defmodule Whittle.Share do
   command it has. It can only use the programs below. Looking is only what
   Whittle itself knows to be looking; every other command asks first, whatever
   the model says. If its file changes later, it stops working until it's added again.
+
+  A model can be a folder, with a lab that runs what it writes, its own skills
+  and tests: see `Whittle.Folder`. Adding one shows what its lab runs, and is
+  only done once someone's said yes in a terminal. What's agreed to is every
+  file in it, so a change to any means adding it again.
   """
-  alias Whittle.{Curl, Harness, Jq, Models}
+  alias Whittle.{Curl, Folder, Harness, Jq, Lab, Models}
 
   @programs %{
     "git" => "/usr/bin/git",
@@ -52,10 +57,15 @@ defmodule Whittle.Share do
 
   ## Adding
 
-  @doc "Models in a file, or in a GitHub repository such as `someone/their-models`."
+  @doc """
+  Models in a file, a folder (given with a `/`), the index of shared models, or a
+  GitHub repository such as `someone/their-models`. One whose folder has a lab,
+  skills or tests has them in `"files"`, as `Whittle.Folder.read/2` gives.
+  """
   def fetch(source, run \\ &System.cmd/3) do
     cond do
       File.regular?(source) -> {:ok, [source]}
+      String.contains?(source, "/") and File.dir?(source) -> {:ok, [Path.join(source, "model.json")]}
       source =~ ~r{\A[A-Za-z0-9][\w-]*/[A-Za-z0-9_][\w.-]*\z} -> clone(source, run)
       source =~ ~r/\A[a-z][a-z0-9-]{0,39}\z/ -> with({:ok, file, _} <- Whittle.Index.fetch(source), do: {:ok, [file]})
       true -> {:error, "Give a shared model's name, a file, or a GitHub repository such as someone/their-models."}
@@ -88,16 +98,39 @@ defmodule Whittle.Share do
 
   defp check_all(files) do
     Enum.reduce_while(files, {:ok, []}, fn file, {:ok, done} ->
-      with {:ok, %{size: size}} when size <= @biggest <- File.lstat(file),
-           {:ok, text} <- File.read(file),
-           {:ok, model} <- check(text) do
-        {:cont, {:ok, done ++ [model]}}
-      else
-        {:ok, %{size: _}} -> {:halt, {:error, "#{Path.basename(file)} is too big for a model."}}
-        {:error, why} when is_binary(why) -> {:halt, {:error, why}}
-        _ -> {:halt, {:error, "Couldn't read #{Path.basename(file)}."}}
+      dir = Path.dirname(file)
+
+      case if(folder?(dir), do: folder(dir), else: one_file(file)) do
+        {:ok, model} -> {:cont, {:ok, done ++ [model]}}
+        error -> {:halt, error}
       end
     end)
+  end
+
+  # Only a folder with more than a model.json in it is read as one.
+  defp folder?(dir), do: Enum.any?(~w(lab skills tests.json), &match?({:ok, _}, File.lstat(Path.join(dir, &1))))
+
+  defp folder(dir) do
+    with {:ok, files} <- Folder.read(dir),
+         {:ok, model} <- check(files["model.json"]),
+         :ok <- Folder.check(model, files) do
+      extra = Folder.extra(files)
+      {:ok, if(extra == %{}, do: model, else: Map.put(model, "files", extra))}
+    else
+      {:error, why} -> {:error, "#{Path.basename(dir)}: #{why}"}
+    end
+  end
+
+  defp one_file(file) do
+    with {:ok, %{size: size}} when size <= @biggest <- File.lstat(file),
+         {:ok, text} <- File.read(file),
+         {:ok, model} <- check(text) do
+      {:ok, model}
+    else
+      {:ok, %{size: _}} -> {:error, "#{Path.basename(file)} is too big for a model."}
+      {:error, why} when is_binary(why) -> {:error, why}
+      _ -> {:error, "Couldn't read #{Path.basename(file)}."}
+    end
   end
 
   @doc "A model from its text, with only what Whittle understands, or why not."
@@ -123,7 +156,7 @@ defmodule Whittle.Share do
           {:ok, Map.take(m, ~w(name kind about examples instructions only size ladder harness))}
 
         "writer" ->
-          {:ok, Map.take(m, ~w(name kind about examples instructions size ladder notes harness))}
+          {:ok, Map.take(m, ~w(name kind about examples instructions size ladder notes harness lab needs))}
       end
     else
       {:error, why} when is_binary(why) -> {:error, why}
@@ -154,6 +187,9 @@ defmodule Whittle.Share do
       why = Harness.wrong(m["harness"], m["kind"]) ->
         {:error, "The #{m["name"]} model #{why}."}
 
+      why = lab_wrong(m) ->
+        {:error, "The #{m["name"]} model #{why}."}
+
       m["kind"] == "writer" and is_binary(m["instructions"]) and m["size"] in [nil | Models.sizes()] and notes?(m["notes"]) ->
         :ok
 
@@ -168,6 +204,39 @@ defmodule Whittle.Share do
 
       true ->
         {:error, "That isn't a Whittle model that can be shared."}
+    end
+  end
+
+  # What runs its lab must be what it says it needs, and it's for code.
+  defp lab_wrong(m) do
+    entry = m["lab"]
+    needs = m["needs"]
+    checked = is_map(m["harness"]) and "lab" in List.wrap(m["harness"]["check"])
+
+    cond do
+      entry == nil and needs == nil ->
+        if checked, do: "is checked in its lab, and has none"
+
+      entry == nil ->
+        "says what its lab needs, and not which file in lab/ to run, as \"lab\": \"run.mjs\""
+
+      m["kind"] != "writer" ->
+        "has a lab, and only a model that writes code has one"
+
+      not (is_binary(entry) and entry =~ ~r/\A[a-z][a-z0-9_-]{0,39}\.(mjs|js|cjs|exs)\z/) ->
+        "has a lab Whittle can't run. It's a .mjs, .js, .cjs or .exs file in lab/"
+
+      not (is_list(needs) and needs != [] and Enum.all?(needs, &(&1 in Lab.needs()))) ->
+        "needs what Whittle doesn't know. A lab can need: #{Enum.join(Lab.needs(), ", ")}"
+
+      Lab.runs(entry) not in needs ->
+        "has its lab run by #{Lab.runs(entry)}, and doesn't say it needs it"
+
+      not checked ->
+        "has a lab, and its harness doesn't check with it: \"check\": [\"lab\"]"
+
+      true ->
+        nil
     end
   end
 
@@ -380,8 +449,10 @@ defmodule Whittle.Share do
   ## Keeping
 
   @doc "What a model would be able to do, for someone to check."
-  def summary(%{"kind" => kind} = m) when kind in ["text", "writer"],
-    do: "#{m["name"]}: #{m["about"]}\n  Only writes text. It runs nothing."
+  def summary(%{"kind" => kind} = m) when kind in ["text", "writer"] do
+    runs = if m["lab"], do: [], else: ["Only writes text. It runs nothing."]
+    Enum.join(["#{m["name"]}: #{m["about"]}" | runs ++ Folder.said(m, m["files"] || %{})], "\n  ")
+  end
 
   def summary(m) do
     {asks, looks} = Enum.split_with(m["commands"], & &1["change"])
@@ -424,19 +495,78 @@ defmodule Whittle.Share do
   defp what(%{"read" => names}), do: "Whittle's own reading of #{Enum.join(names, ", ")}"
   defp quoted(word), do: if(word =~ ~r/\s|["'|]/, do: "'#{word}'", else: word)
 
-  @doc "Keeps a model that someone has agreed to."
-  def add(%{"name" => name} = model) do
+  @doc """
+  Keeps a model that someone has agreed to, with what's in its folder. One with
+  a lab is only kept with `lab: :agreed`, given once someone's read what it runs
+  and said yes; what its lab uses is then installed. `:run` is for tests.
+  """
+  def add(%{"name" => name} = model, opts \\ []) do
+    files = model["files"] || %{}
+    agreed = opts[:lab] == :agreed
+
     case Models.find(name) do
       {:ok, %{"draft" => true}} ->
         {:error, "You're building a model called #{name}. Finish or remove that first."}
 
+      _ when is_map_key(model, "lab") and not agreed ->
+        {:error,
+         "#{name} has a lab, which runs code on this Mac, so it's only added once you've read what it runs and said yes, in a terminal: whittle add"}
+
       _ ->
-        text = JSON.encode!(model)
+        text = model |> Map.delete("files") |> JSON.encode!()
         file = Models.work(name, "model.json")
         File.mkdir_p!(Path.dirname(file))
+        Folder.write(Path.dirname(file), files)
         File.write!(file, text)
-        save(Map.put(agreed(), name, hash(text)))
-        {:ok, "Added #{name}."}
+        save(Map.put(agreed(), name, fingerprint(Map.put(files, "model.json", text))))
+
+        said =
+          case model["lab"] && install(name, opts) do
+            {:error, why} -> why
+            _ -> with({:ok, m} <- Models.find(name), {:unready, why} <- ready(m), do: why, else: (_ -> nil))
+          end
+
+        {:ok, Enum.join(["Added #{name}." | List.wrap(said)], " ")}
+    end
+  end
+
+  @doc """
+  Installs what a model's lab uses, from its package-lock.json and nothing else,
+  into Whittle's copy of it. Nothing it installs is run while that's done. It's
+  only for a model that's been agreed to, as it is now. `:run` and `:npm` are for tests.
+  """
+  def install(name, opts \\ []) do
+    run = opts[:run] || (&System.cmd/3)
+
+    with {:ok, model} <- Models.find(name),
+         lab = Path.join(model["dir"], "lab"),
+         true <- File.exists?(Path.join(lab, "package.json")) || {:ok, "Its lab is ready."},
+         true <- agreed?(model) || {:error, "#{name} has changed since it was agreed to. Add it again: whittle add"},
+         {:ok, npm} <- (opts[:npm] || (&npm/1)).(name) do
+      File.rm_rf!(Path.join(lab, "node_modules"))
+
+      case run.(npm, ~w(ci --ignore-scripts --no-bin-links --no-audit --no-fund),
+             cd: lab,
+             stderr_to_stdout: true,
+             env: [{"npm_config_ignore_scripts", "true"}]
+           ) do
+        {_, 0} -> {:ok, "Its lab is ready."}
+        {out, _} -> {:error, "npm couldn't install what its lab uses: #{out |> String.trim() |> String.slice(-300, 300)}"}
+      end
+    end
+  end
+
+  defp ready(%{"lab" => _} = m), do: Lab.ready(m)
+  defp ready(_), do: :ok
+
+  # The npm beside the node a lab would run with.
+  defp npm(name) do
+    with {:ok, %{program: node}} <- Lab.runtime("node"),
+         npm = Path.join(Path.dirname(node), "npm"),
+         true <- File.exists?(npm) do
+      {:ok, npm}
+    else
+      _ -> {:error, "Its lab needs node. #{Lab.install("node")} Then run: whittle setup #{name}"}
     end
   end
 
@@ -453,6 +583,7 @@ defmodule Whittle.Share do
   defp drop(name) do
     if is_map_key(agreed(), name) do
       File.rm(Models.work(name, "model.json"))
+      Folder.write(Path.dirname(Models.work(name, "model.json")), %{})
       save(Map.delete(agreed(), name))
       {:ok, "Removed #{name}."}
     else
@@ -460,18 +591,21 @@ defmodule Whittle.Share do
     end
   end
 
-  @doc "Whether a model is one that was agreed to, and hasn't changed since."
+  @doc "Whether a model is one that was agreed to, and hasn't changed since: none of its files."
   def agreed?(model) do
-    case File.read(Path.join(model["dir"], "model.json")) do
-      {:ok, text} ->
-        agreed()[model["name"]] == hash(text) and model["dir"] == Path.dirname(Models.work(model["name"], "model.json"))
+    dir = Path.dirname(Models.work(model["name"], "model.json"))
 
-      _ ->
-        false
+    with true <- model["dir"] == dir,
+         {:ok, files} <- Folder.read(dir, installed: true) do
+      agreed()[model["name"]] == fingerprint(files)
+    else
+      _ -> false
     end
   end
 
-  defp hash(text), do: :crypto.hash(:sha256, text) |> Base.encode16(case: :lower)
+  # A model that's only a model.json has the SHA-256 of that, as it always had.
+  defp fingerprint(%{"model.json" => text} = files) when map_size(files) == 1, do: Folder.sha256(text)
+  defp fingerprint(files), do: Folder.digest(files)
   defp agreed, do: Models.read_json(file(), %{})
   defp save(m), do: Models.write_json(file(), m)
 
@@ -503,6 +637,21 @@ defmodule Whittle.Share do
       else
         {:error, "#{name} depends on parts of Whittle, so it can't be shared."}
       end
+    end
+  end
+
+  @doc """
+  A model as the files to give someone: its model.json, as `export/1` gives it,
+  and its lab, skills and tests, checked as they would be when they're added.
+  """
+  def export_files(name) do
+    with {:ok, text} <- export(name),
+         {:ok, m} <- Models.find(name),
+         {:ok, files} <- Folder.read(m["dir"], installed: true),
+         files = Map.put(files, "model.json", text),
+         {:ok, model} <- check(text),
+         :ok <- Folder.check(model, files) do
+      {:ok, files}
     end
   end
 

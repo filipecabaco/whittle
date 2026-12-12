@@ -294,11 +294,13 @@ defmodule Whittle.Maker do
 
   defp score(%{model: %{"kind" => kind} = model, tests: tests}, opts) when kind in ["writer", "text"] do
     lab = if kind == "writer", do: lab(model)
-    attempt = opts[:try] || if(lab, do: &Lab.check(lab, &1, &2), else: &said_right/2)
+    attempt = opts[:try] || tries(lab, model)
     asked = if lab, do: &Writer.write/3, else: &Talk.write/3
 
-    if opts[:write] == nil and lab != nil and not Lab.ready?(lab) do
-      {:error, "It's scored in the #{lab} lab, which Whittle doesn't have."}
+    unready = if(opts[:write] == nil and lab == "lab", do: Lab.ready(model), else: :ok)
+
+    if match?({:unready, _}, unready) do
+      {:error, "It's scored in its lab, which can't run: #{elem(unready, 1)}"}
     else
       score = fn write ->
         rows =
@@ -370,7 +372,22 @@ defmodule Whittle.Maker do
 
   defp tried(:ok, _), do: nil
   defp tried({:error, why}, _), do: why
+  defp tried({:unready, why}, _), do: throw({:error, why})
   defp tried(:unready, lab), do: throw({:error, "the #{lab} lab isn't working."})
+
+  # What tries what it writes: JSON here, or its own lab.
+  defp tries("lab", model) do
+    fn code, test ->
+      case Lab.try(model, code, test: test) do
+        {:ok, _} -> :ok
+        {:needs, name} -> {:error, "It uses #{name}, which isn't part of the language."}
+        other -> other
+      end
+    end
+  end
+
+  defp tries(lab, _) when is_binary(lab), do: &Lab.check(lab, &1, &2)
+  defp tries(nil, _), do: &said_right/2
 
   defp tiny(model, tests, pick) when is_function(pick), do: {:ok, rows(model, tests, pick)}
 

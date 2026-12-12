@@ -3,7 +3,7 @@ defmodule Whittle.Preflight do
   What's set up for the small models, and whether the Mac is in a fit state for
   heavy work. Each that isn't ready says what to do next. Reads only; starts nothing.
   """
-  alias Whittle.{Engine, Raycast, Setup, Teacher}
+  alias Whittle.{Engine, Lab, Models, Raycast, Setup, Teacher}
 
   @min_battery 50
   @min_memory 50
@@ -39,7 +39,25 @@ defmodule Whittle.Preflight do
         )
         | optional: true
       }
-    ] ++ raycast(Raycast.state())
+    ] ++ raycast(Raycast.state()) ++ labs()
+  end
+
+  # Each model with a lab, which tries what it writes. Until it can run, that goes unchecked.
+  defp labs do
+    for m <- Models.all(), m["lab"] do
+      name = "#{m["name"]}'s lab"
+
+      %{
+        case Lab.status(m) do
+          {:ok, _} -> part(:lab, name, true, "Ready", nil)
+          {:needs, need} -> part(:lab, name, false, "Needs #{need}", Lab.install(need) <> Lab.then_setup(m))
+          :uninstalled -> part(:lab, name, false, "What it uses isn't installed", "whittle setup #{m["name"]}")
+          :changed -> part(:lab, name, false, "Changed since you added it", "whittle add #{m["name"]}")
+          _ -> part(:lab, name, false, "Missing", "whittle add #{m["name"]}")
+        end
+        | optional: true
+      }
+    end
   end
 
   # Only once it's been added: Raycast keeps its own copy until it's imported again.

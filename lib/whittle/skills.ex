@@ -25,8 +25,28 @@ defmodule Whittle.Skills do
     |> Enum.sort()
   end
 
-  defp roots, do: [dir()]
-  defp at(skill), do: Enum.find(Enum.map(roots(), &Path.join(&1, skill)), &File.exists?(Path.join(&1, "SKILL.md")))
+  defp roots(model \\ nil), do: Enum.reject([own_dir(model), dir()], &is_nil/1)
+
+  defp at(skill, model),
+    do: Enum.find(Enum.map(roots(model), &Path.join(&1, skill)), &File.exists?(Path.join(&1, "SKILL.md")))
+
+  # A model's folder can have skills of its own, which it always uses.
+  defp own_dir(%{"dir" => dir}) when is_binary(dir), do: Path.join(dir, "skills")
+  defp own_dir(_), do: nil
+
+  @doc "The skills in a model's own folder."
+  def own(model) do
+    case own_dir(model) do
+      nil ->
+        []
+
+      root ->
+        for file <- Path.wildcard(Path.join(root, "*/SKILL.md")),
+            name = file |> Path.dirname() |> Path.basename(),
+            name?(name),
+            do: name
+    end
+  end
 
   @doc "One line for each."
   def list do
@@ -37,23 +57,28 @@ defmodule Whittle.Skills do
   end
 
   defp used(name) do
-    case for(m <- Models.all(), name in Whittle.Harness.of(m).skills, do: m["name"]) do
+    case for(m <- Models.all(), name in (Whittle.Harness.of(m).skills -- own(m)), do: m["name"]) do
       [] -> ""
       models -> ", used by #{Enum.join(models, ", ")}"
     end
   end
 
-  @doc "Which of some skills aren't here."
-  def missing(skills), do: Enum.reject(skills, &at/1)
+  @doc "Which of some skills aren't here, for a model if it's given."
+  def missing(skills, model \\ nil), do: Enum.reject(skills, &at(&1, model))
 
-  @doc "What's in some skills, section by section, as a model's notes are."
-  def notes(skills) do
-    for skill <- skills, name?(skill), at(skill), file <- files(skill), note <- file |> File.read!() |> sections(), do: note
+  @doc "What's in some skills, section by section, as a model's notes are. A model's own come first."
+  def notes(skills, model \\ nil) do
+    for skill <- skills,
+        name?(skill),
+        at(skill, model),
+        file <- files(at(skill, model)),
+        note <- file |> File.read!() |> sections(),
+        do: note
   end
 
   # READMEs and the like are for people, or are all the rest again.
-  defp files(skill) do
-    Path.wildcard(Path.join(at(skill), "**/*.md"))
+  defp files(at) do
+    Path.wildcard(Path.join(at, "**/*.md"))
     |> Enum.reject(&(Path.basename(&1) =~ ~r/\A_|\A(README|AGENTS|CLAUDE|CHANGELOG|LICENSE)\b/i))
   end
 

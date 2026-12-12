@@ -258,13 +258,15 @@ defmodule Whittle.HarnessTest do
     assert Harness.of(%{"kind" => "text", "harness" => %{"check" => ~w(private agree json)}}).check == ~w(line json agree private)
   end
 
-  test "every check but private is used by a model Whittle comes with" do
-    models = Path.wildcard(Path.join(Models.priv(), "models/*/model.json")) |> Enum.map(&(&1 |> File.read!() |> JSON.decode!()))
+  test "every check is used by a model Whittle comes with or shares" do
+    models =
+      (Path.wildcard(Path.join(Models.priv(), "models/*/model.json")) ++ Path.wildcard("models/*/model.json"))
+      |> Enum.map(&(&1 |> File.read!() |> JSON.decode!()))
+
     for m <- models, do: assert(Harness.wrong(m["harness"], m["kind"]) == nil)
     finished = for m <- models, f <- m["harness"]["finish"] || [], c <- f["check"] || [], do: c
     used = Enum.flat_map(models, &if(&1["kind"] == "tool", do: [], else: Harness.of(&1).check)) ++ finished
-    # Since the sql model went, only models people make hide what's private in what they write.
-    assert Harness.checks() -- used == ["private"]
+    assert Harness.checks() -- used == []
   end
 
   test "words that sound like a machine" do

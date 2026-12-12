@@ -1,0 +1,19 @@
+{
+  "about": "Write Rust",
+  "harness": {
+    "check": [
+      "lab",
+      "private"
+    ],
+    "tries": 1
+  },
+  "instructions": "You write Rust, edition 2024. Reply with one rust code block, and nothing else. Use only the standard library. Make what's asked for pub, name it exactly as asked, and leave out main.",
+  "kind": "writer",
+  "lab": "run.mjs",
+  "name": "rust",
+  "needs": [
+    "node",
+    "rustc"
+  ],
+  "size": "large"
+}
