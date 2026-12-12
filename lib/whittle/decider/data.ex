@@ -7,18 +7,23 @@ defmodule Whittle.Decider.Data do
       with those `whittle retro teach` gave it)
     * its `examples`, where one whose command is `none` is for none
 
-  Then what's for none: Decide's own, and `priv/router/none.txt`. Each request
-  is also written with a typo or two, as people type fast: a letter dropped,
-  swapped or doubled, the same each time. A request said to be for two
-  different ones is left out.
+  Then what's for none: Decide's own, and near misses written for each model
+  (see `Whittle.Decider.Generate`), with the requests written for it. Each
+  request is also written with a typo or two, as people type fast: a letter
+  dropped, swapped or doubled, the same each time. A request said to be for
+  two different ones is left out, and so is any the gate scores it on
+  (`priv/router/tests.txt`, `none.txt` and `fresh.txt`).
 
   A quarter is held out to score it on, by a hash of the request, so a request
   and its typos are always on the same side, and stay there as more are added.
+  Those `whittle retro` was told are never held out, and are taught three times.
   """
-  alias Whittle.{Decide, Models}
+  alias Whittle.{Decide, Decider.Generate, Models}
 
   @instructions "Someone typed this to a coding assistant, maybe with typos. Which helper is it for?"
   @typos 2
+  # What retro was told is worth most: it's what's typed here.
+  @retro 3
 
   @doc "The question the decider is asked, offered `offered`: each name, and what it's for."
   def question(offered \\ Decide.offered()) do
@@ -30,39 +35,54 @@ defmodule Whittle.Decider.Data do
   end
 
   @doc """
-  Every request to teach or score it with, as `%{text, label, eval}`: `label`
-  is a name, or "none", and `eval` says it's held out.
+  Every request to teach or score it with, as `%{text, label, eval, retro}`:
+  `label` is a name, or "none", `eval` says it's held out, and `retro` that it
+  came from `whittle retro`, so it's only taught, three times over.
   """
   def items(offered \\ Decide.offered()) do
     names = Enum.map(offered, &elem(&1, 0))
+    gate = gate()
 
     said =
       for {name, _, examples} <- offered, name != "none", model = model(name) do
         pairs = for [asked, did] when is_binary(asked) and is_binary(did) <- model["examples"] || [], do: {asked, did}
+        yours = Models.yours(name)
 
-        Enum.map(examples, &{&1, name}) ++
-          Enum.map(Models.requests(name), &{&1, name}) ++
-          Enum.map(pairs, fn {asked, did} -> {asked, if(did == "none", do: "none", else: name)} end)
+        Enum.map(examples, &{&1, name, false}) ++
+          Enum.map(Models.requests(name) -- yours, &{&1, name, false}) ++
+          Enum.map(yours, &{&1, name, true}) ++
+          Enum.map(pairs, fn {asked, did} -> {asked, if(did == "none", do: "none", else: name), false} end)
       end
 
-    none = for({"none", _, examples} <- offered, text <- examples, do: {text, "none"}) ++ Enum.map(none_txt(), &{&1, "none"})
+    none = for {"none", _, examples} <- offered, text <- examples, do: {text, "none", false}
+    generated = for {text, label} <- Generate.rows(offered), do: {text, label, false}
 
-    (List.flatten(said) ++ none)
-    |> Enum.map(fn {text, label} -> {text |> String.split() |> Enum.join(" "), label} end)
-    |> Enum.reject(fn {text, label} -> text == "" or label not in names end)
-    |> Enum.group_by(fn {text, _} -> String.downcase(text) end)
+    (List.flatten(said) ++ none ++ generated)
+    |> Enum.map(fn {text, label, retro} -> {text |> String.split() |> Enum.join(" "), label, retro} end)
+    |> Enum.reject(fn {text, label, _} -> text == "" or label not in names or Generate.normal(text) in gate end)
+    |> Enum.group_by(fn {text, _, _} -> String.downcase(text) end)
     |> Enum.flat_map(fn {_, same} ->
       case same |> Enum.map(&elem(&1, 1)) |> Enum.uniq() do
-        [label] -> [{same |> hd() |> elem(0), label}]
+        [label] -> [{same |> hd() |> elem(0), label, Enum.any?(same, &elem(&1, 2))}]
         _ -> []
       end
     end)
     |> Enum.sort()
-    |> Enum.flat_map(fn {text, label} ->
-      eval = held_out?(text)
-      for t <- Enum.uniq([text | typos(text, @typos)]), do: %{text: t, label: label, eval: eval}
+    |> Enum.flat_map(fn {text, label, retro} ->
+      eval = not retro and held_out?(text)
+      for t <- Enum.uniq([text | typos(text, @typos)]), do: %{text: t, label: label, eval: eval, retro: retro}
     end)
     |> Enum.uniq_by(&String.downcase(&1.text))
+    |> Enum.reject(&(Generate.normal(&1.text) in gate))
+  end
+
+  @doc """
+  The gate's own requests, as they're compared (see `Generate.normal/1`):
+  `priv/router/tests.txt`, `none.txt` and `fresh.txt`. None is ever taught.
+  """
+  def gate do
+    fresh = for line <- lines("fresh.txt"), do: line |> String.split("\t", parts: 2) |> List.last()
+    MapSet.new(lines("tests.txt") ++ lines("none.txt") ++ fresh, &Generate.normal/1)
   end
 
   @doc "Whether a request is held out: a quarter are, by a hash that doesn't change."
@@ -74,6 +94,7 @@ defmodule Whittle.Decider.Data do
   """
   def write(dir, items, question) do
     {eval, train} = Enum.split_with(items, & &1.eval)
+    train = Enum.flat_map(train, &List.duplicate(&1, if(&1[:retro], do: @retro, else: 1)))
 
     for {file, rows} <- [{"train.jsonl", train}, {"eval.jsonl", eval}] do
       Models.write(Path.join(dir, file), Enum.map(rows, &[JSON.encode!(row(&1, question)), "\n"]), private: true)
@@ -136,6 +157,4 @@ defmodule Whittle.Decider.Data do
     |> String.split("\n", trim: true)
     |> Enum.reject(&String.starts_with?(&1, "#"))
   end
-
-  defp none_txt, do: lines("none.txt")
 end

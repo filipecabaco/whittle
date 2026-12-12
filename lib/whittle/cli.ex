@@ -412,6 +412,7 @@ defmodule Whittle.CLI do
     IO.puts(Whittle.Retro.report())
     IO.puts("\n" <> missed())
     if said = Decider.retro(), do: IO.puts("\n" <> said)
+    reteach()
 
     for p <- Whittle.Retro.proposals(), p = shadowed(p) do
       sizes = if p.ladder == [], do: "only its own size", else: "#{Enum.join(p.ladder, " and ")} first"
@@ -437,8 +438,9 @@ defmodule Whittle.CLI do
           taken = Enum.count(requests, &(elem(Router.pick(router, &1), 0) == name))
 
           {:ok,
-           "#{name} now takes #{taken} of #{length(requests)}." <>
-             if(taken < length(requests), do: " Teach it a few more like the rest.", else: "")}
+           ("#{name} now takes #{taken} of #{length(requests)}." <>
+              if(taken < length(requests), do: " Teach it a few more like the rest.", else: ""))
+           |> decider_note()}
 
         _ ->
           {:ok, "Added to #{name}, which is still being built."}
@@ -451,7 +453,9 @@ defmodule Whittle.CLI do
       {[about: about], [_ | _] = numbers, []} ->
         with {:ok, ids} <- ids(numbers), {:ok, count} <- Missed.start(name, about, ids) do
           {:ok,
-           "Started #{name} from #{plural(count, "request")}. Next it needs tests and a way to check its answers. Nothing has been trained. First read: whittle guide"}
+           decider_note(
+             "Started #{name} from #{plural(count, "request")}. Next it needs tests and a way to check its answers. Nothing has been trained. First read: whittle guide"
+           )}
         end
 
       _ ->
@@ -562,10 +566,12 @@ defmodule Whittle.CLI do
             IO.puts("Not added.")
         end
       end)
+
+      if said = Decider.changed(), do: IO.puts(said)
     end
   end
 
-  defp run(["remove", name]), do: Share.remove(name)
+  defp run(["remove", name]), do: with({:ok, said} <- Share.remove(name), do: {:ok, decider_note(said)})
 
   defp run(["search" | words]) do
     with {:ok, list} <- Whittle.Index.all() do
@@ -619,6 +625,22 @@ defmodule Whittle.CLI do
   defp run([unknown | _]), do: {:error, "There's no command called #{unknown}. Try: whittle help"}
 
   ## Helpers
+
+  # Once what the decider chooses between has changed, one line says so. Only said, never asked.
+  defp decider_note(said), do: Enum.join([said | List.wrap(Decider.changed())], "\n")
+
+  # Retro offers to teach it again, to whoever's at a terminal.
+  defp reteach do
+    if said = Decider.changed() do
+      if terminal?() and yes?("\n#{said}\nTeach it now? It takes about 5 to 10 minutes. [y/N] ") do
+        case Decider.teach(say: &IO.puts/1) do
+          {_, said} -> IO.puts(said)
+        end
+      else
+        IO.puts("\n" <> said)
+      end
+    end
+  end
 
   defp tune(name) do
     with {:ok, model} <- Models.get(name),

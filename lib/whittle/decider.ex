@@ -22,7 +22,7 @@ defmodule Whittle.Decider do
   was taught on (`model/whittle.json`), what to use (`settings.json`), and the
   last teaching (`last.json`).
   """
-  alias Whittle.{Decide, Decider.Data, Engine, Engine.Served, Host, Models, Preflight, Worker}
+  alias Whittle.{Decide, Decider.Data, Decider.Generate, Engine, Engine.Served, Host, Models, Preflight, Worker}
 
   @repo "convaiinnovations/laya"
   @revision "ed6524f5ce8961e6b8dbd25004fa9b8ac8e80ec5"
@@ -157,10 +157,10 @@ defmodule Whittle.Decider do
     end
   end
 
-  @doc "Back to the medium model."
+  @doc "Back to the medium model. It stays so, however well it's taught, till `whittle decider laya`."
   def off do
     stop()
-    save(Map.take(settings(), ["port"]))
+    save(settings() |> Map.take(["port"]) |> Map.put("off", true))
     {:ok, "The medium model decides which helper a request is for."}
   end
 
@@ -302,21 +302,36 @@ defmodule Whittle.Decider do
   def stale?, do: (t = taught()) != nil and t["fingerprint"] != fingerprint()
 
   @doc """
-  What to say once the models have changed (added, removed, made, or taught
-  more with `whittle retro`), or nil. Call it after any of those.
+  Whether teaching it again is worth it: it's set up, it was taught before (or
+  tried), what it chooses between has changed since, and it isn't turned off
+  or a server of your own.
   """
-  def changed do
-    if using() == "laya" and stale?(),
-      do: "The decider was taught on other models than you have now. It still works. To teach it again: whittle decider teach"
+  def out_of_date? do
+    taught = last() || taught()
+
+    set_up?() and taught != nil and using() != "systemone" and settings()["off"] != true and
+      taught["fingerprint"] != fingerprint()
   end
+
+  @doc """
+  What to say once the models it chooses between have changed (added,
+  removed, made, or taught more with `whittle retro`), or nil. Call it after
+  any of those. Skills, large models and harness connections don't change
+  what it chooses between.
+  """
+  def changed, do: if(out_of_date?(), do: "The decider is out of date: whittle decider teach")
 
   ## Teaching
 
   @doc """
   Teaches Laya the models that are installed, and has it decide only if it
   then scores at least as well as what's in use, with the rules: as many
-  helpers right, and as many left to none. Options, for tests:
+  helpers right, and as many left to none. Requests are written first for
+  models that are new or changed (see `Whittle.Decider.Generate`). After
+  `whittle decider off`, it's kept, but stays off. Options, for tests:
 
+    * `:write` asks the model that writes requests, as `Generate.refresh/3`
+      does, nil for none
     * `:say` prints a line, `:ready` checks the Mac is fit for heavy work, and
       `:unsafe` says why to stop partway (see `Whittle.Preflight`)
     * `:train` teaches it, given the training and held-out files and where to put it
@@ -332,9 +347,13 @@ defmodule Whittle.Decider do
     with :ok <- (set_up?() && :ok) || {:error, "The decider isn't set up. Run: whittle setup decider"},
          :ok <- (length(offered) > 1 && :ok) || {:error, "There are no helpers for it to choose between. Add some: whittle setup"},
          :ok <- (opts[:ready] || (&ready/0)).() do
+      if Keyword.has_key?(opts, :write),
+        do: Generate.refresh(offered, opts[:write], say),
+        else: Generate.with_writer(fn ask, _ -> Generate.refresh(offered, ask, say) end)
+
       items = Data.items(offered)
       data = Path.join(dir(), "data")
-      File.rm_rf!(data)
+      for file <- ["train.jsonl", "eval.jsonl"], do: File.rm(Path.join(data, file))
       counts = Data.write(data, items, Data.question(offered))
       new = Path.join(dir(), "new")
       File.rm_rf!(new)
@@ -576,9 +595,16 @@ defmodule Whittle.Decider do
       File.rename!(new, model_dir())
       Models.write_json(record_file(), record)
 
-      if using() == "systemone",
-        do: {:ok, said_scores(record) <> "\nIt's kept, but the server you set still decides. To use it: whittle decider laya"},
-        else: with({:ok, _} <- on(), do: {:ok, said_scores(record) <> "\nLaya decides from now on."})
+      cond do
+        using() == "systemone" ->
+          {:ok, said_scores(record) <> "\nIt's kept, but the server you set still decides. To use it: whittle decider laya"}
+
+        settings()["off"] == true ->
+          {:ok, said_scores(record) <> "\nTaught; still off (whittle decider laya to use it)."}
+
+        true ->
+          with {:ok, _} <- on(), do: {:ok, said_scores(record) <> "\nLaya decides from now on."}
+      end
     else
       File.rm_rf(new)
       {:ok, said_scores(record) <> "\nIt scored lower, so #{against()} still decides. Nothing changed."}

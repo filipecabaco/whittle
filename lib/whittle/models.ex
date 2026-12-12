@@ -87,14 +87,15 @@ defmodule Whittle.Models do
   """
   def requests(name) do
     said = with {:ok, %{"requests" => list}} when is_list(list) <- find(name), do: list, else: (_ -> [])
+    said ++ yours(name)
+  end
 
-    yours =
-      case File.read(work(name, "requests.txt")) do
-        {:ok, text} -> String.split(text, "\n", trim: true)
-        _ -> []
-      end
-
-    said ++ yours
+  @doc "Only yours: those `whittle retro teach` and `retro new` gave it, in requests.txt."
+  def yours(name) do
+    case File.read(work(name, "requests.txt")) do
+      {:ok, text} -> String.split(text, "\n", trim: true)
+      _ -> []
+    end
   end
 
   @doc "Adds requests the model should take."

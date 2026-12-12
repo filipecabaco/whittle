@@ -1,6 +1,7 @@
 defmodule Whittle.DeciderTest do
   use ExUnit.Case, async: false
-  alias Whittle.{CLI, Decide, Decider, Decider.Data, Engine, Models}
+  alias Whittle.{CLI, Decide, Decider, Decider.Data, Decider.Generate, Engine, Models}
+  import ExUnit.CaptureIO
 
   # Laya, as laya-serve answers: only with its key, and turning away an empty decision.
   defmodule Laya do
@@ -90,7 +91,6 @@ defmodule Whittle.DeciderTest do
       {:ok, timezone} = Models.find("timezone")
       assert ["set an alarm", "none"] in timezone["examples"]
       assert %{label: "none"} = Enum.find(items, &(&1.text == "set an alarm"))
-      assert %{label: "none"} = Enum.find(items, &(&1.text == "Who wrote Don Quixote?"))
       assert items == Data.items()
 
       # Taught with retro, so it's what it handles.
@@ -106,6 +106,38 @@ defmodule Whittle.DeciderTest do
 
       held = Enum.count(items, & &1.eval) / length(items)
       assert held > 0.1 and held < 0.4
+    end
+
+    test "nothing the gate scores it on is ever taught, however it got there" do
+      # As if a model, retro or the writer had said them.
+      {name, _, _} = Enum.find(Decide.offered(), fn {n, _, _} -> n != "none" end)
+      Models.add_requests(name, ["Who wrote Don Quixote", "WHATS THE TIEM IN NEW YROK!"])
+      File.mkdir_p!(Generate.dir())
+
+      File.write!(
+        Path.join(Generate.dir(), "#{name}.jsonl"),
+        Enum.map_join([%{key: "x"}, %{text: "explain what a monad is", label: "none"}], "", &(JSON.encode!(&1) <> "\n"))
+      )
+
+      gate = Data.gate()
+      assert MapSet.size(gate) > 40
+      items = Data.items()
+      assert items != []
+      refute Enum.any?(items, &(Generate.normal(&1.text) in gate))
+    end
+
+    test "what retro was told is only taught, three times over, never scored on", %{home: home} do
+      {name, _, _} = Enum.find(Decide.offered(), fn {n, _, _} -> n != "none" end)
+      # Held out, by its hash, were it not from retro.
+      mine = Enum.find(Enum.map(1..200, &"zz my own request #{&1}"), &Data.held_out?/1)
+      Models.add_requests(name, [mine])
+      items = Data.items()
+      assert %{label: ^name, eval: false, retro: true} = Enum.find(items, &(&1.text == mine))
+      refute Enum.any?(Decider.sets(items), fn {_, rows} -> Enum.any?(rows, &(elem(&1, 0) == mine)) end)
+
+      Data.write(Path.join(home, "data"), items, Data.question())
+      train = home |> Path.join("data/train.jsonl") |> File.read!()
+      assert length(String.split(train, JSON.encode!(mine))) - 1 == 3
     end
 
     test "a request said to be for two is left out" do
@@ -129,6 +161,112 @@ defmodule Whittle.DeciderTest do
 
       assert Map.keys(criteria) |> Enum.sort() == Decide.offered() |> Enum.map(&elem(&1, 0)) |> Enum.sort()
       assert Bitwise.band(File.stat!(Path.join(home, "data/eval.jsonl")).mode, 0o777) == 0o600
+    end
+  end
+
+  describe "requests written for it" do
+    # A writer that writes what it's asked for, numbered, with some lines it can't help, and a
+    # checker that labels blind: one written for the model it files under none, and one it skips.
+    defp writer(test) do
+      fn instructions, prompt, how ->
+        send(test, {:asked, how, prompt})
+
+        case how do
+          :write ->
+            name = Regex.run(~r/called ([a-z0-9-]+):/, prompt) |> List.last()
+
+            if prompt =~ "aren't for it",
+              do:
+                {:ok, "Sure! Here they are:\n1. explain how #{name} works #{len(prompt)}\n2) script for #{name} #{len(prompt)}"},
+              else:
+                {:ok,
+                 "1. #{name} now #{len(prompt)}\n2. \"#{name} please #{len(prompt)}\"\n3. **#{name} bad #{len(prompt)}**\n4. #{name} skipped #{len(prompt)}"}
+
+          :check ->
+            assert instructions =~ "none:"
+            refute prompt =~ ~r/\b(label|for none)\b/
+
+            answers =
+              for [_, n, text] <- Regex.scan(~r/^(\d+)\. (.+)$/m, prompt), not (text =~ "skipped") do
+                [first | _] = String.split(text)
+                "#{n}. " <> if(text =~ ~r/explain|script|bad/, do: "none", else: first)
+              end
+
+            {:ok, Enum.join(answers, "\n")}
+        end
+      end
+    end
+
+    defp len(prompt), do: rem(String.length(prompt), 97)
+
+    defp two do
+      models = Decide.offered() |> Enum.reject(&(elem(&1, 0) == "none")) |> Enum.take(2)
+      models ++ [List.last(Decide.offered())]
+    end
+
+    test "only what the blind check agrees with is kept, near misses for none, parsed line by line" do
+      [{name, _, _} | _] = offered = two()
+      :ok = Generate.refresh(offered, writer(self()))
+      {key, rows} = Generate.cached(name)
+      assert key == Generate.key(hd(offered))
+
+      assert Enum.any?(rows, &match?({"explain how " <> _, "none"}, &1))
+      assert Enum.any?(rows, &match?({"script for " <> _, "none"}, &1))
+      assert Enum.any?(rows, fn {t, l} -> l == name and t =~ ~r/\A#{name} please \d+\z/ end)
+      # Mislabelled by the writer, or not answered by the check: left out.
+      refute Enum.any?(rows, fn {t, _} -> t =~ "bad" or t =~ "skipped" end)
+
+      # Taught from, with typos, on top of what each model says.
+      assert Enum.any?(Data.items(), &(&1.text =~ ~r/\A#{name} please \d+\z/ and &1.label == name))
+      assert Bitwise.band(File.stat!(Path.join(Generate.dir(), "#{name}.jsonl")).mode, 0o777) == 0o600
+    end
+
+    test "only a model that's new or changed is written for again, and one that's gone is dropped" do
+      [{a, _, _}, {b, _, _} | _] = offered = two()
+      :ok = Generate.refresh(offered, writer(self()))
+      flush()
+
+      :ok = Generate.refresh(offered, writer(self()))
+      refute_received {:asked, _, _}
+
+      Models.add_requests(b, ["zz something new for it"])
+      :ok = Generate.refresh(offered, writer(self()))
+      assert_received {:asked, :write, prompt}
+      assert prompt =~ "called #{b}:"
+      refute Enum.any?(flush(), fn {_, _, p} -> p =~ "called #{a}:" end)
+
+      :ok = Generate.refresh(offered -- [Enum.at(offered, 1)], writer(self()))
+      refute File.exists?(Path.join(Generate.dir(), "#{b}.jsonl"))
+      assert File.exists?(Path.join(Generate.dir(), "#{a}.jsonl"))
+    end
+
+    test "with no model to write them, it's taught with what was written before, and says so" do
+      [{name, _, _} | _] = offered = two()
+      :ok = Generate.refresh(offered, writer(self()))
+      before = Generate.cached(name)
+      Models.add_requests(name, ["zz changed"])
+      me = self()
+      :ok = Generate.refresh(offered, nil, &send(me, {:said, &1}))
+      assert_received {:said, "No model to write requests for " <> _}
+      assert Generate.cached(name) == before
+
+      broken = fn _, _, _ -> {:error, "it isn't running"} end
+      :ok = Generate.refresh(offered, broken, &send(me, {:said, &1}))
+      assert_received {:said, "Stopped writing requests (it isn't running)" <> _}
+      assert Generate.cached(name) == before
+    end
+
+    test "numbered answers are read a line at a time, whatever's around them" do
+      assert Generate.numbered("Here:\n1. one\n2) \"two\"\n\n3: **three**\nfour\n12 - twelve") ==
+               %{1 => "one", 2 => "two", 3 => "three", 12 => "twelve"}
+    end
+
+    defp flush(acc \\ []) do
+      receive do
+        {:asked, _, _} = m -> flush([m | acc])
+      after
+        0 -> acc
+      end
     end
   end
 
@@ -228,7 +366,11 @@ defmodule Whittle.DeciderTest do
     end
 
     defp opts(more),
-      do: Keyword.merge([say: fn _ -> :ok end, ready: fn -> :ok end, unsafe: fn -> nil end, train: trained(self())], more)
+      do:
+        Keyword.merge(
+          [say: fn _ -> :ok end, ready: fn -> :ok end, unsafe: fn -> nil end, train: trained(self()), write: nil],
+          more
+        )
 
     test "one that scores at least as well as the medium model is used, with what it scored and its cut-off" do
       items = Data.items()
@@ -278,6 +420,23 @@ defmodule Whittle.DeciderTest do
       assert Decider.taught() == before and Decider.using() == "laya"
     end
 
+    test "after decider off, it's taught and kept, but stays off" do
+      items = Data.items()
+      none = fn use -> use.(fn _ -> nil end) end
+      assert {:ok, _} = Decider.off()
+      assert {:ok, said} = Decider.teach(opts(candidate: candidate(right(items)), current: none))
+      assert said =~ "Taught; still off (whittle decider laya to use it)."
+      assert Decider.using() == "off"
+      assert %{"passed" => true} = Decider.taught()
+      # Nor is it nagged about, once off.
+      Models.add_requests("timezone", ["hour in reykjavik please"])
+      assert Decider.changed() == nil
+
+      assert {:ok, _} = Decider.use_laya()
+      assert Decider.using() == "laya"
+      assert Decider.changed() =~ "The decider is out of date: whittle decider teach"
+    end
+
     test "it's only taught on a Mac ready for heavy work, once set up" do
       never = fn _, _, _ -> flunk("taught") end
 
@@ -305,9 +464,25 @@ defmodule Whittle.DeciderTest do
     in_use(fake_laya())
     assert Decider.changed() == nil
     Models.add_requests("timezone", ["hour in reykjavik please"])
-    assert Decider.changed() =~ "whittle decider teach"
+    assert Decider.changed() == "The decider is out of date: whittle decider teach"
     assert {false, "Laya, taught 2026-12-12, in use but out of date" <> _, "whittle decider teach"} = Decider.state()
     assert Decider.decide("zz keyboard thing") == {:ok, "bluetooth"}
+  end
+
+  test "after the models change, remove, retro teach and retro say it's out of date in one line, and never ask off a terminal" do
+    in_use(8090)
+    {name, _, _} = Enum.find(Decide.offered(), fn {n, _, _} -> n not in ["none", "timezone"] end)
+    assert {:ok, said} = CLI.command(["remove", name])
+    assert said == "Removed #{name}.\nThe decider is out of date: whittle decider teach"
+
+    out = capture_io(fn -> CLI.command(["retro"]) end)
+    assert out =~ "\nThe decider is out of date: whittle decider teach\n"
+    refute out =~ "Teach it now?"
+
+    # Nothing to say while it's up to date.
+    Models.write_json(Path.join(Decider.model_dir(), "whittle.json"), %{Decider.taught() | "fingerprint" => Decider.fingerprint()})
+
+    refute capture_io(fn -> CLI.command(["retro"]) end) =~ "out of date"
   end
 
   test "the cut-off is where the fewest go wrong, a wrong helper costing more than none" do
