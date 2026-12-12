@@ -25,6 +25,28 @@ defmodule Whittle.Raycast do
     :ok
   end
 
+  @doc "Writes it again and has Raycast import it, as Raycast keeps its own copy."
+  def update do
+    write()
+    System.cmd("open", [link()], stderr_to_stdout: true)
+    {:ok, "Raycast will ask to import Whittle again. If nothing opens, run Import Extension in Raycast and choose:\n#{dir()}"}
+  end
+
+  @doc """
+  Whether the extension Raycast imported is this Whittle's: `:none` if it was
+  never added, `:current`, or `:stale` after an upgrade, until it's imported again.
+  """
+  def state do
+    from = Path.join(Models.priv(), "raycast")
+    files = Path.wildcard(Path.join(from, "**/*.{js,json,png}"))
+
+    cond do
+      not File.dir?(dir()) -> :none
+      Enum.all?(files, &(File.read(&1) == File.read(Path.join(dir(), Path.relative_to(&1, from))))) -> :current
+      true -> :stale
+    end
+  end
+
   @doc "The link that has Raycast import it. The folder part isn't documented, so it may stop working."
   def link do
     context = JSON.encode!(%{path: dir(), showOnboarding: false})

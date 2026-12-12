@@ -70,8 +70,8 @@ defmodule Whittle.Decide do
 
   # It's offered these. Those about a file or code need more than what's said.
   @offered [
-    {"timezone", "the time somewhere else, a time in another place, or when people in different places could meet",
-     ["what's the hour in oslo right now", "would 8 in the morning in lima be too early for a chat"]},
+    {"timezone", "the time now, here or somewhere else, a time in another place, or when people in different places could meet",
+     ["what's the hour in oslo right now", "would 8 in the morning in lima be too early for a chat", "waht tiem is it"]},
     {"mac", "this computer itself: battery, speed, what's using it, disk space, ports in use, VPN, sound, screen, sleep",
      ["is my laptop nearly out of juice", "who's hogging port 8080", "what's making the fan spin"]},
     {"bluetooth", "headphones, mouse and other Bluetooth devices, and their battery",
@@ -110,7 +110,7 @@ defmodule Whittle.Decide do
     fields = %{
       model: Models.base(%{"size" => "medium"}),
       instructions:
-        "Someone's said something to a coding assistant. Say which helper it's for, by name. Each helper only looks things up, or says a few words. If it isn't plainly for one, say none.\n" <>
+        "Someone's said something to a coding assistant. Say which helper it's for, by name. Each helper only looks things up, or says a few words. People type fast, so read past typos. If it isn't plainly for one, say none.\n" <>
           Enum.map_join(offered, "\n", fn {name, about, _} -> "#{name}: #{about}" end),
       examples: examples,
       most: 12

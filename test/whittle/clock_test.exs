@@ -39,7 +39,9 @@ defmodule Whittle.ClockTest do
              ask("what time is it in san francisco")
 
     assert {"now", [{"Tokyo", "21:00" <> _}, {"NYC", "07:00" <> _}, _]} = ask("time in tokyo and nyc")
-    assert {:error, "Say where" <> _} = Clock.plan("now", "what time is it", nil, &run/2)
+    # With nowhere named, it's the time here.
+    assert {:ok, data} = Clock.plan("now", "what time is it", nil, &run/2)
+    assert {:ok, "Here\t12:00, Fri 11 Dec"} = Clock.go("now", data, &run/2)
   end
 
   test "converts a time" do

@@ -175,6 +175,21 @@ defmodule Whittle.SetupTest do
     assert Preflight.shown(Preflight.parts(find: fn _ -> "/x/uv" end)) =~ "Ready    Large models: qwen (mlx, the default)"
   end
 
+  test "Whittle in Raycast from an older Whittle is offered an update, and only then", %{home: home} do
+    opts = [run: uv(home), find: fn _ -> "/x/uv" end, say: said(self()), raycast_update: fn -> {:ok, "updated"} end]
+
+    # Never added: not asked.
+    assert {:ok, _} = Setup.start([ask: asked([])] ++ opts)
+    refute Enum.any?(questions(), &(&1 =~ "Raycast"))
+
+    Whittle.Raycast.write()
+    File.write!(Path.join(home, "raycast/assets/icon.png"), "old")
+    assert {:ok, _} = Setup.start([ask: asked([{"Raycast", true}])] ++ opts)
+    assert [q] = Enum.filter(questions(), &(&1 =~ "Raycast"))
+    assert q =~ "older Whittle" and q =~ "[y/N]"
+    assert_received {:said, "updated"}
+  end
+
   defmodule Releases do
     import Plug.Conn
     def init(opts), do: opts

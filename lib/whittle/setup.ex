@@ -92,7 +92,9 @@ defmodule Whittle.Setup do
       {:mlx, nil, fn -> said(say, "Installing MLX, #{size(:mlx)}…", fn -> mlx(run) end) end},
       {:tiny, question(:tiny), fn -> said(say, "Downloading the tiny model…", fn -> download("tiny", run) end) end},
       {:medium, question(:medium), fn -> said(say, "Downloading the medium model…", fn -> download("medium", run) end) end},
-      {:large, large_question(), fn -> Teacher.add("qwen", "mlx", model: @large) end}
+      {:large, large_question(), fn -> Teacher.add("qwen", "mlx", model: @large) end},
+      {:raycast, "Whittle in Raycast is from an older Whittle. Update it? Raycast asks to import it again. [y/N] ",
+       fn -> (opts[:raycast_update] || (&Whittle.Raycast.update/0)).() end}
     ]
 
     ready = for p <- parts, p.ok, do: p.id
@@ -104,6 +106,7 @@ defmodule Whittle.Setup do
         # Nothing else can be set up without uv.
         :uv in skipped -> {:cont, skipped}
         id == :large and not (Teacher.all() == %{} and mlx?() and cached?(@large)) -> {:cont, skipped}
+        id == :raycast and Whittle.Raycast.state() != :stale -> {:cont, skipped}
         question != nil and not agreed?(opts, id, question) -> {:cont, [id | skipped]}
         true -> with({:ok, done} <- fun.(), do: say.(done)) |> next(skipped)
       end

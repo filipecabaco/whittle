@@ -185,7 +185,11 @@ defmodule Whittle.Clock do
     places = places(request)
 
     case {command, places} do
-      {c, []} when c in ["now", "save", "forget", "difference"] ->
+      # With nowhere named, now is the time here.
+      {"now", []} ->
+        {:ok, %{places: []}}
+
+      {c, []} when c in ["save", "forget", "difference"] ->
         {:error, "Say where, such as Tokyo or New York."}
 
       {"convert", _} ->

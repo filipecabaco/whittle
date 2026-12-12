@@ -16,6 +16,17 @@ defmodule Whittle.RaycastTest do
     refute File.exists?(Path.join(dir, "whittle.sh"))
   end
 
+  test "says whether what Raycast imported is this Whittle's", %{dir: dir} do
+    File.rm_rf!(dir)
+    assert Raycast.state() == :none
+    Raycast.write()
+    assert Raycast.state() == :current
+    # As an older Whittle left it.
+    File.write!(Path.join(dir, "assets/icon.png"), "old")
+    assert Raycast.state() == :stale
+    assert Enum.find(Whittle.Preflight.parts(), &(&1.id == :raycast)).next == "whittle attach raycast"
+  end
+
   test "the link carries the folder", %{dir: dir} do
     uri = URI.parse(Raycast.link())
     assert {uri.scheme, uri.host} == {"raycast", "extensions"}

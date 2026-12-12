@@ -3,7 +3,7 @@ defmodule Whittle.Preflight do
   What's set up for the small models, and whether the Mac is in a fit state for
   heavy work. Each that isn't ready says what to do next. Reads only; starts nothing.
   """
-  alias Whittle.{Engine, Lab, Setup, Teacher}
+  alias Whittle.{Engine, Lab, Raycast, Setup, Teacher}
 
   @min_battery 50
   @min_memory 50
@@ -50,8 +50,25 @@ defmodule Whittle.Preflight do
         )
         | optional: true
       }
-    ]
+    ] ++ raycast(Raycast.state())
   end
+
+  # Only once it's been added: Raycast keeps its own copy until it's imported again.
+  defp raycast(:none), do: []
+
+  defp raycast(state),
+    do: [
+      %{
+        part(
+          :raycast,
+          "Raycast",
+          state == :current,
+          if(state == :current, do: "Up to date", else: "Out of date"),
+          "whittle attach raycast"
+        )
+        | optional: true
+      }
+    ]
 
   # A size another engine runs needs nothing downloaded.
   defp base(id) do
