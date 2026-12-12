@@ -22,4 +22,4 @@ Write the way you'd explain it to a colleague: short sentences, plain words, the
 
 ## Releasing
 
-Change the version in `mix.exs` and push to main. Once the tests pass, CI packs Whittle with the Ampoule in `mise.toml`, and releases it as `vVERSION` with its SHA-256, which `docs/install.sh` checks. A version that's out already is left alone. Nothing is tagged by hand.
+Every push to main is a release. Once the tests pass, CI packs Whittle with the Ampoule in `mise.toml` and releases it as `v0.1.N`, where N is the CI run number, with its SHA-256, which `docs/install.sh` checks. Nothing is tagged by hand.

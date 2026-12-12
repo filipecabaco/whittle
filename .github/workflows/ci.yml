@@ -1,7 +1,7 @@
 # Tests every push and pull request. On main, once they pass, it also puts the
-# website on GitHub Pages and, when mix.exs has a version with no release yet,
-# packs Whittle into one file and releases it with its SHA-256. So releasing is
-# changing the version in mix.exs: nothing is tagged by hand.
+# website on GitHub Pages, packs Whittle into one file and releases it with its
+# SHA-256, as 0.1.N where N is the run number. Every push to main that passes is
+# a release: nothing is tagged by hand.
 name: CI
 
 on:
@@ -93,17 +93,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Is this version released?
+      - name: Which version
         id: version
         run: |
-          version=$(sed -n 's/^ *version: "\(.*\)",$/\1/p' mix.exs)
+          version="0.1.${{ github.run_number }}"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
-          if gh release view "v$version" >/dev/null 2>&1; then
-            echo "v$version is out already. Change the version in mix.exs to release."
-            echo "new=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "new=true" >> "$GITHUB_OUTPUT"
-          fi
+          # A rerun of a run that already released has nothing new to release.
+          if gh release view "v$version" >/dev/null 2>&1; then echo "new=false"; else echo "new=true"; fi >> "$GITHUB_OUTPUT"
 
       # Erlang, Elixir and Ampoule, from mise.toml.
       - if: steps.version.outputs.new == 'true'
@@ -113,6 +110,7 @@ jobs:
         if: steps.version.outputs.new == 'true'
         env:
           MIX_ENV: prod
+          WHITTLE_BUILD_VERSION: ${{ steps.version.outputs.version }}
         run: |
           mix local.hex --force
           mix local.rebar --force
