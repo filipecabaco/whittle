@@ -234,7 +234,9 @@ defmodule Whittle.MCP do
   @doc """
   The small models with a tool of their own: each that could ever answer here
   (see `Whittle.Desk.ever?/1`), but not those that need the large model, which
-  `local_agent` takes. Each is `%{tool, model, example, spec}`.
+  `local_agent` takes. Each is `%{tool, model, kind, example, brief, spec}`:
+  `brief` is the first sentence of its description, what it's for and how
+  it's asked, for `Whittle.Orchestrator.Tools`.
   """
   def model_tools do
     for name <- names(), {:ok, m} <- [Models.get(name)], Desk.ever?(m), Decide.of(name).needs != "large" do
@@ -243,7 +245,9 @@ defmodule Whittle.MCP do
       %{
         tool: tool_name(name),
         model: name,
+        kind: m["kind"],
         example: List.first(examples) || name,
+        brief: brief(m, examples),
         spec: %{
           name: tool_name(name),
           title: m["about"] |> to_string() |> capitalized() |> String.slice(0, 80),
@@ -272,6 +276,23 @@ defmodule Whittle.MCP do
 
   # What it's for, first, in the words people ask with, so a description cut short still says it.
   defp described(m, examples) do
+    how =
+      case {m["kind"], Decide.of(m["name"]).needs} do
+        {"chain", _} -> "Whittle's #{m["name"]} chain answers: models on this Mac, each working on what the one before gave."
+        {_, "none"} -> "A program on this Mac answers, not a model, in well under a second."
+        {_, size} -> "Whittle's #{m["name"]} model answers, a #{size} model on this Mac."
+      end
+
+    looks =
+      if m["kind"] == "cli" and Enum.any?(m["commands"] || [], & &1["change"]),
+        do: " It only looks: asking it to change something is refused, and the person can do that with whittle run.",
+        else: ""
+
+    "#{brief(m, examples)} #{how} Free and private: nothing leaves this Mac.#{looks}"
+  end
+
+  # What it's for, and how it's asked: the first sentence of its description.
+  defp brief(m, examples) do
     lead =
       case own(m) do
         "jq" ->
@@ -288,21 +309,7 @@ defmodule Whittle.MCP do
           |> capitalized()
       end
 
-    first = String.trim_trailing(lead, ".") <> if(examples == [], do: ".", else: ", e.g. " <> quoted(examples) <> ".")
-
-    how =
-      case {m["kind"], Decide.of(m["name"]).needs} do
-        {"chain", _} -> "Whittle's #{m["name"]} chain answers: models on this Mac, each working on what the one before gave."
-        {_, "none"} -> "A program on this Mac answers, not a model, in well under a second."
-        {_, size} -> "Whittle's #{m["name"]} model answers, a #{size} model on this Mac."
-      end
-
-    looks =
-      if m["kind"] == "cli" and Enum.any?(m["commands"] || [], & &1["change"]),
-        do: " It only looks: asking it to change something is refused, and the person can do that with whittle run.",
-        else: ""
-
-    "#{first} #{how} Free and private: nothing leaves this Mac.#{looks}"
+    String.trim_trailing(lead, ".") <> if(examples == [], do: ".", else: ", e.g. " <> quoted(examples) <> ".")
   end
 
   # Requests it takes, as people put them: for one that runs commands, one for
@@ -545,7 +552,7 @@ defmodule Whittle.MCP do
       {us, o} = :timer.tc(fn -> Orchestrator.run(request, [entry: :mcp, data: data] ++ (ctx[:orchestrator] || [])) end)
       ms = div(us, 1000)
       facts = Enum.map(o.facts, &Orchestrator.Tools.fact/1)
-      data = %{model: "orchestrator", ms: ms, facts: facts, steps: Enum.map(o.steps, &Orchestrator.title/1)}
+      data = %{model: "orchestrator", ms: ms, facts: facts, steps: Enum.map(o.steps, &Orchestrator.title/1), composed: o.composed}
 
       cond do
         o.kind == :answer ->

@@ -14,10 +14,20 @@ defmodule Whittle.Orchestrator do
   It never runs a change: a specialist is asked as `Whittle.Coordinator.answer/2`
   asks it, so its checks and ladder apply, and a command that would change
   something, or go online, comes back unrun, and the task goes to the large
-  model, saying so. At most 4 tools are called, in about 20 seconds; an
+  model, saying so. At most 6 tools are called, in about 20 seconds; an
   unknown tool, or arguments its schema doesn't allow, count as a failure,
-  and any doubt hands it on. Each step is noted on the task's
-  `Whittle.Coordinator.Trail`, with how long it took.
+  and any doubt hands it on. A specialist that failed may be asked once more,
+  in other words; one that failed twice isn't asked again. Each step is noted
+  on the task's `Whittle.Coordinator.Trail`, with how long it took.
+
+  When every part of the request was answered by a specialist, none failed,
+  and the request doesn't ask for more than the facts (`Whittle.Asks.judgement?/1`),
+  Whittle composes the answer itself, with no model: each specialist's answer
+  under the part it answers, labelled checked or not (see `compose/2`). An
+  unchecked answer is composed only from a specialist that ran a command and
+  says what it found (`cli` and `tool` kinds), whose doubt is only whether it
+  ran the right one, which the label "asked: ..." shows; a model's own
+  unchecked words aren't.
 
   The model, its tools and what it's told are in `Whittle.Orchestrator.Tools`,
   and its server in `Whittle.Orchestrator.Server`.
@@ -27,7 +37,10 @@ defmodule Whittle.Orchestrator do
   alias Whittle.Orchestrator.{Schema, Server, Tools}
 
   @sure [:rule, :learned, :laya, :sort, :named]
-  @most_calls 4
+  # Three parts, each asked once more if it failed the first time.
+  @most_calls 6
+  # Specialists that run a command and say what it found.
+  @looks ["cli", "tool"]
   @budget 20_000
 
   defmodule Outcome do
@@ -36,9 +49,19 @@ defmodule Whittle.Orchestrator do
     `task` for the large model and `why`. `facts` are what specialists and
     the memory said, `steps` each step, and `messages` the whole conversation
     with the medium model, with the `tools` it was offered, as it's trained on.
-    `request` is what the person asked.
+    `request` is what the person asked. `composed` is true when Whittle
+    composed the answer from what specialists said, with no model.
     """
-    defstruct kind: :hand, request: nil, text: nil, task: nil, why: nil, facts: [], steps: [], messages: [], tools: []
+    defstruct kind: :hand,
+              request: nil,
+              text: nil,
+              task: nil,
+              why: nil,
+              composed: false,
+              facts: [],
+              steps: [],
+              messages: [],
+              tools: []
   end
 
   ## The setting
@@ -70,6 +93,14 @@ defmodule Whittle.Orchestrator do
   """
   def sure?(%{model: model, source: source} = d), do: is_binary(model) and source in @sure and Map.get(d, :also, []) == []
 
+  @doc """
+  Whether a specialist, as `Whittle.Orchestrator.Tools.specialists/0` gives it,
+  runs a command and says what it found, so its unchecked answer may be put
+  together with others (see `compose/2`): its doubt is only whether it ran
+  the right command.
+  """
+  def looks?(specialist), do: specialist[:kind] in @looks
+
   @doc "Whether it takes a request with this `decision`: it's on, and the decision isn't sure."
   def takes?(decision), do: on?() and not sure?(decision)
 
@@ -97,8 +128,10 @@ defmodule Whittle.Orchestrator do
       tools: tools,
       schemas: Tools.schemas(tools),
       models: Map.new(specialists, &{&1.tool, &1.model}),
+      looks: for(%{tool: t} = sp <- specialists, looks?(sp), into: MapSet.new(), do: t),
       messages: messages,
       calls: 0,
+      failed: %{},
       facts: [],
       steps: [],
       doubt: nil
@@ -137,7 +170,13 @@ defmodule Whittle.Orchestrator do
   defp shown(%{arguments: {:bad, _}} = c), do: %{c | arguments: %{}}
   defp shown(c), do: c
 
-  defp called(s, []), do: turn(s)
+  # Once every part is answered, Whittle answers from what was found, and the medium model isn't asked again.
+  defp called(s, []) do
+    case composed(s) do
+      nil -> turn(s)
+      s -> s
+    end
+  end
 
   defp called(s, [%{name: "hand_to_large"} = c | _]) do
     case args(c, s) do
@@ -149,6 +188,16 @@ defmodule Whittle.Orchestrator do
   defp called(%{calls: n} = s, _) when n >= @most_calls, do: hand(s, nil, "it asked for more than #{@most_calls} tools")
 
   defp called(s, [c | rest]) do
+    if Map.get(s.failed, c.name, 0) >= 2, do: twice(s, c, rest), else: calling(s, c, rest)
+  end
+
+  defp twice(s, c, rest) do
+    why = "#{c.name} failed twice already, so it isn't asked again"
+    s = step(s, %{tool: c.name, outcome: :error, said: why, ms: 0})
+    called(answered(s, c, "Not called: #{why}"), rest)
+  end
+
+  defp calling(s, c, rest) do
     at = now()
     s = %{s | calls: s.calls + 1}
 
@@ -169,7 +218,8 @@ defmodule Whittle.Orchestrator do
 
           {:error, model, why} ->
             s = s |> step(%{tool: c.name, args: args, model: model, outcome: :error, said: why, ms: now() - at})
-            called(answered(s, c, "Failed: #{why}"), rest)
+            s = %{s | failed: Map.update(s.failed, c.name, 1, &(&1 + 1))}
+            called(answered(s, c, "Failed: #{why}#{again(s, c.name)}"), rest)
         end
 
       {:error, why} ->
@@ -179,6 +229,9 @@ defmodule Whittle.Orchestrator do
   end
 
   defp answered(s, c, said), do: %{s | messages: s.messages ++ [Tools.result(c.id, c.name, said)]}
+
+  # What a specialist that failed once may be asked again with.
+  defp again(s, tool), do: if(s.failed[tool] == 1, do: " You may ask it once more, in its own words.", else: "")
 
   # Checked against the tool's schema first.
   defp args(%{name: name, arguments: args}, s) do
@@ -222,7 +275,8 @@ defmodule Whittle.Orchestrator do
             text: r.text,
             verified: r.verified == true,
             size: r.size,
-            kind: :specialist
+            kind: :specialist,
+            looked: tool in s.looks
           }
 
           {:ok, fact, Tools.fact(fact)}
@@ -250,7 +304,7 @@ defmodule Whittle.Orchestrator do
 
   # It answers only from what was checked, and only once something was.
   defp finish(s, text, ms) do
-    failed = Enum.find(s.steps, &(&1.outcome == :error))
+    failed = failed(s.steps)
 
     cond do
       String.trim(text || "") == "" ->
@@ -270,11 +324,90 @@ defmodule Whittle.Orchestrator do
     end
   end
 
+  # What every part was answered by is composed, even when the medium model would hand it on.
   defp hand(s, task, why) do
-    s = if why, do: step(s, %{tool: nil, outcome: :handed, said: why, ms: 0}), else: s
-    task = if is_binary(task) and String.trim(task) != "", do: task, else: s.request
-    done(s, %Outcome{kind: :hand, task: task, why: why || "the medium model handed it on"})
+    case composed(s) do
+      nil ->
+        s = if why, do: step(s, %{tool: nil, outcome: :handed, said: why, ms: 0}), else: s
+        task = if is_binary(task) and String.trim(task) != "", do: task, else: s.request
+        done(s, %Outcome{kind: :hand, task: task, why: why || "the medium model handed it on"})
+
+      s ->
+        s
+    end
   end
+
+  # A step that failed, and wasn't put right by asking the same tool again.
+  defp failed(steps) do
+    steps
+    |> Enum.with_index(1)
+    |> Enum.find_value(fn {st, i} ->
+      if st.outcome == :error and
+           not Enum.any?(Enum.drop(steps, i), &(&1.tool == st.tool and st.tool != nil and &1.outcome in [:passed, :unverified])),
+         do: st
+    end)
+  end
+
+  # The outcome, when Whittle can answer from what was found itself, or nil.
+  defp composed(s) do
+    with nil <- failed(s.steps),
+         text when is_binary(text) <- compose(s.request, s.facts) do
+      s = step(s, %{tool: nil, outcome: :composed, said: text, ms: 0})
+      done(s, %Outcome{kind: :answer, text: text, composed: true})
+    else
+      _ -> nil
+    end
+  end
+
+  @doc """
+  The answer Whittle composes from `facts` for `request`, with no model, or
+  nil when it can't: when a part of the request no fact answers (see
+  `Whittle.Asks.parts/2`), a fact isn't a specialist's answer (memory, or a
+  change not run), an unchecked one is a model's own words rather than what
+  a command found (`looked`), or the request asks for more than facts
+  (`Whittle.Asks.judgement?/1`). Each part is said as it was asked, in
+  order, with each answer under it, labelled with who said it, whether it
+  was checked, and what it was asked.
+  """
+  def compose(_, []), do: nil
+
+  def compose(request, facts) do
+    parts = Asks.parts(request, Enum.map(facts, & &1.request))
+
+    cond do
+      Asks.judgement?(request) -> nil
+      not Enum.all?(facts, &(&1[:kind] == :specialist and (&1.verified or &1[:looked] == true))) -> nil
+      Enum.any?(parts, &match?({_, []}, &1)) -> nil
+      true -> sections(parts, facts)
+    end
+  end
+
+  # Parts answered by what's already shown are put with the part that showed it.
+  defp sections(parts, facts) do
+    parts
+    |> Enum.reduce({[], MapSet.new()}, fn {part, at}, {done, shown} ->
+      case Enum.reject(at, &(&1 in shown)) do
+        [] -> {List.update_at(done, -1, fn {said, at} -> {said ++ [part], at} end), shown}
+        new -> {done ++ [{[part], new}], Enum.into(new, shown)}
+      end
+    end)
+    |> elem(0)
+    |> Enum.map_join("\n\n", fn {said, at} ->
+      answers = Enum.map_join(at, "\n", &answer_under(Enum.at(facts, &1)))
+      "#{said |> Enum.join("; ") |> capitalized()}:\n#{answers}"
+    end)
+    |> Kernel.<>(
+      "\n\n(Put together by Whittle from its specialists' answers, with no model. Checked means a program checked it.)"
+    )
+  end
+
+  defp answer_under(%{model: model, request: request} = fact) do
+    text = fact.text |> to_string() |> String.trim() |> String.split("\n") |> Enum.map_join("\n", &("  " <> &1))
+    ~s[#{text}\n  (#{model}, #{Tools.checked(fact)}; asked: "#{one_line(request, 200)}")]
+  end
+
+  defp capitalized(<<c::utf8, rest::binary>>), do: String.upcase(<<c::utf8>>) <> rest
+  defp capitalized(text), do: text
 
   defp done(s, outcome),
     do: %{outcome | request: s.request, facts: s.facts, steps: s.steps, messages: s.messages, tools: s.tools}
@@ -308,6 +441,7 @@ defmodule Whittle.Orchestrator do
 
   @doc ~S(One step, in a few words, such as `timezone "time in Helsinki": checked`.)
   def title(%{tool: nil, outcome: :answered}), do: "answered from what was checked"
+  def title(%{tool: nil, outcome: :composed}), do: "every part was answered, so Whittle put the answers together itself"
   def title(%{tool: nil, said: said}), do: "handed it on: #{said}"
   def title(%{tool: "hand_to_large", outcome: :handed}), do: "handed it to the large model"
   def title(%{tool: tool, args: %{"request" => r}} = s), do: ~s(#{tool} "#{short(r)}": #{outcome(s)})

@@ -13,10 +13,12 @@ defmodule Whittle.OrchestratorTeachTest do
 
   ## Fakes: nothing here asks a real model, nor runs a specialist.
 
+  # Each runs a command, as they do: timezone works the time out, so it's checked.
   @specialists for name <- ["timezone", "mac", "schedule"],
                    do: %{
                      tool: name,
                      model: name,
+                     kind: "cli",
                      spec: %{
                        name: name,
                        description: "#{name}, on this Mac",
@@ -42,7 +44,7 @@ defmodule Whittle.OrchestratorTeachTest do
   @none ["write a poem about rain", "explain how dns works", "refactor this function"]
 
   defp build(more \\ []) do
-    {:ok, built} = Data.build([specialists: @specialists, answer: answer(), none: @none] ++ more)
+    {:ok, built} = Data.build(Keyword.merge([specialists: @specialists, answer: answer(), none: @none], more))
     built
   end
 
@@ -57,6 +59,10 @@ defmodule Whittle.OrchestratorTeachTest do
   defp request(row), do: Data.request(row)
   defp last(row), do: List.last(row["messages"])
   defp calls(message), do: for(c <- message["tool_calls"] || [], do: {c["function"]["name"], c["function"]["arguments"]})
+
+  # Each everyday way's own words, as the specialist is asked.
+  defp own, do: Map.new(for({_, said} <- Data.casual(), {casual, own} <- said, do: {casual, own}))
+  defp owns, do: MapSet.new(Map.values(own()))
 
   describe "what it's taught from" do
     test "each row is what the orchestrator is sent and says, exactly, and ends as its rules say" do
@@ -84,15 +90,23 @@ defmodule Whittle.OrchestratorTeachTest do
       end
     end
 
-    test "it answers only when every fact was checked; otherwise the large model gets the task and what was found" do
-      %{rows: rows} = build()
+    test "Whittle puts the answers together when only facts are asked; it answers when every fact was checked; otherwise the large model gets the task and what was found" do
+      %{rows: rows, counts: counts} = build()
       by = Enum.group_by(rows, & &1.kind, & &1.row)
+      assert counts["composed"] == Enum.count(rows, & &1.composed) and counts["composed"] > 50
 
       for row <- by[:single] do
         [{tool, %{"request" => asked}}] = row["messages"] |> Enum.at(2) |> calls()
-        assert asked == request(row)
+        # Its own examples as they are; an everyday way in the specialist's own words, unless it's one of its examples too.
+        assert asked in [request(row), own()[request(row)]]
+        judgement = Whittle.Asks.judgement?(request(row))
 
         case tool do
+          # Put together by Whittle: the row ends at the call, as the medium model isn't asked again.
+          _ when tool != "schedule" and not judgement ->
+            assert last(row) == Enum.at(row["messages"], 2)
+            assert Enum.find(rows, &(&1.row == row)).composed
+
           "timezone" ->
             assert last(row) == %{"role" => "assistant", "content" => "It's 13:30."}
 
@@ -132,12 +146,13 @@ defmodule Whittle.OrchestratorTeachTest do
       for row <- compound do
         parts = for {tool, %{"request" => r}} <- row["messages"] |> Enum.at(2) |> calls(), tool != "hand_to_large", do: r
         handed = Enum.any?(row["messages"], &match?([{"hand_to_large", _}], calls(&1)))
-        assert parts != [] and Enum.all?(parts, &(&1 in singles))
+        assert parts != [] and Enum.all?(parts, &(&1 in singles or &1 in owns()))
         # A change stops it at the call, as in use: the orchestrator hands it on itself.
         changes? = Enum.any?(row["messages"] |> Enum.at(2) |> calls(), &(elem(&1, 0) == "schedule"))
         assert length(parts) >= 2 or handed or changes?
 
         for p <- parts,
+            p not in owns(),
             do:
               assert(
                 String.downcase(request(row)) =~
@@ -145,9 +160,12 @@ defmodule Whittle.OrchestratorTeachTest do
               )
       end
 
-      # Two checked times are answered from both; a part for the large model hands it on with the facts.
-      both = Enum.find(compound, &match?([{"timezone", _}, {"timezone", _}], calls(Enum.at(&1["messages"], 2))))
-      assert last(both)["content"] == "It's 13:30. It's 13:30."
+      # Two checked times asking for a judgement are answered from both; asking only facts, Whittle puts them together;
+      # a part for the large model hands it on with the facts.
+      both = for row <- compound, match?([{"timezone", _}, {"timezone", _}], calls(Enum.at(row["messages"], 2))), do: row
+      {judged, facts} = Enum.split_with(both, &Whittle.Asks.judgement?(request(&1)))
+      assert Enum.all?(judged, &(last(&1)["content"] == "It's 13:30. It's 13:30."))
+      assert facts != [] and Enum.all?(facts, &(last(&1) == Enum.at(&1["messages"], 2)))
 
       large =
         Enum.find(compound, fn row ->
@@ -172,19 +190,36 @@ defmodule Whittle.OrchestratorTeachTest do
         assert length(tools) in 2..3 and tools == Enum.uniq(tools) and "hand_to_large" not in tools
 
         for {_, %{"request" => part}} <- asked do
-          assert part in singles
-          assert String.downcase(request(row)) =~ String.downcase(part |> String.trim_trailing("?") |> String.slice(1..-1//1))
+          assert part in singles or part in owns()
+
+          if part in singles and part not in owns(),
+            do:
+              assert(
+                String.downcase(request(row)) =~ String.downcase(part |> String.trim_trailing("?") |> String.slice(1..-1//1))
+              )
         end
 
-        # Then it ends as its rules say: a change stops it at the call; otherwise it hands on with every fact found.
-        if "schedule" in tools do
-          assert last(row) == Enum.at(row["messages"], 2)
-        else
-          assert [{"hand_to_large", %{"task" => task, "facts" => facts}}] = calls(last(row))
-          assert task == request(row) and length(facts) == length(tools)
-          assert Enum.any?(facts, &(&1 =~ "(mac, unchecked)")) and Enum.any?(facts, &(&1 =~ "(timezone, checked)"))
+        # Then it ends as its rules say: a change stops it at the call; with every part answered and only facts asked,
+        # Whittle puts them together, so it ends at the calls; otherwise it hands on with every fact found.
+        composed = Enum.find(rows, &(&1.row == row)).composed
+
+        cond do
+          "schedule" in tools ->
+            assert last(row) == Enum.at(row["messages"], 2)
+            refute composed
+
+          composed ->
+            assert last(row) == Enum.at(row["messages"], 2)
+            refute Whittle.Asks.judgement?(request(row))
+
+          true ->
+            assert [{"hand_to_large", %{"task" => task, "facts" => facts}}] = calls(last(row))
+            assert task == request(row) and length(facts) == length(tools)
+            assert Enum.any?(facts, &(&1 =~ "(mac, unchecked)")) and Enum.any?(facts, &(&1 =~ "(timezone, checked)"))
         end
       end
+
+      assert Enum.count(mixed, &Enum.find(rows, fn r -> r.row == &1 end).composed) > 25
 
       # Some ask three, and they're joined as people join them.
       assert Enum.any?(mixed, &(length(calls(Enum.at(&1["messages"], 2))) == 3))
@@ -196,7 +231,8 @@ defmodule Whittle.OrchestratorTeachTest do
     test "everyday ways to ask a specialist are taught as its own, and mixed with the others" do
       %{rows: rows} = build()
       single = Enum.find(rows, &(&1.kind == :single and request(&1.row) == "is my laptop going to die soon"))
-      assert [{"mac", %{"request" => "is my laptop going to die soon"}}] = single.row["messages"] |> Enum.at(2) |> calls()
+      # Asked in the specialist's own words, which it answers.
+      assert [{"mac", %{"request" => "how much battery is left"}}] = single.row["messages"] |> Enum.at(2) |> calls()
       # Only for the specialists offered: there's no bluetooth here.
       refute Enum.any?(rows, &(request(&1.row) =~ "airpods dying"))
 
@@ -204,14 +240,48 @@ defmodule Whittle.OrchestratorTeachTest do
                kind == :mixed and
                  Enum.any?(
                    calls(Enum.at(row["messages"], 2)),
-                   &match?({"mac", %{"request" => "is my laptop going to die soon"}}, &1)
-                 )
+                   &match?({"mac", %{"request" => "how much battery is left"}}, &1)
+                 ) and request(row) =~ "is my laptop going to die soon"
              end)
 
       # And never one the gate scores on.
       held = "what's making the fan spin, and how much battery is left"
       %{rows: rows} = build(casual: %{"mac" => [held]})
       refute Enum.any?(rows, &(request(&1.row) == held))
+    end
+
+    test "the specialist's own words are taught only when it answers them, and for what it fails on as said" do
+      fails = fn request, ctx ->
+        if request in ["how much battery is left", "is my laptop plugged in"],
+          do: {:escalate, [], "no command for that"},
+          else: answer().(request, ctx)
+      end
+
+      %{rows: rows} = build(answer: fails)
+
+      asked = fn text ->
+        Enum.find(rows, &(&1.kind == :single and request(&1.row) == text)).row["messages"] |> Enum.at(2) |> calls()
+      end
+
+      # Its own words failed, so it's asked as it was said; and it fails, so it's handed on.
+      assert [{"mac", %{"request" => "is my laptop going to die soon"}}] = asked.("is my laptop going to die soon")
+      assert [{"mac", %{"request" => "how much charge is left"}}] = asked.("how long till my battery dies")
+
+      # Any request a specialist fails on, said again in its own words that it answers, is taught in those.
+      singles = [
+        %{text: "is my laptop plugged in", model: "mac", tool: "mac", own: "battery level"},
+        %{text: "battery level", model: "mac", tool: "mac"},
+        %{text: "what time is it in lima", model: "timezone", tool: "timezone", own: "time in lima"}
+      ]
+
+      ran = %{
+        {"mac", "is my laptop plugged in"} => {:escalate, [], "no command for that"},
+        {"mac", "battery level"} => {:ok, %Result{text: "82%"}},
+        {"timezone", "what time is it in lima"} => {:ok, %Result{text: "09:00"}},
+        {"timezone", "time in lima"} => {:ok, %Result{text: "09:00"}}
+      }
+
+      assert Enum.map(Data.asks(singles, ran), & &1.ask) == ["battery level", "battery level", "what time is it in lima"]
     end
 
     test "the orchestrator is told to call every specialist a request needs, which is what it's taught" do

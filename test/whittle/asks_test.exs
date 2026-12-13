@@ -100,6 +100,62 @@ defmodule Whittle.AsksTest do
     assert Asks.unanswered("what time is it in tokyo", []) == []
   end
 
+  test "which part each ask answers, when a specialist was asked in its own words" do
+    # Shared words first; what's left is paired in order.
+    assert Asks.parts("is my laptop going to die soon and what time is it in lisbon", [
+             "how much battery is left",
+             "time in lisbon"
+           ]) ==
+             [{"is my laptop going to die soon", [0]}, {"what time is it in lisbon", [1]}]
+
+    # A comma before another question is another part.
+    assert [{"what time is it in lisbon", [0]}, {"how much battery do I have", [1]}, {"what's connected over bluetooth", [2]}] =
+             Asks.parts("what time is it in lisbon, how much battery do I have, and what's connected over bluetooth", [
+               "what time is it in lisbon",
+               "how much battery is left",
+               "what's connected over bluetooth"
+             ])
+
+    # One ask can answer two parts; a part nothing answers is left, and not paired when it can't be told which.
+    assert Asks.parts("time in tokyo and london", ["time in tokyo and london"]) == [{"time in tokyo", [0]}, {"london", [0]}]
+
+    assert Asks.parts("what time is it in tokyo and write a haiku", ["time in tokyo"]) == [
+             {"what time is it in tokyo", [0]},
+             {"write a haiku", []}
+           ]
+
+    assert Asks.parts("is my laptop ok, are my airpods ok, and hi", ["battery level"]) |> Enum.count(&match?({_, []}, &1)) == 3
+    assert Asks.parts("what time is it", ["now", "here"]) == [{"what time is it", [0, 1]}]
+
+    assert Asks.unanswered("is my laptop going to die soon and what time is it in lisbon", [
+             "how much battery is left",
+             "time in lisbon"
+           ]) == []
+  end
+
+  test "what asks for more than facts is said to, conservatively" do
+    for asked <- [
+          "what time is it in Lima, and write a friendly note",
+          "should I charge my laptop",
+          "why do some time zones have half-hour offsets",
+          "explain how to free port 8080",
+          "compare my disk and memory",
+          "is it late in tokyo",
+          "is anyone awake in sydney right now",
+          "rewrite this in plain words",
+          "what does CrashLoopBackOff mean"
+        ],
+        do: assert(Asks.judgement?(asked), asked)
+
+    for asked <- [
+          "what time is it in lisbon, how much battery do I have, and what's connected over bluetooth",
+          "is my laptop battery low, and are my airpods connected",
+          "would 9am in Lima be too early for a call from Helsinki",
+          "what's the time in Tokyo, London and Sao Paulo"
+        ],
+        do: refute(Asks.judgement?(asked), asked)
+  end
+
   test "whittle run, with the orchestrator off, answers the part it can and says which it didn't" do
     {:ok, out} = Whittle.CLI.command(["run", "what time is it in tokyo and how much battery is left"])
     assert out =~ "Tokyo"

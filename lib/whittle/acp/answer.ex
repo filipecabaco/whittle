@@ -252,8 +252,9 @@ defmodule Whittle.ACP.Answer do
   end
 
   # Not sure which model, so the medium model asks the specialists that fit (see
-  # `Whittle.Orchestrator`). It answers from what was checked, or the large
-  # model's told what was found. Each step shows as a tool call.
+  # `Whittle.Orchestrator`). It answers from what was checked, Whittle puts
+  # together what every part was answered with, or the large model's told what
+  # was found. Each step shows as a tool call.
   defp orchestrate(words, files, work, main) do
     coordinator = work[:coordinator] || []
 
@@ -262,6 +263,8 @@ defmodule Whittle.ACP.Answer do
         (coordinator[:orchestrator] || [])
 
     case Orchestrator.run(words, ctx) do
+      # Put together, each line is kept as it is.
+      %{kind: :answer, composed: true, text: text} -> say(main, text |> plain() |> String.replace(~r/\n(?!\n)/, "  \n"))
       %{kind: :answer, text: text} -> say(main, plain(text))
       o -> escalate(work, o.why, main, Orchestrator.note(o))
     end

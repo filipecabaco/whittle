@@ -1059,12 +1059,13 @@ defmodule Whittle.CLI do
       o = Orchestrator.run(request, entry: :run, data: data)
       facts = Enum.map(o.facts, &Orchestrator.Tools.fact/1)
       {by, said} = if o.kind == :answer, do: {"orchestrator", {:ok, o.text}}, else: {"large", large(request, o)}
+      shown = if o.composed, do: "orchestrator: put together from the specialists' answers, with no model", else: by
 
       json = opts[:json] == true
 
       case said do
-        {:ok, answer} when json -> {:ok, JSON.encode!(%{model: by, answer: answer, facts: facts})}
-        {:ok, answer} -> tap({:ok, answer}, fn _ -> IO.puts(:stderr, by) end)
+        {:ok, answer} when json -> {:ok, JSON.encode!(%{model: by, answer: answer, facts: facts, composed: o.composed})}
+        {:ok, answer} -> tap({:ok, answer}, fn _ -> IO.puts(:stderr, shown) end)
         error -> error
       end
     end
@@ -1170,12 +1171,29 @@ defmodule Whittle.CLI do
     with {:ok, data} <- sample(opts[:file], text) do
       Runner.started()
       o = Orchestrator.run(request, entry: :run, data: data)
-      ends = if o.kind == :answer, do: "It answers: #{o.text}", else: "It hands it to the large model: #{o.why}"
+
+      ends =
+        cond do
+          o.composed -> "Every part was answered, so Whittle puts the answers together, with no model:\n#{o.text}"
+          o.kind == :answer -> "It answers: #{o.text}"
+          true -> "It hands it to the large model: #{o.why}"
+        end
+
       facts = Enum.map(o.facts, &Orchestrator.Tools.fact/1)
 
       if opts[:json] do
         steps = for s <- o.steps, do: %{step: Orchestrator.title(s), ms: s.ms}
-        {:ok, JSON.encode!(%{model: "orchestrator", needs: "medium", why: d.why, outcome: o.kind, steps: steps, facts: facts})}
+
+        {:ok,
+         JSON.encode!(%{
+           model: "orchestrator",
+           needs: "medium",
+           why: d.why,
+           outcome: o.kind,
+           composed: o.composed,
+           steps: steps,
+           facts: facts
+         })}
       else
         IO.puts(:stderr, "#{d.why} Not sure enough, so the orchestrator looked into it:\n#{Orchestrator.steps(o)}\n#{ends}")
         {:ok, "orchestrator"}

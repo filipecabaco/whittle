@@ -9,8 +9,11 @@ defmodule Whittle.Orchestrator.Score do
       picks, or the first specialist the orchestrator calls, is that one, and
       nothing for none
     * compound: `priv/orchestrator/compound.json`, each needing two or more
-      specialists, or one and the large model. A path is right when it calls
-      the same specialists and hands it to the large model just when it should.
+      specialists, or one and the large model. A path is right when the same
+      specialists answer (`answered/1`: how often each is asked, and in what
+      words or order, doesn't matter) and it hands it to the large model just
+      when it should: an answer the medium model gives, or Whittle puts
+      together (see `Whittle.Orchestrator.compose/2`), isn't handed on.
       Picking one model calls that one, and none hands it on
 
   Both paths decide first, as they do in use: what's sure isn't asked of the
@@ -85,9 +88,23 @@ defmodule Whittle.Orchestrator.Score do
       row.decider
     else
       {ms, o} = timed(fn -> orchestrate.(row.request) end)
-      calls = for %{model: m, tool: t} <- o.steps, is_binary(m), t not in [nil, "hand_to_large", "memory_search"], do: m
+      calls = answered(o.steps)
       %{calls: calls, large: o.kind == :hand, pick: List.first(calls), ms: row.decider.ms + ms}
     end
+  end
+
+  @doc """
+  The specialists that answered, from an outcome's `steps`: those that said
+  something, or would have changed something. One that failed wasn't asked
+  anything it took, so it doesn't count as called; asked again in other
+  words, it counts once it answers.
+  """
+  def answered(steps) do
+    for %{model: m, tool: t, outcome: o} <- steps,
+        is_binary(m),
+        t not in [nil, "hand_to_large", "memory_search"],
+        o in [:passed, :unverified, :proposed],
+        do: m
   end
 
   @doc """

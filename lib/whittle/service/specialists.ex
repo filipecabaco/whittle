@@ -27,8 +27,11 @@ defmodule Whittle.Service.Specialists do
 
   With the orchestrator on (`whittle orchestrator on`), a first message the
   decision isn't sure of goes to `Whittle.Orchestrator` instead. What its
-  specialists found is added to the large model's system prompt. Its own
-  answer is given only if every fact was checked and the message is short.
+  specialists found is added to the large model's system prompt. Its answer
+  is given only if the message is short, and either every fact was checked,
+  or Whittle put it together from what specialists found, each part
+  labelled checked or not (`Whittle.Orchestrator.compose/2`), as `whittle run`,
+  ACP and MCP give it.
   """
   alias Whittle.{Coordinator, Decide, Models, Orchestrator}
   alias Whittle.Coordinator.Result
@@ -111,7 +114,7 @@ defmodule Whittle.Service.Specialists do
       o = Orchestrator.run(request, [entry: :serve] ++ (opts[:orchestrator] || []))
 
       cond do
-        o.kind == :answer and on?() and not Decide.too_long?(request) and Enum.all?(o.facts, & &1.verified) ->
+        o.kind == :answer and on?() and not Decide.too_long?(request) and (o.composed or Enum.all?(o.facts, & &1.verified)) ->
           {:ok, "orchestrator", o.text}
 
         note = Orchestrator.note(o) ->

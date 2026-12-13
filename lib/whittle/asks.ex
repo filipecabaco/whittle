@@ -90,13 +90,71 @@ defmodule Whittle.Asks do
   asked. `[]` when it's one part.
   """
   def unanswered(request, asked) do
-    asked = asked |> Enum.flat_map(&said/1) |> MapSet.new()
-
-    case clauses(request) do
-      [_, _ | _] = parts -> Enum.filter(parts, &MapSet.disjoint?(MapSet.new(said(&1)), asked))
+    case parts(request, asked) do
+      [_, _ | _] = parts -> for {part, []} <- parts, do: part
       _ -> []
     end
   end
+
+  @doc """
+  Each part of `request`, in order, with the indexes of what was `asked`
+  that answer it, as `[{part, [index]}]`: those that share a word that
+  matters with it. A request of one part is answered by everything asked.
+  When the parts nothing shares a word with are as many as what was asked
+  that shares a word with no part, they're paired in order, as a specialist
+  is asked in its own words, which needn't be the person's ("how much
+  battery is left" for "is my laptop going to die soon").
+  """
+  def parts(request, asked) do
+    indexes = Enum.to_list(0..(length(asked) - 1)//1)
+
+    case pieces(request) do
+      [_, _ | _] = parts ->
+        words = Enum.map(asked, &MapSet.new(said(&1)))
+
+        shared =
+          for p <- parts, w = MapSet.new(said(p)), do: for({a, i} <- Enum.zip(words, indexes), not MapSet.disjoint?(w, a), do: i)
+
+        free = indexes -- List.flatten(shared)
+        none = for {[], at} <- Enum.with_index(shared), do: at
+
+        shared =
+          if free != [] and length(free) == length(none),
+            do: Enum.reduce(Enum.zip(none, free), shared, fn {at, i}, s -> List.replace_at(s, at, [i]) end),
+            else: shared
+
+        Enum.zip(parts, shared)
+
+      [part] ->
+        [{part, indexes}]
+
+      [] ->
+        [{String.trim(request), indexes}]
+    end
+  end
+
+  # Finer than `clauses/1`, for saying what answered what: a part is split
+  # again where a comma is followed by another question, as in "what time is
+  # it in lisbon, how much battery do I have".
+  defp pieces(request) do
+    request
+    |> clauses()
+    |> Enum.flat_map(&String.split(&1, ~r/\s*,\s*(?=(?:what|whats|what's|how|is|are|any|which|when|where|who|do|does|can)\b)/iu))
+    |> Enum.map(&(&1 |> String.trim() |> String.trim_trailing(",") |> String.trim_trailing("?") |> String.trim()))
+    |> Enum.reject(&(&1 == ""))
+  end
+
+  # Asking for more than facts: writing, reasoning, advice, or a judgement on a
+  # fact, such as whether it's late somewhere.
+  @judgement ~r/\b(?:should|shall|why|explain\w*|compar\w+|write|writing|rewrite|rewriting|draft\w*|suggest\w*|recommend\w*|outline|summar\w+|sum (?:it |them |this |that )?up|advi[cs]e\w*|opinion|mean|means|meaning|how (?:do|can|could|should|would) (?:i|we|you)|how to|fix|plan|ideas?|worth|better|best|pros and cons|come up with|generat\w*|titles?|headings?|slogans?|taglines?|captions?|catchy|poem|essay|email|letter)\b|\bis it\b[^,;?.]*\b(?:late|early|night|morning|evening|bedtime)\b|\b(?:awake|asleep)\b/iu
+
+  @doc """
+  Whether `request` asks for more than what specialists found: something
+  written, explained, compared or advised, or a judgement on a fact, such as
+  "is it late in tokyo" or "is anyone awake in sydney". It's conservative:
+  what it's unsure of counts, and is left to a model.
+  """
+  def judgement?(request), do: to_string(request) =~ @judgement
 
   # The words that matter.
   defp said(text) do

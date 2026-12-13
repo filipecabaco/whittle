@@ -216,7 +216,7 @@ defmodule Whittle.Orchestrator.Teach do
           Models.write_json(Path.join(data_dir(), "built.json"), built)
 
           say.(
-            "Made #{counts["single"]} single, #{counts["compound"]} compound, #{counts["mixed"]} asking different specialists at once and #{counts["none"]} for the large model alone; #{counts["answered"]} end with an answer, the rest handed on."
+            "Made #{counts["single"]} single, #{counts["compound"]} compound, #{counts["mixed"]} asking different specialists at once and #{counts["none"]} for the large model alone; #{counts["composed"] || 0} end at the calls, as Whittle puts the answers together itself, #{counts["answered"]} with the medium model's answer, and the rest handed on."
           )
 
           {:ok, Map.merge(built, %{"train" => hd(files), "valid" => List.last(files)})}

@@ -4,7 +4,7 @@ defmodule Whittle.Coordinator.Trail do
   `%{request, model, size, outcome, why}`, oldest first. `outcome` is
   `:passed`, `:unverified`, `:proposed` (a change put to the person, unrun),
   `:wrong` or `:error`, and for the orchestrator's own steps (see
-  `Whittle.Orchestrator`), `:answered` or `:handed`, with `ms`.
+  `Whittle.Orchestrator`), `:answered`, `:handed` or `:composed`, with `ms`.
 
   It's kept by a small process of its own, so whichever process a tool call
   runs in sees the same trail. A task's trail goes when it's `done/1`, and
@@ -58,6 +58,7 @@ defmodule Whittle.Coordinator.Trail do
   defp said(:error), do: "couldn't run"
   defp said(:answered), do: "answered"
   defp said(:handed), do: "handed it on"
+  defp said(:composed), do: "put the answers together"
 
   # Started once it's needed, and not linked, so it outlives whoever started it.
   defp holder do

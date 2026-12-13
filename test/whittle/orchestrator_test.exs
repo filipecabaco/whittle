@@ -103,9 +103,10 @@ defmodule Whittle.OrchestratorTest do
 
   ## The loop
 
-  test "it answers from checked specialists, and notes each step with how long it took", %{task: task} do
+  test "asked for a judgement on what it found, it answers from checked specialists, and notes each step with how long it took",
+       %{task: task} do
     chat = chat([calls([helsinki(), {"timezone", %{"request" => "time in Tokyo"}}]), says("13:30 in Helsinki, 19:30 in Tokyo.")])
-    o = Orchestrator.run("time in Helsinki and Tokyo", ctx(chat: chat, task: task))
+    o = Orchestrator.run("is it late in Helsinki and Tokyo", ctx(chat: chat, task: task))
 
     assert %Orchestrator.Outcome{kind: :answer, text: "13:30 in Helsinki, 19:30 in Tokyo."} = o
     assert_received {:asked, "time in Helsinki", "timezone", ^task}
@@ -121,11 +122,11 @@ defmodule Whittle.OrchestratorTest do
   end
 
   test "what it's sent is what Tools renders, and the conversation is kept in the same shape" do
-    o = Orchestrator.run("time in Helsinki", ctx(chat: chat([calls([helsinki()]), says("13:30.")])))
+    o = Orchestrator.run("is it late in Helsinki", ctx(chat: chat([calls([helsinki()]), says("13:30.")])))
     assert_received {:chat, first, tools, wait}
-    assert %{"messages" => ^first, "tools" => ^tools} = Tools.render("time in Helsinki", specialists: @specialists)
+    assert %{"messages" => ^first, "tools" => ^tools} = Tools.render("is it late in Helsinki", specialists: @specialists)
     assert wait > 0 and wait <= 20_000
-    assert [%{"role" => "system", "content" => system}, %{"role" => "user", "content" => "time in Helsinki"}] = first
+    assert [%{"role" => "system", "content" => system}, %{"role" => "user", "content" => "is it late in Helsinki"}] = first
     assert system == Tools.system()
     assert Enum.map(tools, & &1["function"]["name"]) == ["timezone", "schedule", "memory_search", "hand_to_large"]
 
@@ -192,14 +193,14 @@ defmodule Whittle.OrchestratorTest do
     assert Enum.any?(o.messages, &(&1["role"] == "tool" and &1["content"] == "Not called: request is missing"))
   end
 
-  test "it calls at most four tools, and stops when its time is up" do
-    five = for _ <- 1..5, do: helsinki()
-    o = Orchestrator.run("time", ctx(chat: chat([calls(five)])))
-    assert %{kind: :hand, why: "it asked for more than 4 tools"} = o
-    assert length(o.facts) == 4
+  test "it calls at most six tools, and stops when its time is up" do
+    seven = for _ <- 1..7, do: helsinki()
+    o = Orchestrator.run("should I call", ctx(chat: chat([calls(seven)])))
+    assert %{kind: :hand, why: "it asked for more than 6 tools"} = o
+    assert length(o.facts) == 6
 
     slow = fn _, _ -> tap({:ok, %Result{text: "13:30", by: "timezone", verified: true}}, fn _ -> Process.sleep(30) end) end
-    o = Orchestrator.run("time", ctx(chat: chat([calls([helsinki()])]), answer: slow, budget: 20))
+    o = Orchestrator.run("should I call", ctx(chat: chat([calls([helsinki()])]), answer: slow, budget: 20))
     assert %{kind: :hand, why: "it ran out of time"} = o
     assert [_] = o.facts
   end
@@ -218,6 +219,145 @@ defmodule Whittle.OrchestratorTest do
     assert %{kind: :hand, why: "schedule would change something or go online, which isn't run here"} = o
     assert Orchestrator.note(o) =~ "- schedule (not run: it would change something or go online): "
     assert [%{outcome: :proposed}, %{outcome: :handed}] = o.steps
+  end
+
+  ## Putting the answers together
+
+  # Specialists as they are: timezone works out the time, so it's checked; mac
+  # and bluetooth run the command a tiny model picked, so they aren't; namer is
+  # a model's own words.
+  @kinds %{"timezone" => "cli", "mac" => "cli", "bluetooth" => "cli", "namer" => "text", "schedule" => "cli"}
+  defp several do
+    for {name, kind} <- @kinds,
+        do: %{
+          tool: name,
+          model: name,
+          kind: kind,
+          spec: %{name: name, description: name, inputSchema: %{type: "object", properties: %{request: %{type: "string"}}}}
+        }
+  end
+
+  defp said_by do
+    test = self()
+
+    fn request, ctx ->
+      send(test, {:asked, request, ctx[:model], ctx[:task]})
+
+      case {ctx[:model], request} do
+        {"timezone", _} ->
+          {:ok, %Result{text: "It's 14:02 in Lisbon.", by: "timezone", verified: true}}
+
+        {"mac", "is my laptop going to die soon"} ->
+          {:escalate, [], "The mac model has no command for that. It can show or do: battery, disk."}
+
+        {"mac", _} ->
+          {:ok, %Result{text: "82%, 3:10 left.", by: "mac", verified: false}}
+
+        {"bluetooth", _} ->
+          {:ok, %Result{text: "AirPods Pro: connected\nMX Master: connected", by: "bluetooth"}}
+
+        {"namer", _} ->
+          {:ok, %Result{text: "Cloudy McCloudface", by: "namer"}}
+      end
+    end
+  end
+
+  @three "what time is it in lisbon, how much battery do I have, and what's connected over bluetooth"
+
+  test "when every part was answered and none failed, Whittle puts the answers together itself, with no model after" do
+    calls = [
+      {"timezone", %{"request" => "what time is it in lisbon"}},
+      {"mac", %{"request" => "how much battery is left"}},
+      {"bluetooth", %{"request" => "what's connected over bluetooth"}}
+    ]
+
+    # Asked only once: a second turn would fail the test.
+    o = Orchestrator.run(@three, specialists: several(), answer: said_by(), chat: chat([calls(calls)]))
+
+    assert %{kind: :answer, composed: true, text: text} = o
+
+    assert text ==
+             """
+             What time is it in lisbon:
+               It's 14:02 in Lisbon.
+               (timezone, checked; asked: "what time is it in lisbon")
+
+             How much battery do I have:
+               82%, 3:10 left.
+               (mac, unchecked; asked: "how much battery is left")
+
+             What's connected over bluetooth:
+               AirPods Pro: connected
+               MX Master: connected
+               (bluetooth, unchecked; asked: "what's connected over bluetooth")
+
+             (Put together by Whittle from its specialists' answers, with no model. Checked means a program checked it.)\
+             """
+
+    assert List.last(o.steps).outcome == :composed
+    assert Orchestrator.steps(o) =~ "4. every part was answered, so Whittle put the answers together itself"
+  end
+
+  test "a part asked in the specialist's own words is still the part it answers" do
+    calls = [{"mac", %{"request" => "how much battery is left"}}, {"timezone", %{"request" => "what time is it in lisbon"}}]
+
+    o =
+      Orchestrator.run("is my laptop going to die soon and what time is it in lisbon",
+        specialists: several(),
+        answer: said_by(),
+        chat: chat([calls(calls)])
+      )
+
+    assert %{composed: true, text: "Is my laptop going to die soon:\n  82%" <> _} = o
+  end
+
+  test "it isn't put together when a part wasn't answered, a step failed, it's a model's own unchecked words, or more than facts is asked" do
+    hand = calls([{"hand_to_large", %{"task" => "x"}}])
+
+    run = fn request, calls ->
+      Orchestrator.run(request, specialists: several(), answer: said_by(), chat: chat([calls(calls), hand]))
+    end
+
+    # A part no specialist was asked.
+    assert %{kind: :hand, composed: false} =
+             run.("what time is it in lisbon and what's a good name for my cat", [{"timezone", %{"request" => "time in lisbon"}}])
+
+    # A model's own words, unchecked.
+    assert %{kind: :hand} = run.("name my weather app", [{"namer", %{"request" => "name my weather app"}}])
+    # Writing, reasoning, or a judgement on a fact.
+    for asked <- ["what time is it in lisbon, and write an invite", "why is lisbon an hour behind", "is it late in lisbon"] do
+      assert %{kind: :hand} = run.(asked, [{"timezone", %{"request" => "what time is it in lisbon"}}])
+    end
+
+    # A failure, even with the rest answered.
+    o = run.("is my laptop going to die soon", [{"mac", %{"request" => "is my laptop going to die soon"}}])
+    assert %{kind: :hand} = o
+    assert Enum.any?(o.messages, &(&1["role"] == "tool" and &1["content"] =~ "You may ask it once more, in its own words."))
+  end
+
+  test "a specialist that failed may be asked once more in other words, and one that failed twice isn't asked again" do
+    first = calls([{"mac", %{"request" => "is my laptop going to die soon"}}])
+    again = calls([{"mac", %{"request" => "how much battery is left"}}])
+    o = Orchestrator.run("is my laptop going to die soon", specialists: several(), answer: said_by(), chat: chat([first, again]))
+    assert %{kind: :answer, composed: true, text: "Is my laptop going to die soon:\n  82%, 3:10 left." <> _} = o
+    assert [%{outcome: :error}, %{outcome: :unverified}, %{outcome: :composed}] = o.steps
+
+    o =
+      Orchestrator.run("is my laptop going to die soon",
+        specialists: several(),
+        answer: said_by(),
+        chat: chat([first, first, again, says("82%")])
+      )
+
+    assert %{kind: :hand} = o
+
+    assert [
+             %{outcome: :error},
+             %{outcome: :error},
+             %{outcome: :error, said: "mac failed twice already, so it isn't asked again"} | _
+           ] = o.steps
+
+    assert Enum.count(o.messages, &(&1["role"] == "tool" and &1["content"] =~ "You may ask it once more")) == 1
   end
 
   test "a medium model that can't answer hands it on as it was" do
@@ -346,9 +486,23 @@ defmodule Whittle.OrchestratorTest do
 
     test "its answer is given when everything was checked" do
       Orchestrator.set(true)
-      prompted(acp(ctx(chat: chat([calls([helsinki()]), says("It's 13:30 in Helsinki.")]))), "zz wobble Helsinki")
+      prompted(acp(ctx(chat: chat([calls([helsinki()]), says("It's 13:30 in Helsinki.")]))), "is it late in zz wobble Helsinki")
       refute_received {:large_work, _}
       assert Enum.any?(updates(), &match?(%{"content" => %{"text" => "It's 13:30 in Helsinki."}}, &1))
+    end
+
+    test "what every part was answered with is put together, with no model after the specialists" do
+      Orchestrator.set(true)
+      prompted(acp(ctx(chat: chat([calls([helsinki()])]))), "zz wobble Helsinki")
+      refute_received {:large_work, _}
+      updates = updates()
+
+      assert Enum.any?(updates, fn u ->
+               match?(%{"content" => %{"text" => _}}, u) and u["content"]["text"] =~ "It's 13:30 in Helsinki." and
+                 u["content"]["text"] =~ "Put together by Whittle"
+             end)
+
+      assert Enum.any?(updates, &match?(%{"title" => "Orchestrator: every part was answered" <> _}, &1))
     end
 
     test "off, the large model takes it as before, told nothing more" do
@@ -377,12 +531,16 @@ defmodule Whittle.OrchestratorTest do
 
     test "small_model gives the orchestrator's checked answer, or what was found" do
       Orchestrator.set(true)
-      r = mcp(%{request: "zz wobble Helsinki"}, ctx(chat: chat([calls([helsinki()]), says("13:30 there.")])))
+      r = mcp(%{request: "is it late in zz wobble Helsinki"}, ctx(chat: chat([calls([helsinki()]), says("13:30 there.")])))
       assert %{isError: false, structuredContent: %{model: "orchestrator", answer: "13:30 there.", handed: false}} = r
+
+      r = mcp(%{request: "zz wobble Helsinki"}, ctx(chat: chat([calls([helsinki()])])))
+      assert %{isError: false, structuredContent: %{answer: answer, handed: false, composed: true}} = r
+      assert answer =~ ~s[It's 13:30 in Helsinki.\n  (timezone, checked; asked: "time in Helsinki")]
 
       r =
         mcp(
-          %{request: "zz wobble Helsinki"},
+          %{request: "explain zz wobble Helsinki"},
           ctx(chat: chat([calls([helsinki()]), calls([{"hand_to_large", %{"task" => "x"}}])]))
         )
 
@@ -453,10 +611,19 @@ defmodule Whittle.OrchestratorTest do
       assert system =~ "timezone (checked): "
     end
 
-    test "the orchestrator answers only when everything was checked" do
+    test "the orchestrator answers only when everything was checked, or every part was answered and put together" do
       Orchestrator.set(true)
-      conn = v1("Helsinki time", decide: unsure(), orchestrator: ctx(chat: chat([calls([helsinki()]), says("13:30.")])))
+      chat = chat([calls([helsinki()]), says("13:30.")])
+      conn = v1("is it late in Helsinki", decide: unsure(), orchestrator: ctx(chat: chat))
       assert Plug.Conn.get_resp_header(conn, "x-whittle-model") == ["orchestrator"]
+      refute_received {:large, _}
+
+      # Unchecked, but what a command found, every part answered: put together, as run, ACP and MCP give it.
+      looks = Enum.map(@specialists, &Map.put(&1, :kind, "cli"))
+      unchecked = ctx(chat: chat([calls([helsinki()])]), answer: answers(false), specialists: looks)
+      conn = v1("Helsinki time", decide: unsure(), orchestrator: unchecked)
+      assert Plug.Conn.get_resp_header(conn, "x-whittle-model") == ["orchestrator"]
+      assert conn.resp_body =~ "timezone, unchecked"
       refute_received {:large, _}
     end
 
@@ -500,7 +667,7 @@ defmodule Whittle.OrchestratorTest do
     chat = chat([calls([helsinki()]), calls([{"hand_to_large", %{"task" => "x"}}])])
 
     assert {:ok, "Hello", %{by: "orchestrator"}} =
-             Whittle.MCP.Agent.run(%{"task" => "zz wobble Helsinki", "folder" => work}, io,
+             Whittle.MCP.Agent.run(%{"task" => "explain zz wobble Helsinki", "folder" => work}, io,
                sort: fn _ -> nil end,
                decider: fn _ -> :off end,
                claim: fn _ -> nil end,
@@ -566,5 +733,58 @@ defmodule Whittle.OrchestratorTest do
     TestEnv.models(["timezone"])
     assert Score.compound() != []
     assert Enum.all?(Score.compound(), fn row -> Enum.uniq(row.calls) == ["timezone"] end)
+  end
+
+  # Each specialist as it is: whether a program checks its answer, and its kind.
+  @real %{
+    "timezone" => {true, "cli"},
+    "schedule" => {true, "cli"},
+    "mac" => {false, "cli"},
+    "bluetooth" => {false, "cli"},
+    "docker" => {false, "cli"},
+    "k8s" => {false, "cli"},
+    "namer" => {false, "text"},
+    "emoji" => {true, "text"},
+    "plain" => {true, "text"},
+    "triage" => {true, "text"}
+  }
+
+  test "a medium model that calls what each compound case needs ends as the case says, by Whittle's own rules" do
+    specialists =
+      for {name, {_, kind}} <- @real,
+          do: %{tool: name, model: name, kind: kind, spec: %{name: name, description: name, inputSchema: %{type: "object"}}}
+
+    answer = fn request, ctx ->
+      case {ctx[:model], @real[ctx[:model]]} do
+        {"schedule", _} -> {:ok, %Result{text: "Not run: would add a reminder", by: "schedule", proposal: %{plan: true}}}
+        {model, {checked, _}} -> {:ok, %Result{text: "#{model} says so about #{request}", by: model, verified: checked}}
+      end
+    end
+
+    %{"requests" => rows} = JSON.decode!(File.read!(Path.join(Whittle.Models.priv(), "orchestrator/compound.json")))
+
+    wrong =
+      for %{"request" => request, "calls" => calls, "large" => large} <- rows,
+          parts = Whittle.Asks.clauses(request),
+          asked = calls |> Enum.with_index() |> Enum.map(fn {m, i} -> {m, %{"request" => Enum.at(parts, i) || request}} end),
+          last = if(large, do: calls([{"hand_to_large", %{"task" => request}}]), else: says("From what was found.")),
+          o = Orchestrator.run(request, specialists: specialists, answer: answer, chat: chat([calls(asked), last])),
+          MapSet.new(Score.answered(o.steps)) != MapSet.new(calls) or o.kind == :hand != large,
+          do: request
+
+    assert wrong == []
+  end
+
+  test "only a specialist that answered counts as called when it's scored" do
+    steps = [
+      %{tool: "mac", model: "mac", outcome: :error},
+      %{tool: "mac", model: "mac", outcome: :unverified},
+      %{tool: "bluetooth", model: "bluetooth", outcome: :error},
+      %{tool: "schedule", model: "schedule", outcome: :proposed},
+      %{tool: "hand_to_large", model: nil, outcome: :handed},
+      %{tool: nil, model: nil, outcome: :composed}
+    ]
+
+    assert Score.answered(steps) == ["mac", "schedule"]
   end
 end

@@ -4,8 +4,11 @@ defmodule Whittle.Orchestrator.Data do
   row as `Whittle.Orchestrator.Tools.row/2` makes it. Each is made by running
   `Whittle.Orchestrator.run/2` itself with the medium model's turns written
   here, so a row is exactly what the model is asked with, and ends as the
-  orchestrator's own rules say it must: an answer only when every fact was
-  checked, else `hand_to_large` with what was found.
+  orchestrator's own rules say it must: at its calls, when every part was
+  answered and only facts are asked, as Whittle then puts the answers
+  together itself (`Whittle.Orchestrator.compose/2`) and the medium model
+  isn't asked again; its answer when every fact was checked; else
+  `hand_to_large` with what was found.
 
   The rows:
 
@@ -19,6 +22,11 @@ defmodule Whittle.Orchestrator.Data do
       one request, joined as people join them ("and", "also", ", ", "plus",
       "then"), some in casual words (`casual/0`), so every specialist a
       request needs is called before it's answered or handed on
+
+  Each specialist is asked in its own words where Whittle knows them: an
+  everyday way to ask it is taught as the same ask in its words, and so is
+  any request it fails on when those words are known, once the specialist
+  answers them (`asks/2`).
     * none: the decider's requests for none, and a model's examples that say
       none, handed straight to the large model
     * worded: other ways to say a single, written by the large model. One is
@@ -54,31 +62,51 @@ defmodule Whittle.Orchestrator.Data do
   # How people join two asks of different specialists.
   @mixed_joins [" and ", ", and ", " also ", ", also ", ", ", " plus ", ", plus ", " then ", ", then ", "? also, ", "? and "]
 
-  # Everyday ways to ask a specialist, by model, that its own examples don't say.
-  # Used only for the specialists offered, and only as the others are: each is
-  # asked of its specialist, and what it really said is what's taught.
+  # Everyday ways to ask a specialist, by model, that its own examples don't say,
+  # each with the same ask in the specialist's own words, as its examples put it.
+  # Used only for the specialists offered: each is asked of its specialist both
+  # ways, and the orchestrator is taught to ask in the specialist's words when
+  # the specialist answers them (see `asks/2`), with what it really said.
   @casual %{
     "mac" => [
-      "is my laptop going to die soon",
-      "how long till my battery dies",
-      "am i about to run out of battery",
-      "is my mac running hot",
-      "how much disk space have i got left",
-      "is my laptop plugged in"
+      {"is my laptop going to die soon", "how much battery is left"},
+      {"how long till my battery dies", "how much charge is left"},
+      {"am i about to run out of battery", "battery level"},
+      {"is my mac running hot", "is my processor busy"},
+      {"how much disk space have i got left", "how much disk space do I have"},
+      {"is my laptop plugged in", "how much battery is left"}
     ],
     "timezone" => [
-      "is it late in tokyo",
-      "what's the time over in new york",
-      "is anyone awake in sydney right now",
-      "is it morning in lima yet"
+      {"is it late in tokyo", "what time is it in tokyo"},
+      {"what's the time over in new york", "what time is it in new york"},
+      {"is anyone awake in sydney right now", "what time is it in sydney"},
+      {"is it morning in lima yet", "what time is it in lima"}
     ],
-    "bluetooth" => ["are my airpods dying", "is my mouse running low", "how much juice do my headphones have"],
-    "docker" => ["is postgres still up in docker", "any containers stopped", "what containers have i got going"],
-    "k8s" => ["anything broken in the cluster", "are my pods ok"],
-    "schedule" => ["nudge me in an hour to stretch", "ping me tomorrow morning about the invoice"]
+    "bluetooth" => [
+      {"are my airpods dying", "how charged are my airpods"},
+      {"is my mouse running low", "does my mouse need charging"},
+      {"how much juice do my headphones have", "how charged are my headphones"}
+    ],
+    "docker" => [
+      {"is postgres still up in docker", "what containers are up"},
+      {"any containers stopped", "show me stopped containers as well"},
+      {"what containers have i got going", "what containers are up"}
+    ],
+    "k8s" => [
+      {"anything broken in the cluster", "what's crashing in the cluster"},
+      {"are my pods ok", "list the pods"}
+    ],
+    "schedule" => [
+      {"nudge me in an hour to stretch", "remind me to stretch in an hour"},
+      {"ping me tomorrow morning about the invoice", "remind me tomorrow at 9am about the invoice"}
+    ]
   }
 
-  @doc "Everyday ways to ask each specialist, by model, taught as its own requests are."
+  @doc """
+  Everyday ways to ask each specialist, by model, each as `{casual, own}`:
+  the same ask in the specialist's own words. Taught as its own requests are,
+  with the orchestrator asking in `own` when the specialist answers it.
+  """
   def casual, do: @casual
 
   @doc """
@@ -99,10 +127,10 @@ defmodule Whittle.Orchestrator.Data do
     plan = plan(specialists, held, opts)
 
     say.("Asking each specialist its #{length(plan.singles)} requests, as the orchestrator would…")
-    ran = run(plan.singles, opts, say)
+    ran = run(plan.singles ++ own(plan.singles), opts, say)
 
     {worded, ran} = worded(plan.singles, ran, Keyword.put(opts, :held, held), say)
-    singles = plan.singles ++ worded
+    singles = asks(plan.singles ++ worded, ran)
 
     convos =
       Enum.map(singles, &{:single, &1.text, [&1], false}) ++
@@ -112,9 +140,9 @@ defmodule Whittle.Orchestrator.Data do
 
     rows =
       for {kind, request, calls, large} <- convos,
-          row = conversation(request, calls, large, ran, specialists),
+          {row, composed} <- [conversation(request, calls, large, ran, specialists, with: :composed)],
           row != nil,
-          do: %{row: row, kind: kind, valid: valid?(request)}
+          do: %{row: row, kind: kind, valid: valid?(request), composed: composed}
 
     clean!(rows, held)
     {:ok, %{rows: rows, counts: counts(rows, convos)}}
@@ -122,8 +150,9 @@ defmodule Whittle.Orchestrator.Data do
 
   @doc """
   What would be asked, before anything is: each single as `%{text, model,
-  tool}`, with the everyday ways to ask each (`:casual`), and the requests
-  for none. Nothing in `held` is in either.
+  tool}`, with the everyday ways to ask each (`:casual`), each also with
+  `own`, the same ask in the specialist's words, and the requests for none.
+  Nothing in `held` is in either, nor is any `own`.
   """
   def plan(specialists, held, opts \\ []) do
     tools = Map.new(specialists, &{&1.model, &1.tool})
@@ -167,14 +196,42 @@ defmodule Whittle.Orchestrator.Data do
   defp casual(singles, tools, held, casual) do
     seen = MapSet.new(singles, &Generate.normal(&1.text))
 
-    for {model, texts} <- Enum.sort(casual),
+    for {model, said} <- Enum.sort(casual),
         tool = tools[model],
         tool != nil,
-        text <- Enum.map(texts, &tidy/1),
+        {text, own} <- Enum.map(said, &pair/1),
         Generate.normal(text) not in seen,
         taught?(text, held),
         uniq: true,
-        do: %{text: text, model: model, tool: tool}
+        do: %{text: text, model: model, tool: tool, casual: true, own: if(own && taught?(own, held), do: own)}
+  end
+
+  defp pair({text, own}), do: {tidy(text), tidy(own)}
+  defp pair(text), do: {tidy(text), nil}
+
+  # The same asks in each specialist's own words, to be asked too.
+  defp own(singles), do: for(%{own: own} = s when is_binary(own) <- singles, do: %{s | text: own})
+
+  @doc """
+  Each single with `ask`, what the orchestrator is taught to ask its
+  specialist: the request as it was said, or the same ask in the
+  specialist's own words (`own`) when the specialist answers that, and
+  either the request was an everyday way to say it, or the specialist
+  failed on it. Which it is is decided from what the specialist really
+  said, in `ran`, never by a model.
+  """
+  def asks(singles, ran) do
+    for s <- singles do
+      own = s[:own]
+      answered? = &match?({:ok, %Result{}}, ran[{s.model, &1}])
+
+      ask =
+        if is_binary(own) and answered?.(own) and (s[:casual] == true or not answered?.(s.text)),
+          do: own,
+          else: s.text
+
+      Map.put(s, :ask, ask)
+    end
   end
 
   @doc "A model's own requests: its examples (but those for none), route examples, requests and tests.json."
@@ -419,33 +476,39 @@ defmodule Whittle.Orchestrator.Data do
   ## One conversation
 
   @doc """
-  The row for `request`, with `calls` (`%{text, model, tool}` each) asked of
-  their specialists, all at once, as the orchestrator does. `large` says a part
-  is the large model's. Made by running the orchestrator, with what each
+  The row for `request`, with `calls` (`%{text, model, tool}` each, and
+  `ask`, what the specialist is asked, if not `text`) asked of their
+  specialists, all at once, as the orchestrator does. `large` says a part is
+  the large model's. Made by running the orchestrator, with what each
   specialist said in `ran`, by model and request. Nil when it doesn't end as
-  its rules say it should.
+  its rules say it should. With `with: :composed` in `opts`, it's
+  `{row, composed}`: whether Whittle put the answer together itself, so the
+  row ends at the medium model's calls.
   """
-  def conversation(request, calls, large, ran, specialists) do
-    results = Enum.map(calls, &ran[{&1.model, &1.text}])
+  def conversation(request, calls, large, ran, specialists, opts \\ []) do
+    calls = Enum.map(calls, &Map.put_new(&1, :ask, &1.text))
+    results = Enum.map(calls, &ran[{&1.model, &1.ask}])
+    expected = if Enum.any?(results, &is_nil/1), do: nil, else: expected(request, calls, results, large, specialists)
+    row = if expected, do: conversed(request, calls, results, expected, ran, specialists)
+    if opts[:with] == :composed, do: {row, expected == :composed}, else: row
+  end
 
-    if Enum.any?(results, &is_nil/1) do
-      nil
-    else
-      first = fn _ -> said(Enum.map(calls, &{&1.tool, %{"request" => &1.text}})) end
-      last = fn messages -> final(request, results, large, messages) end
-      replies = if(calls == [], do: [fn _ -> hand(request, []) end], else: [first, last])
+  defp conversed(request, calls, results, expected, ran, specialists) do
+    first = fn _ -> said(Enum.map(calls, &{&1.tool, %{"request" => &1.ask}})) end
+    last = fn messages -> final(request, results, expected, messages) end
+    replies = if(calls == [], do: [fn _ -> hand(request, []) end], else: [first, last])
 
-      outcome =
-        Orchestrator.run(request,
-          specialists: specialists,
-          chat: scripted(replies),
-          answer: fn text, ctx -> ran[{ctx[:model], text}] end,
-          memory: fn _ -> {:error, "memory isn't taught"} end,
-          budget: 3_600_000
-        )
+    outcome =
+      Orchestrator.run(request,
+        specialists: specialists,
+        chat: scripted(replies),
+        answer: fn text, ctx -> ran[{ctx[:model], text}] end,
+        memory: fn _ -> {:error, "memory isn't taught"} end,
+        budget: 3_600_000
+      )
 
-      if outcome.kind == expected(results, large), do: Tools.row(ended(outcome.messages), outcome.tools)
-    end
+    ended = if outcome.composed, do: :composed, else: outcome.kind
+    if ended == expected, do: Tools.row(ended(outcome.messages), outcome.tools)
   end
 
   # The medium model's turns, each given what it's been sent so far.
@@ -463,17 +526,41 @@ defmodule Whittle.Orchestrator.Data do
     end
   end
 
-  # What the orchestrator ends with: an answer only when every part was checked.
-  defp expected(results, large) do
-    if not large and results != [] and Enum.all?(results, &checked?/1), do: :answer, else: :hand
+  # What the orchestrator ends with, as its rules say: put together by Whittle
+  # when every part was answered and only facts are asked for (see
+  # `Orchestrator.compose/2`), the medium model's answer when every part was
+  # checked, and otherwise handed on.
+  defp expected(request, calls, results, large, specialists) do
+    cond do
+      large or results == [] -> :hand
+      not Enum.all?(results, &match?({:ok, %Result{proposal: nil}}, &1)) -> :hand
+      Orchestrator.compose(request, facts(calls, results, specialists)) -> :composed
+      Enum.all?(results, &checked?/1) -> :answer
+      true -> :hand
+    end
+  end
+
+  defp facts(calls, results, specialists) do
+    looks = for sp <- specialists, Orchestrator.looks?(sp), into: MapSet.new(), do: sp.tool
+
+    for {c, {:ok, r}} <- Enum.zip(calls, results) do
+      %{
+        model: r.by || c.model,
+        request: c.ask,
+        text: r.text,
+        verified: r.verified == true,
+        kind: :specialist,
+        looked: c.tool in looks
+      }
+    end
   end
 
   defp checked?({:ok, %Result{proposal: nil, verified: true}}), do: true
   defp checked?(_), do: false
 
   # Its last turn: the answer, from what was checked, or the task and what was found for the large model.
-  defp final(request, results, large, messages) do
-    if expected(results, large) == :answer do
+  defp final(request, results, expected, messages) do
+    if expected == :answer do
       {:ok, %{text: Enum.map_join(results, " ", fn {:ok, r} -> String.trim(r.text) end), calls: []}}
     else
       facts = for %{"role" => "tool", "content" => c} <- messages, not String.starts_with?(c, ["Failed: ", "Not called: "]), do: c
@@ -502,6 +589,7 @@ defmodule Whittle.Orchestrator.Data do
       "mixed" => by[:mixed] || 0,
       "none" => by[:none] || 0,
       "answered" => Enum.count(rows, &(List.last(&1.row["messages"])["tool_calls"] == nil)),
+      "composed" => Enum.count(rows, &(&1[:composed] == true)),
       "valid" => Enum.count(rows, & &1.valid),
       "dropped" => length(convos) - length(rows)
     }

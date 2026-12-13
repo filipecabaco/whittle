@@ -8,7 +8,9 @@ defmodule Whittle.Orchestrator.Tools do
   The tools:
 
     * one for each small model another model may ask (`Whittle.MCP.model_tools/0`),
-      which only looks: `request`, and `data` for those that take it
+      which only looks: `request`, and `data` for those that take it. Each is
+      described by what it's for and the examples it's asked with, so it's
+      asked in its own words
     * `memory_search`, what agents on this Mac remembered
     * `hand_to_large`, the task for the large model, with the facts found
 
@@ -18,7 +20,8 @@ defmodule Whittle.Orchestrator.Tools do
 
   @system """
   You are Whittle's orchestrator, on this Mac. Each specialist tool is a small model that looks one thing up and says whether a program checked its answer.
-  Call a specialist for each part of the request it fits, at most 4 calls in all. A request may ask several things: call every specialist it needs before you answer or hand over. memory_search finds what agents here remembered.
+  Call a specialist for each part of the request it fits, at most 6 calls in all. A request may ask several things: call every specialist it needs before you answer or hand over. memory_search finds what agents here remembered.
+  Ask each specialist in its own words, as its examples put them: "how much battery is left", not "is my laptop going to die soon". If one fails, you may ask it once more in other words.
   If a part needs writing, reasoning or code, no specialist fits, or a result failed or wasn't checked, call hand_to_large with the task and the facts you found.
   Answer yourself, in a sentence or two, only from checked results that cover the whole request.\
   """
@@ -51,18 +54,27 @@ defmodule Whittle.Orchestrator.Tools do
   @doc "The schema each tool's arguments are checked against, by name."
   def schemas(tools), do: Map.new(tools, &{&1["function"]["name"], &1["function"]["parameters"]})
 
-  defp specialist(%{tool: tool, spec: spec}) do
+  defp specialist(%{tool: tool, spec: spec} = s) do
     schema = spec[:inputSchema] || spec["inputSchema"] || %{}
     data? = is_map_key(schema[:properties] || %{}, :data) or is_map_key(schema["properties"] || %{}, "data")
 
     properties =
-      %{"request" => %{"type" => "string", "maxLength" => @most_request, "description" => "What to ask it, in plain words."}}
+      %{
+        "request" => %{
+          "type" => "string",
+          "maxLength" => @most_request,
+          "description" => "What to ask it, worded as its examples are."
+        }
+      }
       |> Map.merge(if data?, do: %{"data" => %{"type" => "string", "description" => "What it's about, such as JSON."}}, else: %{})
 
     required = Enum.map(schema[:required] || schema["required"] || ["request"], &to_string/1)
 
-    function(tool, short(spec[:description] || spec["description"] || tool), properties, required)
+    function(tool, described(s), properties, required)
   end
+
+  # What it's for and how it's asked, with its examples: not the rest of what an agent's told of it.
+  defp described(%{spec: spec} = s), do: short(s[:brief] || spec[:description] || spec["description"] || s.tool)
 
   defp memory do
     function(
