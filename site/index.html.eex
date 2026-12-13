@@ -145,7 +145,7 @@
                 <%= for m <- g.models do %>
                 <tr>
                   <th scope="row"><code><%= Site.h(m.name) %></code></th>
-                  <td class="needs"><%= Site.needs(m.needs) %></td>
+                  <td class="needs"><%= Site.needs(m) %></td>
                   <td class="about"><%= Site.h(Site.sentence(m.about)) %></td>
                 </tr>
                 <% end %>

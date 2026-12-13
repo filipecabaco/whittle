@@ -197,7 +197,7 @@ html.js .take[hidden] { display: grid; visibility: hidden; }
 .group h3 { font-size: 1rem; padding-bottom: 10px; border-bottom: 3px solid var(--ink); }
 .tally table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: var(--t-small); }
 .tally .c-name { width: 11rem; }
-.tally .c-needs { width: 9rem; }
+.tally .c-needs { width: 11rem; }
 .tally th, .tally td { padding: 11px 10px 11px 0; border-bottom: 1px solid var(--grain); text-align: left; vertical-align: baseline; }
 .tally tbody th { font-weight: 400; white-space: nowrap; }
 .needs { white-space: nowrap; color: var(--ink-2); }

@@ -249,7 +249,14 @@ defmodule Whittle.Decide do
       list =
         for m <- models,
             group(m) == group,
-            do: %{name: m["name"], about: m["about"], kind: m["kind"], needs: needs(m), score: score(m)}
+            do: %{
+              name: m["name"],
+              about: m["about"],
+              kind: m["kind"],
+              needs: needs(m),
+              reads: Map.has_key?(m, "reads"),
+              score: score(m)
+            }
 
       %{
         group: group,

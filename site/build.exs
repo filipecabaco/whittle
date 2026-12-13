@@ -17,8 +17,12 @@ defmodule Site do
   def h(nil), do: ""
   def h(text), do: text |> to_string() |> Plug.HTML.html_escape()
 
+  # Rules answer most of what it's asked, and a tiny model, taught on this Mac
+  # with whittle train, reads the rest.
+  def needs(%{needs: "none", reads: true}), do: "Tiny, once taught"
+  def needs(%{needs: needs}), do: needs(needs)
   def needs("none"), do: "No model"
-  def needs(size), do: String.capitalize(size)
+  def needs(size) when is_binary(size), do: String.capitalize(size)
 
   # Some models say what they're for in lower case. The page starts each with a capital.
   def sentence(nil), do: ""
