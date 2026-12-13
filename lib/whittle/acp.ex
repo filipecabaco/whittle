@@ -267,6 +267,9 @@ defmodule Whittle.ACP do
 
   # What the app can do for its agent says which tools the large model has.
   defp request("initialize", params, id, s) do
+    # Who's asking, for `whittle stats`.
+    with %{"name" => name} <- params["clientInfo"], do: Whittle.Stats.client(name)
+
     result(s, id, %{
       protocolVersion: @version,
       agentInfo: %{name: "whittle", title: "Whittle", version: to_string(Application.spec(:whittle, :vsn))},
@@ -370,6 +373,15 @@ defmodule Whittle.ACP do
 
     result(s, id, %{})
     %{s | sessions: Map.delete(s.sessions, params["sessionId"])}
+  end
+
+  # What the person said of an answer, as `whittle good` and `whittle bad` take it:
+  # `{"request": ID, "good": true, "note": "..."}`, the last this Whittle answered without a request.
+  defp request("_whittle/feedback", params, id, s) when is_map(params) do
+    case Whittle.Stats.feedback_json(params, last: :here) do
+      {:ok, said} -> result(s, id, %{noted: true, said: said})
+      {:error, why} -> error(s, id, -32602, why)
+    end
   end
 
   defp request(method, _, id, s), do: error(s, id, -32601, "Whittle doesn't do #{String.slice(method, 0, 60)}.")

@@ -45,6 +45,7 @@ defmodule Whittle.Reads.Train do
         Adapter.save_meta(folder, meta)
         gate(kit, tests, folder, meta, before, read, say)
       end
+      |> tap(&noted(kit, &1))
     end
   end
 
@@ -82,6 +83,20 @@ defmodule Whittle.Reads.Train do
        rows: after_["rows"]
      }}
   end
+
+  # For `whittle stats`: each teaching, kept (switched on) or not, or why it stopped.
+  defp noted(kit, {:ok, %{taught: t, score: score, on: on}}) do
+    Whittle.Stats.training("tiny #{kit["name"]}",
+      steps: t["steps"],
+      minutes: t["seconds"] && Float.round(t["seconds"] / 60, 1),
+      peak_gb: t["peak_gb"],
+      scores: score,
+      kept: on
+    )
+  end
+
+  defp noted(kit, {:error, why}), do: Whittle.Stats.training("tiny #{kit["name"]}", kept: false, error: why)
+  defp noted(_, _), do: :ok
 
   defp trainable(kit, tests) do
     cond do

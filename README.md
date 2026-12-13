@@ -166,6 +166,12 @@ Each time a text model or writer answers, Whittle notes on this Mac which size a
 
 Only words change, kept in `~/.whittle/tuned`, never a model's checks. Nothing is trained, and nothing changes unless you say yes. `whittle retro undo NAME` puts one back, and `whittle retro clear` forgets what was noted.
 
+### Stats
+
+Whittle also keeps what it does in `~/.whittle/whittle.db`, apart from memory and only for you: each request, however it came (`whittle run`, ACP, MCP, `/v1` or `/ask`), with who asked, the request with keys and tokens hidden, the model and size, what decided it, how it came out (answered, composed, handed on, missed or failed), whether a program checked it, how long it took, and each step; the model servers started, used again and stopped; and each teaching (`whittle decider teach`, `whittle train`, `whittle orchestrator teach`, `whittle retro NAME`), with its steps, minutes, peak memory, scores and whether it was kept. It's noted where requests are decided and answered, and written a moment later by one process, so it never slows an answer; what can't be written is dropped, never said. Several Whittles write to it at once, each waiting its turn. What `asked.jsonl` and `missed.jsonl` held before is imported once; the files stay.
+
+`whittle stats` shows the last 7 days (`--days N`, one `MODEL`, or `--json`): how many each model took, how they came out, median and 90th percentile times, small against large, the busiest hours, what was missed or failed by the model that might take it, the model servers loaded, teaching, and the latest requests with their steps. `whittle good` and `whittle bad` say how the last answer from this terminal went, or one by its number, with a note; an editor sends the same over ACP as `_whittle/feedback`, `{"request": ID, "good": true, "note": "..."}`. It's kept 90 days (`whittle stats keep DAYS`), `whittle stats forget` wipes it, `whittle stats off` keeps nothing more, and `whittle check` says which, how big it is and how many requests it has.
+
 ## Making models
 
 - `whittle make "answer questions about our releases"` has the large model build one. Any other model or agent can too: `whittle make --brief` prints what to ask it, and `whittle make --draft FILE` checks and scores what it wrote. Either way it's only added if you say so, and nothing is trained.

@@ -41,7 +41,7 @@ defmodule Whittle.Preflight do
         )
         | optional: true
       }
-    ] ++ [loaded(), serving(), specialists(), orchestrator(), decider(), memory(), mcp_web()] ++ labs() ++ readers()
+    ] ++ [loaded(), serving(), specialists(), orchestrator(), decider(), memory(), stats(), mcp_web()] ++ labs() ++ readers()
   end
 
   # Whether agents using whittle mcp may fetch web pages. Off until the person turns it on.
@@ -116,6 +116,30 @@ defmodule Whittle.Preflight do
         else: {false, missing(:memory, "Words only. The embedding model isn't downloaded")}
 
     %{part(:memory, "Memory's meaning search", ok, detail, "whittle setup memory") | optional: true}
+  end
+
+  # What `whittle stats` keeps: whether it's on, how big it is, and how many requests.
+  defp stats do
+    s = Whittle.Stats.settings()
+
+    kept =
+      case Whittle.Stats.Query.size() do
+        %{bytes: 0} -> "nothing kept yet"
+        %{bytes: b, requests: n} -> "#{n} requests, #{Float.round(b / 1_048_576, 1)} MB, kept #{s.days} days"
+      end
+
+    {detail, next} =
+      if s.on,
+        do: {"On: #{kept}", "whittle stats off, to stop it"},
+        else: {"Off: #{kept}. Turn it on with: whittle stats on", nil}
+
+    %{part(:stats, "Stats (whittle stats)", true, detail, next) | optional: true}
+  rescue
+    e ->
+      %{
+        part(:stats, "Stats (whittle stats)", false, "Can't be read: #{Exception.message(e)}", "whittle stats forget")
+        | optional: true
+      }
   end
 
   # What decides which helper a request is for, when the rules don't.

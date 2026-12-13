@@ -89,7 +89,10 @@ defmodule Whittle.MCP do
     # Whether the client can put a question to its person.
     Process.put({__MODULE__, :elicit}, is_map(params["capabilities"]) and is_map(params["capabilities"]["elicitation"]))
     # Who's asking, so what it remembers says so.
-    with %{"name" => name} when is_binary(name) <- params["clientInfo"], do: Process.put({__MODULE__, :client}, name)
+    with %{"name" => name} when is_binary(name) <- params["clientInfo"] do
+      Process.put({__MODULE__, :client}, name)
+      Whittle.Stats.client(name)
+    end
 
     %{
       protocolVersion: if(params["protocolVersion"] in @versions, do: params["protocolVersion"], else: hd(@versions)),
@@ -489,24 +492,9 @@ defmodule Whittle.MCP do
     right("#{d.model || "none"}: #{d.why}", Map.from_struct(d))
   end
 
-  defp call("small_model", %{"request" => request} = a, {_, ctx} = io) when is_binary(request) do
+  defp call("small_model", %{"request" => request} = a, io) when is_binary(request) do
     model = if is_binary(a["model"]), do: a["model"]
-
-    # With the orchestrator on, what Whittle isn't sure of is looked into by several (see `Whittle.Orchestrator`).
-    cond do
-      model != nil ->
-        answered(request, model, a["data"], io)
-
-      not Orchestrator.on?() ->
-        # What else it asks, that the model picked doesn't take, is said, never dropped.
-        d = pick(request, ctx)
-        answered(request, d.model, a["data"], io, Whittle.Asks.note(d.also))
-
-      true ->
-        d = pick(request, ctx)
-        data = if is_binary(a["data"]), do: a["data"]
-        if Orchestrator.sure?(d), do: answered(request, d.model, data, io), else: orchestrated(request, data, ctx)
-    end
+    noted(request, model, fn -> small_model(request, model, a, io) end)
   end
 
   defp call("web_fetch", args, _) do
@@ -523,8 +511,35 @@ defmodule Whittle.MCP do
   defp call(name, args, io) do
     case {Enum.find(model_tools(), &(&1.tool == name)), args["request"]} do
       {nil, _} -> {:error, -32602, "Whittle has no tool called that."}
-      {t, request} when is_binary(request) -> answered(request, t.model, args["data"], io)
+      {t, request} when is_binary(request) -> noted(request, t.model, fn -> answered(request, t.model, args["data"], io) end)
       _ -> wrong("Say what's wanted, in request.")
+    end
+  end
+
+  # One request, with what was decided and what answered it (see `Whittle.Stats`).
+  defp noted(request, model, fun), do: Whittle.Stats.request(:mcp, request, [model: model, outcome: &said/1], fun)
+
+  defp said(%{isError: false, structuredContent: %{model: model} = s}),
+    do: %{outcome: "answered", model: model, size: s[:needs], verified: s[:verified]}
+
+  defp said(%{isError: true, content: [%{text: why} | _]}), do: {:error, why}
+  defp said(_), do: nil
+
+  defp small_model(request, model, a, {_, ctx} = io) do
+    # With the orchestrator on, what Whittle isn't sure of is looked into by several (see `Whittle.Orchestrator`).
+    cond do
+      model != nil ->
+        answered(request, model, a["data"], io)
+
+      not Orchestrator.on?() ->
+        # What else it asks, that the model picked doesn't take, is said, never dropped.
+        d = pick(request, ctx)
+        answered(request, d.model, a["data"], io, Whittle.Asks.note(d.also))
+
+      true ->
+        d = pick(request, ctx)
+        data = if is_binary(a["data"]), do: a["data"]
+        if Orchestrator.sure?(d), do: answered(request, d.model, data, io), else: orchestrated(request, data, ctx)
     end
   end
 

@@ -144,10 +144,11 @@ defmodule Whittle.Orchestrator.Teach do
           }
 
           Models.write_json(Path.join(new, "whittle.json"), meta)
-          gate(new, meta, opts, say)
+          tap(gate(new, meta, opts, say), fn _ -> noted(last()) end)
 
         {:error, why} ->
           File.rm_rf(new)
+          Whittle.Stats.training("orchestrator", kept: false, error: why)
           {:error, "Teaching it stopped: #{why}. Nothing changed."}
       end
     end
@@ -347,6 +348,19 @@ defmodule Whittle.Orchestrator.Teach do
     Models.write_json(last_file(), record)
     {:ok, settle(from, record, opts) |> then(&(said(record) <> "\n" <> &1))}
   end
+
+  # For `whittle stats`: what the worker said of teaching it, and how it scored.
+  defp noted(%{"taught" => t} = record) do
+    Whittle.Stats.training("orchestrator",
+      steps: t["steps"],
+      minutes: t["seconds"] && Float.round(t["seconds"] / 60, 1),
+      peak_gb: t["peak_gb"],
+      scores: record["scores"],
+      kept: record["passed"] == true
+    )
+  end
+
+  defp noted(_), do: :ok
 
   defp orchestrate(adapter),
     do: &Orchestrator.run(&1, entry: :run, chat: fn m, t, w -> Server.chat(m, t, w, adapter: adapter) end)

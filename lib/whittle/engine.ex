@@ -481,7 +481,7 @@ defmodule Whittle.Engine do
   loading, and waits for it to go. Its `keep.sh` ends then. Says which
   processes were told to.
   """
-  def halt(port) do
+  def halt(port, reason \\ "stopped by Whittle") do
     table = processes()
     launchers = launched(port, table)
 
@@ -502,7 +502,16 @@ defmodule Whittle.Engine do
       gone?(port, 2_000)
     end
 
+    if servers != [], do: stopped(port, reason)
     servers
+  end
+
+  # For `whittle stats`: which model it was, as engines.json has it.
+  defp stopped(port, reason) do
+    e = Enum.find_value(started(), %{}, fn {_, e} -> if port(e) == port, do: e end)
+    Whittle.Stats.engine(:stop, model: e["model"] || e["name"], kind: e["kind"], port: port, reason: reason)
+  rescue
+    _ -> Whittle.Stats.engine(:stop, port: port, reason: reason)
   end
 
   defp signal(_, []), do: :ok
@@ -525,7 +534,7 @@ defmodule Whittle.Engine do
   @doc "Stops every model server a Whittle of yours keeps. Says which ports they were at."
   def halt_all do
     ports = for %{port: port} <- kept(), do: port
-    Enum.each(ports, &halt/1)
+    Enum.each(ports, &halt(&1, "whittle engine stop"))
     ports
   end
 

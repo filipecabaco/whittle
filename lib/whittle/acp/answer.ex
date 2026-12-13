@@ -197,8 +197,16 @@ defmodule Whittle.ACP.Answer do
     end
   end
 
-  # "/docker which are running" asks one model. Otherwise it's the one decided.
+  # One request, noted with what was decided and what answered it (see `Whittle.Stats`).
   defp ask(words, files, work, main) do
+    Whittle.Stats.request(:acp, words, [], fn ->
+      if d = work[:decision], do: Whittle.Stats.saw(:decision, d)
+      asking(words, files, work, main)
+    end)
+  end
+
+  # "/docker which are running" asks one model. Otherwise it's the one decided.
+  defp asking(words, files, work, main) do
     case Regex.run(~r/\A\/([a-z][a-z0-9-]*)\s*(.*)\z/s, words) do
       [_, name, rest] ->
         cond do
@@ -308,13 +316,17 @@ defmodule Whittle.ACP.Answer do
   defp escalate(work, why, main, facts \\ nil)
 
   defp escalate(%{escalate: {large, big}} = work, why, main, facts) do
+    Whittle.Stats.saw(:handed, why: why)
     tried = Coordinator.summary(work[:task])
     note = "Whittle's small models couldn't answer this, so it's yours. Tried: #{if tried == "", do: why, else: tried}"
     system = Enum.join(List.wrap(big.system) ++ [note] ++ List.wrap(facts), "\n\n")
     large.(%{big | system: system} |> Map.put(:task, work[:task]), main)
   end
 
-  defp escalate(_, why, main, facts), do: say(main, plain(Enum.join([why | List.wrap(facts)], "\n\n")))
+  defp escalate(_, why, main, facts) do
+    Whittle.Stats.saw(:handed, why: why)
+    say(main, plain(Enum.join([why | List.wrap(facts)], "\n\n")))
+  end
 
   defp json?({_, text}), do: match?({:ok, x} when is_list(x) or is_map(x), JSON.decode(text))
 

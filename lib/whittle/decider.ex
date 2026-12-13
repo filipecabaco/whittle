@@ -411,13 +411,20 @@ defmodule Whittle.Decider do
       unsafe = opts[:unsafe] || (&Preflight.unsafe/0)
       train = opts[:train] || (&train(&1, &2, &3, say, unsafe))
 
+      started = System.monotonic_time(:millisecond)
+      minutes = fn -> Float.round((System.monotonic_time(:millisecond) - started) / 60_000, 1) end
+
       with :ok <- train.(Path.join(data, "train.jsonl"), Path.join(data, "eval.jsonl"), new),
            say.("Scoring it, alone and in a cascade, against the medium model…"),
            {:ok, _} = done <- gate(items, offered, new, learned, opts) do
+        record = last() || %{}
+        scores = Map.drop(record, ~w(date fingerprint against passed))
+        Whittle.Stats.training("decider", minutes: minutes.(), scores: scores, kept: record["passed"] == true)
         done
       else
-        {:error, _} = error ->
+        {:error, why} = error ->
           File.rm_rf(new)
+          Whittle.Stats.training("decider", minutes: minutes.(), kept: false, error: why)
           error
       end
     end

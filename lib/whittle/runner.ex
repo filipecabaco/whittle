@@ -117,6 +117,7 @@ defmodule Whittle.Runner do
 
   # Failing to note it shouldn't hide the answer.
   defp missed(request) do
+    Whittle.Stats.saw(:missed, why: "No small model is right for this.")
     Missed.add(request)
 
     case Missed.draft_for(request) do

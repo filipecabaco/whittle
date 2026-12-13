@@ -29,12 +29,16 @@ defmodule Whittle.CLI do
     Share,
     Shell,
     Skills,
+    Stats,
     Teacher,
     Widgets,
     Worker
   }
 
   @settled [:command, :target, :repo, :count]
+
+  # The commands that answer requests, and so note them in `Whittle.Stats`.
+  @answering ~w(run acp mcp serve)
 
   # What retro's own words are for, so a model named like one isn't mistaken for it.
   @retro %{
@@ -83,6 +87,11 @@ defmodule Whittle.CLI do
     whittle memory                what agents on this Mac remembered, newest first (recent EFFORT for one effort)
     whittle memory search WORDS   find memories, even misspelt (--effort NAME, --kind KIND; forget ID drops one)
     whittle acp                   for editors and apps that speak the Agent Client Protocol
+    whittle stats [MODEL]         what Whittle did: requests by model, how each came out and how long it took,
+                                  busiest hours, what was missed, model servers and teaching (--days N, --json)
+    whittle stats off             keep nothing more (on to start again; keep DAYS, 90 at first; forget wipes it)
+    whittle good [ID] [NOTE]      say the last answer from this terminal was good, or one by its number
+    whittle bad [ID] [NOTE]       or that it was bad
 
   Share
     whittle search [WORDS]        find models people have shared
@@ -166,16 +175,19 @@ defmodule Whittle.CLI do
     Whittle.Interrupt.install()
     for app <- [:req, :bandit], do: {:ok, _} = Application.ensure_all_started(app)
     if pwd = System.get_env("PWD"), do: File.cd(pwd)
+    # Only what answers notes requests; teaching and scoring ask models too (see `Whittle.Stats`).
+    unless List.first(argv) in @answering, do: Stats.quiet()
 
     case run(argv) do
-      :ok -> :ok
-      {:ok, message} -> IO.puts(message)
+      :ok -> Stats.flush(2_000)
+      {:ok, message} -> tap(IO.puts(message), fn _ -> Stats.flush(2_000) end)
       {:error, why} -> fail(why)
     end
   end
 
   defp fail(why) do
     IO.puts(:stderr, why)
+    Stats.flush(2_000)
     System.halt(1)
   end
 
@@ -212,13 +224,19 @@ defmodule Whittle.CLI do
       {opts, [request], []} ->
         # Stdin is only read when it's asked for: what starts Whittle may leave it open.
         with {:ok, text} <- given(opts[:file]) do
-          cond do
-            opts[:why] -> why(request, text, opts)
-            # What a command runs on, once it's settled, is only for a model that runs commands.
-            Enum.any?(@settled, &opts[&1]) -> request |> Kit.plan(opts) |> raw(opts) |> doing(opts[:yes], opts[:json])
-            jq = Capabilities.name("jq") -> jq(request, text, jq, opts)
-            true -> running(request, text, opts)
-          end
+          # Noted as one request, whatever answers it (see `Whittle.Stats`). --why only looks.
+          picks = if json?(text), do: Capabilities.name("jq")
+          noted = [model: opts[:model] || picks, stats: opts[:why] != true]
+
+          Stats.request(:run, request, noted, fn ->
+            cond do
+              opts[:why] -> why(request, text, opts)
+              # What a command runs on, once it's settled, is only for a model that runs commands.
+              Enum.any?(@settled, &opts[&1]) -> request |> Kit.plan(opts) |> raw(opts) |> doing(opts[:yes], opts[:json])
+              jq = Capabilities.name("jq") -> jq(request, text, jq, opts)
+              true -> running(request, text, opts)
+            end
+          end)
         end
 
       _ ->
@@ -740,6 +758,35 @@ defmodule Whittle.CLI do
       {:error,
        "Try: whittle orchestrator, orchestrator on, orchestrator off, orchestrator score [--apply], or orchestrator teach [--apply]"}
 
+  defp run(["stats", "off"]), do: Stats.set(false)
+  defp run(["stats", "on"]), do: Stats.set(true)
+  defp run(["stats", "forget"]), do: Stats.forget()
+  defp run(["stats", "keep", days]), do: Stats.keep(days)
+
+  defp run(["stats" | rest]) do
+    case OptionParser.parse(rest, strict: [json: :boolean, days: :integer]) do
+      {opts, args, []} when length(args) <= 1 ->
+        s = Stats.Query.summary(days: max(opts[:days] || 7, 1), model: List.first(args))
+        {:ok, if(opts[:json], do: JSON.encode!(s), else: Stats.Report.said(s))}
+
+      _ ->
+        {:error, "Try: whittle stats [--json] [--days N] [MODEL], or whittle stats off, on, keep DAYS or forget"}
+    end
+  rescue
+    e -> {:error, "Couldn't read Whittle's stats: #{Exception.message(e)}"}
+  end
+
+  # The last request asked from this terminal, unless a number (or an app's ref) says which.
+  defp run([said | rest]) when said in ["good", "bad"] do
+    {request, note} =
+      case rest do
+        [id | more] -> if id =~ ~r/\A(#?\d+|[0-9a-f]{8})\z/, do: {id, Enum.join(more, " ")}, else: {nil, Enum.join(rest, " ")}
+        [] -> {nil, nil}
+      end
+
+    Stats.feedback(request, said == "good", note)
+  end
+
   defp run(["folders"]), do: {:ok, Enum.join(Repos.folders(), "\n")}
 
   defp run(["folders", folder]) do
@@ -919,7 +966,10 @@ defmodule Whittle.CLI do
       for [a, b] <- change["more_examples"] || [], do: IO.puts("  Example: #{a}\n    #{b}")
       IO.puts(Whittle.Retro.said(scores))
 
-      if yes?("Keep it? [y/N] "),
+      keep? = yes?("Keep it? [y/N] ")
+      Stats.training("retro #{name}", scores: scores, kept: keep?)
+
+      if keep?,
         do: with(:ok <- Whittle.Retro.keep(name, change), do: {:ok, "Kept. To put it back: whittle retro undo #{name}"}),
         else: {:ok, "Nothing changed."}
     end
@@ -1170,7 +1220,7 @@ defmodule Whittle.CLI do
   defp looked(request, text, d, opts) do
     with {:ok, data} <- sample(opts[:file], text) do
       Runner.started()
-      o = Orchestrator.run(request, entry: :run, data: data)
+      o = Orchestrator.run(request, entry: :run, data: data, stats: false)
 
       ends =
         cond do

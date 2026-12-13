@@ -32,7 +32,7 @@ defmodule Whittle.Orchestrator do
   The model, its tools and what it's told are in `Whittle.Orchestrator.Tools`,
   and its server in `Whittle.Orchestrator.Server`.
   """
-  alias Whittle.{Asks, Coordinator, MCP, Models}
+  alias Whittle.{Asks, Coordinator, MCP, Models, Stats}
   alias Whittle.Coordinator.{Result, Trail}
   alias Whittle.Orchestrator.{Schema, Server, Tools}
 
@@ -118,6 +118,48 @@ defmodule Whittle.Orchestrator do
       and `:budget`, in ms, for tests
   """
   def run(request, ctx \\ []) do
+    # Noted as a request, or as how the one it's in was answered (see `Whittle.Stats`).
+    via = if ctx[:entry] == :serve, do: :v1, else: ctx[:entry] || :unknown
+    Stats.request(via, request, [stats: ctx[:stats], outcome: &noted/1], fn -> running(request, ctx) end)
+  end
+
+  defp noted(%Outcome{} = o) do
+    %{
+      outcome:
+        cond do
+          o.composed -> "composed"
+          o.kind == :answer -> "answered"
+          true -> "handed"
+        end,
+      model: "orchestrator",
+      size: "medium",
+      verified: o.kind == :answer and o.facts != [] and Enum.all?(o.facts, & &1.verified),
+      why: o.why,
+      steps: Enum.map(o.steps, &noted_step/1)
+    }
+  end
+
+  defp noted(_), do: nil
+
+  defp noted_step(st) do
+    %{
+      kind:
+        case st.tool do
+          nil -> "orchestrator"
+          "hand_to_large" -> "hand"
+          "memory_search" -> "memory"
+          _ -> "specialist"
+        end,
+      model: st.model || if(st.tool in [nil, "hand_to_large"], do: "orchestrator", else: st.tool),
+      size: st[:size] || if(st.tool in [nil, "hand_to_large"], do: "medium"),
+      outcome: st.outcome,
+      checked: st.outcome == :passed,
+      ms: st.ms,
+      error: if(st.outcome == :error, do: st.said)
+    }
+  end
+
+  defp running(request, ctx) do
     specialists = Keyword.get_lazy(ctx, :specialists, &Tools.specialists/0)
     %{"messages" => messages, "tools" => tools} = Tools.render(request, specialists: specialists, data: ctx[:data])
 
@@ -265,7 +307,10 @@ defmodule Whittle.Orchestrator do
 
     if MCP.fits?(request, data) do
       answer = s.ctx[:answer] || (&Coordinator.answer/2)
-      ctx = [task: s.ctx[:task], entry: s.ctx[:entry] || :orchestrator, model: model, data: data] ++ (s.ctx[:coordinator] || [])
+      # Each is a step of this request, not one of its own (see `Whittle.Stats`).
+      ctx =
+        [task: s.ctx[:task], entry: s.ctx[:entry] || :orchestrator, model: model, data: data, stats: false] ++
+          (s.ctx[:coordinator] || [])
 
       case safely(fn -> answer.(request, ctx) end) do
         {:ok, %Result{proposal: nil} = r} ->

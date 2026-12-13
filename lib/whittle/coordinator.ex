@@ -11,7 +11,7 @@ defmodule Whittle.Coordinator do
   hand the request to (an editor's, or the agent asking), a guess like that
   isn't good enough, so those entries go without it.
   """
-  alias Whittle.{Asks, Capabilities, Cleaner, Decide, Kit, Models}
+  alias Whittle.{Asks, Capabilities, Cleaner, Decide, Kit, Models, Stats}
   alias Whittle.Coordinator.{Rungs, Trail}
 
   defmodule Decision do
@@ -70,10 +70,15 @@ defmodule Whittle.Coordinator do
   def decide(request, ctx \\ []) do
     request = String.trim(request)
 
-    case jq(ctx) do
-      nil -> request |> Decide.pick(ctx) |> guessed(request, ctx) |> asks(request, ctx) |> decision()
-      jq -> decision(%{model: jq, why: "It's about JSON, which #{jq} picks from.", source: :rule})
-    end
+    d =
+      case jq(ctx) do
+        nil -> request |> Decide.pick(ctx) |> guessed(request, ctx) |> asks(request, ctx) |> decision()
+        jq -> decision(%{model: jq, why: "It's about JSON, which #{jq} picks from.", source: :rule})
+      end
+
+    # What's decided is noted in the request it's for, if one's open (see `Whittle.Stats`).
+    if ctx[:stats] != false, do: Stats.saw(:decision, d)
+    d
   end
 
   # What else it asks, when what decided it would otherwise settle it.
@@ -144,14 +149,42 @@ defmodule Whittle.Coordinator do
       `Whittle.Models.get/1`, for tests
   """
   def answer(request, ctx \\ []) do
-    if ctx[:task] do
-      answered(request, ctx)
-    else
-      # Without a task, it's one of its own, for this answer only.
-      task = make_ref()
-      tap(answered(request, [task: task] ++ ctx), fn _ -> Trail.done(task) end)
-    end
+    # Noted as a request, or as part of the one it's in (see `Whittle.Stats`):
+    # only what's tried here, not what was tried before for the same task.
+    before = if Stats.recording?(ctx), do: length(Trail.get(ctx[:task])), else: 0
+    via = if ctx[:entry] == :serve, do: :v1, else: ctx[:entry] || :unknown
+    noted = [stats: ctx[:stats], model: ctx[:model], outcome: &noted(&1, before)]
+
+    Stats.request(via, request, noted, fn ->
+      if ctx[:task] do
+        answered(request, ctx)
+      else
+        # Without a task, it's one of its own, for this answer only.
+        task = make_ref()
+        tap(answered(request, [task: task] ++ ctx), fn _ -> Trail.done(task) end)
+      end
+    end)
   end
+
+  defp noted({:ok, %Result{} = r}, before) do
+    %{
+      outcome: "answered",
+      model: r.by,
+      size: r.size && to_string(r.size),
+      source: r.source,
+      verified: r.verified == true,
+      steps: Stats.steps(Enum.drop(r.tried, before))
+    }
+  end
+
+  # Nothing tried: no small model takes it.
+  defp noted({:escalate, tried, why}, before) do
+    tried = Enum.drop(tried, before)
+    %{outcome: if(tried == [], do: "missed", else: "handed"), why: why, steps: Stats.steps(tried)}
+  end
+
+  defp noted({:error, why}, _), do: {:error, why}
+  defp noted(_, _), do: nil
 
   defp answered(request, ctx) do
     d = decided(request, ctx, Trail.failed(ctx[:task]))

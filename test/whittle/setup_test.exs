@@ -262,6 +262,7 @@ defmodule Whittle.SetupTest do
              :orchestrator,
              :decider,
              :memory,
+             :stats,
              :mcp_web
            ]
 

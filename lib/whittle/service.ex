@@ -153,7 +153,8 @@ defmodule Whittle.Service do
   @doc "Asks a Whittle that's already serving."
   def ask(request, opts) do
     body = %{request: request, model: opts[:model], data: opts[:data]}
-    headers = [{"x-whittle-key", key()}]
+    # It's noted by whoever asked, so the Whittle serving doesn't note it again (see `Whittle.Stats`).
+    headers = [{"x-whittle-key", key()}, {"x-whittle-noted", "1"}]
 
     case Req.post("http://127.0.0.1:#{@port}/ask", json: body, headers: headers, retry: false, receive_timeout: 120_000) do
       {:ok, %{status: 200, body: %{"answer" => answer, "model" => model}}} -> {:ok, %{model: model, answer: answer}}
@@ -231,7 +232,12 @@ defmodule Whittle.Service do
   defp route(conn, "POST", ["ask"]) do
     with {:ok, body, conn} <- read_body(conn, length: 200_000),
          {:ok, %{"request" => request} = params} when is_binary(request) <- JSON.decode(body) do
-      case Whittle.Runner.ask(request, model: text(params["model"]), data: text(params["data"])) do
+      model = text(params["model"])
+      noted = [model: model, stats: get_req_header(conn, "x-whittle-noted") == [], outcome: &asked/1]
+
+      case Whittle.Stats.request(:serve, request, noted, fn ->
+             Whittle.Runner.ask(request, model: model, data: text(params["data"]))
+           end) do
         {:ok, result} -> json(conn, 200, result)
         {:error, why} -> json(conn, 422, %{error: why})
       end
@@ -294,7 +300,11 @@ defmodule Whittle.Service do
         failed(conn, 404, "There's no large model called #{String.slice(to_string(name), 0, 40)}. See: whittle large")
 
       true ->
-        case Specialists.answer(asked, conn.private[__MODULE__] || []) do
+        Whittle.Stats.client_here(Whittle.Stats.agent(List.first(get_req_header(conn, "user-agent"))))
+
+        case Whittle.Stats.request(:v1, last_said(asked), [only_seen: true, outcome: &specialists/1], fn ->
+               Specialists.answer(asked, conn.private[__MODULE__] || [])
+             end) do
           {:ok, model, text} ->
             specialist(conn, asked, model, text)
 
@@ -306,6 +316,28 @@ defmodule Whittle.Service do
             asked = Specialists.told(asked, note)
             Lease.hold(Teacher.engine(name), "a /v1 request", fn -> passed(conn, asked, name) end)
         end
+    end
+  end
+
+  # What answered, as the runner says.
+  defp asked({:ok, %{model: model}}), do: %{outcome: "answered", model: model}
+  defp asked(_), do: nil
+
+  # Noted only once Whittle decided something of it: a small model answered, or the large model was asked after all.
+  defp specialists({:ok, model, _}), do: %{outcome: "answered", model: model}
+  defp specialists(_), do: %{outcome: "handed", force: true}
+
+  defp last_said(asked) do
+    case asked["messages"] do
+      [_ | _] = messages ->
+        case List.last(messages)["content"] do
+          text when is_binary(text) -> text
+          parts when is_list(parts) -> Enum.map_join(parts, "\n", &((is_map(&1) && is_binary(&1["text"]) && &1["text"]) || ""))
+          _ -> ""
+        end
+
+      _ ->
+        ""
     end
   end
 

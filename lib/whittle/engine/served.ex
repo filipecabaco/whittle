@@ -58,8 +58,8 @@ defmodule Whittle.Engine.Served do
   end
 
   @doc "Stops it, if a Whittle of yours started it: this one, or another."
-  def stop(engine) do
-    if Engine.start(engine), do: Engine.halt(engine["port"])
+  def stop(engine, reason \\ "stopped by Whittle") do
+    if Engine.start(engine), do: Engine.halt(engine["port"], reason)
     :ok
   end
 
@@ -76,7 +76,13 @@ defmodule Whittle.Engine.Served do
 
   defp used(engine, url) do
     Engine.used(engine["port"])
+    noted(:reuse, engine)
     {:ok, url}
+  end
+
+  # For `whittle stats`: what loaded, and how long it took.
+  defp noted(event, engine, more \\ []) do
+    Whittle.Stats.engine(event, [model: engine["model"] || engine["name"], kind: engine["kind"], port: engine["port"]] ++ more)
   end
 
   # Started on first use, and not tied to whoever asked first.
@@ -104,15 +110,27 @@ defmodule Whittle.Engine.Served do
 
         :theirs ->
           # Ours, if it was started, can't have its port: it's stopped.
-          Engine.halt(port)
+          Engine.halt(port, "something else is at its port")
           {:reply, {:error, taken(url)}, s}
 
         :not_yet ->
           # Loading already, for another Whittle of yours, or starting now.
-          with [] <- Engine.launched(port), {:error, _} = error <- launch(engine) do
-            {:reply, error, s}
+          if Engine.launched(port) == [] do
+            at = now()
+
+            case launch(engine) do
+              {:error, _} = error ->
+                {:reply, error, s}
+
+              _ ->
+                ready = up(engine, url, at + @loading)
+                if match?({:ok, _}, ready), do: noted(:start, engine, load_ms: now() - at)
+                {:reply, ready, s}
+            end
           else
-            _ -> {:reply, up(engine, url, now() + @loading), s}
+            ready = up(engine, url, now() + @loading)
+            if match?({:ok, _}, ready), do: noted(:reuse, engine)
+            {:reply, ready, s}
           end
       end
     else
@@ -134,7 +152,7 @@ defmodule Whittle.Engine.Served do
 
     case Enum.find(others, fn {_, port} -> not idle?(port, now() + busy()) end) do
       nil ->
-        Enum.each(others, fn {_, port} -> Engine.halt(port) end)
+        Enum.each(others, fn {_, port} -> Engine.halt(port, "only one large model runs at a time") end)
 
       {name, _} ->
         {:error,
@@ -208,11 +226,13 @@ defmodule Whittle.Engine.Served do
     port = engine["port"]
 
     case Engine.own(engine) do
+      # What started it says so.
       :ours ->
-        used(engine, url)
+        Engine.used(port)
+        {:ok, url}
 
       :theirs ->
-        Engine.halt(port)
+        Engine.halt(port, "something else is at its port")
         {:error, taken(url)}
 
       :not_yet ->
@@ -221,7 +241,7 @@ defmodule Whittle.Engine.Served do
             {:error, stopped(engine, url)}
 
           now() > until ->
-            Engine.halt(port)
+            Engine.halt(port, "it took too long to start")
             {:error, "The model server took too long to start."}
 
           true ->
