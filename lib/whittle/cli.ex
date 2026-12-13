@@ -1190,6 +1190,9 @@ defmodule Whittle.CLI do
     end
   end
 
+  @large_said "Answer the person's request. They're asking on their own Mac, running macOS, where Whittle runs: " <>
+                "answer for macOS only, never Windows or Linux."
+
   defp large(request, o) do
     note = Orchestrator.note(o)
 
@@ -1199,7 +1202,7 @@ defmodule Whittle.CLI do
          Enum.join(["No small model does all of that, and there's no large model for the rest." | List.wrap(note)], "\n\n")}
 
       true ->
-        system = Enum.join(["Answer the person's request." | List.wrap(note)], "\n\n")
+        system = Enum.join([@large_said | List.wrap(note)], "\n\n")
 
         case Teacher.ask([%{role: "system", content: system}, %{role: "user", content: request}], most: 2000) do
           text when is_binary(text) -> {:ok, String.trim(text)}
@@ -1214,13 +1217,33 @@ defmodule Whittle.CLI do
 
   defp picked_one(request, text, d, opts) do
     name = opts[:model] || (d && d.model)
+    named? = opts[:model] != nil
 
     # A model that runs commands may have one for it. If not, the others are asked.
     case {Models.find(name || ""), commanded(request, name, opts)} do
       {{:ok, %{"kind" => "chain"} = m}, _} -> chained(m, request, text, opts)
       {{:ok, %{"kind" => "tool", "own" => "clean"}}, _} when is_binary(text) -> cleaned(name, text, opts)
       {_, nil} -> answered(request, name, text, Keyword.put(opts, :decision, d))
+      # Picked, not named, and it has no command for it: that's the pick being wrong, so it
+      # moves up, never stops at "no command".
+      {_, {:none, why}} when not named? -> moved_up(request, text, opts, name, why)
       {_, plan} -> plan |> raw(opts) |> doing(opts[:yes], opts[:json])
+    end
+  end
+
+  defp moved_up(request, text, opts, name, why) do
+    cond do
+      Orchestrator.on?() ->
+        unless opts[:json], do: IO.puts(:stderr, "#{name} had no command for it, so the orchestrator took it")
+        orchestrated(request, text, opts)
+
+      Teacher.all() != %{} ->
+        unless opts[:json], do: IO.puts(:stderr, "#{name} had no command for it, so the large model took it")
+        said = large(request, %Orchestrator.Outcome{request: request})
+        if opts[:json], do: with({:ok, a} <- said, do: {:ok, JSON.encode!(%{model: "large", answer: a})}), else: said
+
+      true ->
+        {:error, why}
     end
   end
 
