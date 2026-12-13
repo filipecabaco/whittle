@@ -6,7 +6,7 @@
   <title>Whittle: a harness for local AI, on your Mac</title>
   <meta name="description" content="Whittle is a harness for local AI. Its agents are models of every size, tiny to large, each tuned on your Mac for its own job, and they get better as you use them.">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#F5EEDF" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#F7F6F3" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#17130F" media="(prefers-color-scheme: dark)">
   <link rel="canonical" href="https://filipecabaco.github.io/whittle/">
   <link rel="icon" href="favicon.ico" sizes="32x32">

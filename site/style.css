@@ -16,13 +16,13 @@
 }
 
 :root {
-  --cut: #F5EEDF;      /* fresh-cut face: the reading ground */
-  --wood: #E8D7B0;     /* planed face: bands where the world commits */
-  --raised: #FBF8F1;   /* a panel on wood */
-  --sunk: #EFE5CF;     /* an answer or command, set into a panel */
-  --grain: #D3BF94;    /* hairlines */
+  --cut: #F7F6F3;      /* fresh-cut face: the reading ground */
+  --wood: #ECE9E3;     /* planed face: bands where the world commits */
+  --raised: #FFFFFF;   /* a panel on wood */
+  --sunk: #EFEDE8;     /* an answer or command, set into a panel */
+  --grain: #DEDAD1;    /* hairlines */
   --ink: #1E1B16;      /* carpenter's pencil */
-  --ink-2: #5A5040;
+  --ink-2: #5F5B53;
   --chalk: #1F45E0;    /* the chalk line: the route, links, the one main action */
   --on-chalk: #FFFFFF;
 

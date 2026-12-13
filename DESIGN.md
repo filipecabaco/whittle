@@ -2,13 +2,13 @@
 name: Whittle
 description: Small models for small jobs, on your Mac.
 colors:
-  cut: "#F5EEDF"
-  wood: "#E8D7B0"
-  raised: "#FBF8F1"
-  sunk: "#EFE5CF"
-  grain: "#D3BF94"
+  cut: "#F7F6F3"
+  wood: "#ECE9E3"
+  raised: "#FFFFFF"
+  sunk: "#EFEDE8"
+  grain: "#DEDAD1"
   ink: "#1E1B16"
-  ink-2: "#5A5040"
+  ink-2: "#5F5B53"
   chalk: "#1F45E0"
   on-chalk: "#FFFFFF"
   walnut-cut: "#17130F"
@@ -118,9 +118,9 @@ components:
 
 ## Overview
 
-**Creative North Star: "Whittled basswood"**
+**Creative North Star: "Whittled ash"**
 
-Whittle cuts a job down to the smallest model that can do it. The look does the same: a fresh-cut wood face, carpenter's-pencil graphite, and one chalk-line blue that marks the route a request took. Nothing is rounded, nothing floats on a shadow. Edges are cut square or chamfered at 45°, and depth comes from tone, the way a planed face sits next to a fresh cut.
+Whittle cuts a job down to the smallest model that can do it. The look does the same: a pale ash face, warm grey rather than yellow, carpenter's-pencil graphite, and one chalk-line blue that marks the route a request took. Nothing is rounded, nothing floats on a shadow. Edges are cut square or chamfered at 45°, and depth comes from tone, the way a planed face sits next to a fresh cut.
 
 The page is dense with real things: requests, the model that took them, what it answered, commands you can copy. It shows no scores or figures. Type does the hierarchy work. A condensed, heavy Archivo carries headlines; plain Archivo carries reading; JetBrains Mono is kept for anything you would type or anything a run produced.
 
