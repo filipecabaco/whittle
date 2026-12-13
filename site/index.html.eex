@@ -264,15 +264,8 @@
           <article class="item">
             <div class="item-name"><h3>opencode and pi</h3><p>With Whittle's large models as their model</p></div>
             <div class="item-body">
-              <p><code>whittle attach opencode</code> or <code>whittle attach pi</code> adds Whittle as their model provider, with its large models, and <code>whittle mcp</code> for its tools. It shows what changes and asks first, keeps a copy of the old file, and <code>--remove</code> undoes it. They reach the models through <code>whittle serve</code>, which you keep running; Whittle starts the large model on the first request and keeps it loaded. The key stays in <code>~/.whittle/serve-key</code>: they read it from there.</p>
+              <p><code>whittle attach opencode</code> or <code>whittle attach pi</code> adds Whittle as their model provider, with its large models, and <code>whittle mcp</code> for its tools. It shows what changes and asks first, keeps a copy of the old file, and <code>--remove</code> undoes it. They reach the models through <code>whittle serve</code>, which starts on its own. Whittle decides first: a small model answers what it's sure of, once checked, and the large model takes the rest, started on the first request and kept loaded. The key stays in <code>~/.whittle/serve-key</code>: they read it from there.</p>
               <pre class="code"><button class="copy" type="button" data-copy="whittle attach opencode">Copy</button>whittle attach opencode</pre>
-            </div>
-          </article>
-          <article class="item">
-            <div class="item-name"><h3>Apps</h3><p>Raycast and other apps built on Whittle</p></div>
-            <div class="item-body">
-              <p>They live in a separate project, <a href="https://filipecabaco.github.io/whittle-apps/">whittle-apps</a>, starting with the Raycast extension: Ask Whittle, Run a Command, Missed Requests, Make a Widget and Clean Clipboard, a widget of recent answers, and widgets you fill with <code>whittle widget "battery and disk"</code>. Apps use only Whittle's public side: ACP, MCP, <code>whittle serve</code>, and the <code>whittle</code> command's <code>--json</code> output, which stays stable for them.</p>
-              <pre class="code"><button class="copy" type="button" data-copy="curl -fsSL https://filipecabaco.github.io/whittle-apps/install.sh | sh">Copy</button>curl -fsSL https://filipecabaco.github.io/whittle-apps/install.sh | sh</pre>
             </div>
           </article>
         </div>

@@ -1,12 +1,16 @@
 defmodule Whittle.Service.Specialists do
   @moduledoc """
-  For `whittle serve`'s `/v1/chat/completions`: a small model answers first,
-  when it's sure to be the right one and a program checked what it said. Off
-  until the person runs `whittle serve specialists on`.
+  For `whittle serve`'s `/v1/chat/completions`: Whittle's decision comes
+  first, and a small model answers when it's sure to be the right one and a
+  program checked what it said. On unless the person runs
+  `whittle serve specialists off`.
 
   It's tried only when every one of these holds:
 
-    * the request offers no tools, or says `tool_choice: "none"`
+    * the request is an agent's turn, with or without tools, that doesn't
+      insist on a tool (`tool_choice` "required" or a named one). One with no
+      tools and instructions of its own, such as opencode asking for a
+      conversation's title, is a side job, left for the large model
     * it's the person's first message, after any system ones: a follow-up,
       such as "and in Tokyo?", needs what came before, which a specialist
       doesn't read
@@ -24,7 +28,7 @@ defmodule Whittle.Service.Specialists do
   @sure [:rule, :learned, :laya, :sort]
 
   @doc "Whether a small model may answer first, as the person said with `whittle serve specialists on`."
-  def on?, do: Models.read_json(settings(), %{})["specialists"] == true
+  def on?, do: Models.read_json(settings(), %{})["specialists"] != false
 
   @doc "Turns it on or off."
   def set(on?) do
@@ -36,7 +40,7 @@ defmodule Whittle.Service.Specialists do
   def said do
     if on?(),
       do:
-        "Short requests to whittle serve's /v1 a small model is sure of are answered by it, once checked. To stop that: whittle serve specialists off",
+        "Whittle decides first: short requests to whittle serve's /v1 a small model is sure of are answered by it, once checked, and the rest go to the large model. To stop that: whittle serve specialists off",
       else:
         "whittle serve's /v1 passes every request to the large model. To let a small model answer what it's sure of first: whittle serve specialists on"
   end
@@ -52,7 +56,7 @@ defmodule Whittle.Service.Specialists do
     decide = opts[:decide] || (&Coordinator.decide/2)
     answer = opts[:answer] || (&Coordinator.answer/2)
 
-    with true <- on?() and no_tools?(asked),
+    with true <- on?() and askable?(asked),
          request when is_binary(request) <- last_said(asked["messages"]),
          false <- request == "" or Decide.too_long?(request),
          %{model: name, source: source} = d when is_binary(name) and source in @sure <- decide.(request, entry: :serve),
@@ -68,7 +72,16 @@ defmodule Whittle.Service.Specialists do
     :exit, _ -> :pass
   end
 
-  defp no_tools?(asked), do: asked["tools"] in [nil, []] or asked["tool_choice"] == "none"
+  defp askable?(asked) do
+    tools? = asked["tools"] not in [nil, []]
+    instructed? = Enum.any?(asked["messages"] || [], &(&1["role"] in ["system", "developer"]))
+
+    cond do
+      tools? -> asked["tool_choice"] in [nil, "auto", "none"]
+      instructed? -> false
+      true -> true
+    end
+  end
 
   # What the person said, if it's all they've said so far.
   defp last_said(messages) do

@@ -34,19 +34,20 @@ defmodule Whittle.ServiceSpecialistsTest do
     true
   end
 
-  test "it's off until the person turns it on, and whittle check says which" do
+  test "it's on unless the person turns it off, and whittle check says which" do
+    assert Specialists.on?()
+    assert Preflight.shown(Preflight.parts()) =~ "Small models first in whittle serve: On"
+
+    assert {:ok, off} = CLI.command(["serve", "specialists", "off"])
+    assert off =~ "specialists on"
     refute Specialists.on?()
+    assert CLI.command(["serve", "specialists"]) == {:ok, off}
     assert passed?(ask(said(), decide: sure(), answer: checked()))
     assert Preflight.shown(Preflight.parts()) =~ "Small models first in whittle serve: Off."
 
     assert {:ok, on} = CLI.command(["serve", "specialists", "on"])
     assert on =~ "To stop that"
     assert Specialists.on?()
-    assert CLI.command(["serve", "specialists"]) == {:ok, on}
-    assert Preflight.shown(Preflight.parts()) =~ "Small models first in whittle serve: On"
-
-    assert {:ok, _} = CLI.command(["serve", "specialists", "off"])
-    refute Specialists.on?()
   end
 
   describe "once it's on" do
@@ -93,12 +94,32 @@ defmodule Whittle.ServiceSpecialistsTest do
       refute_received {:large, _, _}
     end
 
-    test "a request with tools goes to the large model, unless it says not to use them" do
+    test "an agent's turn with tools is decided first, unless it insists on a tool" do
       tools = [%{type: "function", function: %{name: "time", parameters: %{}}}]
-      assert passed?(ask(Map.put(said(), :tools, tools), decide: sure(), answer: checked()))
+      system = %{role: "system", content: "You are a coding agent."}
+      turn = %{said() | messages: [system | said().messages]} |> Map.put(:tools, tools)
 
-      conn = ask(said() |> Map.put(:tools, tools) |> Map.put(:tool_choice, "none"), decide: sure(), answer: checked())
+      conn = ask(turn, decide: sure(), answer: checked())
       assert Plug.Conn.get_resp_header(conn, "x-whittle-model") == ["timezone"]
+      refute_received {:large, _, _}
+
+      for choice <- ["auto", "none"] do
+        conn = ask(Map.put(turn, :tool_choice, choice), decide: sure(), answer: checked())
+        assert Plug.Conn.get_resp_header(conn, "x-whittle-model") == ["timezone"]
+      end
+
+      never = fn _, _ -> flunk("nothing was to be answered") end
+      assert passed?(ask(Map.put(turn, :tool_choice, "required"), decide: sure(), answer: never))
+
+      assert passed?(
+               ask(Map.put(turn, :tool_choice, %{type: "function", function: %{name: "time"}}), decide: sure(), answer: never)
+             )
+    end
+
+    test "a side job with its own instructions and no tools, such as a title, goes to the large model" do
+      never = fn _, _ -> flunk("nothing was to be answered") end
+      title = %{model: "whittle", messages: [%{role: "system", content: "Write a short title."} | said().messages]}
+      assert passed?(ask(title, decide: sure(), answer: never))
     end
 
     test "an answer nothing checked, a proposal, or one handed back goes to the large model" do
@@ -142,7 +163,8 @@ defmodule Whittle.ServiceSpecialistsTest do
     test "system messages don't make it a follow-up" do
       first = %{
         model: "whittle",
-        messages: [%{role: "system", content: "be brief"}, %{role: "user", content: "what time is it in Tokyo"}]
+        messages: [%{role: "system", content: "be brief"}, %{role: "user", content: "what time is it in Tokyo"}],
+        tools: [%{type: "function", function: %{name: "read", parameters: %{}}}]
       }
 
       conn = ask(first, decide: sure(), answer: checked())

@@ -1,6 +1,6 @@
 defmodule Whittle.Service do
   @moduledoc """
-  Lets other programs on this Mac, such as the apps in whittle-apps, use the micro models.
+  Lets other programs on this Mac, such as apps built on Whittle, use the micro models.
 
       GET  /models
       POST /ask     {"request": "...", "model": "...", "data": "..."}

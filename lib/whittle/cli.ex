@@ -64,7 +64,7 @@ defmodule Whittle.CLI do
     whittle clean < FILE          hide private things in text
     whittle serve                 let apps and other programs on this Mac use them
     whittle serve stop            stop serving; it starts again when an agent needs it
-    whittle serve specialists on  let a small model answer short /v1 requests it's sure of, once checked (off to stop)
+    whittle serve specialists off stop small models answering /v1 requests they're sure of first (on again with on)
     whittle connect SITE          connect a site in your browser, such as: whittle connect linear
     whittle connect SITE key      the same, with a key you make
     whittle disconnect SITE       sign out of it
@@ -80,7 +80,6 @@ defmodule Whittle.CLI do
     whittle memory                what agents on this Mac remembered, newest first (recent EFFORT for one effort)
     whittle memory search WORDS   find memories, even misspelt (--effort NAME, --kind KIND; forget ID drops one)
     whittle acp                   for editors and apps that speak the Agent Client Protocol
-    Raycast and other apps        are in whittle-apps, a separate project that uses the commands above
 
   Share
     whittle search [WORDS]        find models people have shared

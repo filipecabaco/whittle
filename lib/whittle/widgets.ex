@@ -1,7 +1,7 @@
 defmodule Whittle.Widgets do
   @moduledoc """
   Makes widgets from a request, for apps to show through `whittle widget`. There
-  are four slots, as Raycast shows at most four widgets, and each holds a short
+  are four slots, as apps show at most four widgets, and each holds a short
   description of what to show.
   """
   alias Whittle.{Glance, Kit, Models, Readings, Talk, Worker}

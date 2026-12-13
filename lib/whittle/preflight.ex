@@ -65,7 +65,9 @@ defmodule Whittle.Preflight do
   defp specialists do
     {detail, next} =
       if Whittle.Service.Specialists.on?(),
-        do: {"On: a small model answers short requests it's sure of, once checked", "whittle serve specialists off, to stop it"},
+        do:
+          {"On: Whittle decides first, and a small model answers short requests it's sure of, once checked",
+           "whittle serve specialists off, to stop it"},
         else: {"Off. Every /v1 request goes to the large model. Turn it on with: whittle serve specialists on", nil}
 
     %{part(:serve_specialists, "Small models first in whittle serve", true, detail, next) | optional: true}
