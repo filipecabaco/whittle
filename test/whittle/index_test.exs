@@ -41,13 +41,13 @@ defmodule Whittle.IndexTest do
     assert why =~ "newer format" and why =~ "install.sh"
 
     # The list still reads, so it can be searched, but the model isn't added.
-    newer = entry(%{"format" => 2})
+    newer = entry(%{"format" => 3})
     assert Index.valid?(newer)
     refute Index.readable?(newer)
-    assert {:error, "linear is written for a newer Whittle (format 2)" <> _} = Index.fetch("linear", getting([newer]))
+    assert {:error, "linear is written for a newer Whittle (format 3)" <> _} = Index.fetch("linear", getting([newer]))
 
-    assert {:error, "linear is written for a newer Whittle (format 2" <> _} =
-             @text |> JSON.decode!() |> Map.put("format", 2) |> JSON.encode!() |> Share.check()
+    assert {:error, "linear is written for a newer Whittle (format 3" <> _} =
+             @text |> JSON.decode!() |> Map.put("format", 3) |> JSON.encode!() |> Share.check()
 
     assert {:ok, _} = @text |> JSON.decode!() |> Map.put("format", 1) |> JSON.encode!() |> Share.check()
     assert {:error, _} = @text |> JSON.decode!() |> Map.put("format", "1") |> JSON.encode!() |> Share.check()

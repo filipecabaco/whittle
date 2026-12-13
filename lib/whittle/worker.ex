@@ -67,7 +67,12 @@ defmodule Whittle.Worker do
     :exit, {:noproc, {GenServer, :call, [Whittle.Runner | _]}} -> own(fun)
   end
 
+  # An iPhone has no worker: its models are servers the app runs (see `Whittle.Engine`), which `call/4` asks.
   defp own(fun) do
+    if Whittle.Device.phone?(), do: fun.(nil), else: opened(fun)
+  end
+
+  defp opened(fun) do
     with {:ok, port} <- open() do
       try do
         fun.(port)

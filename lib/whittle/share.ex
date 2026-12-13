@@ -24,7 +24,7 @@ defmodule Whittle.Share do
     "supabase" => "supabase",
     "curl" => "/usr/bin/curl"
   }
-  @readings Whittle.Readings.names() ++ ~w(paired signal bluetooth)
+  @readings Whittle.Readings.everywhere() ++ ~w(paired signal bluetooth)
   @never ~r/\A(rm|rmi|prune|exec|delete|destroy|reset|clean|gc|alias|extension|config|secrets?|auth|(?-i:-c|-f|-d|-D)|--force.*|--hard|--no-backup|--db-url.*|--linked|--password.*|--delete|--mirror|--exec.*|--upload-pack.*|--receive-pack.*|--output.*|-o.+)\z/i
   @places ~w({repo} {slug} {id} {ref} {target} {socket} {context} {namespace} {name} {count})
   # Notes take up most of it.
@@ -178,13 +178,16 @@ defmodule Whittle.Share do
   defp valid(m) do
     cond do
       # First, as a newer format could mean what this Whittle can't check. None is the first.
-      is_integer(m["format"]) and m["format"] > Whittle.Index.version() ->
+      is_integer(m["format"]) and m["format"] > Whittle.Index.model_version() ->
         {:error,
          "#{if is_binary(m["name"]) and m["name"] =~ ~r/\A[a-z][a-z0-9-]{0,39}\z/, do: m["name"], else: "That model"} is written for a newer Whittle (format #{m["format"]}, " <>
-           "and this one reads up to #{Whittle.Index.version()}). #{Whittle.Index.update_hint()}"}
+           "and this one reads up to #{Whittle.Index.model_version()}). #{Whittle.Index.update_hint()}"}
 
       not (m["format"] == nil or (is_integer(m["format"]) and m["format"] >= 1)) ->
         {:error, "That model's format should be a number, such as 1."}
+
+      why = Whittle.Device.wrong(m, m["format"] || 1) ->
+        {:error, "#{if is_binary(m["name"]), do: "The #{m["name"]} model", else: "That model"} #{why}."}
 
       not plain?(written(m)) ->
         {:error, "That model has hidden characters in it."}
@@ -646,7 +649,12 @@ defmodule Whittle.Share do
     files = model["files"] || %{}
     agreed = opts[:lab] == :agreed
 
+    elsewhere = Whittle.Device.elsewhere(model)
+
     case Models.find(name) do
+      _ when is_binary(elsewhere) ->
+        {:error, "#{elsewhere}, so it isn't added here."}
+
       {:ok, %{"draft" => true}} ->
         {:error, "You're building a model called #{name}. Finish or remove that first."}
 

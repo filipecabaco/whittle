@@ -35,11 +35,24 @@ defmodule Whittle.Readings do
   # What "how is my Mac?" shows.
   @health ~w(battery cpu memory disk)
 
-  def names, do: @names
-  def about, do: Enum.map_join(@all, "\n", fn {name, {about, _}} -> "#{name}: #{about}" end)
+  @doc "What can be read on this device."
+  def names, do: if(Whittle.Device.phone?(), do: Whittle.Readings.Phone.names(), else: @names)
+
+  @doc "What can be read on any device, as a model may name for one Whittle isn't on."
+  def everywhere, do: Enum.uniq(@names ++ Whittle.Readings.Phone.names())
+
+  def about do
+    if Whittle.Device.phone?(),
+      do: Whittle.Readings.Phone.about(),
+      else: Enum.map_join(@all, "\n", fn {name, {about, _}} -> "#{name}: #{about}" end)
+  end
 
   @doc "The readings a request mentions by name."
   def mentioned(request) do
+    if Whittle.Device.phone?(), do: Whittle.Readings.Phone.mentioned(request), else: mac_mentioned(request)
+  end
+
+  defp mac_mentioned(request) do
     words = Regex.scan(~r/\w+/, String.downcase(request)) |> List.flatten()
     said = for {name, {_, means}} <- @all, Enum.any?(means, &(&1 in words)), do: to_string(name)
 
@@ -73,10 +86,15 @@ defmodule Whittle.Readings do
     end)
   end
 
-  @doc "Reads one thing: `{:numbers, item}`, `{:list, items}` or `{:status, title, subtitle}`."
-  def read(name, opts \\ [], run \\ &run/2)
+  @doc """
+  Reads one thing: `{:numbers, item}`, `{:list, items}` or `{:status, title, subtitle}`.
+  On an iPhone it's read by the app Whittle runs in: see `Whittle.Readings.Phone`.
+  """
+  def read(name, opts \\ [], run \\ &run/2) do
+    if Whittle.Device.phone?(), do: Whittle.Readings.Phone.read(name), else: mac(name, opts, run)
+  end
 
-  def read("battery", _, run) do
+  defp mac("battery", _, run) do
     text = run.("/usr/bin/pmset", ["-g", "batt"])
 
     case Regex.run(~r/(\d+)%/, text) do
@@ -89,7 +107,7 @@ defmodule Whittle.Readings do
     end
   end
 
-  def read("cpu", _, run) do
+  defp mac("cpu", _, run) do
     with [_, load] <- Regex.run(~r/([\d.]+)/, run.("/usr/sbin/sysctl", ["-n", "vm.loadavg"])),
          {cores, _} <- Integer.parse(run.("/usr/sbin/sysctl", ["-n", "hw.ncpu"])) do
       busy = min(1.0, elem(Float.parse(load), 0) / cores)
@@ -99,14 +117,14 @@ defmodule Whittle.Readings do
     end
   end
 
-  def read("memory", _, run) do
+  defp mac("memory", _, run) do
     case Regex.run(~r/free percentage: (\d+)%/, run.("/usr/bin/memory_pressure", ["-Q"])) do
       [_, free] -> number("Memory", 1 - String.to_integer(free) / 100, low: String.to_integer(free) < 10)
       nil -> unknown("Memory")
     end
   end
 
-  def read("swap", _, run) do
+  defp mac("swap", _, run) do
     case Regex.run(~r/total = ([\d.]+)M\s+used = ([\d.]+)M/, run.("/usr/sbin/sysctl", ["-n", "vm.swapusage"])) do
       [_, total, used] ->
         {total, used} = {elem(Float.parse(total), 0), elem(Float.parse(used), 0)}
@@ -118,7 +136,7 @@ defmodule Whittle.Readings do
     end
   end
 
-  def read("disk", _, run) do
+  defp mac("disk", _, run) do
     with [_, line | _] <- String.split(run.("/bin/df", ["-k", "/System/Volumes/Data"]), "\n"),
          [_, total, _, free | _] <- String.split(line),
          {total, ""} when total > 0 <- Integer.parse(total),
@@ -129,7 +147,7 @@ defmodule Whittle.Readings do
     end
   end
 
-  def read("uptime", opts, run) do
+  defp mac("uptime", opts, run) do
     case Regex.run(~r/sec = (\d+)/, run.("/usr/sbin/sysctl", ["-n", "kern.boottime"])) do
       [_, booted] ->
         hours = div((opts[:now] || System.os_time(:second)) - String.to_integer(booted), 3600)
@@ -140,7 +158,7 @@ defmodule Whittle.Readings do
     end
   end
 
-  def read("apps", _, run) do
+  defp mac("apps", _, run) do
     items =
       for line <- String.split(run.("/bin/ps", ["-Aceo", "pcpu=,comm=", "-r"]), "\n", trim: true),
           [cpu, name] <- [String.split(String.trim(line), " ", parts: 2)],
@@ -152,7 +170,7 @@ defmodule Whittle.Readings do
   end
 
   # With ports, says whether each is up. Without, lists what's listening.
-  def read("services", opts, run) do
+  defp mac("services", opts, run) do
     open = run.("/usr/sbin/lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-Fcn"]) |> listening()
 
     case opts[:ports] do
@@ -166,7 +184,7 @@ defmodule Whittle.Readings do
   end
 
   # The sockets are named so a Docker set to use another machine isn't asked.
-  def read("containers", _, run) do
+  defp mac("containers", _, run) do
     [Path.expand("~/.orbstack/run/docker.sock"), "/var/run/docker.sock"]
     |> Enum.find_value(fn socket ->
       out = run.("/usr/local/bin/docker", ["--host", "unix://" <> socket, "ps", "--format", "{{.Names}}\t{{.Status}}"])
@@ -180,7 +198,7 @@ defmodule Whittle.Readings do
   end
 
   # Some screens and headphones set their own volume, and the Mac can't tell.
-  def read("volume", _, run) do
+  defp mac("volume", _, run) do
     text = run.("/usr/bin/osascript", ["-e", "get volume settings"])
 
     case Regex.run(~r/output volume:(\d+)/, text) do
@@ -189,7 +207,7 @@ defmodule Whittle.Readings do
     end
   end
 
-  def read("speakers", _, run) do
+  defp mac("speakers", _, run) do
     with {:ok, %{"SPAudioDataType" => groups}} <- JSON.decode(run.("/usr/sbin/system_profiler", ["SPAudioDataType", "-json"])),
          devices = Enum.flat_map(groups, &(&1["_items"] || [])),
          %{"_name" => name} <- Enum.find(devices, &(&1["coreaudio_default_audio_output_device"] == "spaudio_yes")) do
@@ -200,7 +218,7 @@ defmodule Whittle.Readings do
   end
 
   # Asking whether an app is running doesn't start it.
-  def read("music", _, run) do
+  defp mac("music", _, run) do
     Enum.find_value(["Spotify", "Music"], {:status, "Nothing playing", nil}, fn app ->
       script = """
       if application "#{app}" is running then
@@ -218,7 +236,7 @@ defmodule Whittle.Readings do
   end
 
   # Only connected ones: the Mac also remembers old readings from the rest.
-  def read("devices", _, run) do
+  defp mac("devices", _, run) do
     with {:ok, %{"SPBluetoothDataType" => groups}} <-
            JSON.decode(run.("/usr/sbin/system_profiler", ["SPBluetoothDataType", "-json"])) do
       {:list,
@@ -236,10 +254,10 @@ defmodule Whittle.Readings do
   end
 
   # Addresses and serial numbers are left out of these.
-  def read("paired", _, run),
+  defp mac("paired", _, run),
     do: {:list, for({name, _, on} <- paired(run), do: %{title: name, value: if(on, do: "connected", else: "not connected")})}
 
-  def read("signal", _, run) do
+  defp mac("signal", _, run) do
     {:list,
      for {name, about, true} <- paired(run) do
        signal = if about["device_rssi"], do: "signal #{about["device_rssi"]} dBm"
@@ -249,7 +267,7 @@ defmodule Whittle.Readings do
      end}
   end
 
-  def read("bluetooth", _, run) do
+  defp mac("bluetooth", _, run) do
     case run.("/usr/sbin/system_profiler", ["SPBluetoothDataType", "-json"]) do
       "" ->
         unknown("Bluetooth")
@@ -259,7 +277,7 @@ defmodule Whittle.Readings do
     end
   end
 
-  def read("vpn", _, run) do
+  defp mac("vpn", _, run) do
     {:list,
      for [_, state, name] <-
            Regex.scan(
@@ -270,7 +288,7 @@ defmodule Whittle.Readings do
      end}
   end
 
-  def read("security", _, run) do
+  defp mac("security", _, run) do
     checks = [
       {"Disk encryption", "/usr/bin/fdesetup", ["status"], ~r/FileVault is (On|Off)/},
       {"Firewall", "/usr/libexec/ApplicationFirewall/socketfilterfw", ["--getglobalstate"], ~r/Firewall is (enabled|disabled)/},
@@ -291,7 +309,7 @@ defmodule Whittle.Readings do
   end
 
   # Adding up folders takes a while, so it's done in the background every hour.
-  def read("folders", _, run) do
+  defp mac("folders", _, run) do
     file = Path.join(Whittle.Models.home(), "folders.txt")
 
     if age(file) > 3600,

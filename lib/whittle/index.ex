@@ -23,12 +23,17 @@ defmodule Whittle.Index do
 
   @upstream "filipecabaco/whittle-models"
   @url "https://filipecabaco.github.io/whittle-models/index.json"
+  # An iPhone's own list: only models for it. A Mac's never has them, so no Whittle on a Mac lists one.
+  @phone_url "https://filipecabaco.github.io/whittle-models/iphone.json"
   # Where Whittle 0.1.4x and before read it, from Whittle's own repository. It's
   # kept as it was when the models moved, so those still work, and read if the
   # new one can't be, until it's been published.
   @legacy "https://raw.githubusercontent.com/filipecabaco/whittle/main/docs/index.json"
   @path "listed.json"
   @version 1
+  # A model can be newer than the list it's in: format 2 is one that says its `devices`
+  # and isn't for a Mac, which a Whittle from before devices must refuse.
+  @model_version 2
   @biggest 500_000
   @biggest_folder 6_000_000
   @most_files 300
@@ -44,8 +49,18 @@ defmodule Whittle.Index do
   """
   def version, do: @version
 
-  @doc "Where the list is. `WHITTLE_INDEX` can say somewhere else."
-  def url, do: System.get_env("WHITTLE_INDEX") || @url
+  @doc "The newest format of a model this Whittle reads."
+  def model_version, do: @model_version
+
+  @doc """
+  Where the list is: this device's own (see `Whittle.Device`). `WHITTLE_INDEX`
+  can say somewhere else.
+  """
+  def url, do: System.get_env("WHITTLE_INDEX") || if(Whittle.Device.phone?(), do: @phone_url, else: @url)
+
+  @doc "The name of each device's list, beside each other where they're published."
+  def file("iphone"), do: "iphone.json"
+  def file(_), do: "index.json"
 
   def legacy_url, do: @legacy
 
@@ -82,8 +97,13 @@ defmodule Whittle.Index do
   # The old list, only while the new one isn't there, and only if no other was asked for.
   defp list_text(get) do
     case get.(url()) do
-      {:error, _} = error -> if System.get_env("WHITTLE_INDEX"), do: error, else: with({:error, _} <- get.(@legacy), do: error)
-      ok -> ok
+      {:error, _} = error ->
+        if System.get_env("WHITTLE_INDEX") || Whittle.Device.phone?(),
+          do: error,
+          else: with({:error, _} <- get.(@legacy), do: error)
+
+      ok ->
+        ok
     end
   end
 
@@ -113,7 +133,7 @@ defmodule Whittle.Index do
   defp known?(n), do: is_integer(n) and n in 1..@version
 
   @doc "Whether a listing's model is in a format this Whittle reads."
-  def readable?(e), do: known?(e["format"])
+  def readable?(e), do: is_nil(e["format"]) or (is_integer(e["format"]) and e["format"] in 1..@model_version)
 
   defp unique?(list), do: length(Enum.uniq_by(list, & &1["name"])) == length(list)
 

@@ -151,7 +151,16 @@ defmodule Whittle.Collection do
 
     case Score.part(model) do
       nil ->
-        {:ok, "#{length(tests)} tests, skipped: they need a model to run"}
+        if Whittle.Kit.Score.part?(model) do
+          if why = Whittle.Kit.Score.wrong(model, tests) do
+            {:error, why}
+          else
+            %{"right" => right} = Whittle.Kit.Score.by_examples(model, tests)
+            {:ok, "#{right} of #{length(tests)} tests right by its examples alone (the rest are a small model's)"}
+          end
+        else
+          {:ok, "#{length(tests)} tests, skipped: they need a model to run"}
+        end
 
       _ ->
         %{"rules" => %{"right" => right}} = Score.run(model, tests, fn _, _ -> {:error, "no model"} end)
@@ -202,6 +211,15 @@ defmodule Whittle.Collection do
   at the top, as `"orchestrator"`. Gives `{:ok, index_text, said}` or `{:error, why}`.
   """
   def pin(dir, opts \\ []) do
+    with {:ok, lists, said} <- pin_all(dir, opts), do: {:ok, lists["mac"], said}
+  end
+
+  @doc """
+  As `pin/2`, with each device's own list: `{:ok, %{"mac" => text, "iphone" => text}, said}`.
+  A model goes in the list of each device its `"devices"` names (a Mac's, if it names none),
+  and one listed from elsewhere in a Mac's. See `Whittle.Device`.
+  """
+  def pin_all(dir, opts \\ []) do
     repo = opts[:repo] || System.get_env("GITHUB_REPOSITORY") || Index.upstream()
     [owner, _] = String.split(repo, "/")
 
@@ -218,16 +236,30 @@ defmodule Whittle.Collection do
          adapters = adapters(dir, names),
          :ok <- if(opts[:online], do: online(others, opts[:get] || (&Index.download/1)), else: :ok),
          :ok <- if(opts[:online], do: online_adapters(adapters, opts[:download] || (&Shared.download/1)), else: :ok) do
-      own = Enum.map(own, &if(pin = adapters.models[&1["name"]], do: Map.put(&1, "adapter", pin), else: &1))
+      own =
+        Enum.map(own, fn {e, devices} ->
+          {if(pin = adapters.models[e["name"]], do: Map.put(e, "adapter", pin), else: e), devices}
+        end)
 
-      text =
-        %{"format" => Index.version(), "models" => Enum.sort_by(own ++ others, & &1["name"])}
-        |> then(&if(adapters.orchestrator, do: Map.put(&1, "orchestrator", adapters.orchestrator), else: &1))
-        |> Index.format()
+      lists =
+        Map.new(Whittle.Device.all(), fn device ->
+          mine = for {e, devices} <- own, device in devices, do: e
+          models = if device == "mac", do: mine ++ others, else: mine
 
-      with {:ok, _} <- Index.parse(text), :ok <- read_back(dir, own) do
-        {:ok, text,
-         "#{length(own)} models pinned, #{length(others)} listed from elsewhere#{if opts[:online], do: " and checked"}." <>
+          {device,
+           %{"format" => Index.version(), "models" => Enum.sort_by(models, & &1["name"])}
+           |> then(
+             &if(device == "mac" and adapters.orchestrator, do: Map.put(&1, "orchestrator", adapters.orchestrator), else: &1)
+           )
+           |> Index.format()}
+        end)
+
+      own = Enum.map(own, &elem(&1, 0))
+      phones = Enum.count(Index.parse(lists["iphone"]) |> elem(1))
+
+      with {:ok, _} <- Index.parse(lists["mac"]), {:ok, _} <- Index.parse(lists["iphone"]), :ok <- read_back(dir, own) do
+        {:ok, lists,
+         "#{length(own)} models pinned#{if phones > 0, do: ", #{phones} of them for an iPhone"}, #{length(others)} listed from elsewhere#{if opts[:online], do: " and checked"}." <>
            if(adapters.count == 0,
              do: "",
              else: " #{adapters.count} adapters#{if opts[:online], do: " downloaded and checked", else: " pinned"}."
@@ -405,7 +437,8 @@ defmodule Whittle.Collection do
            {:ok, files} <- at(dir, commit, folder),
            {:ok, model} <- Share.check(files["model.json"]),
            :ok <- Folder.check(model, files) do
-        {:cont, {:ok, [Index.entry(files["model.json"], repo, commit, "#{folder}/model.json", owner, Folder.extra(files)) | acc]}}
+        e = Index.entry(files["model.json"], repo, commit, "#{folder}/model.json", owner, Folder.extra(files))
+        {:cont, {:ok, [{e, Whittle.Device.of(JSON.decode!(files["model.json"]))} | acc]}}
       else
         {:ok, ""} -> {:halt, {:error, "#{folder} has never been committed."}}
         {:ok, _} -> {:halt, {:error, "#{folder} has changes that aren't committed. What's pinned must be what anyone downloads."}}

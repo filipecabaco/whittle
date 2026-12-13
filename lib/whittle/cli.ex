@@ -112,7 +112,8 @@ defmodule Whittle.CLI do
     whittle guide look NAME       the rules to design by, for any agent
     whittle verify FILE           check a model, or a model's FOLDER/, without adding it
     whittle models check DIR      check every model in a repository of them, in DIR/models/NAME/, as whittle-models' CI does
-    whittle models pin DIR        and write its index.json, each pinned to the commit that last changed it
+    whittle models pin DIR        and write its index.json for a Mac and iphone.json for an iPhone, beside it,
+                                  each model in the list of each device it's for, pinned to the commit that last changed it
                                   (--repo OWNER/NAME, --out FILE, --online to check those listed from elsewhere,
                                   and download and check each adapter pinned, too)
     whittle models adapter NAME --out DIR
@@ -536,15 +537,11 @@ defmodule Whittle.CLI do
 
   defp run(["test" | names]) do
     with {:ok, name} <- one_name(names),
-         :ok <- ready(),
-         :ok <- start_test_server(),
-         {:ok, result} <- Shell.Score.run(name, &progress/1) do
-      for r <- result["rows"], not r["pass"], do: IO.puts("#{r["id"]}. #{r["why"]}\n   #{String.slice(r["command"], 0, 160)}")
-
-      for {kind, rs} <- Enum.group_by(result["rows"], & &1["kind"]),
-          do: IO.puts("#{kind}: #{Enum.count(rs, & &1["pass"])} of #{length(rs)}")
-
-      {:ok, "#{result["passed"]} of #{length(result["rows"])} passed, in #{result["seconds"]} s using #{result["peak_gb"]} GB."}
+         {:ok, kit} <- Models.find(name),
+         true <- Whittle.Kit.Score.part?(kit) and File.exists?(Path.join(kit["dir"], "tests.json")) do
+      picks(kit)
+    else
+      _ -> scored(names)
     end
   end
 
@@ -899,11 +896,13 @@ defmodule Whittle.CLI do
   defp run(["models", "pin", dir | rest]) do
     case OptionParser.parse(rest, strict: [repo: :string, out: :string, online: :boolean]) do
       {opts, [], []} ->
-        with {:ok, text, said} <- Whittle.Collection.pin(dir, opts) do
+        with {:ok, lists, said} <- Whittle.Collection.pin_all(dir, opts) do
           out = opts[:out] || Path.join(dir, "index.json")
+          phone = Path.join(Path.dirname(out), Whittle.Index.file("iphone"))
           File.mkdir_p!(Path.dirname(out))
-          File.write!(out, text)
-          {:ok, "#{said} Wrote #{out}."}
+          File.write!(out, lists["mac"])
+          File.write!(phone, lists["iphone"])
+          {:ok, "#{said} Wrote #{out}, and #{phone} for an iPhone."}
         end
 
       _ ->
@@ -928,7 +927,8 @@ defmodule Whittle.CLI do
     do:
       {:error,
        "Try: whittle models check DIR, or whittle models pin DIR, for a repository with models in models/NAME/, " <>
-         "or whittle models adapter NAME --out DIR, to share an adapter taught here."}
+         "or whittle models adapter NAME --out DIR, to share an adapter taught here. " <>
+         "models pin writes index.json for a Mac and iphone.json for an iPhone."}
 
   # The shared adapters for what's here, again: those that failed, or changed.
   defp run(["update"]) do
@@ -1628,6 +1628,36 @@ defmodule Whittle.CLI do
   defp plural(n, what), do: "#{n} #{what}s"
 
   # The one that writes shell commands is the one practice and tests are for, unless another's named.
+  # A model that picks one of its commands: by its examples, then with a small model picking.
+  defp picks(kit) do
+    with [_ | _] = tests <-
+           Models.read_json(Path.join(kit["dir"], "tests.json"), nil) || {:error, "#{kit["name"]} has no tests.json."},
+         :ok <- if(why = Whittle.Kit.Score.wrong(kit, tests), do: {:error, "The #{kit["name"]} model #{why}."}, else: :ok),
+         alone = Whittle.Kit.Score.by_examples(kit, tests),
+         :ok <- ready(),
+         {:ok, picked} <- Whittle.Kit.Score.with_model(kit, tests) do
+      for r <- picked["rows"], not r["right"], do: IO.puts("#{r["request"]}\n   wanted #{r["want"]}, picked #{r["got"]}")
+
+      {:ok,
+       "By its examples alone: #{alone["right"]} of #{alone["tests"]}. " <>
+         "With a small model picking: #{picked["right"]} of #{picked["tests"]}."}
+    end
+  end
+
+  defp scored(names) do
+    with {:ok, name} <- one_name(names),
+         :ok <- ready(),
+         :ok <- start_test_server(),
+         {:ok, result} <- Shell.Score.run(name, &progress/1) do
+      for r <- result["rows"], not r["pass"], do: IO.puts("#{r["id"]}. #{r["why"]}\n   #{String.slice(r["command"], 0, 160)}")
+
+      for {kind, rs} <- Enum.group_by(result["rows"], & &1["kind"]),
+          do: IO.puts("#{kind}: #{Enum.count(rs, & &1["pass"])} of #{length(rs)}")
+
+      {:ok, "#{result["passed"]} of #{length(result["rows"])} passed, in #{result["seconds"]} s using #{result["peak_gb"]} GB."}
+    end
+  end
+
   defp one_name([]), do: if(name = Capabilities.name("shell"), do: {:ok, name}, else: {:error, "Name one model."})
   defp one_name([name]), do: with({:ok, m} <- Models.get(name), do: {:ok, m["name"]})
   defp one_name(_), do: {:error, "Name one model."}

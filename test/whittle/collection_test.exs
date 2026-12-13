@@ -41,13 +41,13 @@ defmodule Whittle.CollectionTest do
 
   test "what anyone's model would be refused for is refused, and a bit more", %{dir: dir} do
     edit(dir, "models/jq/model.json", &(&1 |> JSON.decode!() |> Map.put("name", "jq-two") |> JSON.encode!()))
-    edit(dir, "models/emoji/model.json", &(&1 |> JSON.decode!() |> Map.put("format", 2) |> JSON.encode!()))
+    edit(dir, "models/emoji/model.json", &(&1 |> JSON.decode!() |> Map.put("format", 3) |> JSON.encode!()))
     File.write!(Path.join(dir, "models/plain/README.md"), "Use the key ghp_" <> String.duplicate("a1B2", 9))
     edit(dir, "models/docker/model.json", &(&1 |> JSON.decode!() |> Map.put("access", "program") |> JSON.encode!()))
 
     assert {:error, report} = Collection.check(dir)
     assert report =~ "jq: its model.json is called jq-two"
-    assert report =~ "emoji: emoji is written for a newer Whittle (format 2"
+    assert report =~ "emoji: emoji is written for a newer Whittle (format 3"
     assert report =~ "plain: README.md has what looks like a key"
     assert report =~ ~r/FAIL  docker /
   end
@@ -62,6 +62,33 @@ defmodule Whittle.CollectionTest do
     edit(dir, "models/timezone/tests.json", fn _ -> ~s([["time in tokyo", "not json"]]) end)
     assert {:error, report} = Collection.check(dir)
     assert report =~ "timezone: its tests.json couldn't be run"
+  end
+
+  test "each device gets its own list: one for an iPhone only in iphone.json, one for both in both", %{dir: dir} do
+    phone = Whittle.DeviceTest.phone_model()
+    File.mkdir_p!(Path.join(dir, "models/iphone"))
+    File.write!(Path.join(dir, "models/iphone/model.json"), JSON.encode!(phone))
+    edit(dir, "models/emoji/model.json", &(&1 |> JSON.decode!() |> Map.put("devices", ["mac", "iphone"]) |> JSON.encode!()))
+    commit(dir, "A model for an iPhone, and emoji on both")
+
+    assert {:ok, lists, said} = Collection.pin_all(dir, repo: "someone/whittle-models")
+    assert said =~ "27 models pinned, 2 of them for an iPhone, 0 listed from elsewhere"
+    assert {:ok, mac} = Index.parse(lists["mac"])
+    assert {:ok, iphone} = Index.parse(lists["iphone"])
+
+    assert Enum.map(iphone, & &1["name"]) == ["emoji", "iphone"]
+    assert Enum.find(iphone, &(&1["name"] == "iphone"))["format"] == 2
+    refute Enum.any?(mac, &(&1["name"] == "iphone"))
+    assert Enum.any?(mac, &(&1["name"] == "emoji")) and length(mac) == 26
+
+    # A Mac's list is as it was, so every Whittle already out there reads it.
+    assert {:ok, text, _} = Collection.pin(dir, repo: "someone/whittle-models")
+    assert text == lists["mac"]
+
+    out = Path.join(dir, "_site/index.json")
+    assert {:ok, wrote} = CLI.command(["models", "pin", dir, "--repo", "someone/whittle-models", "--out", out])
+    assert wrote =~ "iphone.json for an iPhone"
+    assert File.read!(Path.join(dir, "_site/iphone.json")) == lists["iphone"]
   end
 
   test "the index pins each to the commit that last changed it, and every file in it", %{dir: dir} do

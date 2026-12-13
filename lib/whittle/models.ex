@@ -9,7 +9,7 @@ defmodule Whittle.Models do
 
   def home, do: System.get_env("WHITTLE_HOME") || Path.expand("~/.whittle")
 
-  def all, do: Enum.reject(every(), & &1["draft"])
+  def all, do: Enum.reject(every(), &(&1["draft"] || not Whittle.Device.for?(&1)))
 
   @doc "Models being built. They can't answer yet."
   def drafts, do: Enum.filter(every(), & &1["draft"])
