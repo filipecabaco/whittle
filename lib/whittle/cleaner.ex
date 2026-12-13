@@ -58,12 +58,16 @@ defmodule Whittle.Cleaner do
   end
 
   @doc "Hides only what's plainly a key, for text such as code that's mostly not about anyone."
-  def keys(text) do
+  def keys(text), do: text |> plain_keys() |> elem(0)
+
+  @doc "How many plainly keys there are in `text`, as `keys/1` finds them. Nothing is changed."
+  def count_keys(text), do: text |> plain_keys() |> elem(1) |> map_size()
+
+  defp plain_keys(text) do
     @patterns
     |> Enum.filter(&(elem(&1, 0) in ["KEY", "SECRET"]))
     |> Enum.take(3)
     |> Enum.reduce({text, %{}}, &hide_pattern/2)
-    |> elem(0)
   end
 
   @doc """

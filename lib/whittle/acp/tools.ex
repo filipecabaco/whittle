@@ -8,7 +8,8 @@ defmodule Whittle.ACP.Tools do
 
     * `read_file`, `list_files`, `search` and `skill` read, so they go ahead.
       `write_file` and `edit_file` (one edit or several) ask first, with the
-      whole change. See `Whittle.ACP.Files`.
+      whole change, and warn if what the model wrote looks like it has a key
+      or token in it. See `Whittle.ACP.Files`.
     * `run_command` asks first.
     * `web_fetch` asks first for each site, and `web_search` for each search,
       with what's searched for, as either leaves this Mac. See `Whittle.ACP.Web`.
@@ -398,7 +399,7 @@ defmodule Whittle.ACP.Tools do
 
   defp go(%{do: {:write, path, content}} = p, t, _) do
     case write(t, path, content) do
-      {:ok, _} -> {"completed", p.content, "Done: #{p.title}.", t}
+      {:ok, _} -> {"completed", p.content, Enum.join(["Done: #{p.title}." | List.wrap(p[:warning])], " "), t}
       other -> failed("Couldn't write #{path}", other, t)
     end
   end

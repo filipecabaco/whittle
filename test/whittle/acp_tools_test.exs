@@ -291,6 +291,36 @@ defmodule Whittle.ACPToolsTest do
     assert Enum.any?(updates(seen, "agent_message_chunk"), &(&1["content"]["text"] == "Alright, I won't."))
   end
 
+  test "a key the model writes is warned of, to the person and the model, and still written as it was", %{dir: dir} do
+    file = Path.join(dir, "config.exs")
+    File.write!(file, "key = nil\n")
+    key = "sk-" <> String.duplicate("a1B2", 8)
+
+    Model.start([
+      {:calls, [{"edit_file", %{path: file, old_text: "nil", new_text: ~s("#{key}")}}]},
+      {:calls, [{"write_file", %{path: Path.join(dir, "plain.txt"), content: "nothing secret"}}]},
+      {:text, "Done."}
+    ])
+
+    {s, id} = session(@all, dir)
+    {_, seen, "end_turn"} = prompt(s, id, "set the key", &files/2, 3)
+    assert File.read!(file) == ~s(key = "#{key}"\n)
+    assert File.read!(Path.join(dir, "plain.txt")) == "nothing secret"
+
+    [ask, plain] = asked(seen, "session/request_permission")
+
+    assert [
+             %{"type" => "content", "content" => %{"text" => "Warning: It has what looks like a key or token" <> _}},
+             %{"type" => "diff"}
+           ] =
+             ask["toolCall"]["content"]
+
+    assert [%{"type" => "diff"}] = plain["toolCall"]["content"]
+    assert ["Done: Edit " <> warned, "Done: Write " <> said] = tool_said(last_large())
+    assert warned =~ "Warning: It has what looks like a key or token in it."
+    refute said =~ "Warning"
+  end
+
   test "paths outside its folders, in hidden ones or through links out are refused", %{dir: dir} do
     other = Path.join(dir, "other")
     work = Path.join(dir, "work")

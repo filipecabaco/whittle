@@ -163,4 +163,19 @@ defmodule Whittle.CoordinatorTest do
     assert_received {:prompt, "/plain zz wobble"}
     once("zz wobble")
   end
+
+  test "a check finds keys and bad JSON with code, and never changes the text" do
+    assert Coordinator.check("def hello, do: :world", :secrets) == :ok
+
+    assert {:warn, "It has what looks like a key or token in it."} =
+             Coordinator.check("ghp_" <> String.duplicate("x", 30), :secrets)
+
+    two = "AKIAABCDEFGHIJKLMNOP and -----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----"
+    assert {:warn, "It has what look like 2 keys or tokens in it."} = Coordinator.check(two, :secrets)
+    # Code that only names a key isn't one.
+    assert Coordinator.check(~s[token = System.get_env("TOKEN")], :secrets) == :ok
+
+    assert Coordinator.check(~s({"a": [1, 2]}), :json) == :ok
+    assert {:error, "That isn't JSON."} = Coordinator.check("{a: 1}", :json)
+  end
 end

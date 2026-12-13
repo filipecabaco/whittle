@@ -1,6 +1,6 @@
 defmodule Whittle.TeacherTest do
   use ExUnit.Case
-  alias Whittle.{Engine, Engine.Served, Models, Preflight, Teacher}
+  alias Whittle.{Engine, Engine.Lease, Engine.Served, Models, Preflight, Teacher}
 
   setup do: {:ok, dir: Whittle.TestEnv.home("teacher")}
 
@@ -233,6 +233,88 @@ defmodule Whittle.TeacherTest do
     # Once it's answered, it makes way.
     :gen_tcp.close(asking)
     assert eventually(fn -> not Engine.busy?(a) end)
+    assert :ok = Teacher.ready("two")
+    assert Engine.listening(a) == []
+    assert Served.running() == ["http://127.0.0.1:#{b}/v1"]
+  end
+
+  test "a hold is a file, gone once let go or once its holder ends, and one of a gone process or out of time counts for nothing" do
+    port = free_port()
+    dir = Path.join(Models.home(), "servers")
+    assert Lease.hold(nil, "nothing", fn -> :ran end) == :ran
+
+    lease = Lease.take(port, "an ACP turn")
+    assert [%{"what" => "an ACP turn"} = held] = Lease.held(port)
+    assert Lease.mine?(held, self())
+    Lease.give_back(lease)
+    assert Lease.held(port) == [] and Path.wildcard(Path.join(dir, "#{port}-*")) == []
+
+    holder = spawn(fn -> receive do: (:go -> :ok) end)
+    Lease.take(port, "a /v1 request", holder)
+    assert [held] = Lease.held(port)
+    refute Lease.mine?(held, self())
+    send(holder, :go)
+    assert eventually(fn -> Path.wildcard(Path.join(dir, "#{port}-*")) == [] end)
+
+    # Another Whittle that's gone, and one out of time, are cleared away.
+    now = System.os_time(:second)
+
+    File.write!(
+      Path.join(dir, "#{port}-99999999-1.lease"),
+      JSON.encode!(%{pid: 99_999_999, holder: "x", what: "y", until: now + 600})
+    )
+
+    File.write!(
+      Path.join(dir, "#{port}-#{System.pid()}-2.lease"),
+      JSON.encode!(%{pid: String.to_integer(System.pid()), until: now - 1})
+    )
+
+    assert Lease.held(port) == []
+    assert Path.wildcard(Path.join(dir, "#{port}-*")) == []
+
+    # None lasts longer than a server stays loaded unused.
+    {:ok, _} = Engine.idle(1)
+    lease = Lease.take(port, "an ACP turn")
+    assert [%{"until" => until}] = Lease.held(port)
+    assert until <= System.os_time(:second) + 60
+    Lease.give_back(lease)
+  end
+
+  test "a large model that's held isn't stopped for another: it's waited for, then said, and at once if the asker holds it" do
+    fake_mlx()
+    [a, b] = ports()
+    {:ok, _} = Teacher.add("one", "mlx", model: "m", port: a)
+    {:ok, _} = Teacher.add("two", "mlx", model: "m", port: b)
+    Application.put_env(:whittle, :busy_wait, 1500)
+    on_exit(fn -> Application.delete_env(:whittle, :busy_wait) end)
+
+    assert :ok = Teacher.ready("one")
+    me = self()
+
+    waits = fn ->
+      send(me, :held)
+      receive do: (:done -> :ok)
+    end
+
+    turn = spawn(fn -> Lease.hold(Teacher.engine("one"), "an ACP turn", waits) end)
+    assert_receive :held
+
+    # Held between its steps, with no connection open: another waits, then says why.
+    refute Engine.busy?(a)
+    assert {:error, "The large model isn't ready. one is in use by an ACP turn, and only one" <> _} = Teacher.ready("two")
+    assert Engine.listening(a) != [] and Engine.launched(b) == []
+
+    # A sub-agent of the turn naming another would wait on itself, so it's told at once.
+    {took, said} = :timer.tc(fn -> Lease.hold(Teacher.engine("one"), "an ACP turn", fn -> Teacher.ready("two") end) end)
+    assert {:error, "The large model isn't ready. one is in use by this same turn" <> rest} = said
+    assert rest =~ "Leave the model out to use one."
+    assert took < 1_000_000
+
+    # Once let go, it makes way, and a hold of a Whittle that's gone doesn't count.
+    send(turn, :done)
+    assert eventually(fn -> Lease.held(a) == [] end)
+    until = System.os_time(:second) + 600
+    File.write!(Path.join([Models.home(), "servers", "#{a}-99999999-1.lease"]), JSON.encode!(%{pid: 99_999_999, until: until}))
     assert :ok = Teacher.ready("two")
     assert Engine.listening(a) == []
     assert Served.running() == ["http://127.0.0.1:#{b}/v1"]

@@ -14,6 +14,7 @@ defmodule Whittle.ACP.Files do
   sequences, so a file's read as base64. Up to 512 KB each way.
   """
   alias Whittle.ACP.{Folders, Tools}
+  alias Whittle.Coordinator
 
   # Lines of a listing or a search the model's given.
   @lines 500
@@ -31,7 +32,7 @@ defmodule Whittle.ACP.Files do
     with {:ok, path} <- path(args, t),
          :ok <- fits(t, content) do
       old = if "read_file" in t.builtin, do: with({:ok, %{"content" => c}} <- Tools.read(t, path), do: c, else: (_ -> nil))
-      write(path, old, content, "Write #{path}", "write_file")
+      write(path, old, content, "Write #{path}", "write_file", content)
     end
   end
 
@@ -58,7 +59,8 @@ defmodule Whittle.ACP.Files do
                "That edit changes nothing: new_text gives #{path} back as it is. Read it again if you're unsure what's there, and give new_text with the change in it."}
 
             {:ok, new} ->
-              with :ok <- fits(t, new), do: write(path, old, new, "Edit #{path}", "edit_file")
+              written = Enum.map_join(edits, "\n", &elem(&1, 1))
+              with :ok <- fits(t, new), do: write(path, old, new, "Edit #{path}", "edit_file", written)
 
             error ->
               error
@@ -171,10 +173,26 @@ defmodule Whittle.ACP.Files do
   defp edits(%{"old_text" => o, "new_text" => n}) when is_binary(o) and o != "" and is_binary(n), do: {:ok, [{o, n}]}
   defp edits(_), do: {:error, "Give old_text and new_text, or edits: a list of them."}
 
-  defp write(path, old, new, title, tool) do
+  # What the model wrote is checked for keys, and the person and the model are
+  # told of any. It's a warning: what's written stays as the model wrote it.
+  defp write(path, old, new, title, tool, written) do
     diff = [%{type: "diff", path: path, oldText: old, newText: new}]
-    {:ok, %{do: {:write, path, new}, title: title, kind: "edit", locations: [%{path: path}], ask: tool, content: diff}}
+    warning = with {:warn, why} <- Coordinator.check(written, :secrets), do: warning(why), else: (_ -> nil)
+    shown = if warning, do: [%{type: "content", content: %{type: "text", text: warning}} | diff], else: diff
+
+    {:ok,
+     %{
+       do: {:write, path, new},
+       title: title,
+       kind: "edit",
+       locations: [%{path: path}],
+       ask: tool,
+       content: shown,
+       warning: warning
+     }}
   end
+
+  defp warning(why), do: "Warning: #{why} Make sure it's meant to be in this file, as a file can end up shared or committed."
 
   defp path(args, t) do
     case args["path"] do

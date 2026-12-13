@@ -26,7 +26,7 @@ defmodule Whittle.Service do
   or as `Authorization: Bearer KEY`, as OpenAI clients do.
   """
   import Plug.Conn
-  alias Whittle.{Engine, Teacher}
+  alias Whittle.{Engine, Engine.Lease, Teacher}
 
   # An agent sends the whole conversation each time, with its tools.
   @most_asked 32_000_000
@@ -288,20 +288,25 @@ defmodule Whittle.Service do
         failed(conn, 404, "There's no large model called #{String.slice(to_string(name), 0, 40)}. See: whittle large")
 
       true ->
-        # Readied for each request, so it counts as a use and stays loaded.
-        case Teacher.up(name) do
-          {:ok, url, engine} ->
-            body = asked |> Map.put("model", Teacher.name(url, engine)) |> thinking()
+        # Held while it answers, so another isn't loaded in its place.
+        Lease.hold(Teacher.engine(name), "a /v1 request", fn -> passed(conn, asked, name) end)
+    end
+  end
 
-            req =
-              [url: url <> "/chat/completions", json: body, retry: false, redirect: false, compressed: false] ++
-                [receive_timeout: 600_000, decode_body: false] ++ Engine.auth(engine)
+  # Readied for each request, so it counts as a use and stays loaded.
+  defp passed(conn, asked, name) do
+    case Teacher.up(name) do
+      {:ok, url, engine} ->
+        body = asked |> Map.put("model", Teacher.name(url, engine)) |> thinking()
 
-            if body["stream"] == true, do: streamed(conn, req), else: whole(conn, req)
+        req =
+          [url: url <> "/chat/completions", json: body, retry: false, redirect: false, compressed: false] ++
+            [receive_timeout: 600_000, decode_body: false] ++ Engine.auth(engine)
 
-          {:error, why} ->
-            failed(conn, 503, why)
-        end
+        if body["stream"] == true, do: streamed(conn, req), else: whole(conn, req)
+
+      {:error, why} ->
+        failed(conn, 503, why)
     end
   end
 

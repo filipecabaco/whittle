@@ -1,6 +1,6 @@
 defmodule Whittle.ACP.Answer do
   @moduledoc "Works out the answer to one message from an editor or app."
-  alias Whittle.{ACP, ACP.Tools, Capabilities, Connect, Coordinator, Jq, Kit, Models, Runner, Screen, Teacher}
+  alias Whittle.{ACP, ACP.Tools, Capabilities, Connect, Coordinator, Engine.Lease, Jq, Kit, Models, Runner, Screen, Teacher}
   alias Whittle.Coordinator.Trail
 
   @most 50
@@ -36,7 +36,9 @@ defmodule Whittle.ACP.Answer do
   instructions and what was said earlier in the session. `work.model` names
   one; nil is the default. With the tools the app lends it (`work.tools`: see
   `Whittle.ACP.Tools`), it works in steps: each time it asks for tools, they're
-  run and it carries on, for up to #{@steps}.
+  run and it carries on, for up to #{@steps}. The model is held all turn
+  long (`Whittle.Engine.Lease`), so another isn't loaded in its place while a
+  tool runs or the person is asked.
   """
   def large(%{message: message} = work, main) do
     model = work[:model]
@@ -55,7 +57,9 @@ defmodule Whittle.ACP.Answer do
         system = Enum.join([Tools.system(tools) | List.wrap(work[:system])], "\n\n")
         messages = [%{role: "system", content: system} | work[:history] || []] ++ [%{role: "user", content: message}]
 
-        case loop(messages, [], tools, %{model: model, steps: @steps, said: streamed(main)}, 1) do
+        opts = %{model: model, steps: @steps, said: streamed(main)}
+
+        case Lease.hold(Teacher.engine(model), "an ACP turn", fn -> loop(messages, [], tools, opts, 1) end) do
           {:ok, new, _} ->
             kept(main, new)
 
@@ -75,7 +79,8 @@ defmodule Whittle.ACP.Answer do
   (nil is the default), with `tools`, which are the session's but `task`. Its
   tool calls show as the session's do, and it's stopped after #{@task_steps}
   steps. `{:ok, text, allowed}`, with what the person has always allowed by
-  now, or `{:error, why, allowed}`.
+  now, or `{:error, why, allowed}`. A model other than the turn's isn't
+  loaded in its place: see `Whittle.Engine.Served`.
   """
   def task(prompt, model, tools) do
     system =
@@ -84,7 +89,9 @@ defmodule Whittle.ACP.Answer do
 
     messages = [%{role: "system", content: system}, %{role: "user", content: prompt}]
 
-    case loop(messages, [], tools, %{model: model, steps: @task_steps, said: fn _ -> :ok end}, 1) do
+    opts = %{model: model, steps: @task_steps, said: fn _ -> :ok end}
+
+    case Lease.hold(Teacher.engine(model), "a sub-agent", fn -> loop(messages, [], tools, opts, 1) end) do
       {:ok, new, tools} -> {:ok, last(new), tools.allowed}
       {:stopped, new, tools} -> {:ok, last(new) <> "\n\n[The task was stopped after #{@task_steps} steps.]", tools.allowed}
       {:error, why, tools} -> {:error, why, tools.allowed}

@@ -11,7 +11,7 @@ defmodule Whittle.Coordinator do
   hand the request to (an editor's, or the agent asking), a guess like that
   isn't good enough, so those entries go without it.
   """
-  alias Whittle.{Capabilities, Decide, Kit, Models}
+  alias Whittle.{Capabilities, Cleaner, Decide, Kit, Models}
   alias Whittle.Coordinator.{Rungs, Trail}
 
   defmodule Decision do
@@ -158,6 +158,29 @@ defmodule Whittle.Coordinator do
   end
 
   defp excluding(ctx, failed), do: Keyword.update(ctx, :exclude, failed, &(List.wrap(&1) ++ failed))
+
+  @doc """
+  Checks what a model wrote, with code, not a model, so it's cheap enough for
+  every write. It never changes the text. `kind` says what's checked:
+
+    * `:secrets`: plainly keys or tokens in it, as `Whittle.Cleaner.keys/1`
+      finds them. `:ok`, or `{:warn, why}`
+    * `:json`: whether it's JSON. `:ok`, or `{:error, why}`
+  """
+  def check(text, :secrets) do
+    case Cleaner.count_keys(text) do
+      0 -> :ok
+      1 -> {:warn, "It has what looks like a key or token in it."}
+      n -> {:warn, "It has what look like #{n} keys or tokens in it."}
+    end
+  end
+
+  def check(text, :json) do
+    case JSON.decode(text) do
+      {:ok, _} -> :ok
+      _ -> {:error, "That isn't JSON."}
+    end
+  end
 
   @doc "What's been tried for `task`, oldest first."
   def trail(task), do: Trail.get(task)
