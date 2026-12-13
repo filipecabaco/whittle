@@ -14,6 +14,11 @@ defmodule Whittle.Service do
                                   Whittle starts if it isn't loaded, as it's written
                                   with "stream": true. Tools and tool calls pass through.
 
+  With `whittle serve specialists on`, a short request with no tools that a
+  small model is sure to take is answered by it first, if a program checked
+  its answer (see `Whittle.Service.Specialists`). Its `model` is that one's,
+  such as `whittle/timezone`, and so is the `x-whittle-model` header.
+
   Qwen models are told not to think first, as Whittle asks them, unless the
   request says otherwise (`chat_template_kwargs`, `enable_thinking` or
   `reasoning_effort`).
@@ -26,7 +31,7 @@ defmodule Whittle.Service do
   or as `Authorization: Bearer KEY`, as OpenAI clients do.
   """
   import Plug.Conn
-  alias Whittle.{Engine, Engine.Lease, Teacher}
+  alias Whittle.{Engine, Engine.Lease, Service.Specialists, Teacher}
 
   # An agent sends the whole conversation each time, with its tools.
   @most_asked 32_000_000
@@ -179,7 +184,8 @@ defmodule Whittle.Service do
 
   def init(opts), do: opts
 
-  def call(conn, _) do
+  # `opts` are for tests: `:decide` and `:answer`, as `Whittle.Service.Specialists.answer/2` takes them.
+  def call(conn, opts) do
     cond do
       # A browser sends Origin, and a rebound web address shows up in Host.
       get_req_header(conn, "origin") != [] or conn.host not in ["localhost", "127.0.0.1"] ->
@@ -187,7 +193,7 @@ defmodule Whittle.Service do
 
       mine?(given(conn)) ->
         used()
-        route(conn, conn.method, conn.path_info)
+        conn |> put_private(__MODULE__, opts) |> route(conn.method, conn.path_info)
 
       true ->
         refused(conn)
@@ -273,7 +279,7 @@ defmodule Whittle.Service do
 
   defp refused(conn), do: json(conn, 401, %{error: "Send Whittle's key, from ~/.whittle/serve-key, in x-whittle-key."})
 
-  # `whittle` is the default large model. Small models aren't offered here yet.
+  # `whittle` is the default large model. Small models can't be asked for by name here.
   defp completions(conn, asked) do
     name = if asked["model"] in [nil, "", "whittle"] and not is_map_key(Teacher.all(), "whittle"), do: nil, else: asked["model"]
 
@@ -288,8 +294,30 @@ defmodule Whittle.Service do
         failed(conn, 404, "There's no large model called #{String.slice(to_string(name), 0, 40)}. See: whittle large")
 
       true ->
-        # Held while it answers, so another isn't loaded in its place.
-        Lease.hold(Teacher.engine(name), "a /v1 request", fn -> passed(conn, asked, name) end)
+        case Specialists.answer(asked, conn.private[__MODULE__] || []) do
+          {:ok, model, text} ->
+            specialist(conn, asked, model, text)
+
+          :pass ->
+            # Held while it answers, so another isn't loaded in its place.
+            Lease.hold(Teacher.engine(name), "a /v1 request", fn -> passed(conn, asked, name) end)
+        end
+    end
+  end
+
+  # A small model's checked answer, as the large model's server would have given it.
+  defp specialist(conn, asked, model, text) do
+    conn = put_resp_header(conn, "x-whittle-model", model)
+
+    if asked["stream"] == true do
+      Enum.reduce_while(Specialists.streamed(model, text), started(conn), fn part, c ->
+        case chunk(c, part) do
+          {:ok, c} -> {:cont, c}
+          {:error, _} -> {:halt, c}
+        end
+      end)
+    else
+      json(conn, 200, Specialists.completion(model, text))
     end
   end
 

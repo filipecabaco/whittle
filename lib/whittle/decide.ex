@@ -51,7 +51,7 @@ defmodule Whittle.Decide do
         name = allowed.(learned(request, opts)) ->
           {name, "That's plainly what it asks.", :learned}
 
-        long?(request, 40) or String.contains?(request, ["@", "\n", "`"]) ->
+        too_long?(request) ->
           {nil, "It's too long to be sure a small one would do.", :none}
 
         asked = sorted(request, opts) ->
@@ -72,6 +72,13 @@ defmodule Whittle.Decide do
 
     Map.merge(of(name), %{model: name, why: why, source: source})
   end
+
+  @doc """
+  Whether `request` is too long, or has too much in it, such as code or an
+  address, to be sure a small model would do. Then only a model's own words
+  can settle it.
+  """
+  def too_long?(request), do: long?(request, 40) or String.contains?(request, ["@", "\n", "`"])
 
   # Nil for a model that's not to be used.
   defp allowed(name, opts), do: if(name not in List.wrap(opts[:exclude]), do: name)

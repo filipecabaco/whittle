@@ -258,6 +258,7 @@ defmodule Whittle.SetupTest do
              :models,
              :large,
              :loaded,
+             :serve_specialists,
              :decider,
              :memory,
              :mcp_web
@@ -265,6 +266,7 @@ defmodule Whittle.SetupTest do
 
     shown = Preflight.shown(parts)
     assert shown =~ "Web pages for MCP agents: Off. Turn it on with: whittle mcp web on"
+    assert shown =~ "Small models first in whittle serve: Off."
     assert shown =~ "Not yet  uv: Not found, about 20 MB\n           Next: whittle setup"
     assert shown =~ "Not yet  Medium model: Not downloaded, about 3 GB\n           Next: whittle setup medium"
     assert shown =~ "Next: whittle large add NAME mlx MODEL"

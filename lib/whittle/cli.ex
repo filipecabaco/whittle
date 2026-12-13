@@ -64,6 +64,7 @@ defmodule Whittle.CLI do
     whittle clean < FILE          hide private things in text
     whittle serve                 let apps and other programs on this Mac use them
     whittle serve stop            stop serving; it starts again when an agent needs it
+    whittle serve specialists on  let a small model answer short /v1 requests it's sure of, once checked (off to stop)
     whittle connect SITE          connect a site in your browser, such as: whittle connect linear
     whittle connect SITE key      the same, with a key you make
     whittle disconnect SITE       sign out of it
@@ -230,6 +231,8 @@ defmodule Whittle.CLI do
   end
 
   defp run(["serve", "stop"]), do: Service.stop()
+  defp run(["serve", "specialists"]), do: {:ok, Service.Specialists.said()}
+  defp run(["serve", "specialists", on_off]) when on_off in ["on", "off"], do: Service.Specialists.set(on_off == "on")
 
   defp run(["connect", site]), do: connect(site, [])
   defp run(["connect", site, "key"]), do: connect(site, key: true)
