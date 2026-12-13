@@ -1,13 +1,14 @@
 defmodule Whittle.Runner do
   @moduledoc "Answers requests with micro models. Keeps one model process open once it's needed, and takes requests in turn."
   use GenServer
-  alias Whittle.{Decide, Harness, Look, Missed, Models, Shell, Talk, Worker, Writer}
+  alias Whittle.{Coordinator, Decide, Harness, Look, Missed, Models, Shell, Talk, Worker, Writer}
 
   def start_link(opts \\ []), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 
   @doc """
-  Options: :model, to skip picking one, and :data, a sample of what the request
-  is about. It's picked as `whittle run --why` says, by `Whittle.Decide.choose/2`.
+  Options: :model, to skip picking one, :decision, what `Whittle.Coordinator`
+  already decided, so it isn't decided again, and :data, a sample of what the
+  request is about. Without either, it's decided as `whittle run --why` says.
   The answer is only text; nothing here runs it.
   """
   def ask(request, opts \\ []) do
@@ -18,14 +19,16 @@ defmodule Whittle.Runner do
       text = Look.asked(request) ->
         {:ok, %{model: "looks", answer: text}}
 
-      # In the caller, as sorting is a call to the runner itself.
-      name = Decide.choose(request, sort: &sort/1).model ->
+      name = decided(request, opts).model ->
         GenServer.call(__MODULE__, {:ask, request, Keyword.put(opts, :model, name)}, 120_000)
 
       true ->
         missed(request)
     end
   end
+
+  # In the caller, as sorting is a call to the runner itself.
+  defp decided(request, opts), do: opts[:decision] || Coordinator.decide(request, entry: :serve, sort: &sort/1)
 
   @doc "Starts it, if it isn't already. It only opens a model process once one's needed."
   def started do

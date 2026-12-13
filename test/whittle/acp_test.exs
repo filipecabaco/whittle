@@ -183,21 +183,22 @@ defmodule Whittle.ACPTest do
 
   test "which takes it" do
     s = %{sort: fn _ -> nil end}
-    assert {:small, _} = ACP.route(text("what time is 3pm in tokyo in lisbon"), s)
+    assert {:small, _, %{model: "timezone", source: :rule}} = ACP.route(text("what time is 3pm in tokyo in lisbon"), s)
     assert {:large, "refactor the parser", nil} = ACP.route(text("refactor the parser"), s)
-    assert {:small, "/docker which are running"} = ACP.route(text("/docker which are running"), s)
+    assert {:small, "/docker which are running", nil} = ACP.route(text("/docker which are running"), s)
     assert {:large, "explain", nil} = ACP.route(text("/large explain"), s)
     assert {:large, "explain", "qwen"} = ACP.route(text("/large:qwen explain"), s)
     assert {:large, "", "qwen"} = ACP.route(text("/large:qwen"), s)
-    assert {:small, _} = ACP.route(text("/larger thing"), s)
-    assert {:small, ""} = ACP.route([], s)
+    assert {:small, _, nil} = ACP.route(text("/larger thing"), s)
+    assert {:small, "", nil} = ACP.route([], s)
 
     file = %{"type" => "resource", "resource" => %{"uri" => "file:///a.txt", "text" => "hi"}}
     assert {:large, "look\n\nAttached file:///a.txt:\n```\nhi\n```", nil} = ACP.route(text("look") ++ [file], s)
     json = %{"type" => "resource", "resource" => %{"uri" => "file:///a.json", "text" => "[1]"}}
-    assert {:small, _} = ACP.route(text("how many") ++ [json], s)
+    assert {:small, _, %{model: "jq"}} = ACP.route(text("how many") ++ [json], s)
     # A small model is asked only about what isn't plain.
-    assert {:small, _} = ACP.route(text("is my laptop nearly out of juice"), %{s | sort: fn _ -> "mac" end})
+    assert {:small, _, %{model: "mac", source: :sort}} =
+             ACP.route(text("is my laptop nearly out of juice"), %{s | sort: fn _ -> "mac" end})
   end
 
   describe "the large model" do

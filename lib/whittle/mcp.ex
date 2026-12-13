@@ -21,7 +21,7 @@ defmodule Whittle.MCP do
   checks (see `Whittle.ACP.Web`). It's off, and not listed, until the person
   runs `whittle mcp web on`.
   """
-  alias Whittle.{ACP, Capabilities, Decide, Desk, MCP.Agent, MCP.Memory, Models, Runner, Teacher}
+  alias Whittle.{ACP, Capabilities, Coordinator, Decide, Desk, MCP.Agent, MCP.Memory, Models, Runner, Teacher}
   alias Whittle.ACP.Web
 
   @versions ~w(2025-11-25 2025-06-18 2025-03-26 2024-11-05)
@@ -54,14 +54,17 @@ defmodule Whittle.MCP do
 
   defp write(message), do: IO.write([JSON.encode!(message), "\n"])
 
-  @doc "The reply to one line, or nil if it needs none. `ask` is for tests."
-  def handle(line, ask \\ &ask/1) do
+  @doc """
+  The reply to one line, or nil if it needs none. `ask`, and `ctx`, what
+  `Whittle.Coordinator.decide/2` is given, are for tests.
+  """
+  def handle(line, ask \\ &ask/1, ctx \\ []) do
     case JSON.decode(line) do
       {:ok, %{"method" => method, "id" => id} = m} when is_binary(method) ->
         # The request's own id goes along, so a stop for it can be told apart.
         params = Map.put(map(m["params"]), "_id", id)
 
-        case reply(method, params, ask) do
+        case reply(method, params, {ask, ctx}) do
           {:error, code, why} -> error(id, code, why)
           result -> %{jsonrpc: "2.0", id: id, result: result}
         end
@@ -99,14 +102,14 @@ defmodule Whittle.MCP do
   defp reply("ping", _, _), do: %{}
   defp reply("tools/list", _, _), do: %{tools: tools()}
 
-  defp reply("tools/call", %{"name" => "local_agent"} = params, _) do
+  defp reply("tools/call", %{"name" => "local_agent"} = params, {_, ctx}) do
     if Process.get({__MODULE__, :busy}),
       do: wrong("The local agent is busy with another task."),
-      else: agent(params)
+      else: agent(params, ctx)
   end
 
-  defp reply("tools/call", %{"name" => name} = params, ask) do
-    call(name, map(params["arguments"]), ask)
+  defp reply("tools/call", %{"name" => name} = params, io) do
+    call(name, map(params["arguments"]), io)
   rescue
     _ -> wrong("Whittle couldn't do that.")
   catch
@@ -116,12 +119,12 @@ defmodule Whittle.MCP do
   defp reply(method, _, _), do: {:error, -32601, "Whittle doesn't do #{String.slice(method, 0, 50)}."}
 
   # Only the call that took it lets it go, not one turned away meanwhile.
-  defp agent(params) do
+  defp agent(params, ctx) do
     Process.put({__MODULE__, :busy}, true)
     token = get_in(params, ["_meta", "progressToken"])
     io = %{elicit: &elicit/1, progress: &progress(token, &1), line: &meanwhile(&1, params)}
 
-    case Agent.run(map(params["arguments"]), io) do
+    case Agent.run(map(params["arguments"]), io, ctx) do
       {:ok, text, data} -> right(if(text == "", do: "Done.", else: text), data)
       {:error, why} -> wrong(why)
     end
@@ -467,13 +470,13 @@ defmodule Whittle.MCP do
 
   defp call("list_models", _, _), do: right(Decide.said(), %{groups: Decide.all()})
 
-  defp call("pick_model", %{"request" => request}, _) when is_binary(request) do
-    d = pick(request)
-    right("#{d.model || "none"}: #{d.why}", d)
+  defp call("pick_model", %{"request" => request}, {_, ctx}) when is_binary(request) do
+    d = pick(request, ctx)
+    right("#{d.model || "none"}: #{d.why}", Map.from_struct(d))
   end
 
-  defp call("small_model", %{"request" => request} = a, ask) when is_binary(request),
-    do: answered(request, if(is_binary(a["model"]), do: a["model"]), a["data"], ask)
+  defp call("small_model", %{"request" => request} = a, io) when is_binary(request),
+    do: answered(request, if(is_binary(a["model"]), do: a["model"]), a["data"], io)
 
   defp call("web_fetch", args, _) do
     cond do
@@ -486,17 +489,17 @@ defmodule Whittle.MCP do
   defp call("memory_" <> _ = name, args, _), do: Memory.call(name, args, Process.get({__MODULE__, :client}))
   defp call(name, _, _) when name in ~w(small_model pick_model), do: wrong("Say what's wanted, in request.")
 
-  defp call(name, args, ask) do
+  defp call(name, args, io) do
     case {Enum.find(model_tools(), &(&1.tool == name)), args["request"]} do
       {nil, _} -> {:error, -32602, "Whittle has no tool called that."}
-      {t, request} when is_binary(request) -> answered(request, t.model, args["data"], ask)
+      {t, request} when is_binary(request) -> answered(request, t.model, args["data"], io)
       _ -> wrong("Say what's wanted, in request.")
     end
   end
 
   # The answer, saying which model gave it and how long it took.
-  defp answered(request, model, data, ask) do
-    {us, said} = :timer.tc(fn -> small(request, model, if(is_binary(data), do: data), ask) end)
+  defp answered(request, model, data, {ask, ctx}) do
+    {us, said} = :timer.tc(fn -> small(request, model, if(is_binary(data), do: data), ask, ctx) end)
     ms = div(us, 1000)
 
     case said do
@@ -533,16 +536,18 @@ defmodule Whittle.MCP do
     end
   end
 
-  defp pick(request), do: Decide.pick(request, sort: &Runner.sort/1)
+  # Whoever asks is a model that can do it itself, so a guess isn't good enough (see `Whittle.Coordinator`).
+  defp pick(request, ctx), do: Coordinator.decide(request, Keyword.merge([entry: :mcp, sort: &Runner.sort/1], ctx))
 
   @doc """
   A small model's answer, as `small_model` gives it: `{:ok, text, model}` or
   `{:error, why}`. It only looks: whatever would change something, or go
-  online, is refused. `model` nil has Whittle pick. Also the ACP agent's
-  `small_model` tool.
+  online, is refused. `model` nil has Whittle pick, once, as
+  `Whittle.Coordinator` decides. Also the ACP agent's `small_model` tool.
+  `ask` and `ctx` are for tests.
   """
-  def small(request, model, data, ask \\ &ask/1) do
-    model = model || pick(request).model
+  def small(request, model, data, ask \\ &ask/1, ctx \\ []) do
+    model = model || pick(request, ctx).model
 
     cond do
       byte_size(request) + byte_size(data || "") > @most -> {:error, "That's too much for a small model."}

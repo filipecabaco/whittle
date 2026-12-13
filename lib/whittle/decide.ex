@@ -29,43 +29,52 @@ defmodule Whittle.Decide do
 
   @doc """
   What to use, as a map: `model`, or nil if it's for a larger one, what that
-  `needs`, and `why`. What's certain comes first: the words each model's
-  model.json says leave no doubt, under `route`, `asks` and `plainly` (see
+  `needs`, `why`, and the `source` of the answer, as `Whittle.Coordinator`
+  names them. What's certain comes first: the words each model's model.json
+  says leave no doubt, under `route`, `asks` and `plainly` (see
   `Whittle.Plainly`), and then the rules learned here (see
   `Whittle.Decider.Rules`), or `:learned`, as `{name, rules}`. Then a model is
   asked: the decider in use (see `Whittle.Decider`), or else `:sort`, such as
-  `sort/2`. Only with neither is it guessed, from what it's like. Options
-  `:claim` and `:decider` are for tests.
+  `sort/2`. Only with neither is it guessed, from what it's like. `:exclude`
+  lists models not to use: whatever names one is passed over for what comes
+  next. Options `:claim` and `:decider` are for tests.
   """
   def pick(request, opts \\ []) do
     request = String.trim(request)
+    allowed = &allowed(&1, opts)
 
-    {name, why} =
+    {name, why, source} =
       cond do
-        name = plainly(request, opts) ->
-          {name, "That's plainly what it asks."}
+        name = allowed.(asked(request)) || allowed.(own(request)) ->
+          {name, "That's plainly what it asks.", :rule}
+
+        name = allowed.(learned(request, opts)) ->
+          {name, "That's plainly what it asks.", :learned}
 
         long?(request, 40) or String.contains?(request, ["@", "\n", "`"]) ->
-          {nil, "It's too long to be sure a small one would do."}
+          {nil, "It's too long to be sure a small one would do.", :none}
 
         asked = sorted(request, opts) ->
           case asked do
-            {:ok, nil} -> {nil, "No small model does that."}
-            {:ok, name} -> {name, "A small model says that's what it's for."}
+            {nil, _} -> {nil, "No small model does that.", :none}
+            {name, source} -> {name, "A small model says that's what it's for.", source}
           end
 
-        name = quick?(request) && (opts[:claim] || (&Kit.claim/1)).(request) ->
-          {name, "It's like what that's for."}
+        name = quick?(request) && allowed.((opts[:claim] || (&Kit.claim/1)).(request)) ->
+          {name, "It's like what that's for.", :claim}
 
         request =~ @making ->
-          {nil, "It looks like work for a larger one."}
+          {nil, "It looks like work for a larger one.", :none}
 
         true ->
-          {nil, "No small model does that."}
+          {nil, "No small model does that.", :none}
       end
 
-    Map.merge(of(name), %{model: name, why: why})
+    Map.merge(of(name), %{model: name, why: why, source: source})
   end
+
+  # Nil for a model that's not to be used.
+  defp allowed(name, opts), do: if(name not in List.wrap(opts[:exclude]), do: name)
 
   # Short and plain enough that a small model may be all it needs.
   defp quick?(request) do
@@ -73,11 +82,19 @@ defmodule Whittle.Decide do
   end
 
   # The decider's answer, when one's in use (see `Whittle.Decider`), or else the
-  # sort that was given, as `{:ok, name}`, or nil when there's neither.
+  # sort that was given, as `{name, :laya}` or `{name, :sort}`, or nil when
+  # there's neither. A model that's not to be used is passed over, so what's
+  # like it is guessed instead.
   defp sorted(request, opts) do
-    case (opts[:decider] || (&Whittle.Decider.decide/1)).(request) do
-      {:ok, name} -> {:ok, name}
-      _ -> if opts[:sort], do: {:ok, opts[:sort].(request)}
+    said =
+      case (opts[:decider] || (&Whittle.Decider.decide/1)).(request) do
+        {:ok, name} -> {name, :laya}
+        _ -> if opts[:sort], do: {opts[:sort].(request), :sort}
+      end
+
+    case said do
+      {name, _} when is_binary(name) -> if allowed(name, opts), do: said
+      _ -> said
     end
   end
 
@@ -135,14 +152,13 @@ defmodule Whittle.Decide do
     end
   end
 
-  # Words that leave no doubt, each model's own, and then those learned here.
-  # Those that say what to turn into something else may be in a whole sentence.
-  defp plainly(request, opts) do
-    asked(request) ||
-      (not long?(request, 40) &&
-         (Plainly.find(request, Plainly.of()) ||
-            Plainly.find(request, Keyword.get_lazy(opts, :learned, &Rules.of/0))))
-  end
+  # Words that leave no doubt: each model's own, and then those learned here.
+  # Only those that say what to turn into something else (`asked/1`) may be in
+  # a whole sentence.
+  defp own(request), do: if(not long?(request, 40), do: Plainly.find(request, Plainly.of()))
+
+  defp learned(request, opts),
+    do: if(not long?(request, 40), do: Plainly.find(request, Keyword.get_lazy(opts, :learned, &Rules.of/0)))
 
   # Something to be turned into something else, which is all in the request. The
   # words that say so are each model's own, under `asks` in its `route`.
@@ -269,20 +285,9 @@ defmodule Whittle.Decide do
   defp needed(%{needs: size}), do: "#{size} model"
 
   @doc """
-  What `whittle run` uses, and `whittle run --why` explains: `pick/2`'s, or, when that leaves
-  it to a larger model, the one that says a few words if any would.
+  The one that says a few words, if any would: a guess from what the request is
+  like, for `Whittle.Coordinator` to fall back on.
   """
-  def choose(request, opts \\ []) do
-    d = pick(request, opts)
-
-    case d.model || words(request) do
-      nil -> d
-      name when name == d.model -> d
-      name -> Map.merge(of(name), %{model: name, why: "It's like what that's for."})
-    end
-  end
-
-  @doc "The one that says a few words, if any would."
   def words(request) do
     {name, _} = Router.pick(Router.build(), request)
     name

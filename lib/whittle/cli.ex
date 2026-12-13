@@ -6,6 +6,7 @@ defmodule Whittle.CLI do
     Chain,
     Cleaner,
     Connect,
+    Coordinator,
     Decide,
     Decider,
     Decider.Rules,
@@ -974,13 +975,14 @@ defmodule Whittle.CLI do
   defp json?(_), do: false
 
   defp running(request, text, opts) do
-    name = run_model(request, opts)
+    d = run_decision(request, opts)
+    name = opts[:model] || (d && d.model)
 
     # A model that runs commands may have one for it. If not, the others are asked.
     case {Models.find(name || ""), commanded(request, name, opts)} do
       {{:ok, %{"kind" => "chain"} = m}, _} -> chained(m, request, text, opts)
       {{:ok, %{"kind" => "tool", "own" => "clean"}}, _} when is_binary(text) -> cleaned(name, text, opts)
-      {_, nil} -> answered(request, name, text, opts)
+      {_, nil} -> answered(request, name, text, Keyword.put(opts, :decision, d))
       {_, plan} -> plan |> raw(opts) |> doing(opts[:yes], opts[:json])
     end
   end
@@ -1030,7 +1032,7 @@ defmodule Whittle.CLI do
           %{model: nil, needs: "none", why: "It asks about the looks, which Whittle lists itself."}
 
         true ->
-          chosen(request)
+          chosen(request, nil)
       end
 
     if opts[:json] do
@@ -1071,12 +1073,17 @@ defmodule Whittle.CLI do
   # Which model `run` hands a request to: --model, or else as `run --why` says.
   # Looks are left for the runner to list.
   def run_model(request, opts \\ []) do
-    opts[:model] || if(!Look.asked(request), do: chosen(request, opts[:sort]).model)
+    opts[:model] || with(%{} = d <- run_decision(request, opts), do: d.model)
+  end
+
+  # What's decided, unless a model was named, or it's about the looks.
+  defp run_decision(request, opts) do
+    if !opts[:model] and !Look.asked(request), do: chosen(request, opts[:sort])
   end
 
   # What run picks, and run --why explains. A small model sorts what isn't plain: the one
   # `whittle serve` has open, if it's running.
-  defp chosen(request, sort \\ nil) do
+  defp chosen(request, sort) do
     sort =
       sort ||
         fn r ->
@@ -1086,7 +1093,7 @@ defmodule Whittle.CLI do
           end
         end
 
-    Decide.choose(request, sort: sort)
+    Coordinator.decide(request, entry: :run, sort: sort)
   end
 
   # With a file, it's data for a model that answers, not for one that runs commands.
@@ -1097,7 +1104,7 @@ defmodule Whittle.CLI do
 
   defp answered(request, name, text, opts) do
     with {:ok, data} <- sample(opts[:file], text),
-         {:ok, result} <- ask(request, model: name, data: data) do
+         {:ok, result} <- ask(request, model: name, data: data, decision: opts[:decision]) do
       if opts[:json] do
         {:ok, JSON.encode!(result)}
       else
@@ -1362,11 +1369,16 @@ defmodule Whittle.CLI do
     end
   end
 
-  # If Whittle is already serving, use its loaded model.
+  # If Whittle is already serving, use its loaded model. When it was decided
+  # that none takes it, that's said here, without deciding again.
   defp ask(request, opts) do
-    case Service.ask(request, opts) do
-      :not_serving -> with {:ok, _} <- start_runner(), do: Runner.ask(request, opts)
-      result -> result
+    if opts[:model] == nil and opts[:decision] do
+      Runner.ask(request, opts)
+    else
+      case Service.ask(request, opts) do
+        :not_serving -> with {:ok, _} <- start_runner(), do: Runner.ask(request, opts)
+        result -> result
+      end
     end
   end
 

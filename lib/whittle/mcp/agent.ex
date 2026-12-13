@@ -11,13 +11,13 @@ defmodule Whittle.MCP.Agent do
   The rest goes to the large model, which is given the task's words and nothing
   else: no folder, no tools. It only answers, so there's nothing to ask first.
   """
-  alias Whittle.{ACP, Capabilities, Decide, Kit, Runner, Teacher}
+  alias Whittle.{ACP, Capabilities, Coordinator, Kit, Runner, Teacher}
 
   @doc """
   Runs one task. `io` has `:elicit`, given a message and returning whether the
   person agreed, `:progress`, given a line about what's happening, and `:line`,
   given what the client says meanwhile, which returns `:cancel` to stop. Options
-  are for tests: `:sort`, `:answer` and `:large`.
+  are for tests: `:sort`, `:decider`, `:claim`, `:answer` and `:large`.
   """
   def run(args, io, opts \\ [])
 
@@ -25,7 +25,7 @@ defmodule Whittle.MCP.Agent do
     sort = Keyword.get(opts, :sort, &Runner.sort/1)
 
     with {:ok, folder} <- place(folder),
-         {:ok, model} <- model(args["model"], task, sort) do
+         {:ok, model} <- model(args["model"], task, [sort: sort] ++ Keyword.take(opts, [:decider, :claim])) do
       # "large" is the default. The others go by name.
       named = if model not in [nil, "large"] and is_map_key(Teacher.all(), model), do: model
       large? = model in [nil, "large"] or named != nil
@@ -54,7 +54,8 @@ defmodule Whittle.MCP.Agent do
 
   def run(_, _, _), do: {:error, "Say the task, and the full path of the folder it's in."}
 
-  defp model(nil, task, sort), do: {:ok, Decide.pick(task, sort: sort).model}
+  # Decided once, here. The model's then named to ACP, so it isn't decided again.
+  defp model(nil, task, ctx), do: {:ok, Coordinator.decide(task, [entry: :local_agent] ++ ctx).model}
   defp model(name, _, _) when is_binary(name), do: {:ok, name}
   defp model(_, _, _), do: {:error, "Say which model by its name, or leave it out."}
 

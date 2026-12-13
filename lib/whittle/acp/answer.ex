@@ -1,6 +1,6 @@
 defmodule Whittle.ACP.Answer do
   @moduledoc "Works out the answer to one message from an editor or app."
-  alias Whittle.{ACP, ACP.Tools, Connect, Jq, Kit, Models, Runner, Screen, Teacher}
+  alias Whittle.{ACP, ACP.Tools, Connect, Coordinator, Jq, Kit, Models, Runner, Screen, Teacher}
 
   @most 50
   # Times the large model is asked, in one turn, before it's stopped.
@@ -8,15 +8,20 @@ defmodule Whittle.ACP.Answer do
   # And a sub-agent's.
   @task_steps 15
 
-  @doc "Sends `main` what to show along the way. `pending` is what was asked last time, if anything."
+  @doc """
+  Sends `main` what to show along the way. `pending` is what was asked last
+  time, if anything, and `decision` which model takes it, as
+  `Whittle.ACP.route/2` decided, so it isn't decided again here.
+  """
   def give(%{prompt: prompt} = work, main) do
     {words, files} = read(prompt)
     say = &send(main, {:update, self(), &1})
+    d = work[:decision]
 
     case {words, work.pending} do
       {"", _} -> say.(ACP.text("Ask for something, such as: which containers are running."))
-      {_, nil} -> ask(words, files, main)
-      {_, pending} -> chosen(words, files, pending, main)
+      {_, nil} -> ask(words, files, d, main)
+      {_, pending} -> chosen(words, files, pending, d, main)
     end
   end
 
@@ -140,7 +145,7 @@ defmodule Whittle.ACP.Answer do
   defp read(_), do: {"", []}
 
   # "Which one?" was the last thing said, so this may be which.
-  defp chosen(words, files, %{plan: plan, names: names}, main) do
+  defp chosen(words, files, %{plan: plan, names: names}, d, main) do
     said = String.downcase(words)
 
     found =
@@ -158,12 +163,12 @@ defmodule Whittle.ACP.Answer do
         |> act(plan.request, [], main)
 
       _ ->
-        ask(words, files, main)
+        ask(words, files, d, main)
     end
   end
 
-  # "/docker which are running" asks one model. Otherwise Whittle chooses.
-  defp ask(words, files, main) do
+  # "/docker which are running" asks one model. Otherwise it's the one decided.
+  defp ask(words, files, d, main) do
     case Regex.run(~r/\A\/([a-z][a-z0-9-]*)\s*(.*)\z/s, words) do
       [_, name, rest] ->
         cond do
@@ -171,29 +176,22 @@ defmodule Whittle.ACP.Answer do
           name == Whittle.Capabilities.name("jq") -> pick(rest, files, main)
           String.trim(rest) == "" -> say(main, "Say what you want after /#{name}.")
           Enum.any?(Kit.all(), &(&1["name"] == name)) -> rest |> Kit.plan(model: name) |> act(rest, files, main)
-          true -> write(rest, name, files, main)
+          true -> write(rest, [model: name], files, main)
         end
 
       nil ->
-        with {name, _} <- Enum.find(files, fn {_, t} -> match?({:ok, x} when is_list(x) or is_map(x), JSON.decode(t)) end),
-             nil <- Kit.claim(words) do
-          pick(words, for({n, _} = f <- files, n == name, do: f), main)
-        else
-          _ ->
-            case Kit.claim(words) do
-              nil ->
-                write(words, nil, files, main)
+        json = Enum.find(files, &json?/1)
+        d = d || Coordinator.decide(words, entry: :acp, data: json && elem(json, 1))
 
-              name ->
-                with {:none, _} <- Kit.plan(words, model: name) do
-                  write(words, nil, files, main)
-                else
-                  plan -> act(plan, words, files, main)
-                end
-            end
+        cond do
+          Enum.any?(Kit.all(), &(&1["name"] == d.model)) -> words |> Kit.plan(model: d.model) |> act(words, files, main)
+          json -> pick(words, [json], main)
+          true -> write(words, [decision: d], files, main)
         end
     end
   end
+
+  defp json?({_, text}), do: match?({:ok, x} when is_list(x) or is_map(x), JSON.decode(text))
 
   # Attached JSON goes straight to jq.
   defp pick(_, [], main), do: say(main, "Attach some JSON, and say what to pick out of it.")
@@ -211,11 +209,12 @@ defmodule Whittle.ACP.Answer do
     end
   end
 
-  defp write(words, model, files, main) do
+  # Which model is `model:` or `decision:`, so the runner doesn't decide again.
+  defp write(words, which, files, main) do
     data = with [{name, text} | _] <- files, do: "#{name} contains: #{String.slice(text, 0, 2000)}", else: (_ -> nil)
     start()
 
-    case Runner.ask(words, model: model, data: data) do
+    case Runner.ask(words, [data: data] ++ which) do
       # What a writer writes is meant to look as it wrote it, and a command is one to run.
       {:ok, %{model: name, answer: answer}} -> say(main, shaped(name, answer))
       {:error, why} -> say(main, plain(why))

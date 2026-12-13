@@ -4,7 +4,7 @@ defmodule Whittle.ACP do
   https://agentclientprotocol.com. It starts `whittle acp`, and they exchange
   lines of JSON.
 
-  Each prompt is put to the smallest model that would do, as `Whittle.Decide`
+  Each prompt is put to the smallest model that would do, as `Whittle.Coordinator`
   says. A request becomes a look-up, and its answer. A change is put to the
   person as a permission request, and only runs if they allow it.
 
@@ -17,7 +17,7 @@ defmodule Whittle.ACP do
   session's folders, and the app asks the person before anything changes. See
   `Whittle.ACP.Tools`. `/NAME` asks the small model called that.
   """
-  alias Whittle.{ACP.Answer, ACP.Folders, ACP.MCPClient, ACP.Sessions, ACP.SkillFinder, Decide, Kit, Models, Runner, Teacher}
+  alias Whittle.{ACP.Answer, ACP.Folders, ACP.MCPClient, ACP.Sessions, ACP.SkillFinder, Coordinator, Kit, Models, Runner, Teacher}
 
   @version 1
   # Turns of a session the large model is given, the latest, and those kept.
@@ -59,7 +59,8 @@ defmodule Whittle.ACP do
   @doc """
   Where it starts. `write` is given each line to send, and `answer` works out a
   small model's reply. Options: `:large`, which works out the large model's,
-  and `:sort`, to ask a small model which one a request is for.
+  and `:sort`, to ask a small model which one a request is for, and
+  `:decider`, in place of `Whittle.Decider`'s, for tests.
   """
   def new(write, answer \\ &Answer.give/2, opts \\ []),
     do: %{
@@ -67,6 +68,7 @@ defmodule Whittle.ACP do
       answer: answer,
       large: opts[:large] || (&Answer.large/2),
       sort: opts[:sort],
+      decider: opts[:decider],
       caps: %{},
       sessions: %{},
       turns: %{},
@@ -315,8 +317,9 @@ defmodule Whittle.ACP do
           error(s, id, -32600, "Whittle is still answering in that session.")
         else
           case route(params["prompt"], s) do
-            {:small, message} ->
-              turn(s, session, id, message, s.answer, %{prompt: params["prompt"], cwd: here.cwd, pending: here.pending})
+            {:small, message, decision} ->
+              work = %{prompt: params["prompt"], cwd: here.cwd, pending: here.pending, decision: decision}
+              turn(s, session, id, message, s.answer, work)
 
             {:large, message, name} ->
               if unknown?(name),
@@ -555,8 +558,10 @@ defmodule Whittle.ACP do
 
   @doc """
   Whether a small model or a large one takes a prompt, with what was asked:
-  `{:small, message}`, or `{:large, message, name}`, with the large model's
-  name after `/large:`, or nil for the session's.
+  `{:small, message, decision}`, or `{:large, message, name}`, with the large
+  model's name after `/large:`, or nil for the session's. The decision is
+  `Whittle.Coordinator`'s, made once here and passed on, or nil when a model
+  was named or nothing was asked.
   """
   def route(prompt, s) do
     {words, files} = prompt(prompt)
@@ -566,15 +571,15 @@ defmodule Whittle.ACP do
       m = Regex.run(~r/\A\/large(?::([\w.-]+))?(?=\s|\z)\s*/i, words) ->
         {:large, message(String.replace_prefix(words, hd(m), ""), files), Enum.at(m, 1)}
 
-      # Asked of a small model by name, a JSON file to pick from, or nothing at all.
-      words =~ ~r/\A\/[a-z]/ or words == "" or Enum.any?(files, &json?/1) ->
-        {:small, message(words, files)}
-
-      Decide.pick(words, sort: s.sort).model != nil ->
-        {:small, message(words, files)}
+      # Asked of a small model by name, or nothing at all.
+      words =~ ~r/\A\/[a-z]/ or words == "" ->
+        {:small, message(words, files), nil}
 
       true ->
-        {:large, message(words, files), nil}
+        json = Enum.find_value(files, fn {_, text} = f -> json?(f) && text end)
+        d = Coordinator.decide(words, entry: :acp, sort: s.sort, decider: s[:decider], data: json)
+        # A JSON file is picked from, by a small model, whatever's decided.
+        if d.model != nil or json, do: {:small, message(words, files), d}, else: {:large, message(words, files), nil}
     end
   end
 
