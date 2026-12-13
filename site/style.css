@@ -292,6 +292,22 @@ pre.code:has(.copy) { padding-right: 76px; }
 .foot .logo { height: 18px; color: var(--ink); }
 .foot-in p { flex: 1; min-width: 16rem; }
 
+/* Whittle Assistant: two screenshots, the chat over the panel, following the page's theme.
+   No shadow: the front one stands off the back one by a frame in the band's tone. */
+.duo { position: relative; max-width: 640px; padding-bottom: 22%; margin-left: auto; width: 100%; }
+.duo-shot { margin: 0; clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%); }
+.duo-shot img { display: block; width: 100%; height: auto; border: 1px solid var(--grain); }
+.duo .back { width: 82%; }
+.duo .front { position: absolute; right: 0; bottom: 0; width: 62%; padding: 8px 0 0 8px; background: var(--wood); }
+.duo-shot .for-dark { display: none; }
+:root[data-theme="dark"] .duo-shot .for-light { display: none; }
+:root[data-theme="dark"] .duo-shot .for-dark { display: block; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .duo-shot .for-light { display: none; }
+  :root:not([data-theme="light"]) .duo-shot .for-dark { display: block; }
+}
+@media (max-width: 1000px) { .duo { margin-left: 0; } }
+
 @media (max-width: 1000px) {
   .hero, .split { grid-template-columns: 1fr; }
   .tally { grid-template-columns: 1fr; }

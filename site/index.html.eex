@@ -42,6 +42,7 @@
       <a href="#models">Agents</a>
       <a href="#make">Make and share</a>
       <a href="#connect">Connect</a>
+      <a href="#assistant">Assistant</a>
     </nav>
     <div class="nav-end">
       <button class="theme" type="button" aria-label="Switch between light and dark" title="Light or dark">
@@ -145,7 +146,7 @@
                 <%= for m <- g.models do %>
                 <tr>
                   <th scope="row"><code><%= Site.h(m.name) %></code></th>
-                  <td class="needs"><%= Site.needs(m) %></td>
+                  <td class="needs"><%= Site.needs(m.needs) %></td>
                   <td class="about"><%= Site.h(Site.sentence(m.about)) %></td>
                 </tr>
                 <% end %>
@@ -272,6 +273,25 @@
       </div>
     </section>
 
+    <section id="assistant" class="band wood">
+      <div class="wrap split">
+        <div class="head">
+          <h2>Whittle Assistant: panels and a chat.</h2>
+          <p>A separate app on top of Whittle. You name panels and fill them with widgets that each ask one of your models, sized in columns and rows, and as often as you choose. The chat takes anything else, and pins an answer to a panel. It only uses <code>whittle run --json</code> and the other commands meant for apps. <a href="https://filipecabaco.github.io/whittle-assistant/">Whittle Assistant's site</a> has the install.</p>
+        </div>
+        <div class="duo">
+          <figure class="duo-shot back">
+            <img class="for-light" src="assets/assistant/panel-light.jpg" width="1200" height="750" loading="lazy" alt="A panel called My Machine: CPU, memory and swap, the battery, and the time in Tokyo and Lisbon, each a widget of its own size.">
+            <img class="for-dark" src="assets/assistant/panel-dark.jpg" width="1200" height="750" loading="lazy" alt="">
+          </figure>
+          <figure class="duo-shot front">
+            <img class="for-light" src="assets/assistant/chat-light.jpg" width="1200" height="750" loading="lazy" alt="The chat: the time in Tokyo and Lisbon from the timezone model and the battery from the mac model, each with a Pin to My Machine button.">
+            <img class="for-dark" src="assets/assistant/chat-dark.jpg" width="1200" height="750" loading="lazy" alt="">
+          </figure>
+        </div>
+      </div>
+    </section>
+
     <section id="install" class="band ink">
       <div class="wrap split">
         <div class="head">
@@ -290,8 +310,6 @@ whittle run "what time is it in tokyo"</pre>
     <div class="wrap foot-in">
       <svg class="logo" viewBox="0 -2 81 19" role="img" aria-label="Whittle"><path class="logo-mark" d="M0 0H10L17 7V17H0Z"/><path class="logo-chip" d="M11.6 -1.6H18.6V5.4Z"/><g transform="translate(24 0)"><path d="M0 5H2.6V14.4H4.6V8H7.2V14.4H9.2V5H11.8V14.4L9.2 17H2.6L0 14.4Z"/><path d="M13.3 2.6L15.9 0V17H13.3Z"/><path d="M15.9 5H19.3L21.9 7.6V17H19.3V7.6H15.9Z"/><path d="M23.4 5H26V17H23.4Z"/><path d="M24.7 0.2L26.3 1.8L24.7 3.4L23.1 1.8Z"/><path d="M28.7 2.6L31.3 0V14.4H33.9V17H31.3L28.7 14.4Z"/><path d="M36.6 2.6L39.2 0V14.4H41.8V17H39.2L36.6 14.4Z"/><path d="M27.5 5H41.8V7.6H27.5Z"/><path d="M43.3 2.6L45.9 0V17H43.3Z"/><path fill-rule="evenodd" d="M47.4 7.6L50 5H53.4L56 7.6V12H50V14.4H56V17H50L47.4 14.4Z M50 7.6H53.4V9.6H50Z"/></g></svg>
       <p>Models run with the network off. What they learn stays on your Mac.</p>
-      <a href="https://filipecabaco.github.io/whittle-assistant/">Whittle assistant</a>
-      <a href="https://github.com/filipecabaco/whittle">GitHub</a>
     </div>
   </footer>
   <script src="app.js?v=<%= @v %>"></script>
