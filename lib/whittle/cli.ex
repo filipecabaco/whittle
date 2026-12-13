@@ -1145,6 +1145,7 @@ defmodule Whittle.CLI do
 
     [
       "#{m["name"]}: #{m["about"]}",
+      m["kind"] == "cli" && "Getting in: " <> Whittle.Connectors.said(m),
       examples != [] && "Examples\n" <> Enum.join(examples, "\n"),
       "How its answers are checked and put right\n" <> (m |> harness() |> String.replace(~r/^/m, "  ")),
       "Score: " <> score(m)
