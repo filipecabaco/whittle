@@ -1036,8 +1036,20 @@ defmodule Whittle.CLI do
 
     if d && Orchestrator.takes?(d),
       do: orchestrated(request, text, opts),
-      else: picked_one(request, text, d, opts)
+      else: request |> picked_one(text, d, opts) |> unanswered(d, opts)
   end
+
+  # What else it asked, that the model picked doesn't take, is said, never dropped.
+  defp unanswered({:ok, answer}, %{also: [_ | _] = also}, opts) when is_binary(answer) do
+    note = Whittle.Asks.note(also)
+
+    case opts[:json] && JSON.decode(answer) do
+      {:ok, %{} = said} -> {:ok, JSON.encode!(Map.merge(said, %{"unanswered" => also, "note" => note}))}
+      _ -> {:ok, answer <> "\n\n" <> note}
+    end
+  end
+
+  defp unanswered(said, _, _), do: said
 
   # Not sure which, so the orchestrator looks into it. What it can't answer from
   # what was checked goes to the large model, with what it found, if there is one.
@@ -1142,10 +1154,13 @@ defmodule Whittle.CLI do
 
     cond do
       is_map_key(d, :source) and Orchestrator.takes?(d) -> looked(request, text, d, opts)
-      opts[:json] -> {:ok, JSON.encode!(%{model: d.model, needs: d.needs, why: d.why})}
-      true -> tap({:ok, d.model || "none"}, fn _ -> IO.puts(:stderr, "#{d.why} It needs #{needs(d.needs)}.") end)
+      opts[:json] -> {:ok, JSON.encode!(%{model: d.model, needs: d.needs, why: d.why, also: Map.get(d, :also, [])})}
+      true -> tap({:ok, d.model || "none"}, fn _ -> IO.puts(:stderr, "#{d.why} It needs #{needs(d.needs)}.#{also(d)}") end)
     end
   end
+
+  defp also(%{also: [_ | _] = also}), do: " Not for it: " <> Enum.map_join(also, "; ", &~s("#{&1}"))
+  defp also(_), do: ""
 
   defp needs("none"), do: "no model"
   defp needs(size), do: "a #{size} model"

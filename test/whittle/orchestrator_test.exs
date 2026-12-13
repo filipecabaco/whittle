@@ -148,7 +148,14 @@ defmodule Whittle.OrchestratorTest do
     o = Orchestrator.run("time in Helsinki, and write an invite", ctx(chat: chat))
 
     assert %{kind: :hand, task: "Write the invite"} = o
-    assert Orchestrator.note(o) =~ "- time in Helsinki: It's 13:30 in Helsinki. (timezone, checked)"
+    note = Orchestrator.note(o)
+    # Each fact is labelled with the specialist that found it, and it's said they aren't the user's.
+    assert note =~ "Whittle's specialists found (not the user):\n"
+    assert note =~ ~s[- timezone (checked): It's 13:30 in Helsinki. (asked: "time in Helsinki")]
+    # What no specialist answered is listed, for the large model to answer or say it can't know.
+    assert note =~ ~s[Parts of the request no specialist answered: "write an invite".]
+    assert note =~ "never say the user provided, sent or told you them"
+    assert note =~ "Answer the parts no specialist answered yourself, or say plainly what you can't know."
     assert List.last(o.steps).outcome == :handed
   end
 
@@ -159,7 +166,7 @@ defmodule Whittle.OrchestratorTest do
 
     o = Orchestrator.run("time in Helsinki", ctx(chat: chat([calls([helsinki()]), says("13:30")]), answer: answers(false)))
     assert %{kind: :hand, why: "timezone's answer wasn't checked"} = o
-    assert Orchestrator.note(o) =~ "(timezone, unchecked)"
+    assert Orchestrator.note(o) =~ "- timezone (unchecked): "
   end
 
   test "an unknown tool, or arguments its schema doesn't allow, is a failure, and it's handed on" do
@@ -209,7 +216,7 @@ defmodule Whittle.OrchestratorTest do
       )
 
     assert %{kind: :hand, why: "schedule would change something or go online, which isn't run here"} = o
-    assert Orchestrator.note(o) =~ "(schedule, not run: it would change something or go online)"
+    assert Orchestrator.note(o) =~ "- schedule (not run: it would change something or go online): "
     assert [%{outcome: :proposed}, %{outcome: :handed}] = o.steps
   end
 
@@ -323,7 +330,8 @@ defmodule Whittle.OrchestratorTest do
       prompted(acp(ctx(chat: chat)), "zz wobble Helsinki and an invite")
 
       assert_received {:large_work, %{message: "zz wobble Helsinki and an invite", system: system}}
-      assert system =~ "time in Helsinki: It's 13:30 in Helsinki. (timezone, checked)"
+      assert system =~ ~s[timezone (checked): It's 13:30 in Helsinki. (asked: "time in Helsinki")]
+      assert system =~ ~s[Parts of the request no specialist answered: "an invite".]
       updates = updates()
 
       assert [%{"title" => "Orchestrator: timezone \"time in Helsinki\": checked", "kind" => "think", "toolCallId" => id} | _] =
@@ -385,6 +393,26 @@ defmodule Whittle.OrchestratorTest do
       assert %{isError: true} = mcp(%{request: "zz wobble"}, ctx(chat: chat([says("no idea")])))
     end
 
+    test "off, a part the model picked doesn't take is said, not dropped" do
+      TestEnv.models(["timezone", "mac"])
+
+      line =
+        JSON.encode!(%{
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: %{name: "small_model", arguments: %{request: "what time is it in tokyo and how much battery is left"}}
+        })
+
+      ctx = [sort: fn _ -> nil end, decider: fn _ -> :off end, claim: fn _ -> nil end, learned: []]
+      r = MCP.handle(line, fn {_, "timezone", _} -> {:ok, "It's 00:58 in Tokyo."} end, ctx).result
+
+      assert %{isError: false, content: [%{text: text}], structuredContent: %{model: "timezone", unanswered: note}} = r
+      assert text =~ "It's 00:58 in Tokyo."
+      assert text =~ ~s(Not answered: "how much battery is left")
+      assert note =~ "whittle orchestrator on"
+    end
+
     test "off, it's as it was" do
       assert %{isError: true, content: [%{text: "No small model does that, so do it yourself."}]} =
                mcp(%{request: "zz wobble"}, ctx(chat: never()))
@@ -421,8 +449,8 @@ defmodule Whittle.OrchestratorTest do
       conn = v1("Helsinki time, then write an invite", decide: unsure(), orchestrator: ctx(chat: chat))
       assert conn.status == 200
       assert_received {:large, %{"messages" => [%{"role" => "system", "content" => system}, %{"role" => "user"}]}}
-      assert system =~ "You are an agent.\n\nWhittle's specialists on this Mac found"
-      assert system =~ "(timezone, checked)"
+      assert system =~ "You are an agent.\n\nWhittle's specialists found (not the user):"
+      assert system =~ "timezone (checked): "
     end
 
     test "the orchestrator answers only when everything was checked" do
@@ -430,6 +458,21 @@ defmodule Whittle.OrchestratorTest do
       conn = v1("Helsinki time", decide: unsure(), orchestrator: ctx(chat: chat([calls([helsinki()]), says("13:30.")])))
       assert Plug.Conn.get_resp_header(conn, "x-whittle-model") == ["orchestrator"]
       refute_received {:large, _}
+    end
+
+    test "off, a request that asks more than the model picked takes goes to the large model, with what it found and what's left" do
+      leaves = fn _, _ -> %Decision{model: "timezone", source: :rule, also: ["how much battery is left"]} end
+      checked = fn _, _ -> {:ok, %Result{text: "It's 00:58 in Tokyo.", by: "timezone", verified: true}} end
+      conn = v1("what time is it in tokyo and how much battery is left", decide: leaves, answer: checked)
+
+      assert conn.status == 200
+      assert Plug.Conn.get_resp_header(conn, "x-whittle-model") != ["timezone"]
+      assert_received {:large, %{"messages" => [%{"role" => "system", "content" => system}, %{"role" => "user"}]}}
+
+      assert system =~
+               "You are an agent.\n\nWhittle's specialists found (not the user):\n- timezone (checked): It's 00:58 in Tokyo."
+
+      assert system =~ ~s[Parts of the request no specialist answered: "how much battery is left".]
     end
 
     test "what's sure, and everything when it's off, goes as before" do
@@ -465,7 +508,7 @@ defmodule Whittle.OrchestratorTest do
              )
 
     assert_received {:large, %{"messages" => [%{"role" => "system", "content" => system} | _]}}
-    assert system =~ "(timezone, checked)"
+    assert system =~ "timezone (checked): "
     assert_received {:progress, "Orchestrator: timezone" <> _}
   end
 

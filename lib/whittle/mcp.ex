@@ -486,12 +486,19 @@ defmodule Whittle.MCP do
     model = if is_binary(a["model"]), do: a["model"]
 
     # With the orchestrator on, what Whittle isn't sure of is looked into by several (see `Whittle.Orchestrator`).
-    if model != nil or not Orchestrator.on?() do
-      answered(request, model, a["data"], io)
-    else
-      d = pick(request, ctx)
-      data = if is_binary(a["data"]), do: a["data"]
-      if Orchestrator.sure?(d), do: answered(request, d.model, data, io), else: orchestrated(request, data, ctx)
+    cond do
+      model != nil ->
+        answered(request, model, a["data"], io)
+
+      not Orchestrator.on?() ->
+        # What else it asks, that the model picked doesn't take, is said, never dropped.
+        d = pick(request, ctx)
+        answered(request, d.model, a["data"], io, Whittle.Asks.note(d.also))
+
+      true ->
+        d = pick(request, ctx)
+        data = if is_binary(a["data"]), do: a["data"]
+        if Orchestrator.sure?(d), do: answered(request, d.model, data, io), else: orchestrated(request, data, ctx)
     end
   end
 
@@ -514,14 +521,16 @@ defmodule Whittle.MCP do
     end
   end
 
-  # The answer, saying which model gave it and how long it took.
-  defp answered(request, model, data, {ask, ctx}) do
+  # The answer, saying which model gave it and how long it took, and any part of the request it left.
+  defp answered(request, model, data, {ask, ctx}, left \\ nil) do
     {us, said} = :timer.tc(fn -> small(request, model, if(is_binary(data), do: data), ask, ctx) end)
     ms = div(us, 1000)
 
     case said do
       {:ok, text, model} ->
-        right("#{text}\n\n(#{model}, on this Mac, #{ms} ms)", %{model: model, ms: ms, needs: Decide.of(model).needs, answer: text})
+        meta = %{model: model, ms: ms, needs: Decide.of(model).needs, answer: text}
+        shown = "#{text}\n\n(#{model}, on this Mac, #{ms} ms)"
+        if left, do: right("#{shown}\n\n#{left}", Map.put(meta, :unanswered, left)), else: right(shown, meta)
 
       {:error, why} ->
         wrong(why)

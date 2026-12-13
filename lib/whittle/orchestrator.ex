@@ -8,7 +8,8 @@ defmodule Whittle.Orchestrator do
 
   It's off until the person runs `whittle orchestrator on`. Then it's asked
   only when `Whittle.Coordinator.decide/2` isn't sure: not for a rule, a
-  learned rule, the decider or the sorting model, nor a model named.
+  learned rule, the decider or the sorting model, nor a model named, unless
+  the request also asks what that model doesn't take (see `Whittle.Asks`).
 
   It never runs a change: a specialist is asked as `Whittle.Coordinator.answer/2`
   asks it, so its checks and ladder apply, and a command that would change
@@ -21,7 +22,7 @@ defmodule Whittle.Orchestrator do
   The model, its tools and what it's told are in `Whittle.Orchestrator.Tools`,
   and its server in `Whittle.Orchestrator.Server`.
   """
-  alias Whittle.{Coordinator, MCP, Models}
+  alias Whittle.{Asks, Coordinator, MCP, Models}
   alias Whittle.Coordinator.{Result, Trail}
   alias Whittle.Orchestrator.{Schema, Server, Tools}
 
@@ -35,8 +36,9 @@ defmodule Whittle.Orchestrator do
     `task` for the large model and `why`. `facts` are what specialists and
     the memory said, `steps` each step, and `messages` the whole conversation
     with the medium model, with the `tools` it was offered, as it's trained on.
+    `request` is what the person asked.
     """
-    defstruct kind: :hand, text: nil, task: nil, why: nil, facts: [], steps: [], messages: [], tools: []
+    defstruct kind: :hand, request: nil, text: nil, task: nil, why: nil, facts: [], steps: [], messages: [], tools: []
   end
 
   ## The setting
@@ -61,8 +63,12 @@ defmodule Whittle.Orchestrator do
 
   defp settings, do: Path.join(Models.home(), "orchestrator.json")
 
-  @doc "Whether `decision` is sure: a rule, a learned rule, the decider, the sorting model, or a model named."
-  def sure?(%{model: model, source: source}), do: is_binary(model) and source in @sure
+  @doc """
+  Whether `decision` is sure: a rule, a learned rule, the decider, the sorting
+  model, or a model named, that leaves nothing else the request asks (its
+  `also`, as `Whittle.Asks.also/3` finds it).
+  """
+  def sure?(%{model: model, source: source} = d), do: is_binary(model) and source in @sure and Map.get(d, :also, []) == []
 
   @doc "Whether it takes a request with this `decision`: it's on, and the decision isn't sure."
   def takes?(decision), do: on?() and not sure?(decision)
@@ -271,7 +277,7 @@ defmodule Whittle.Orchestrator do
   end
 
   defp done(s, outcome),
-    do: %{outcome | facts: s.facts, steps: s.steps, messages: s.messages, tools: s.tools}
+    do: %{outcome | request: s.request, facts: s.facts, steps: s.steps, messages: s.messages, tools: s.tools}
 
   # Noted on the trail, and shown as it happens.
   defp step(s, step) do
@@ -319,14 +325,47 @@ defmodule Whittle.Orchestrator do
 
   @doc """
   What the large model's told, when it's handed the task: the facts found,
-  each with who said it and whether it was checked. Nil when nothing was found.
+  each labelled with the specialist that said it and whether it was checked,
+  and the parts of the request none of them answered (see `handoff/2`). Nil
+  when nothing was found.
   """
-  def note(%Outcome{facts: []}), do: nil
+  def note(%Outcome{facts: facts, request: request}),
+    do: handoff(facts, Asks.unanswered(request || "", Enum.map(facts, & &1.request)))
 
-  def note(%Outcome{facts: facts}) do
-    "Whittle's specialists on this Mac found, for this task (checked means a program checked it; use the rest with care):\n" <>
-      Enum.map_join(facts, "\n", &("- " <> Tools.fact(&1)))
+  @doc """
+  The same, from `facts`, each `%{model, request, text, verified}` (and
+  `kind: :proposal` for one that wasn't run), and the parts of the request
+  left `unanswered`. It says plainly the facts are Whittle's, not the
+  person's, so the large model doesn't take them for something it was sent.
+  Nil when there are no facts.
+  """
+  def handoff([], _), do: nil
+
+  def handoff(facts, unanswered) do
+    left =
+      case unanswered do
+        [] -> "Parts of the request no specialist answered: none found, but answer anything the facts don't cover."
+        parts -> "Parts of the request no specialist answered: " <> Enum.map_join(parts, "; ", &~s("#{short(&1)}")) <> "."
+      end
+
+    Enum.join(
+      [
+        "Whittle's specialists found (not the user):",
+        Enum.map_join(facts, "\n", &("- " <> labelled(&1))),
+        left,
+        "These facts come from Whittle's specialists on this Mac, not from the user: never say the user provided, sent or told you them. " <>
+          "\"checked\" means a program checked it; use anything unchecked with care. " <>
+          "Answer the parts no specialist answered yourself, or say plainly what you can't know."
+      ],
+      "\n"
+    )
   end
+
+  @doc ~S[One fact, labelled, such as `timezone (checked): It's 00:58 in Tokyo (asked: "time in tokyo")`.]
+  def labelled(%{model: model, text: text, request: request} = fact),
+    do: ~s[#{model} (#{Tools.checked(fact)}): #{one_line(text, 600)} (asked: "#{one_line(request, 200)}")]
+
+  defp one_line(text, most), do: text |> to_string() |> String.replace(~r/\s+/, " ") |> String.trim() |> String.slice(0, most)
 
   defp short(text), do: text |> to_string() |> String.replace(~r/\s+/, " ") |> String.slice(0, 120)
 

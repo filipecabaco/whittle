@@ -159,6 +159,65 @@ defmodule Whittle.OrchestratorTeachTest do
       assert task == request(large)
     end
 
+    test "mixed requests ask two or three different specialists, and every one is called before it's answered or handed on" do
+      %{rows: rows, counts: counts} = build()
+      mixed = for %{kind: :mixed, row: row} <- rows, do: row
+      assert counts["mixed"] == length(mixed) and length(mixed) >= 120
+      singles = MapSet.new(for %{kind: :single, row: row} <- rows, do: request(row))
+
+      for row <- mixed do
+        asked = row["messages"] |> Enum.at(2) |> calls()
+        tools = Enum.map(asked, &elem(&1, 0))
+        # Each part is a different specialist's, all called at once, first.
+        assert length(tools) in 2..3 and tools == Enum.uniq(tools) and "hand_to_large" not in tools
+
+        for {_, %{"request" => part}} <- asked do
+          assert part in singles
+          assert String.downcase(request(row)) =~ String.downcase(part |> String.trim_trailing("?") |> String.slice(1..-1//1))
+        end
+
+        # Then it ends as its rules say: a change stops it at the call; otherwise it hands on with every fact found.
+        if "schedule" in tools do
+          assert last(row) == Enum.at(row["messages"], 2)
+        else
+          assert [{"hand_to_large", %{"task" => task, "facts" => facts}}] = calls(last(row))
+          assert task == request(row) and length(facts) == length(tools)
+          assert Enum.any?(facts, &(&1 =~ "(mac, unchecked)")) and Enum.any?(facts, &(&1 =~ "(timezone, checked)"))
+        end
+      end
+
+      # Some ask three, and they're joined as people join them.
+      assert Enum.any?(mixed, &(length(calls(Enum.at(&1["messages"], 2))) == 3))
+
+      for join <- [" and ", " also ", " plus ", " then ", ", "],
+          do: assert(Enum.any?(mixed, &String.contains?(request(&1), join)), join)
+    end
+
+    test "everyday ways to ask a specialist are taught as its own, and mixed with the others" do
+      %{rows: rows} = build()
+      single = Enum.find(rows, &(&1.kind == :single and request(&1.row) == "is my laptop going to die soon"))
+      assert [{"mac", %{"request" => "is my laptop going to die soon"}}] = single.row["messages"] |> Enum.at(2) |> calls()
+      # Only for the specialists offered: there's no bluetooth here.
+      refute Enum.any?(rows, &(request(&1.row) =~ "airpods dying"))
+
+      assert Enum.any?(rows, fn %{kind: kind, row: row} ->
+               kind == :mixed and
+                 Enum.any?(
+                   calls(Enum.at(row["messages"], 2)),
+                   &match?({"mac", %{"request" => "is my laptop going to die soon"}}, &1)
+                 )
+             end)
+
+      # And never one the gate scores on.
+      held = "what's making the fan spin, and how much battery is left"
+      %{rows: rows} = build(casual: %{"mac" => [held]})
+      refute Enum.any?(rows, &(request(&1.row) == held))
+    end
+
+    test "the orchestrator is told to call every specialist a request needs, which is what it's taught" do
+      assert Tools.system() =~ "call every specialist it needs before you answer or hand over"
+    end
+
     test "what the orchestrator is scored on is never taught" do
       held = Data.held_out()
       [routing | _] = for {text, _} <- Whittle.Orchestrator.Score.routing(), do: text
@@ -172,7 +231,7 @@ defmodule Whittle.OrchestratorTeachTest do
       Models.add_requests("timezone", [routing, compound])
       %{rows: rows} = build(none: @none ++ [routing, compound])
       refute Enum.any?(rows, &(Generate.normal(request(&1.row)) in held))
-      refute Enum.any?(rows, &(&1.kind != :compound and Whittle.Decider.Data.held_out?(request(&1.row))))
+      refute Enum.any?(rows, &(&1.kind not in [:compound, :mixed] and Whittle.Decider.Data.held_out?(request(&1.row))))
 
       # And it's checked once more, at the end.
       sneaked = Tools.row(Tools.render(compound, specialists: @specialists)["messages"], [])

@@ -26,7 +26,7 @@ defmodule Whittle.MCP.Agent do
     sort = Keyword.get(opts, :sort, &Runner.sort/1)
 
     with {:ok, folder} <- place(folder),
-         {:ok, model} <- model(args["model"], task, [sort: sort] ++ Keyword.take(opts, [:decider, :claim])) do
+         {:ok, model, left} <- model(args["model"], task, [sort: sort] ++ Keyword.take(opts, [:decider, :claim])) do
       # "large" is the default. The others go by name.
       named = if model not in [nil, "large"] and is_map_key(Teacher.all(), model), do: model
       large? = model in [nil, "large"] or named != nil
@@ -51,7 +51,7 @@ defmodule Whittle.MCP.Agent do
 
         true ->
           prompt = if large?, do: "/large#{if named, do: ":" <> named} " <> task, else: "/#{model} " <> task
-          work(acp(opts, sort), folder, prompt, io, if(large?, do: named || "large", else: model))
+          acp(opts, sort) |> work(folder, prompt, io, if(large?, do: named || "large", else: model)) |> unanswered(left)
       end
     end
   end
@@ -69,13 +69,17 @@ defmodule Whittle.MCP.Agent do
   end
 
   # Decided once, here. The model's then named to ACP, so it isn't decided again,
-  # unless the orchestrator is to look into it.
+  # unless the orchestrator is to look into it. With it, what else the task asks,
+  # that the model decided on doesn't take, to be said.
   defp model(nil, task, ctx) do
     d = Coordinator.decide(task, [entry: :local_agent] ++ ctx)
-    {:ok, if(Orchestrator.takes?(d), do: :orchestrator, else: d.model)}
+
+    if Orchestrator.takes?(d),
+      do: {:ok, :orchestrator, nil},
+      else: {:ok, d.model, if(d.model, do: Whittle.Asks.note(d.also))}
   end
 
-  defp model(name, _, _) when is_binary(name), do: {:ok, name}
+  defp model(name, _, _) when is_binary(name), do: {:ok, name, nil}
   defp model(_, _, _), do: {:error, "Say which model by its name, or leave it out."}
 
   # Models that run commands, unless they need nothing but this Mac, and nothing of the folder's.
@@ -85,6 +89,14 @@ defmodule Whittle.MCP.Agent do
       kit -> not Capabilities.local?(kit)
     end
   end
+
+  # Never dropped: what was left is said after the answer.
+  defp unanswered({:ok, text, said}, left) when is_binary(left) do
+    text = String.trim(text <> "\n\n" <> left)
+    {:ok, text, Map.merge(said, %{answer: text, unanswered: left})}
+  end
+
+  defp unanswered(done, _), do: done
 
   @doc """
   The folder as it really is, with links followed, if the agent may work there:

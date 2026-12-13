@@ -231,15 +231,21 @@ defmodule Whittle.ACP.Answer do
 
   # A model that has no command for it can't answer it.
   defp planned({:none, why}, words, _, d, work, main), do: small_failed(work, words, d.model, why, main)
-  defp planned(plan, words, files, _, _, main), do: act(plan, words, files, main)
+
+  defp planned(plan, words, files, d, _, main), do: tap(act(plan, words, files, main), fn _ -> unanswered(d, main) end)
+
+  # What else was asked, that the model decided on doesn't take, is said, never dropped.
+  defp unanswered(d, main) do
+    if note = Whittle.Asks.note(Map.get(d, :also, [])), do: say(main, "\n\n" <> plain(note))
+  end
 
   defp answer(words, d, files, work, main) do
     start()
     ctx = [task: work[:task], entry: :acp, decision: d, data: data(files)] ++ (work[:coordinator] || [])
 
     case Coordinator.answer(words, ctx) do
-      {:ok, %{proposal: nil} = r} -> say(main, shaped(r.by, r.text))
-      {:ok, r} -> act({:ask, r.proposal}, words, files, main)
+      {:ok, %{proposal: nil} = r} -> tap(say(main, shaped(r.by, r.text)), fn _ -> unanswered(d, main) end)
+      {:ok, r} -> tap(act({:ask, r.proposal}, words, files, main), fn _ -> unanswered(d, main) end)
       {:escalate, _, why} -> escalate(work, why, main)
       {:error, why} -> escalate(work, why, main)
     end

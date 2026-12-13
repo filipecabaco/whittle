@@ -11,7 +11,7 @@ defmodule Whittle.Coordinator do
   hand the request to (an editor's, or the agent asking), a guess like that
   isn't good enough, so those entries go without it.
   """
-  alias Whittle.{Capabilities, Cleaner, Decide, Kit, Models}
+  alias Whittle.{Asks, Capabilities, Cleaner, Decide, Kit, Models}
   alias Whittle.Coordinator.{Rungs, Trail}
 
   defmodule Decision do
@@ -28,8 +28,12 @@ defmodule Whittle.Coordinator do
       * `:router`: only a guess from what the request is like
       * `:named`: whoever asked named the model, so nothing was decided
       * `:none`: no small model takes it
+
+    `also` is what else the request asks, that `model` doesn't take, as
+    `Whittle.Asks.also/3` finds it: a decision that leaves something isn't
+    sure (see `Whittle.Orchestrator.sure?/1`).
     """
-    defstruct model: nil, needs: "large", why: nil, source: :none
+    defstruct model: nil, needs: "large", why: nil, source: :none, also: []
   end
 
   defmodule Result do
@@ -67,10 +71,22 @@ defmodule Whittle.Coordinator do
     request = String.trim(request)
 
     case jq(ctx) do
-      nil -> request |> Decide.pick(ctx) |> guessed(request, ctx) |> decision()
+      nil -> request |> Decide.pick(ctx) |> guessed(request, ctx) |> asks(request, ctx) |> decision()
       jq -> decision(%{model: jq, why: "It's about JSON, which #{jq} picks from.", source: :rule})
     end
   end
+
+  # What else it asks, when what decided it would otherwise settle it.
+  @settles [:rule, :learned, :laya, :sort]
+
+  defp asks(%{model: model, source: source} = d, request, ctx) when is_binary(model) and source in @settles do
+    case Asks.also(request, model, Keyword.take(ctx, [:learned, :rules])) do
+      [] -> d
+      also -> Map.merge(d, %{also: also, why: "#{d.why} It also asks what #{model} doesn't take."})
+    end
+  end
+
+  defp asks(d, _, _), do: d
 
   # What's attached is JSON, and there's a model to pick from it that may be used.
   defp jq(ctx) do
@@ -98,7 +114,7 @@ defmodule Whittle.Coordinator do
 
   defp router?(ctx), do: Keyword.get_lazy(ctx, :router, fn -> ctx[:entry] not in @sure end)
 
-  defp decision(d), do: struct(Decision, Map.merge(Decide.of(d.model), Map.take(d, [:model, :why, :source])))
+  defp decision(d), do: struct(Decision, Map.merge(Decide.of(d.model), Map.take(d, [:model, :why, :source, :also])))
 
   @doc """
   Answers `request` with a small model, going up a rung only when the one

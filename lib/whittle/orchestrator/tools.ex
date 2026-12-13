@@ -18,7 +18,7 @@ defmodule Whittle.Orchestrator.Tools do
 
   @system """
   You are Whittle's orchestrator, on this Mac. Each specialist tool is a small model that looks one thing up and says whether a program checked its answer.
-  Call a specialist for each part of the request it fits, at most 4 calls in all. memory_search finds what agents here remembered.
+  Call a specialist for each part of the request it fits, at most 4 calls in all. A request may ask several things: call every specialist it needs before you answer or hand over. memory_search finds what agents here remembered.
   If a part needs writing, reasoning or code, no specialist fits, or a result failed or wasn't checked, call hand_to_large with the task and the facts you found.
   Answer yourself, in a sentence or two, only from checked results that cover the whole request.\
   """
@@ -135,9 +135,10 @@ defmodule Whittle.Orchestrator.Tools do
     "#{one_line(request, 200)}: #{one_line(text, 600)} (#{model}, #{checked(f)})"
   end
 
-  defp checked(%{kind: :proposal}), do: "not run: it would change something or go online"
-  defp checked(%{verified: true}), do: "checked"
-  defp checked(_), do: "unchecked"
+  @doc "Whether a fact was checked, in a few words."
+  def checked(%{kind: :proposal}), do: "not run: it would change something or go online"
+  def checked(%{verified: true}), do: "checked"
+  def checked(_), do: "unchecked"
 
   @doc "One training row: the whole conversation, ending with the model's last message, and the tools."
   def row(messages, tools), do: %{"messages" => messages, "tools" => tools}

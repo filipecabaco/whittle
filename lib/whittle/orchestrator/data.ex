@@ -15,6 +15,10 @@ defmodule Whittle.Orchestrator.Data do
     * compound: two or three singles in one request, each part asked of its
       specialist, or a single and an everyday request only the large model
       can do
+    * mixed: two, and sometimes three, singles of different specialists in
+      one request, joined as people join them ("and", "also", ", ", "plus",
+      "then"), some in casual words (`casual/0`), so every specialist a
+      request needs is called before it's answered or handed on
     * none: the decider's requests for none, and a model's examples that say
       none, handed straight to the large model
     * worded: other ways to say a single, written by the large model. One is
@@ -37,13 +41,45 @@ defmodule Whittle.Orchestrator.Data do
   @per 24
   @compound 150
   @three 20
-  @with_large 80
-  @none 150
+  @with_large 60
+  @mixed 150
+  # Of the mixed, about one in this many asks three.
+  @mixed_three 5
+  @none 120
   @worded 8
   # A tenth is kept aside to pick the best step by, never the gate's.
   @valid 10
 
   @joins [", and ", " and ", ". Also, ", "? and "]
+  # How people join two asks of different specialists.
+  @mixed_joins [" and ", ", and ", " also ", ", also ", ", ", " plus ", ", plus ", " then ", ", then ", "? also, ", "? and "]
+
+  # Everyday ways to ask a specialist, by model, that its own examples don't say.
+  # Used only for the specialists offered, and only as the others are: each is
+  # asked of its specialist, and what it really said is what's taught.
+  @casual %{
+    "mac" => [
+      "is my laptop going to die soon",
+      "how long till my battery dies",
+      "am i about to run out of battery",
+      "is my mac running hot",
+      "how much disk space have i got left",
+      "is my laptop plugged in"
+    ],
+    "timezone" => [
+      "is it late in tokyo",
+      "what's the time over in new york",
+      "is anyone awake in sydney right now",
+      "is it morning in lima yet"
+    ],
+    "bluetooth" => ["are my airpods dying", "is my mouse running low", "how much juice do my headphones have"],
+    "docker" => ["is postgres still up in docker", "any containers stopped", "what containers have i got going"],
+    "k8s" => ["anything broken in the cluster", "are my pods ok"],
+    "schedule" => ["nudge me in an hour to stretch", "ping me tomorrow morning about the invoice"]
+  }
+
+  @doc "Everyday ways to ask each specialist, by model, taught as its own requests are."
+  def casual, do: @casual
 
   @doc """
   Every row, as `%{rows: [%{row, kind, valid}], counts}`. `opts`, each a fake for tests:
@@ -53,6 +89,7 @@ defmodule Whittle.Orchestrator.Data do
     * `:decide`, which takes a request and gives a `Whittle.Coordinator.Decision`
     * `:ask`, the large model, as `Whittle.Decider.Generate` asks it, or nil
     * `:none`, the requests for none, and `:held`, what's never taught
+    * `:casual`, everyday ways to ask each specialist, as `casual/0` gives them
     * `:say`, for progress
   """
   def build(opts \\ []) do
@@ -70,6 +107,7 @@ defmodule Whittle.Orchestrator.Data do
     convos =
       Enum.map(singles, &{:single, &1.text, [&1], false}) ++
         compounds(singles, plan.none, held) ++
+        mixed(singles, held) ++
         Enum.map(plan.none, &{:none, &1, [], true})
 
     rows =
@@ -84,7 +122,8 @@ defmodule Whittle.Orchestrator.Data do
 
   @doc """
   What would be asked, before anything is: each single as `%{text, model,
-  tool}`, and the requests for none. Nothing in `held` is in either.
+  tool}`, with the everyday ways to ask each (`:casual`), and the requests
+  for none. Nothing in `held` is in either.
   """
   def plan(specialists, held, opts \\ []) do
     tools = Map.new(specialists, &{&1.model, &1.tool})
@@ -109,6 +148,7 @@ defmodule Whittle.Orchestrator.Data do
       end)
       |> Enum.sort_by(&{&1.model, &1.text})
 
+    singles = singles ++ casual(singles, tools, held, Keyword.get(opts, :casual, @casual))
     asked = MapSet.new(singles, &Generate.normal(&1.text))
 
     none =
@@ -121,6 +161,20 @@ defmodule Whittle.Orchestrator.Data do
       |> Enum.take(@none)
 
     %{singles: singles, none: none}
+  end
+
+  # Each specialist's everyday ways, but those already asked, or never taught.
+  defp casual(singles, tools, held, casual) do
+    seen = MapSet.new(singles, &Generate.normal(&1.text))
+
+    for {model, texts} <- Enum.sort(casual),
+        tool = tools[model],
+        tool != nil,
+        text <- Enum.map(texts, &tidy/1),
+        Generate.normal(text) not in seen,
+        taught?(text, held),
+        uniq: true,
+        do: %{text: text, model: model, tool: tool}
   end
 
   @doc "A model's own requests: its examples (but those for none), route examples, requests and tests.json."
@@ -283,6 +337,41 @@ defmodule Whittle.Orchestrator.Data do
     |> Enum.uniq_by(fn {_, text, _, _} -> Generate.normal(text) end)
   end
 
+  # Two, or now and then three, different specialists in one request, as people join them.
+  # Only short asks are joined: one that carries what it works on, such as
+  # "Text: ...", reads as one request, not part of another.
+  defp mixed(singles, held) do
+    by = singles |> Enum.filter(&joinable?/1) |> Enum.sort_by(&{&1.model, &1.text}) |> Enum.group_by(& &1.model)
+    models = by |> Map.keys() |> Enum.sort()
+
+    if length(models) < 2 do
+      []
+    else
+      {made, _} =
+        Enum.map_reduce(1..@mixed, :rand.seed_s(:exsss, {19, 23, 29}), fn _, state ->
+          {roll, state} = :rand.uniform_s(@mixed_three, state)
+          n = if roll == 1 and length(models) >= 3, do: 3, else: 2
+          {chosen, state} = some(models, n, state)
+          {parts, state} = Enum.map_reduce(chosen, state, &one(by[&1], &2))
+          {joins, state} = Enum.map_reduce(1..(n - 1), state, fn _, state -> one(@mixed_joins, state) end)
+          {{:mixed, mixed_joined(Enum.map(parts, & &1.text), joins), parts, false}, state}
+        end)
+
+      made
+      |> Enum.reject(fn {_, text, _, _} -> Generate.normal(text) in held end)
+      |> Enum.uniq_by(fn {_, text, _, _} -> Generate.normal(text) end)
+    end
+  end
+
+  defp joinable?(%{text: text}), do: length(String.split(text)) <= 12 and not String.contains?(text, [":", "\n", "\"", "“"])
+
+  defp mixed_joined([first | rest], joins) do
+    trim = &(&1 |> String.trim_trailing("?") |> String.trim_trailing("."))
+
+    Enum.zip(rest, joins)
+    |> Enum.reduce(trim.(first), fn {text, join}, acc -> acc <> join <> lower(trim.(text)) end)
+  end
+
   defp picks(singles, _, _, state) when length(singles) < 2, do: {[], state}
 
   defp picks(singles, n, count, state) do
@@ -410,6 +499,7 @@ defmodule Whittle.Orchestrator.Data do
     %{
       "single" => by[:single] || 0,
       "compound" => by[:compound] || 0,
+      "mixed" => by[:mixed] || 0,
       "none" => by[:none] || 0,
       "answered" => Enum.count(rows, &(List.last(&1.row["messages"])["tool_calls"] == nil)),
       "valid" => Enum.count(rows, & &1.valid),

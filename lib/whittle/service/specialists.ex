@@ -20,7 +20,10 @@ defmodule Whittle.Service.Specialists do
 
   Then `Whittle.Coordinator.answer/2` is asked, and its answer is given only if
   it was checked, and nothing was left for the person to agree to. Anything
-  else goes to the large model, as it would have.
+  else goes to the large model, as it would have. When the request also asks
+  what that model doesn't take (the decision's `also`), its answer goes to
+  the large model instead, labelled as a specialist's, with the parts left
+  (see `Whittle.Orchestrator.handoff/2`).
 
   With the orchestrator on (`whittle orchestrator on`), a first message the
   decision isn't sure of goes to `Whittle.Orchestrator` instead. What its
@@ -77,10 +80,19 @@ defmodule Whittle.Service.Specialists do
     with true <- on?() and askable?(asked),
          request when is_binary(request) <- last_said(asked["messages"]),
          false <- request == "" or Decide.too_long?(request),
-         %{model: name, source: source} = d when is_binary(name) and source in @sure <- decide.(request),
-         {:ok, %Result{verified: true, proposal: nil, text: text}} when is_binary(text) <-
-           answer.(request, entry: :serve, decision: d) do
-      {:ok, name, text}
+         %{model: name, source: source} = d when is_binary(name) and source in @sure <- decide.(request) do
+      case {answer.(request, entry: :serve, decision: d), Map.get(d, :also, [])} do
+        {{:ok, %Result{verified: true, proposal: nil, text: text}}, []} when is_binary(text) ->
+          {:ok, name, text}
+
+        # It asks more than the model takes: what it said goes to the large model, with what's left.
+        {{:ok, %Result{proposal: nil, text: text} = r}, [_ | _] = also} when is_binary(text) ->
+          fact = %{model: r.by || name, request: request, text: text, verified: r.verified == true, kind: :specialist}
+          {:facts, Orchestrator.handoff([fact], also)}
+
+        _ ->
+          :pass
+      end
     else
       _ -> :pass
     end
