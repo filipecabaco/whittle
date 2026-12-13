@@ -1,6 +1,7 @@
 defmodule Whittle.ACP.Answer do
   @moduledoc "Works out the answer to one message from an editor or app."
-  alias Whittle.{ACP, ACP.Tools, Connect, Coordinator, Jq, Kit, Models, Runner, Screen, Teacher}
+  alias Whittle.{ACP, ACP.Tools, Capabilities, Connect, Coordinator, Jq, Kit, Models, Runner, Screen, Teacher}
+  alias Whittle.Coordinator.Trail
 
   @most 50
   # Times the large model is asked, in one turn, before it's stopped.
@@ -11,17 +12,22 @@ defmodule Whittle.ACP.Answer do
   @doc """
   Sends `main` what to show along the way. `pending` is what was asked last
   time, if anything, and `decision` which model takes it, as
-  `Whittle.ACP.route/2` decided, so it isn't decided again here.
+  `Whittle.ACP.route/2` decided, so it isn't decided again here. `task` is
+  the turn's, for `Whittle.Coordinator`, and `coordinator` more of what it's
+  given.
+
+  When the model decided on can't answer, the prompt goes to `escalate`,
+  `{large, work}`, the session's large model and what it's given, told what
+  was tried. Without one, what went wrong is said.
   """
   def give(%{prompt: prompt} = work, main) do
     {words, files} = read(prompt)
     say = &send(main, {:update, self(), &1})
-    d = work[:decision]
 
     case {words, work.pending} do
       {"", _} -> say.(ACP.text("Ask for something, such as: which containers are running."))
-      {_, nil} -> ask(words, files, d, main)
-      {_, pending} -> chosen(words, files, pending, d, main)
+      {_, nil} -> ask(words, files, work, main)
+      {_, pending} -> chosen(words, files, pending, work, main)
     end
   end
 
@@ -43,7 +49,9 @@ defmodule Whittle.ACP.Answer do
         say(main, "There's no large model called #{String.slice(to_string(model), 0, 40)}. See: whittle large")
 
       true ->
-        tools = if Teacher.tools?(model), do: Tools.new(work[:tools] && Map.put(work.tools, :model, model), main)
+        tools =
+          if Teacher.tools?(model), do: Tools.new(work[:tools] && Map.merge(work.tools, %{model: model, task: work[:task]}), main)
+
         system = Enum.join([Tools.system(tools) | List.wrap(work[:system])], "\n\n")
         messages = [%{role: "system", content: system} | work[:history] || []] ++ [%{role: "user", content: message}]
 
@@ -145,7 +153,7 @@ defmodule Whittle.ACP.Answer do
   defp read(_), do: {"", []}
 
   # "Which one?" was the last thing said, so this may be which.
-  defp chosen(words, files, %{plan: plan, names: names}, d, main) do
+  defp chosen(words, files, %{plan: plan, names: names}, work, main) do
     said = String.downcase(words)
 
     found =
@@ -163,17 +171,17 @@ defmodule Whittle.ACP.Answer do
         |> act(plan.request, [], main)
 
       _ ->
-        ask(words, files, d, main)
+        ask(words, files, work, main)
     end
   end
 
   # "/docker which are running" asks one model. Otherwise it's the one decided.
-  defp ask(words, files, d, main) do
+  defp ask(words, files, work, main) do
     case Regex.run(~r/\A\/([a-z][a-z0-9-]*)\s*(.*)\z/s, words) do
       [_, name, rest] ->
         cond do
           not ACP.named?(name) -> say(main, "Whittle has no model called #{name}.")
-          name == Whittle.Capabilities.name("jq") -> pick(rest, files, main)
+          name == Capabilities.name("jq") -> pick(rest, files, main, &say(&1, plain(&2)))
           String.trim(rest) == "" -> say(main, "Say what you want after /#{name}.")
           Enum.any?(Kit.all(), &(&1["name"] == name)) -> rest |> Kit.plan(model: name) |> act(rest, files, main)
           true -> write(rest, [model: name], files, main)
@@ -181,22 +189,57 @@ defmodule Whittle.ACP.Answer do
 
       nil ->
         json = Enum.find(files, &json?/1)
-        d = d || Coordinator.decide(words, entry: :acp, data: json && elem(json, 1))
+        d = work[:decision] || Coordinator.decide(words, entry: :acp, data: json && elem(json, 1))
 
         cond do
-          Enum.any?(Kit.all(), &(&1["name"] == d.model)) -> words |> Kit.plan(model: d.model) |> act(words, files, main)
-          json -> pick(words, [json], main)
-          true -> write(words, [decision: d], files, main)
+          Enum.any?(Kit.all(), &(&1["name"] == d.model)) ->
+            words |> Kit.plan(model: d.model) |> planned(words, files, d, work, main)
+
+          json ->
+            pick(words, [json], main, &small_failed(work, words, Capabilities.name("jq"), &2, &1))
+
+          true ->
+            answer(words, d, files, work, main)
         end
     end
   end
 
+  # A model that has no command for it can't answer it.
+  defp planned({:none, why}, words, _, d, work, main), do: small_failed(work, words, d.model, why, main)
+  defp planned(plan, words, files, _, _, main), do: act(plan, words, files, main)
+
+  defp answer(words, d, files, work, main) do
+    start()
+    ctx = [task: work[:task], entry: :acp, decision: d, data: data(files)] ++ (work[:coordinator] || [])
+
+    case Coordinator.answer(words, ctx) do
+      {:ok, %{proposal: nil} = r} -> say(main, shaped(r.by, r.text))
+      {:ok, r} -> act({:ask, r.proposal}, words, files, main)
+      {:escalate, _, why} -> escalate(work, why, main)
+      {:error, why} -> escalate(work, why, main)
+    end
+  end
+
+  defp small_failed(work, words, model, why, main) do
+    Trail.note(work[:task], %{request: words, model: model, size: nil, outcome: :error, why: why})
+    escalate(work, why, main)
+  end
+
+  # To the session's large model, told what was tried. Without one, what went wrong is said.
+  defp escalate(%{escalate: {large, big}} = work, why, main) do
+    tried = Coordinator.summary(work[:task])
+    note = "Whittle's small models couldn't answer this, so it's yours. Tried: #{if tried == "", do: why, else: tried}"
+    large.(%{big | system: Enum.join(List.wrap(big.system) ++ [note], "\n\n")} |> Map.put(:task, work[:task]), main)
+  end
+
+  defp escalate(_, why, main), do: say(main, plain(why))
+
   defp json?({_, text}), do: match?({:ok, x} when is_list(x) or is_map(x), JSON.decode(text))
 
   # Attached JSON goes straight to jq.
-  defp pick(_, [], main), do: say(main, "Attach some JSON, and say what to pick out of it.")
+  defp pick(_, [], main, _), do: say(main, "Attach some JSON, and say what to pick out of it.")
 
-  defp pick(words, [{name, text} | _], main) do
+  defp pick(words, [{name, text} | _], main, fail) do
     call(main, "Picking from #{name}", "jq", "read", words)
 
     case Jq.ask(words, text, &System.cmd(&1, &2, stderr_to_stdout: true)) do
@@ -205,16 +248,19 @@ defmodule Whittle.ACP.Answer do
         say(main, shown(%{}, out |> Jq.shown()))
 
       {:error, why} ->
-        failed(main, why)
+        done(main, "failed", why)
+        fail.(main, why)
     end
   end
 
-  # Which model is `model:` or `decision:`, so the runner doesn't decide again.
+  defp data([{name, text} | _]), do: "#{name} contains: #{String.slice(text, 0, 2000)}"
+  defp data(_), do: nil
+
+  # The model named, so the runner doesn't decide.
   defp write(words, which, files, main) do
-    data = with [{name, text} | _] <- files, do: "#{name} contains: #{String.slice(text, 0, 2000)}", else: (_ -> nil)
     start()
 
-    case Runner.ask(words, [data: data] ++ which) do
+    case Runner.ask(words, [data: data(files)] ++ which) do
       # What a writer writes is meant to look as it wrote it, and a command is one to run.
       {:ok, %{model: name, answer: answer}} -> say(main, shaped(name, answer))
       {:error, why} -> say(main, plain(why))

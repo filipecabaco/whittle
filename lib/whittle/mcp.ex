@@ -462,6 +462,12 @@ defmodule Whittle.MCP do
     end
   end
 
+  @doc "Whether another model may ask for the small model called `name`."
+  def askable?(name), do: name in names()
+
+  @doc "Whether a request, and what it's about, aren't too much for a small model."
+  def fits?(request, data), do: byte_size(request) + byte_size(data || "") <= @most
+
   # Those only Whittle asks, such as for widgets, aren't offered.
   defp names do
     inside = for m <- Models.all(), Capabilities.internal?(m), do: m["name"]

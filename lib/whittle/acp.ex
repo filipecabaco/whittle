@@ -16,6 +16,10 @@ defmodule Whittle.ACP do
   the app lends it: its files, its terminal and its MCP servers, in the
   session's folders, and the app asks the person before anything changes. See
   `Whittle.ACP.Tools`. `/NAME` asks the small model called that.
+
+  Each turn is one task for `Whittle.Coordinator`, kept until the turn ends.
+  When the small model a prompt went to can't answer it, the prompt goes to the
+  session's large model, if there is one, told what was tried.
   """
   alias Whittle.{ACP.Answer, ACP.Folders, ACP.MCPClient, ACP.Sessions, ACP.SkillFinder, Coordinator, Kit, Models, Runner, Teacher}
 
@@ -60,7 +64,8 @@ defmodule Whittle.ACP do
   Where it starts. `write` is given each line to send, and `answer` works out a
   small model's reply. Options: `:large`, which works out the large model's,
   and `:sort`, to ask a small model which one a request is for, and
-  `:decider`, in place of `Whittle.Decider`'s, for tests.
+  `:decider`, in place of `Whittle.Decider`'s, and `:coordinator`, more for
+  `Whittle.Coordinator.answer/2`, for tests.
   """
   def new(write, answer \\ &Answer.give/2, opts \\ []),
     do: %{
@@ -69,6 +74,7 @@ defmodule Whittle.ACP do
       large: opts[:large] || (&Answer.large/2),
       sort: opts[:sort],
       decider: opts[:decider],
+      coordinator: opts[:coordinator] || [],
       caps: %{},
       sessions: %{},
       turns: %{},
@@ -215,6 +221,7 @@ defmodule Whittle.ACP do
         broke = if why != :normal, do: %{_meta: %{"whittle/broke" => true}}, else: %{}
         stop = if why == :normal, do: turn[:stop] || "end_turn", else: "end_turn"
         result(s, turn.id, Map.put(broke, :stopReason, stop))
+        Coordinator.finish(turn.task)
         s = if why == :normal, do: kept(s, turn), else: unrun(s, turn)
         over(s, pid)
     end
@@ -318,7 +325,15 @@ defmodule Whittle.ACP do
         else
           case route(params["prompt"], s) do
             {:small, message, decision} ->
-              work = %{prompt: params["prompt"], cwd: here.cwd, pending: here.pending, decision: decision}
+              work = %{
+                prompt: params["prompt"],
+                cwd: here.cwd,
+                pending: here.pending,
+                decision: decision,
+                coordinator: coordinator(s),
+                escalate: if(Teacher.all() != %{}, do: {s.large, large_work(s, here, message, nil)})
+              }
+
               turn(s, session, id, message, s.answer, work)
 
             {:large, message, name} ->
@@ -347,7 +362,11 @@ defmodule Whittle.ACP do
 
   defp request(method, _, id, s), do: error(s, id, -32601, "Whittle doesn't do #{String.slice(method, 0, 60)}.")
 
-  defp large(s, session, id, here, message, name) do
+  defp large(s, session, id, here, message, name),
+    do: turn(s, session, id, message, s.large, large_work(s, here, message, name))
+
+  # What the large model's given: what was said before, and the tools the app lends it.
+  defp large_work(s, here, message, name) do
     lent = %{
       caps: s.caps,
       cwd: here.cwd,
@@ -357,13 +376,16 @@ defmodule Whittle.ACP do
       mcp: for({name, {:ok, server}} <- here.mcp, into: %{}, do: {name, server}),
       pending: for({name, {:connecting, _}} <- here.mcp, do: name),
       skills: here.skills,
-      known: here.known
+      known: here.known,
+      coordinator: coordinator(s)
     }
 
     history = here.history |> Enum.take(-@kept) |> List.flatten()
-    work = %{message: message, system: here.system, history: history, tools: lent, model: name || model(here)}
-    turn(s, session, id, message, s.large, work)
+    %{message: message, system: here.system, history: history, tools: lent, model: name || model(here)}
   end
+
+  # How the session decides, for the coordinator to decide again the same way.
+  defp coordinator(s), do: (s[:coordinator] || []) ++ [sort: s.sort, decider: s[:decider]]
 
   # A large model named for one prompt that isn't one. With none at all, the turn says how to add one.
   defp unknown?(nil), do: false
@@ -487,8 +509,11 @@ defmodule Whittle.ACP do
     end
   end
 
+  # One task for the coordinator, all turn long.
   defp turn(s, session, id, asked, answer, work) do
     main = self()
+    task = make_ref()
+    work = Map.put(work, :task, task)
 
     pid =
       spawn_link(fn ->
@@ -498,7 +523,7 @@ defmodule Whittle.ACP do
       end)
 
     s = put_in(s.sessions[session].pending, nil)
-    s = put_in(s.turns[pid], %{session: session, id: id, asked: asked, said: [], messages: nil, terminals: []})
+    s = put_in(s.turns[pid], %{session: session, id: id, asked: asked, said: [], messages: nil, terminals: [], task: task})
     send(pid, :go)
     s
   end
@@ -520,6 +545,7 @@ defmodule Whittle.ACP do
         stop(pid)
         unask_app(s, pid)
         result(s, turn.id, %{stopReason: "cancelled"})
+        Coordinator.finish(turn.task)
         s |> unrun(turn) |> over(pid)
       else
         s

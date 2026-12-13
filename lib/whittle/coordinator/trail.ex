@@ -2,7 +2,8 @@ defmodule Whittle.Coordinator.Trail do
   @moduledoc """
   What's been tried for one task, such as an editor's turn over ACP: each
   `%{request, model, size, outcome, why}`, oldest first. `outcome` is
-  `:passed`, `:unverified`, `:wrong` or `:error`.
+  `:passed`, `:unverified`, `:proposed` (a change put to the person, unrun),
+  `:wrong` or `:error`.
 
   It's kept by a small process of its own, so whichever process a tool call
   runs in sees the same trail. A task's trail goes when it's `done/1`, and
@@ -47,6 +48,7 @@ defmodule Whittle.Coordinator.Trail do
 
   defp said(:passed), do: "passed"
   defp said(:unverified), do: "answered, unchecked"
+  defp said(:proposed), do: "proposed a change"
   defp said(:wrong), do: "failed"
   defp said(:error), do: "couldn't run"
 

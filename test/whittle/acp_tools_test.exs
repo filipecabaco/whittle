@@ -118,21 +118,21 @@ defmodule Whittle.ACPToolsTest do
     end
   end
 
-  defp acp do
+  defp acp(opts \\ []) do
     test = self()
-    ACP.new(fn line -> send(test, {:sent, JSON.decode!(line)}) end, fn _, _ -> :ok end, sort: fn _ -> nil end)
+    ACP.new(fn line -> send(test, {:sent, JSON.decode!(line)}) end, fn _, _ -> :ok end, [sort: fn _ -> nil end] ++ opts)
   end
 
   defp say(s, m), do: ACP.handle({:line, JSON.encode!(Map.put(m, :jsonrpc, "2.0"))}, s)
 
   # A session, once its skills are found, as the app would find them.
-  defp session(caps, dir, params \\ %{}) do
-    {s, id} = opened(caps, dir, params)
+  defp session(caps, dir, params \\ %{}, opts \\ []) do
+    {s, id} = opened(caps, dir, params, opts)
     {found(s, id, &app/2), id}
   end
 
-  defp opened(caps, dir, params) do
-    s = say(acp(), %{id: 0, method: "initialize", params: %{protocolVersion: 1, clientCapabilities: caps}})
+  defp opened(caps, dir, params, opts \\ []) do
+    s = say(acp(opts), %{id: 0, method: "initialize", params: %{protocolVersion: 1, clientCapabilities: caps}})
     assert_receive {:sent, %{"id" => 0}}
     s = say(s, %{id: 1, method: "session/new", params: Map.merge(%{cwd: dir, mcpServers: []}, params)})
     assert_receive {:sent, %{"id" => 1, "result" => %{"sessionId" => id}}}
@@ -399,7 +399,7 @@ defmodule Whittle.ACPToolsTest do
     assert [
              "read_file",
              "update_plan",
-             "small_model",
+             "specialist",
              "task",
              "question",
              "memory_search",
@@ -577,23 +577,79 @@ defmodule Whittle.ACPToolsTest do
     assert ["The plan is shown."] = tool_said(last_large())
   end
 
-  test "small_model only looks: what would go online or change something is refused", %{dir: dir} do
+  test "a specialist that would go online asks first, and a no runs nothing", %{dir: dir} do
     calls = [
-      {"small_model", %{request: "get https://example.com", model: "curl"}},
+      {"specialist", %{request: "get https://example.com", model: "curl"}},
       {"small_model", %{request: "list my pull requests", model: "github"}},
-      {"small_model", %{request: "x", model: "nope"}}
+      {"specialist", %{request: "x", model: "nope"}}
     ]
 
     Model.start([{:calls, calls}, {:text, "ok"}])
     {s, id} = session(@all, dir)
-    {_, seen, "end_turn"} = prompt(s, id, "ask", &files/2)
-    assert asked(seen, "session/request_permission") == [] and asked(seen, "terminal/create") == []
+    no = fn "session/request_permission", _ -> %{outcome: %{outcome: "selected", optionId: "reject_once"}} end
+    {_, seen, "end_turn"} = prompt(s, id, "ask", no)
+    assert [%{"toolCall" => %{"title" => "curl: curl " <> _, "kind" => "execute"}}] = asked(seen, "session/request_permission")
+    assert asked(seen, "terminal/create") == []
     assert [curl, github, nope] = tool_said(last_large())
-    assert curl =~ "Only the person can have that fetched"
-    # github hasn't been added here, so it isn't here to ask. Desk's tests
-    # cover it being refused as online when it is.
-    assert github =~ "There's no small model called github"
-    assert nope =~ "There's no small model called nope"
+    assert curl =~ "The person said no, so curl ran nothing"
+    # github hasn't been added here, so it isn't here to ask.
+    assert github =~ "There's no specialist called github"
+    assert nope =~ "There's no specialist called nope"
+  end
+
+  test "specialist: decided or named, it says who answered, at which size, if it's verified, and what was tried, all in the turn's task",
+       %{dir: dir} do
+    # Kept aside, as the test's own messages go to the session while it's driven.
+    {:ok, said} = Agent.start_link(fn -> [] end)
+    note = &Agent.update(said, fn all -> all ++ [&1] end)
+    stop = %{kit: %{"name" => "docker"}, command: %{"name" => "stop", "about" => "stop it"}, shown: "docker stop web"}
+
+    small = fn request, model, ctx ->
+      note.({:asked, request, model["name"], ctx[:task]})
+
+      case request do
+        "stop web" -> {:propose, stop, %{size: "tiny"}}
+        _ -> {:ok, "said #{request}", %{size: "tiny", verified: request == "a"}}
+      end
+    end
+
+    coordinator = [
+      decider: fn _ -> {:ok, "timezone"} end,
+      find: fn name -> {:ok, %{"name" => name, "kind" => "text", "size" => "tiny"}} end,
+      small: small,
+      medium?: fn _ -> false end,
+      go: fn plan -> tap({:ok, "stopped"}, fn _ -> note.({:ran, plan}) end) end
+    ]
+
+    Model.start([
+      {:calls, [{"specialist", %{request: "a"}}, {"specialist", %{request: "stop web"}}]},
+      {:calls, [{"task", %{prompt: "b"}}]},
+      {:calls, [{"small_model", %{request: "c", model: "jq"}}]},
+      {:text, "sub done"},
+      {:text, "Done."}
+    ])
+
+    {s, id} = session(@all, dir, %{}, coordinator: coordinator)
+    {_, seen, "end_turn"} = prompt(s, id, "go", &files/2)
+    [first, second, _, sub_after, _] = all_large()
+
+    assert hd(first["messages"])["content"] =~ "Trust an answer that's verified; double-check one that's unverified."
+    # A sub-agent's is the same task.
+    assert [{:asked, "a", "timezone", task}, {:asked, "stop web", "timezone", task}, {:ran, ^stop}, {:asked, "c", "jq", task}] =
+             Agent.get(said, & &1)
+
+    assert is_reference(task)
+    assert Whittle.Coordinator.trail(task) == []
+
+    # The change was put to the person, and run once they said yes.
+    assert [%{"toolCall" => %{"title" => "timezone: docker stop web"}}] = asked(seen, "session/request_permission")
+
+    assert [a, stopped] = tool_said(second)
+    assert a =~ "timezone (tiny, verified: a program checked it) said:\nsaid a"
+    assert a =~ "Tried: tiny timezone passed"
+    assert stopped =~ "Ran docker stop web, as the person agreed"
+    assert [c] = tool_said(sub_after)
+    assert c =~ "jq (tiny, unverified: nothing checked it, so check it yourself) said:\nsaid c"
   end
 
   test "web_fetch: https only, never this Mac or a private network, and asked once for each site", %{dir: dir} do

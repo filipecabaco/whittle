@@ -95,6 +95,65 @@ defmodule Whittle.CoordinatorAnswerTest do
     assert Coordinator.trail(task) == []
   end
 
+  test "a model named, or decided already, isn't decided again", %{task: task} do
+    never = fn r -> flunk("#{r} wasn't to be decided") end
+
+    assert {:ok, %Result{by: "plain", source: :named}} =
+             Coordinator.answer("say hi", ctx(task: task, model: "plain", decider: never, small: passes("hi")))
+
+    d = %Coordinator.Decision{model: "jq", source: :sort}
+
+    assert {:ok, %Result{by: "jq", source: :sort}} =
+             Coordinator.answer("names over 30", ctx(task: make_ref(), decision: d, decider: never, small: passes("[1]")))
+  end
+
+  describe "a model that runs commands" do
+    @docker %{"name" => "docker", "kind" => "cli", "commands" => [%{"name" => "ps", "run" => ["docker", "ps"]}]}
+    @clock %{"name" => "timezone", "kind" => "cli", "commands" => [%{"name" => "now", "own" => "clock"}]}
+
+    # Desk runs it as it would, with nothing real behind it.
+    defp desk(model, plan, go) do
+      [
+        decider: fn _ -> {:ok, model["name"]} end,
+        find: fn _ -> {:ok, model} end,
+        small: &Rungs.small/3,
+        desk: [get: fn _ -> {:ok, model} end, plan: plan, go: go, needed: fn _ -> nil end]
+      ]
+    end
+
+    test "runs what only looks", %{task: task} do
+      plan = fn _, _ -> {:ok, %{kit: @docker, command: hd(@docker["commands"])}} end
+
+      assert {:ok, %Result{text: "web", by: "docker", verified: false, proposal: nil}} =
+               Coordinator.answer(
+                 "which containers are running",
+                 ctx([task: task] ++ desk(@docker, plan, fn _ -> {:ok, "web"} end))
+               )
+    end
+
+    test "gives back what changes something unrun, to put to the person", %{task: task} do
+      stop = %{kit: @docker, command: %{"name" => "stop", "about" => "stop it", "change" => true}, shown: "docker stop web"}
+      never = fn _ -> flunk("it ran") end
+
+      for planned <- [{:ask, stop}, {:ok, stop}] do
+        assert {:ok, %Result{proposal: ^stop, verified: false, text: text}} =
+                 Coordinator.answer("stop web", ctx([task: task] ++ desk(@docker, fn _, _ -> planned end, never)))
+
+        assert text =~ "Not run" and text =~ "docker stop web"
+      end
+
+      assert [%{outcome: :proposed}, %{outcome: :proposed}] = Coordinator.trail(task)
+      assert Coordinator.summary(task) =~ "proposed a change: it would run: docker stop web"
+    end
+
+    test "what a program works out from what was read is verified", %{task: task} do
+      plan = fn _, _ -> {:ok, %{kit: @clock, command: hd(@clock["commands"])}} end
+
+      assert {:ok, %Result{text: "14:00", size: "none", verified: true}} =
+               Coordinator.answer("time in tokyo", ctx([task: task] ++ desk(@clock, plan, fn _ -> {:ok, "14:00"} end)))
+    end
+  end
+
   test "medium is only for a smaller model that a program can check" do
     assert Rungs.medium?(@jq)
     refute Rungs.medium?(@plain)

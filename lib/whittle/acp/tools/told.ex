@@ -95,9 +95,9 @@ defmodule Whittle.ACP.Tools.Told do
          }
        }, ["steps"]}
 
-  defp about("small_model"),
+  defp about("specialist"),
     do:
-      {"Hands a narrow job to one of Whittle's small models on this Mac, such as a time in another place, this Mac's battery or disk, what Docker is running, picking out of JSON, or hiding private things in text. They only look: anything that would change something or go online is refused. model names one; leave it out to have Whittle pick. data is what it's about, such as JSON to pick from, or what another small_model call answered, to pass one model's answer to the next.",
+      {"Hands a narrow step to one of Whittle's specialists, small models on this Mac: a time in another place, a date, picking out of JSON, a command that looks (this Mac's battery or disk, what Docker is running), a name, or hiding secrets in text. model names one; leave it out to have Whittle pick. data is what it's about, such as JSON to pick from, or what another specialist answered. It says who answered, at which size, and whether the answer is verified (a program checked it) or unverified. A command that would change something or go online isn't run unless the person agrees.",
        %{request: @string, model: @string, data: @string}, ["request"]}
 
   defp about("task"),
@@ -170,7 +170,23 @@ defmodule Whittle.ACP.Tools.Told do
       "Look before you answer, and make the changes you're asked for. The app runs each tool, and the person approves every change, " <>
       "command, web access and outside tool first. If they say no, don't try another way: carry on without it, or ask them. " <>
       "Paths are full paths, in these folders only: #{Enum.join(t.folders, ", ")}. Hidden folders such as .git, and ~/Library, are off limits.#{run}" <>
-      web(names) <> " " <> today() <> memory(t) <> skills
+      web(names) <> " " <> today() <> specialists(t) <> memory(t) <> skills
+  end
+
+  # Which specialists are here, as MCP lists them, and when to hand them a step.
+  defp specialists(t) do
+    if "specialist" in t.builtin do
+      here =
+        case Whittle.MCP.model_tools() do
+          [] -> ""
+          tools -> " Here: " <> Enum.map_join(tools, ", ", &"#{&1.model} (#{&1.example})") <> "."
+        end
+
+      "\n\nHand narrow steps to specialist: times, dates, picking from JSON, commands that look, naming, cleaning secrets out of text." <>
+        here <> " Trust an answer that's verified; double-check one that's unverified."
+    else
+      ""
+    end
   end
 
   # What it found on the web, and only that, is what it may say it found there.

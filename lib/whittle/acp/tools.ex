@@ -13,7 +13,10 @@ defmodule Whittle.ACP.Tools do
     * `web_fetch` asks first for each site, and `web_search` for each search,
       with what's searched for, as either leaves this Mac. See `Whittle.ACP.Web`.
     * `update_plan` shows the plan in the app.
-    * `small_model` asks Whittle's small models, which only look.
+    * `specialist` hands a narrow step to one of Whittle's small models, as
+      `Whittle.Coordinator.answer/2` does, under the turn's task. What only
+      looks runs; a command that changes something, or goes online, asks
+      first. `small_model` is another name for it.
     * `task` hands a job to a sub-agent with the same tools but `task`.
     * `question` asks the person, in a form, as choices, or in the chat.
     * `memory_search` and `memory_recent` read the memory every agent on this
@@ -29,7 +32,8 @@ defmodule Whittle.ACP.Tools do
   listing, searching and the web need its terminal. With neither, and no MCP
   servers, the model has no tools.
   """
-  alias Whittle.{ACP.Answer, ACP.Files, ACP.MCPClient, ACP.Tools.Told, ACP.Web, MCP}
+  alias Whittle.{ACP.Answer, ACP.Files, ACP.MCPClient, ACP.Tools.Told, ACP.Web, Coordinator, Kit, MCP, Screen}
+  alias Whittle.Coordinator.Trail
 
   # What the model's given of each result, and what the terminal keeps.
   @most 20_000
@@ -37,8 +41,9 @@ defmodule Whittle.ACP.Tools do
 
   @doc """
   What the model can use, given what the turn was given (`caps`, `cwd`,
-  `folders`, `roots`, `mcp`, `pending`, `allowed`, `skills`, `model`), or nil
-  if nothing.
+  `folders`, `roots`, `mcp`, `pending`, `allowed`, `skills`, `model`, and
+  `task`, the turn's, with `coordinator`, what `Whittle.Coordinator.answer/2`
+  is also given), or nil if nothing.
   """
   def new(nil, _), do: nil
 
@@ -70,7 +75,7 @@ defmodule Whittle.ACP.Tools do
               {"web_fetch", terminal?},
               {"web_search", terminal?},
               {"update_plan", true},
-              {"small_model", true},
+              {"specialist", true},
               {"task", true},
               {"question", true},
               {"memory_search", true},
@@ -83,7 +88,7 @@ defmodule Whittle.ACP.Tools do
             do: name
 
       Map.merge(
-        %{skills: [], model: nil, prefix: ""},
+        %{skills: [], model: nil, prefix: "", task: nil, coordinator: []},
         Map.merge(given, %{main: main, builtin: builtin, lent: lent, skills: skills})
       )
     end
@@ -198,6 +203,8 @@ defmodule Whittle.ACP.Tools do
   end
 
   # What a call would do, before it's asked or done.
+  defp plan("small_model", args, t), do: plan("specialist", args, t)
+
   defp plan(name, args, t) do
     cond do
       name in t.builtin -> builtin(name, args, t)
@@ -228,11 +235,22 @@ defmodule Whittle.ACP.Tools do
     {:ok, %{do: {:plan, entries}, title: "Plan", kind: "think", locations: [], ask: false, quiet: true}}
   end
 
-  defp builtin("small_model", %{"request" => request} = args, _) when is_binary(request) and request != "" do
+  # What it runs is put to the person first if it changes something: see go/3.
+  defp builtin("specialist", %{"request" => request} = args, _) when is_binary(request) and request != "" do
     model = if is_binary(args["model"]) and args["model"] != "", do: args["model"]
     data = if is_binary(args["data"]), do: args["data"]
-    title = "Ask #{model || "a small model"}: #{String.slice(request, 0, 100)}"
-    {:ok, %{do: {:small, request, model, data}, title: title, kind: "think", locations: [], ask: false}}
+
+    cond do
+      not MCP.fits?(request, data) ->
+        {:error, "That's too much for a specialist."}
+
+      model != nil and not MCP.askable?(model) ->
+        {:error, "There's no specialist called #{String.slice(model, 0, 50)}."}
+
+      true ->
+        title = "Ask #{model || "a specialist"}: #{String.slice(request, 0, 100)}"
+        {:ok, %{do: {:specialist, request, model, data}, title: title, kind: "think", locations: [], ask: false}}
+    end
   end
 
   defp builtin("task", %{"prompt" => prompt} = args, t) when is_binary(prompt) and prompt != "" do
@@ -435,9 +453,13 @@ defmodule Whittle.ACP.Tools do
     {"completed", [], "The plan is shown.", t}
   end
 
-  defp go(%{do: {:small, request, model, data}}, t, _) do
-    case MCP.small(request, model, data) do
-      {:ok, text, by} -> {"completed", words(text), "#{by} said:\n#{text}", t}
+  defp go(%{do: {:specialist, request, model, data}}, t, id) do
+    ctx = [task: t.task, entry: :acp, data: data, model: model] ++ t.coordinator
+
+    case Coordinator.answer(request, ctx) do
+      {:ok, %{proposal: nil} = r} -> {"completed", words(r.text), specialist(r, r.text), t}
+      {:ok, r} -> proposed(r, t, id)
+      {:escalate, _, why} -> failed("No specialist could do it, so do it yourself", {:error, why}, t)
       {:error, why} -> {"failed", words(why), why, t}
     end
   end
@@ -530,6 +552,45 @@ defmodule Whittle.ACP.Tools do
   end
 
   defp answered(said, t), do: {"completed", words(said), said, t}
+
+  # What a specialist said, for the model: who, at which size, whether a program checked it, and what was tried.
+  defp specialist(r, text) do
+    checked =
+      if r.verified,
+        do: "verified: a program checked it",
+        else: "unverified: nothing checked it, so check it yourself"
+
+    "#{r.by} (#{r.size}, #{checked}) said:\n#{text}\n\nTried: #{Trail.summary(r.tried)}"
+  end
+
+  # A command a specialist would run that changes something, or goes online, runs only once the person agrees.
+  defp proposed(%{proposal: plan} = r, t, id) do
+    shown = Kit.shown(plan)
+
+    ask = %{
+      title: "#{t.prefix}#{r.by}: #{String.slice(shown, 0, 200)}",
+      kind: "execute",
+      locations: [],
+      # "Always" covers this exact command only, not others the same model might run.
+      ask: "#{r.by} #{shown}",
+      content: words("```\n#{shown}\n```")
+    }
+
+    case allowed(t, id, ask) do
+      {:ok, t} ->
+        case (t.coordinator[:go] || (&Kit.go/1)).(plan) do
+          {:ok, out} ->
+            {"completed", words(out), specialist(r, "Ran #{shown}, as the person agreed:\n" <> Screen.text(plan.command, out)), t}
+
+          {:error, why} ->
+            failed("#{r.by} couldn't run it", {:error, why}, t)
+        end
+
+      :no ->
+        no = "The person said no, so #{r.by} ran nothing: #{shown}"
+        {"failed", words(no), no, t}
+    end
+  end
 
   defp failed(what, {:error, why}, t), do: {"failed", words("#{what}: #{why}"), "#{what}: #{why}", t}
   defp failed(what, _, t), do: {"failed", words(what <> "."), what <> ".", t}

@@ -3,20 +3,38 @@ defmodule Whittle.Coordinator.Rungs do
   What runs a decided model for `Whittle.Coordinator.answer/2`, a size at a time.
 
   Each is given the request, the model and the context, and returns
-  `{:ok, text, %{size, verified}}`, `{:wrong, why, %{size}}` or `{:error, why}`.
-  `verified` is only true when a program checked the answer and could have
-  told it was wrong.
+  `{:ok, text, %{size, verified}}`, `{:wrong, why, %{size}}`,
+  `{:propose, plan, %{size}}` or `{:error, why}`. `verified` is only true when
+  a program checked the answer and could have told it was wrong.
 
   Text models and writers go up their own ladder, as `Whittle.Ladder.run/3`
-  does, which notes each size for `whittle retro`. Other kinds are asked as
+  does, which notes each size for `whittle retro`. Models that run commands,
+  chains and Whittle's own tools are asked as `Whittle.Desk.look/4` asks them,
+  with the person there to agree: what only looks runs, and a command that
+  changes something, or goes online, comes back unrun, as a `plan` to put to
+  the person. What a program works out from what the model read, as for the
+  time, reminders and web addresses, is verified. Other kinds are asked as
   `Whittle.Runner.ask/2` asks them.
+
+  `ctx[:desk]` is options for `Whittle.Desk.look/4`, for tests.
   """
-  alias Whittle.{Ladder, Runner, Talk, Writer}
+  alias Whittle.{Capabilities, Desk, Ladder, Runner, Talk, Writer}
 
   @laddered ["text", "writer"]
+  @desk ["cli", "chain", "tool"]
 
   @doc "The model at its own size, after any smaller ones its ladder says to try."
   def small(request, %{"kind" => kind} = model, _ctx) when kind in @laddered, do: climbed(model, request)
+
+  def small(request, %{"kind" => kind} = model, ctx) when kind in @desk do
+    {text, data} = if kind == "cli" and ctx[:data], do: {"#{request}\n\n#{ctx[:data]}", nil}, else: {request, ctx[:data]}
+
+    case Desk.look(text, model["name"], data, [propose: true] ++ (ctx[:desk] || [])) do
+      {:ok, text} -> {:ok, text, %{size: size(model), verified: checked?(model)}}
+      {:propose, plan} -> {:propose, plan, %{size: size(model)}}
+      {:error, why} -> {:error, why}
+    end
+  end
 
   def small(request, model, ctx) do
     case Runner.ask(request, model: model["name"], data: ctx[:data]) do
@@ -65,6 +83,12 @@ defmodule Whittle.Coordinator.Rungs do
   defp told({other, _}, _), do: {:error, inspect(other)}
   defp told(other, _), do: other
 
+  # A command's output is only what the model picked, unless a program worked out what to run.
+  defp checked?(%{"kind" => "cli"} = model), do: Capabilities.settled?(model)
+  defp checked?(model), do: Ladder.telling?(model)
+
+  # One whose commands a program works out needs no model at all.
+  defp size(%{"kind" => "cli"} = model), do: if(Capabilities.settled?(model), do: "none", else: model["size"] || "tiny")
   defp size(model), do: model["size"] || "tiny"
   defp index(size), do: Enum.find_index(Ladder.sizes(), &(&1 == size)) || -1
 end

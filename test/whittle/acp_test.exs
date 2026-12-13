@@ -264,6 +264,57 @@ defmodule Whittle.ACPTest do
     end
   end
 
+  describe "when the small model decided on can't answer" do
+    @plain %{"name" => "plain", "kind" => "text", "size" => "tiny"}
+
+    # It's decided on, and couldn't run. The large model only says what it was given.
+    defp failing do
+      test = self()
+
+      large = fn work, main ->
+        send(test, {:large_work, work})
+        send(main, {:update, self(), ACP.text("big says")})
+      end
+
+      small = fn _, _, ctx ->
+        send(test, {:task, ctx[:task]})
+        {:error, "no port"}
+      end
+
+      ACP.new(fn line -> send(test, {:sent, JSON.decode!(line)}) end, &Answer.give/2,
+        decider: fn _ -> {:ok, "plain"} end,
+        sort: fn _ -> nil end,
+        large: large,
+        coordinator: [find: fn _ -> {:ok, @plain} end, small: small, claim: fn _ -> nil end, learned: []]
+      )
+    end
+
+    test "the large model answers, told what was tried, in one task that's finished with the turn" do
+      {:ok, _} = Whittle.Teacher.add("big", "openai", at: "http://127.0.0.1:1/v1", model: "big")
+      {s, id} = session(failing())
+      s |> prompt(id, "zz wobble") |> settle()
+
+      assert_received {:task, task} when is_reference(task)
+      assert_received {:large_work, %{message: "zz wobble", task: ^task, system: system, tools: %{}}}
+      assert system =~ "Tried: plain couldn't run: no port"
+      assert_received {:sent, %{"params" => %{"update" => %{"content" => %{"text" => "big says"}}}}}
+      assert_received {:sent, %{"id" => 2, "result" => %{"stopReason" => "end_turn"}}}
+      # The turn's over, so its task is too.
+      assert Whittle.Coordinator.trail(task) == []
+    end
+
+    test "without a large model, what went wrong is said" do
+      {s, id} = session(failing())
+      s |> prompt(id, "zz wobble") |> settle()
+
+      refute_received {:large_work, _}
+      assert_received {:sent, %{"params" => %{"update" => %{"content" => %{"text" => text}}}}}
+      assert text =~ "plain couldn't answer it" and text =~ "no port"
+      assert_received {:task, task}
+      assert Whittle.Coordinator.trail(task) == []
+    end
+  end
+
   test "the app can only add words to the system prompt" do
     for {bad, why} <- [
           {%{mode: "override", content: [%{type: "text", text: "x"}]}, "only adds"},

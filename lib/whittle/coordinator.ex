@@ -11,7 +11,7 @@ defmodule Whittle.Coordinator do
   hand the request to (an editor's, or the agent asking), a guess like that
   isn't good enough, so those entries go without it.
   """
-  alias Whittle.{Capabilities, Decide, Models}
+  alias Whittle.{Capabilities, Decide, Kit, Models}
   alias Whittle.Coordinator.{Rungs, Trail}
 
   defmodule Decision do
@@ -26,6 +26,7 @@ defmodule Whittle.Coordinator do
       * `:claim`: a short request that's much like what one model's for,
         when nothing above was asked
       * `:router`: only a guess from what the request is like
+      * `:named`: whoever asked named the model, so nothing was decided
       * `:none`: no small model takes it
     """
     defstruct model: nil, needs: "large", why: nil, source: :none
@@ -37,8 +38,12 @@ defmodule Whittle.Coordinator do
     `by` at which `size`, where the decision came from, its `source`, whether
     a program checked it and could have told it was wrong, `verified`, and
     what was `tried` for the task.
+
+    A `proposal` is a command that changes something, or goes online, that
+    nothing has run: a `Whittle.Kit` plan for the caller to show the person,
+    and run with `Whittle.Kit.go/1` only once they agree. `text` says so.
     """
-    defstruct [:text, :by, :size, :source, verified: false, tried: []]
+    defstruct [:text, :by, :size, :source, :proposal, verified: false, tried: []]
   end
 
   # Where there's a larger model to hand the request to.
@@ -104,12 +109,17 @@ defmodule Whittle.Coordinator do
 
   Returns `{:ok, %Result{}}`, `{:escalate, tried, why}` or `{:error, why}`. An
   answer nothing could tell was wrong is `verified: false`; it's still given,
-  so the caller can say so.
+  so the caller can say so. A command that would change something is never
+  run here: it comes back as the result's `proposal`.
 
   `ctx` is what `decide/2` takes, and:
 
     * `:task`: an id for the task or turn. What's tried is kept under it,
       and a model that was wrong isn't decided on again for it
+    * `:model`: a model named by whoever's asking, so nothing's decided
+    * `:decision`: what `decide/2` already decided, so it isn't decided
+      again, unless its model was wrong for the task
+    * `:desk`: options for `Whittle.Desk.look/4`, for tests
     * `:small`, `:medium` and `:medium?`, in place of those in
       `Whittle.Coordinator.Rungs`, and `:find`, in place of
       `Whittle.Models.get/1`, for tests
@@ -125,8 +135,7 @@ defmodule Whittle.Coordinator do
   end
 
   defp answered(request, ctx) do
-    failed = Trail.failed(ctx[:task])
-    d = decide(request, Keyword.update(ctx, :exclude, failed, &(List.wrap(&1) ++ failed)))
+    d = decided(request, ctx, Trail.failed(ctx[:task]))
 
     case d.model && (ctx[:find] || (&Models.get/1)).(d.model) do
       nil -> handed(ctx, d.why || "No small model takes it.")
@@ -134,6 +143,21 @@ defmodule Whittle.Coordinator do
       {:error, why} -> {:error, why}
     end
   end
+
+  defp decided(request, ctx, failed) do
+    case {ctx[:model], ctx[:decision]} do
+      {name, _} when is_binary(name) and name != "" ->
+        decision(%{model: name, why: "It was asked for by name.", source: :named})
+
+      {_, %Decision{model: name} = d} when is_binary(name) ->
+        if name in failed, do: decide(request, excluding(ctx, failed)), else: d
+
+      _ ->
+        decide(request, excluding(ctx, failed))
+    end
+  end
+
+  defp excluding(ctx, failed), do: Keyword.update(ctx, :exclude, failed, &(List.wrap(&1) ++ failed))
 
   @doc "What's been tried for `task`, oldest first."
   def trail(task), do: Trail.get(task)
@@ -180,6 +204,17 @@ defmodule Whittle.Coordinator do
   defp entry({:ok, text, %{size: size}}),
     do:
       {%{size: size, outcome: :unverified, why: "nothing could tell if it was wrong"}, %{text: text, size: size, verified: false}}
+
+  defp entry({:propose, plan, %{size: size}}) do
+    shown = Kit.shown(plan)
+
+    {%{size: size, outcome: :proposed, why: "it would run: #{short(shown)}"},
+     %{
+       text: "Not run: it changes something or goes online, so it waits for the person to agree. It would run: #{shown}",
+       size: size,
+       proposal: plan
+     }}
+  end
 
   defp entry({:wrong, why, %{size: size}}), do: {%{size: size, outcome: :wrong, why: short(why)}, :wrong}
   defp entry({:error, why}), do: {%{size: nil, outcome: :error, why: short(why)}, :error}
