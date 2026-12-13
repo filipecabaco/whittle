@@ -246,6 +246,7 @@
     ]
   ],
   "kind": "cli",
+  "access": "none",
   "lists": {
     "any": [
       "docker",

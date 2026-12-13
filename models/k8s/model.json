@@ -244,6 +244,7 @@
   ],
   "join": "/",
   "kind": "cli",
+  "access": "none",
   "lists": {
     "deployment": [
       "kubectl",

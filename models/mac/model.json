@@ -258,6 +258,7 @@
     ]
   ],
   "kind": "cli",
+  "access": "none",
   "name": "mac",
   "names": [
     "mac",

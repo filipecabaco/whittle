@@ -680,6 +680,7 @@
   ],
   "connector": "api.linear.app",
   "kind": "cli",
+  "access": "connector",
   "lists": {
     "issue": {
       "run": [

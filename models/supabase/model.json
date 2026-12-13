@@ -602,6 +602,7 @@
   ],
   "holds": "supabase/config.toml",
   "kind": "cli",
+  "access": "program",
   "connector": "api.supabase.com",
   "lists": {
     "project": [

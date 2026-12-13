@@ -120,6 +120,7 @@
     ]
   ],
   "kind": "cli",
+  "access": "none",
   "name": "timezone",
   "names": [
     "timezone",

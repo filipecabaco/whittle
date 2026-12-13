@@ -553,6 +553,7 @@
     ]
   ],
   "kind": "cli",
+  "access": "none",
   "lists": {
     "branch": [
       "git",

@@ -83,6 +83,9 @@ defmodule Whittle.Connectors do
     host = m["connector"]
 
     cond do
+      m["access"] != nil and m["access"] != access(m) ->
+        "says its access is #{inspect(m["access"])}, but what it runs makes it #{inspect(access(m))}"
+
       host == nil ->
         nil
 
@@ -98,6 +101,39 @@ defmodule Whittle.Connectors do
       true ->
         nil
     end
+  end
+
+  @doc """
+  What a model needs to get in, from what it runs: `"none"`, as most need
+  nothing; `"program"`, when it runs a program that's signed in already, such
+  as `gh`, so Whittle keeps nothing; or `"connector"`, when Whittle signs in or
+  sends a key for it. Every model says it, in `"access"`, and it must be this.
+  """
+  def access(m) do
+    runs = for c <- m["commands"] || [], is_map(c), do: if(c["search"], do: "gh", else: List.first(c["run"] || []))
+
+    cond do
+      web_hosts(m) != [] and of(m) != nil -> "connector"
+      Enum.any?(runs, &(&1 in signed_in())) -> "program"
+      true -> "none"
+    end
+  end
+
+  # The programs connectors say are signed in already.
+  defp signed_in, do: for({_, %{"program" => %{"run" => run}}} <- all(), do: run)
+
+  @doc "What a model needs to get in, for the person."
+  def said(m) do
+    case access(m) do
+      "none" -> "Needs no account: Whittle signs in to nothing for it."
+      "program" -> "Uses #{program(m)}, which is signed in already: Whittle keeps nothing for it."
+      "connector" -> gets_in(of(m))
+    end
+  end
+
+  defp program(m) do
+    runs = for c <- m["commands"] || [], is_map(c), do: if(c["search"], do: "gh", else: List.first(c["run"] || []))
+    runs |> Enum.filter(&(&1 in signed_in())) |> Enum.uniq() |> Enum.join(" and ")
   end
 
   @doc "How a model gets into a site, for the person."

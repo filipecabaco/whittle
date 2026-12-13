@@ -336,4 +336,25 @@ defmodule Whittle.ConnectorsTest do
       assert Connectors.wrong(m) == nil, name
     end
   end
+
+  test "every model says what it needs to get in, and most need nothing" do
+    assert Connectors.access(model(%{})) == "none"
+    assert Connectors.access(model(%{"connector" => "api.example.com"})) == "connector"
+    assert Connectors.access(model(%{"key" => "Authorization: "})) == "connector"
+    gh = %{"commands" => [%{"run" => ["gh", "pr", "list"]}], "connector" => "api.github.com"}
+    assert Connectors.access(gh) == "program"
+    assert Connectors.access(%{"commands" => [%{"search" => "prs"}]}) == "program"
+    assert Connectors.said(gh) =~ "Uses gh, which is signed in already"
+    assert Connectors.said(model(%{})) =~ "Needs no account"
+
+    assert Connectors.wrong(model(%{"access" => "none", "connector" => "api.example.com"})) =~ "makes it \"connector\""
+    assert {:ok, %{"access" => "none"}} = Whittle.Share.check(JSON.encode!(model(%{})))
+    assert {:error, _} = Whittle.Share.check(JSON.encode!(model(%{"access" => "program"})))
+
+    for file <- Path.wildcard(Path.expand("../../models/*/model.json", __DIR__)),
+        m = file |> File.read!() |> JSON.decode!(),
+        m["kind"] == "cli" do
+      assert m["access"] == Connectors.access(m), m["name"]
+    end
+  end
 end

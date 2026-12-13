@@ -156,6 +156,7 @@
     ]
   ],
   "kind": "cli",
+  "access": "none",
   "name": "curl",
   "names": [
     "curl",

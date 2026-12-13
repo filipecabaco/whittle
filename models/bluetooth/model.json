@@ -80,6 +80,7 @@
     ]
   ],
   "kind": "cli",
+  "access": "none",
   "name": "bluetooth",
   "names": [
     "bluetooth",

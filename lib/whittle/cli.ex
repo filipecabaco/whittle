@@ -441,7 +441,11 @@ defmodule Whittle.CLI do
   defp run(["job", "run", id]), do: Whittle.Jobs.run(id)
 
   defp run(["list", "--json"]),
-    do: {:ok, (Models.all() ++ Models.drafts()) |> Enum.map(&Map.take(&1, ["name", "about", "draft", "kind"])) |> JSON.encode!()}
+    do:
+      {:ok,
+       (Models.all() ++ Models.drafts())
+       |> Enum.map(&(&1 |> Map.take(["name", "about", "draft", "kind"]) |> Map.put("access", Whittle.Connectors.access(&1))))
+       |> JSON.encode!()}
 
   defp run(["practice" | rest]) do
     case OptionParser.parse(rest, strict: [count: :integer]) do

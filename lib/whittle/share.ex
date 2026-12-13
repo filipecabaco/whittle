@@ -151,7 +151,8 @@ defmodule Whittle.Share do
           {:ok,
            m
            |> Map.take(~w(name kind about examples off lists join holds key connector pick harness route reads score))
-           |> Map.merge(%{"commands" => commands, "words" => m["words"] || [], "names" => m["names"] || []})}
+           |> Map.merge(%{"commands" => commands, "words" => m["words"] || [], "names" => m["names"] || []})
+           |> then(&Map.put(&1, "access", Whittle.Connectors.access(&1)))}
 
         "text" ->
           {:ok, Map.take(m, ~w(name kind about examples instructions only size ladder harness route score requests))}
@@ -588,7 +589,7 @@ defmodule Whittle.Share do
     end
 
     part = fn title, list -> if list == [], do: "", else: "\n  #{title}\n" <> Enum.map_join(list, "\n", show) end
-    key = if host = Whittle.Connectors.of(m), do: "\n  " <> Whittle.Connectors.gets_in(host)
+    key = "\n  " <> Whittle.Connectors.said(m)
 
     "#{m["name"]}: #{m["about"]}#{key}" <>
       part.("Runs straight away, as it only looks:", looks) <> part.("Asks you each time:", asks)
