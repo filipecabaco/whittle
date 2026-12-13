@@ -153,7 +153,7 @@ defmodule Whittle.ACP.Tools.Told do
     run =
       if "run_command" in t.builtin,
         do:
-          " Commands run in #{t.cwd}. This is macOS: its tools are BSD's, not GNU's, so sed -i needs '' (sed -i '' -e ...), and GNU-only flags fail." <>
+          " Commands run in #{t.cwd}. Don't open apps or browsers (open, osascript) unless asked: say where the result is instead. This is macOS: its tools are BSD's, not GNU's, so sed -i needs '' (sed -i '' -e ...), and GNU-only flags fail." <>
             if("edit_file" in t.builtin,
               do:
                 " Change files with edit_file or write_file, not sed, echo or cat in a command, so the person sees each change.",
@@ -183,7 +183,10 @@ defmodule Whittle.ACP.Tools.Told do
         end
 
       "\n\nHand narrow steps to specialist: times, dates, picking from JSON, commands that look, naming, cleaning secrets out of text." <>
-        here <> " Trust an answer that's verified; double-check one that's unverified."
+        here <>
+        " Trust an answer that's verified; double-check one that's unverified. Use what a specialist tells you: " <>
+        "put its value in your work, or check your own code's result against it. For live values, such as a clock in a page, " <>
+        "use the place's time zone name (Europe/Helsinki), never a fixed UTC offset, since offsets change in summer."
     else
       ""
     end

@@ -425,7 +425,15 @@ defmodule Whittle.CLI do
     end
   end
 
-  defp run(["memory", "forget", id]), do: with(:ok <- Whittle.Memory.forget(id), do: {:ok, "Forgotten."})
+  defp run(["memory", "forget" | ids]) when ids != [] do
+    Enum.reduce_while(ids, {:ok, "Forgotten."}, fn id, ok ->
+      case Whittle.Memory.forget(id) do
+        :ok -> {:cont, ok}
+        error -> {:halt, error}
+      end
+    end)
+  end
+
   defp run(["memory" | _]), do: {:error, "Try: whittle memory, whittle memory recent EFFORT, search WORDS or forget ID"}
 
   defp run(["clean" | flags]) when flags in [[], ["--json"]] do

@@ -54,6 +54,11 @@ defmodule Whittle.AttachTest do
     refute File.read!(opencode()) =~ Whittle.Service.key()
     assert Map.keys(whittle["models"]) |> Enum.sort() == ["qwen", "whittle"]
     assert json["mcp"]["whittle"] == %{"type" => "local", "command" => ["/bin/whittle", "mcp"], "enabled" => true}
+    # opencode reads which small models to ask from a file of Whittle's.
+    assert json["instructions"] == [Attach.notes()]
+    assert File.read!(Attach.notes()) =~ "Whittle's small models"
+    # By the names opencode gives Whittle's tools.
+    assert File.read!(Attach.notes()) =~ "whittle_small_model"
 
     # In the order it was, with what's new at the end.
     assert File.read!(opencode()) =~ ~r/"theme".*"provider".*"other".*"whittle".*"model".*"mcp"/s
@@ -73,6 +78,8 @@ defmodule Whittle.AttachTest do
              "model" => "other/big",
              "mcp" => %{"fs" => %{"type" => "local", "command" => ["fs"]}}
            }
+
+    refute File.exists?(Attach.notes())
 
     assert {:ok, "opencode has nothing of Whittle's to remove."} = Attach.run("opencode", ask: &yes/1, remove: true)
   end

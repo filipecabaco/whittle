@@ -30,12 +30,24 @@ defmodule Whittle.Attach do
       shown = shown(changes)
 
       cond do
-        changes == [] and opts[:remove] -> {:ok, "#{harness} has nothing of Whittle's to remove."}
-        changes == [] -> {:ok, "#{harness} is already set up to use Whittle.\n\n" <> after_attaching(harness)}
-        opts[:yes] -> {:ok, shown <> "\n\n" <> write(harness, changes, opts)}
-        opts[:ask] == nil -> {:error, shown <> "\n\nNothing was changed. Run this in a terminal to agree, or add --yes."}
-        opts[:ask].(shown <> "\n\nChange these files? [y/N] ") -> {:ok, write(harness, changes, opts)}
-        true -> {:ok, "Nothing was changed."}
+        changes == [] and opts[:remove] ->
+          {:ok, "#{harness} has nothing of Whittle's to remove."}
+
+        changes == [] ->
+          if harness == "opencode", do: write_notes()
+          {:ok, "#{harness} is already set up to use Whittle.\n\n" <> after_attaching(harness)}
+
+        opts[:yes] ->
+          {:ok, shown <> "\n\n" <> write(harness, changes, opts)}
+
+        opts[:ask] == nil ->
+          {:error, shown <> "\n\nNothing was changed. Run this in a terminal to agree, or add --yes."}
+
+        opts[:ask].(shown <> "\n\nChange these files? [y/N] ") ->
+          {:ok, write(harness, changes, opts)}
+
+        true ->
+          {:ok, "Nothing was changed."}
       end
     end
   end
@@ -125,7 +137,10 @@ defmodule Whittle.Attach do
        [
          {:default, ["$schema"], "https://opencode.ai/config.json"},
          {:put, ["provider", "whittle"], provider},
-         {:put, ["mcp", "whittle"], mcp}
+         {:put, ["mcp", "whittle"], mcp},
+         # opencode doesn't pass on what an MCP server says about itself, so
+         # the small models and when to ask them are in a file it reads.
+         {:append, ["instructions"], notes()}
        ] ++ model}
     ]
   end
@@ -162,6 +177,13 @@ defmodule Whittle.Attach do
     ]
   end
 
+  @doc "The file telling opencode's model which of Whittle's small models to ask, and when."
+  def notes, do: Path.join(Models.home(), "opencode-instructions.md")
+
+  defp write_notes do
+    File.write!(notes(), "# Whittle's small models\n\n" <> Whittle.MCP.instructions("whittle_") <> "\n")
+  end
+
   defp label("whittle"), do: "Whittle (the default large model#{if d = Teacher.default(), do: ", #{d}", else: ""})"
   defp label(name), do: "#{name} (Whittle)"
 
@@ -173,6 +195,18 @@ defmodule Whittle.Attach do
       remove -> if get(old, path) != nil, do: {:remove, path}
       get(old, path) == value -> nil
       true -> {:set, path, value}
+    end
+  end
+
+  # One entry in a list, left with whatever else is in it.
+  defp change(old, {:append, path, value}, remove) do
+    list = List.wrap(get(old, path))
+
+    cond do
+      remove == true and list == [value] -> {:remove, path}
+      remove -> if value in list, do: {:set, path, List.delete(list, value)}
+      value in list -> nil
+      true -> {:set, path, list ++ [value]}
     end
   end
 
@@ -236,6 +270,12 @@ defmodule Whittle.Attach do
         settings!(["write", path, encode(new) <> "\n"])
         copy
       end
+
+    cond do
+      harness != "opencode" -> :ok
+      opts[:remove] -> File.rm(notes())
+      true -> write_notes()
+    end
 
     kept =
       case Enum.reject(copies, &is_nil/1) do

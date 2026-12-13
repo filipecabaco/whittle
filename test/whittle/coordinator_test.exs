@@ -46,6 +46,8 @@ defmodule Whittle.CoordinatorTest do
 
     assert %{model: "plain"} = decide("zz gadget wobble", [entry: :acp, router: true] ++ guess)
     assert %{model: nil} = decide("zz gadget wobble", [entry: :run, router: false] ++ guess)
+    # Asking for something to be written isn't settled by what it's like.
+    assert %{model: nil} = decide("give each page a catchy title", [entry: :run] ++ guess)
   end
 
   test "an excluded model is passed over for what comes next" do
@@ -177,5 +179,13 @@ defmodule Whittle.CoordinatorTest do
 
     assert Coordinator.check(~s({"a": [1, 2]}), :json) == :ok
     assert {:error, "That isn't JSON."} = Coordinator.check("{a: 1}", :json)
+  end
+
+  test "what rules settled, with no model, reads as rules" do
+    alias Whittle.Coordinator.Trail
+    assert Trail.size("none") == "rules"
+    assert Trail.size(nil) == "rules"
+    assert Trail.size("tiny") == "tiny"
+    assert Trail.summary([%{size: "none", model: "timezone", outcome: :passed, why: nil}]) == "rules timezone passed"
   end
 end

@@ -680,6 +680,24 @@ defmodule Whittle.ACPToolsTest do
     assert stopped =~ "Ran docker stop web, as the person agreed"
     assert [c] = tool_said(sub_after)
     assert c =~ "jq (tiny, unverified: nothing checked it, so check it yourself) said:\nsaid c"
+    assert a =~ "Use this in your work, or check your own against it."
+
+    # The app is told who answered, how it was picked, if it was checked, and how long it took.
+    assert [%{"model" => "timezone", "size" => "tiny", "source" => "laya", "verified" => true, "ms" => ms} | _] =
+             for(%{"rawOutput" => %{"whittle" => w}} <- updates(seen, "tool_call_update"), do: w)
+
+    assert is_integer(ms)
+  end
+
+  test "a session's effort is its git repository's name, from any folder in it" do
+    root = Path.join(System.tmp_dir!(), "effort-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(Path.join([root, "My Site", ".git"]))
+    File.mkdir_p!(Path.join([root, "My Site", "pages", "deep"]))
+    File.mkdir_p!(Path.join(root, "loose"))
+    on_exit(fn -> File.rm_rf!(root) end)
+
+    assert Whittle.ACP.Tools.effort(%{cwd: Path.join([root, "My Site", "pages", "deep"])}) == "my-site"
+    assert Whittle.ACP.Tools.effort(%{cwd: Path.join(root, "loose")}) == "loose"
   end
 
   test "web_fetch: https only, never this Mac or a private network, and asked once for each site", %{dir: dir} do

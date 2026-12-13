@@ -135,15 +135,16 @@ defmodule Whittle.MCP do
   end
 
   @doc "What an agent's told Whittle is for, and when to use each tool, with the models that are here."
-  def instructions do
+  def instructions(prefix \\ "") do
     listed =
       case model_tools() do
         [] ->
           ""
 
         tools ->
-          "Each has a tool of its own. Use it before working the answer out yourself:\n" <>
-            Enum.map_join(tools, "\n", &"- #{&1.tool}: \"#{&1.example}\"") <> "\n\n"
+          "Each has a tool of its own. Use it before working the answer out yourself, " <>
+            "and also when code or text you're writing needs what one of them knows, such as a place's time zone:\n" <>
+            Enum.map_join(tools, "\n", &"- #{prefix}#{&1.tool}: \"#{&1.example}\"") <> "\n\n"
       end
 
     web =
@@ -154,7 +155,7 @@ defmodule Whittle.MCP do
 
     "Small models on this Mac, which cost nothing to ask and send nothing anywhere. They only look: they change nothing and don't go online.\n\n" <>
       listed <>
-      "For anything else a small model might do, small_model picks one. If none can, do it yourself. For a whole self-contained task (draft a doc, explain some code you paste, answer a question), local_agent hands it to a small model or Whittle's large model on this Mac, so it costs you only the answer." <>
+      "For anything else a small model might do, #{prefix}small_model picks one. If none can, do it yourself. For a whole self-contained task (draft a doc, explain some code you paste, answer a question), #{prefix}local_agent hands it to a small model or Whittle's large model on this Mac, so it costs you only the answer." <>
       String.trim_trailing("\n\n" <> web)
   end
 

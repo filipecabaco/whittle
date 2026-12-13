@@ -133,10 +133,15 @@ defmodule Whittle.ACP.Tools do
         prefix: "#{t.prefix}Task (#{String.slice(about, 0, 40)}): "
     }
 
-  @doc "The effort a session's memories are about when the model names none: its folder's name, as a tag."
+  @doc """
+  The effort a session's memories are about when the model names none, as a
+  tag: the name of the git repository the session's folder is in, or else the
+  folder's own name.
+  """
   def effort(%{cwd: "/" <> _ = cwd}) do
     tag =
       cwd
+      |> repository()
       |> Path.basename()
       |> String.downcase()
       |> String.replace(~r/[^\p{L}\p{N}._-]+/u, "-")
@@ -147,6 +152,14 @@ defmodule Whittle.ACP.Tools do
   end
 
   def effort(_), do: nil
+
+  # The folder holding .git, at or above `dir`; `dir` itself if there's none.
+  defp repository(dir), do: repository(dir, dir)
+  defp repository("/", start), do: start
+
+  defp repository(dir, start) do
+    if File.exists?(Path.join(dir, ".git")), do: dir, else: repository(Path.dirname(dir), start)
+  end
 
   ## Running one
 
@@ -180,20 +193,33 @@ defmodule Whittle.ACP.Tools do
       })
     end
 
-    {status, content, said, t} =
+    {status, content, said, t, raw} =
       with {:ok, p} <- plan,
            {:ok, t} <- allowed(t, id, %{p | title: title}) do
-        go(p, t, id)
+        with_raw(go(p, t, id))
       else
-        {:error, why} -> {"failed", words(why), why, t}
-        :no -> {"failed", words("The person said no."), "The person said no.", t}
+        {:error, why} -> {"failed", words(why), why, t, nil}
+        :no -> {"failed", words("The person said no."), "The person said no.", t, nil}
       end
 
-    unless shown[:quiet], do: update(t, %{sessionUpdate: "tool_call_update", toolCallId: id, status: status, content: content})
+    unless shown[:quiet] do
+      update(
+        t,
+        Map.merge(
+          %{sessionUpdate: "tool_call_update", toolCallId: id, status: status, content: content},
+          if(raw, do: %{rawOutput: raw}, else: %{})
+        )
+      )
+    end
+
     {cut(said), t}
   end
 
   defp words(text), do: [%{type: "content", content: %{type: "text", text: text}}]
+
+  # What the app is told about how a tool's answer came about, when there's more than its text.
+  defp with_raw({status, content, said, t}), do: {status, content, said, t, nil}
+  defp with_raw({_, _, _, _, _} = all), do: all
 
   defp cut(text) when byte_size(text) <= @most, do: text
 
@@ -456,12 +482,22 @@ defmodule Whittle.ACP.Tools do
 
   defp go(%{do: {:specialist, request, model, data}}, t, id) do
     ctx = [task: t.task, entry: :acp, data: data, model: model] ++ t.coordinator
+    started = System.monotonic_time(:millisecond)
 
     case Coordinator.answer(request, ctx) do
-      {:ok, %{proposal: nil} = r} -> {"completed", words(r.text), specialist(r, r.text), t}
-      {:ok, r} -> proposed(r, t, id)
-      {:escalate, _, why} -> failed("No specialist could do it, so do it yourself", {:error, why}, t)
-      {:error, why} -> {"failed", words(why), why, t}
+      {:ok, %{proposal: nil} = r} ->
+        {"completed", words(r.text), specialist(r, r.text), t, how(r, System.monotonic_time(:millisecond) - started)}
+
+      {:ok, r} ->
+        case proposed(r, t, id) do
+          {status, content, said, t} -> {status, content, said, t, how(r, System.monotonic_time(:millisecond) - started)}
+        end
+
+      {:escalate, _, why} ->
+        failed("No specialist could do it, so do it yourself", {:error, why}, t)
+
+      {:error, why} ->
+        {"failed", words(why), why, t}
     end
   end
 
@@ -561,7 +597,22 @@ defmodule Whittle.ACP.Tools do
         do: "verified: a program checked it",
         else: "unverified: nothing checked it, so check it yourself"
 
-    "#{r.by} (#{r.size}, #{checked}) said:\n#{text}\n\nTried: #{Trail.summary(r.tried)}"
+    "#{r.by} (#{Trail.size(r.size)}, #{checked}) said:\n#{text}\n\nUse this in your work, or check your own against it." <>
+      "\n\nTried: #{Trail.summary(r.tried)}"
+  end
+
+  # For the app: which model answered, how it was picked, whether it was checked, and how long it took.
+  defp how(r, ms) do
+    %{
+      whittle: %{
+        model: r.by,
+        size: Trail.size(r.size),
+        source: r.source && to_string(r.source),
+        verified: r.verified,
+        ms: ms,
+        tried: Trail.summary(r.tried)
+      }
+    }
   end
 
   # A command a specialist would run that changes something, or goes online, runs only once the person agrees.

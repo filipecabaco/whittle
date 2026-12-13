@@ -41,8 +41,12 @@ defmodule Whittle.Coordinator.Trail do
     entries |> Enum.map(&line/1) |> Enum.join("; ")
   end
 
+  @doc ~S(A size for people to read: what rules settle, with no model, is "rules".)
+  def size(size) when size in [nil, "none", :none], do: "rules"
+  def size(size), do: to_string(size)
+
   defp line(e) do
-    who = Enum.join(Enum.reject([e.size, e.model], &is_nil/1), " ")
+    who = Enum.join(Enum.reject([e.size && size(e.size), e.model], &is_nil/1), " ")
     "#{who} #{said(e.outcome)}" <> if(e.why, do: ": #{e.why}", else: "")
   end
 

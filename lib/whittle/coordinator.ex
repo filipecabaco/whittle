@@ -83,8 +83,11 @@ defmodule Whittle.Coordinator do
   end
 
   # Left to a larger one, the one that says a few words may do, where a guess is good enough.
+  # Asking for something to be written is never settled by a guess at what it's like.
+  @writing ~r/\b(give|make|generat\w*|come up with|titles?|headings?|slogans?|taglines?|catchy|captions?)\b/i
+
   defp guessed(%{model: nil} = d, request, ctx) do
-    name = if router?(ctx), do: (ctx[:words] || (&Decide.words/1)).(request)
+    name = if router?(ctx) and not (request =~ @writing), do: (ctx[:words] || (&Decide.words/1)).(request)
 
     if name && name not in List.wrap(ctx[:exclude]),
       do: %{model: name, why: "It's like what that's for.", source: :router},
