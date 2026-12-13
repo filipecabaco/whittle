@@ -29,7 +29,7 @@ import mlx.core as mx  # noqa: E402
 import numpy as np  # noqa: E402
 import mlx.nn as nn  # noqa: E402
 import mlx.optimizers as optim  # noqa: E402
-from mlx.utils import tree_flatten  # noqa: E402
+from mlx.utils import tree_flatten, tree_map  # noqa: E402
 from mlx_lm import generate as mlx_generate, load  # noqa: E402
 from mlx_lm.tuner.utils import linear_to_lora_layers  # noqa: E402
 
@@ -475,6 +475,8 @@ def tune_chat(request):
     loaded.update(key=None, model=None, tokenizer=None)
     mx.clear_cache()
     mx.reset_peak_memory()
+    # Hand freed memory back rather than keeping it for later, so what it holds is what it uses.
+    was_cache = mx.set_cache_limit(1 << 30)
     p = {**TUNE_CHAT, **{k: request[k] for k in TUNE_CHAT if k in request}}
     seed = request.get("seed", 7)
     rng = random.Random(seed)
@@ -519,15 +521,35 @@ def tune_chat(request):
         if not valid_rows:
             return None
         model.eval()
-        losses, copies = [], batched()
-        for at in range(0, len(valid_rows), batch_size):
-            chunk = valid_rows[at : at + batch_size]
-            loss = chat_loss(model, *chat_batch(chunk, start), copies(len(chunk)))
-            mx.eval(loss)
-            losses.append(loss.item())
+        copies, said, total = batched(), 0.0, 0.0
+        for row in valid_rows:
+            batch, at, real = chat_batch([row], start)
+            loss = chat_loss(model, batch, at, real, copies(1))
+            n = real.sum().item()
+            said, total = said + loss.item() * n, total + n
+            mx.clear_cache()
         model.train()
         frozen_below(model, layers)
-        return sum(losses) / len(losses)
+        return said / total
+
+    # One conversation at a time, its gradient weighted by how much it says, summed over the
+    # batch: the same update as the batch at once, holding one conversation's working memory.
+    grad_of = nn.value_and_grad(model, chat_loss)
+
+    def accumulated(chunk):
+        copies = batched()
+        sizes = [len(w) for _, w in chunk]
+        whole = sum(sizes)
+        loss, grads = 0.0, None
+        for row, n in zip(chunk, sizes):
+            batch, at, real = chat_batch([row], start)
+            one, g = grad_of(model, batch, at, real, copies(1))
+            g = tree_map(lambda x: x * (n / whole), g)
+            grads = g if grads is None else tree_map(mx.add, grads, g)
+            mx.eval(grads, one)
+            loss += one.item() * n / whole
+            mx.clear_cache()
+        return loss, grads
 
     out = Path(request["out"])
     out.mkdir(parents=True, exist_ok=True)
@@ -548,14 +570,14 @@ def tune_chat(request):
                 rng.shuffle(order)
             chunk = [train_rows[i] for i in order[at : at + batch_size]]
             at += batch_size
-            cache = batched()(len(chunk))
-            loss, grads = nn.value_and_grad(model, lambda m, b, a, r: chat_loss(m, b, a, r, cache))(model, *chat_batch(chunk, start))
+            loss, grads = accumulated(chunk)
             grads, _ = optim.clip_grad_norm(grads, 1.0)
             optimizer.update(model, grads)
-            mx.eval(model.parameters(), optimizer.state, loss)
+            mx.eval(model.parameters(), optimizer.state)
             seconds = time.time() - started
             cut = seconds >= p["most_seconds"] and step < total
-            reply(request["id"], event="step", step=step, total=total, loss=round(loss.item(), 4), seconds=round(seconds, 1))
+            reply(request["id"], event="step", step=step, total=total, loss=round(loss, 4), seconds=round(seconds, 1),
+                  peak_gb=round(mx.get_peak_memory() / 1e9, 1))
             if step % every == 0 or step == total or cut:
                 score = valid_loss()
                 reply(request["id"], event="valid", step=step, total=total, loss=None if score is None else round(score, 4))
@@ -567,6 +589,7 @@ def tune_chat(request):
                 break
     finally:
         restore()
+        mx.set_cache_limit(was_cache)
 
     peak_gb = round(mx.get_peak_memory() / 1e9, 2)
     del model, optimizer

@@ -146,7 +146,7 @@ defmodule Whittle.CLI do
     whittle orchestrator score    compare it with picking one model, on the decider's requests and compound ones
         --apply                   and turn it on if it does as well on those and better on compound ones
     whittle orchestrator teach    teach the medium model an adapter for it, from what your specialists say, at most
-                                  45 minutes. It's kept only if it then scores as above (--apply turns it on too;
+                                  90 minutes. It's kept only if it then scores as above (--apply turns it on too;
                                   --write makes what it's taught from again; --score scores the last one again)
 
   Set up

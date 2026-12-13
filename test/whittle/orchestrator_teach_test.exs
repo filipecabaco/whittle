@@ -394,7 +394,7 @@ defmodule Whittle.OrchestratorTeachTest do
     train = fields.train |> File.stream!() |> Enum.map(&JSON.decode!/1)
     held = Data.held_out()
     refute Enum.any?(train, &(Generate.normal(Data.request(&1)) in held))
-    assert fields.iters >= 50 and fields.most_seconds == 45 * 60
+    assert fields.iters >= 50 and fields.most_seconds == 90 * 60
 
     say = fn line -> send(self(), {:said, line}) end
     assert {:ok, _} = teach(specialists: @specialists, say: say)
@@ -414,7 +414,7 @@ defmodule Whittle.OrchestratorTeachTest do
 
     Models.write(Path.join(dir, "train.jsonl"), JSON.encode!(long) <> "\n")
     assert {:error, said} = Teach.fields(%{"train" => Path.join(dir, "train.jsonl"), "counts" => %{"train" => 1}}, dir)
-    assert said =~ "more than 45"
+    assert said =~ "more than 90"
   end
 
   test "it's out of date once a model's added or removed, or taught more, and whittle check says so" do

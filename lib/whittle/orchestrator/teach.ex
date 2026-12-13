@@ -7,7 +7,9 @@ defmodule Whittle.Orchestrator.Teach do
       specialist as the orchestrator would, and kept in `data/` until the
       specialists change, or `--write`.
    2. The worker teaches it (`tune_chat` in worker.py): LoRA on the top layers,
-      on what the model says only, into `new/`, for at most 45 minutes.
+      on what the model says only, into `new/`, for at most 90 minutes. One
+      conversation at a time, with a batch's gradients added up, so it holds
+      little memory: slower, the same updates.
       `new/` is only ever loaded to be scored, so Ctrl+C, or a stop, leaves
       nothing that's used; it's cleared the next time.
    3. It's scored three ways, as `whittle orchestrator score` scores: today's
@@ -25,9 +27,9 @@ defmodule Whittle.Orchestrator.Teach do
   alias Whittle.Decider.Generate
   alias Whittle.Orchestrator.{Data, Score, Server, Tools}
 
-  @most_minutes 45
+  @most_minutes 90
   # Planned to end well before it's cut short.
-  @planned_minutes 35
+  @planned_minutes 70
   @batch 4
   # Guesses, until it's been timed on a Mac: the shared prompt is worked out
   # once a step without learning, and what follows is learnt through, a token at a time.
@@ -290,9 +292,10 @@ defmodule Whittle.Orchestrator.Teach do
       %{"event" => "rows", "train" => t, "shared" => s} ->
         say.("  #{t} conversations, each starting with the same #{s} tokens, worked out once a step")
 
-      %{"event" => "step", "step" => s, "total" => t, "loss" => l, "seconds" => secs} when rem(s, 10) == 0 or s == t ->
+      %{"event" => "step", "step" => s, "total" => t, "loss" => l, "seconds" => secs} = e when rem(s, 10) == 0 or s == t ->
         left = round((t - s) * secs / s / 60)
-        say.("  step #{s} of #{t}, loss #{l}, #{round(secs / 60)} min so far, about #{left} to go")
+        memory = if e["peak_gb"], do: ", at most #{e["peak_gb"]} GB", else: ""
+        say.("  step #{s} of #{t}, loss #{l}, #{round(secs / 60)} min so far, about #{left} to go#{memory}")
 
       %{"event" => "valid", "loss" => l} when is_number(l) ->
         say.("  checked: loss #{l}")
