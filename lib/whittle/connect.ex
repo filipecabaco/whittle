@@ -12,40 +12,22 @@ defmodule Whittle.Connect do
   # A person has to make a key meanwhile.
   @wait 220_000
 
-  @known %{
-    "api.linear.app" => %{
-      name: "Linear",
-      short: "linear",
-      make: "https://linear.app/settings/account/security",
-      how: "Under Personal API keys, choose New API key. Read is the only permission it needs."
-    },
-    "api.github.com" => %{
-      name: "GitHub",
-      short: "github",
-      make: "https://github.com/settings/personal-access-tokens/new",
-      how: "Make a token with only the permissions it needs."
-    },
-    "api.supabase.com" => %{
-      name: "Supabase",
-      short: "supabase",
-      make: "https://supabase.com/dashboard/account/tokens",
-      how: "Choose Generate new token."
-    }
-  }
+  # What's known of each site is in its connector: see `Whittle.Connectors`.
+  alias Whittle.Connectors
 
   @doc "What people call a site."
-  def name(host), do: if(k = @known[host], do: k.name, else: host)
+  def name(host), do: if(c = Connectors.get(host), do: c["name"], else: host)
 
   @doc "A site, from what someone typed, or nil."
   def host(text) do
     text = String.downcase(text)
 
-    Enum.find_value(@known, fn {host, k} -> if text in [host, k.short], do: host end) ||
+    Enum.find_value(Connectors.all(), fn {host, c} -> if text in [host, c["short"]], do: host end) ||
       if(text =~ ~r/\A[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\d{1,5})?\z/ and text =~ ~r/[.:]|\Alocalhost/, do: text)
   end
 
   @doc "The command that does this, to tell someone."
-  def command(host), do: "whittle connect #{if k = @known[host], do: k.short, else: host}"
+  def command(host), do: "whittle connect #{if c = Connectors.get(host), do: c["short"], else: host}"
 
   def connected?(host), do: Whittle.Login.in?(host) or key?(host)
 
@@ -204,13 +186,13 @@ defmodule Whittle.Connect do
   defp html(conn, status, body), do: conn |> put_resp_content_type("text/html") |> send_resp(status, body)
 
   defp form(page, wrong) do
-    known = @known[page.host]
+    known = (Connectors.get(page.host) || %{})["key"] || %{}
     site = text(name(page.host))
 
     layout("Connect #{site}", """
     <h1>Connect #{site}</h1>
     <ol>
-      <li>#{if known, do: ~s(<a class="button" href="#{known.make}" target="_blank" rel="noopener noreferrer">Make a key in #{site}</a><p>#{text(known.how)}</p>), else: "<p>Make a key at #{site}.</p>"}</li>
+      <li>#{if known["make"], do: ~s(<a class="button" href="#{text(known["make"])}" target="_blank" rel="noopener noreferrer">Make a key in #{site}</a><p>#{text(known["how"] || "")}</p>), else: "<p>Make a key at #{site}. #{text(known["how"] || "")}</p>"}</li>
       <li>
         <form method="post" autocomplete="off">
           <label for="key">Paste it here</label>
@@ -249,29 +231,36 @@ defmodule Whittle.Connect do
 
   ## The key
 
-  # Whether the site takes it, where that's easily found out.
-  defp check("api.linear.app" = host, key) do
-    args = [
-      "-sS",
-      "-m",
-      "15",
-      "--proto",
-      "=https",
-      "--variable",
-      "%WHITTLE_KEY",
-      "--expand-header",
-      "Authorization: {{WHITTLE_KEY}}"
-    ]
+  # Whether the site takes it, where its connector says how. Only ever to that site.
+  defp check(host, key) do
+    case (Connectors.get(host) || %{})["key"] do
+      %{"check" => %{"url" => url} = c} ->
+        args = [
+          "-sS",
+          "-m",
+          "15",
+          "--proto",
+          "=https",
+          "--max-redirs",
+          "0",
+          "--variable",
+          "%WHITTLE_KEY",
+          "--expand-header",
+          "Authorization: {{WHITTLE_KEY}}"
+        ]
 
-    args = args ++ ["--json", ~s({"query":"{ viewer { id } }"}), "https://#{host}/graphql"]
+        args = args ++ if(q = c["graphql"], do: ["--json", JSON.encode!(%{query: q})], else: ["-f"]) ++ [url]
 
-    case System.cmd("/usr/bin/curl", args, env: [{"WHITTLE_KEY", key}], stderr_to_stdout: true) do
-      {out, 0} -> if out =~ ~s("viewer"), do: :ok, else: {:error, "Linear didn't accept that key."}
-      _ -> {:error, "Couldn't reach Linear. Try again."}
+        case System.cmd("/usr/bin/curl", args, env: [{"WHITTLE_KEY", key}], stderr_to_stdout: true) do
+          {out, 0} -> if out =~ (c["has"] || ""), do: :ok, else: {:error, "#{name(host)} didn't accept that key."}
+          {_, 22} -> {:error, "#{name(host)} didn't accept that key."}
+          _ -> {:error, "Couldn't reach #{name(host)}. Try again."}
+        end
+
+      _ ->
+        :ok
     end
   end
-
-  defp check(_, _), do: :ok
 
   # What a program's started with can be seen by others, so it's told the key once it's running.
   @saving ~S"""

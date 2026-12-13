@@ -603,7 +603,7 @@ defmodule Whittle.Share do
   def advice(m) do
     case m["kind"] == "cli" && m["key"] && Enum.reject(hosts(m), &Whittle.Login.offered?/1) do
       [host | _] ->
-        "It needs a key someone makes for #{host}. If #{host} has OAuth with PKCE, add signing in instead: see whittle guide."
+        "It needs a key someone makes for #{host}. If #{host} has OAuth with PKCE, find out with: whittle connector draft #{host}"
 
       _ ->
         nil

@@ -65,6 +65,10 @@ defmodule Whittle.CLI do
     whittle connect SITE          connect a site in your browser, such as: whittle connect linear
     whittle connect SITE key      the same, with a key you make
     whittle disconnect SITE       sign out of it
+    whittle connector list        the sites Whittle knows how to get into, and how
+    whittle connector draft HOST  find out how to get into a new site, such as api.example.com, and draft a connector
+    whittle connector add FILE    add a connector, once you've read what it does
+    whittle connector remove HOST remove one you added
     whittle mcp                   for agents that speak the Model Context Protocol (whittle attach mcp):
                                   a tool for each small model, such as timezone, and small_model to pick one
     whittle mcp web on            let those agents fetch public web pages as text, with web_fetch (off to stop)
@@ -222,6 +226,61 @@ defmodule Whittle.CLI do
       do: Connect.close(host),
       else: {:error, "Say which site, such as: whittle disconnect linear"}
   end
+
+  defp run(["connector", "list"]) do
+    {:ok,
+     Whittle.Connectors.all() |> Map.values() |> Enum.sort_by(& &1["name"]) |> Enum.map_join("\n\n", &Whittle.Connectors.shown/1)}
+  end
+
+  defp run(["connector", "show", site]) do
+    case Connect.host(site) |> Whittle.Connectors.get() do
+      nil -> {:error, "There's no connector for #{site}. Draft one with: whittle connector draft #{site}"}
+      c -> {:ok, Whittle.Connectors.shown(c)}
+    end
+  end
+
+  defp run(["connector", "draft", site]) do
+    host = site |> String.replace(~r"\Ahttps://", "") |> String.split("/") |> hd() |> String.downcase()
+
+    cond do
+      Whittle.Connectors.get(host) ->
+        {:error, "Whittle knows #{Connect.name(host)} already: whittle connector show #{host}"}
+
+      Whittle.Connectors.problems(%{"host" => host, "name" => host, "short" => "x"}) != [] ->
+        {:error, "Say which site, such as: whittle connector draft api.example.com"}
+
+      true ->
+        IO.puts("Finding out how #{host} lets apps in…")
+        {:ok, d} = Whittle.Connectors.draft(host)
+        notes = Enum.map_join(d.notes, "", &"\n  #{&1}")
+
+        {:ok,
+         "#{Whittle.Connectors.shown(d.connector)}#{if notes != "", do: "\n\nWhat was found:" <> notes}" <>
+           "\n\nRead it, change what's wrong, then add it with: whittle connector add #{d.saved}"}
+    end
+  end
+
+  defp run(["connector", "add", file]) do
+    with {:ok, text} <- File.read(file) |> or_say("There's no file at #{file}."),
+         {:ok, %{} = c} <- JSON.decode(text) |> or_say("#{file} isn't a connector."),
+         [] <- Whittle.Connectors.problems(c) do
+      cond do
+        not terminal?() ->
+          {:error, "Add it in a terminal, so you can read what it does first."}
+
+        agree?("#{Whittle.Connectors.shown(c)}\n\nOnly add connectors from people you trust. Add #{c["name"]}? [y/N] ") ->
+          Whittle.Connectors.add(c)
+
+        true ->
+          {:ok, "Not added."}
+      end
+    else
+      [_ | _] = why -> {:error, "It can't be added:\n  " <> Enum.join(why, "\n  ")}
+      error -> error
+    end
+  end
+
+  defp run(["connector", "remove", site]), do: Whittle.Connectors.remove(Connect.host(site) || site)
 
   defp run(["acp"]), do: ACP.serve()
   defp run(["mcp"]), do: Whittle.MCP.serve()
@@ -814,6 +873,9 @@ defmodule Whittle.CLI do
   defp shadowed(p), do: p
 
   defp yes?(question), do: match?("y" <> _, IO.gets(question))
+
+  defp or_say({:ok, _} = ok, _), do: ok
+  defp or_say(_, why), do: {:error, why}
 
   # As adding always took it: any y, or Y.
   defp agree?(question) do

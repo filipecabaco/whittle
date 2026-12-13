@@ -1,0 +1,23 @@
+{
+  "host": "api.linear.app",
+  "name": "Linear",
+  "short": "linear",
+  "oauth": {
+    "client": "17a8b9b39ebdd14c9c2e600f1ac51141",
+    "authorize": "https://linear.app/oauth/authorize",
+    "token": "https://api.linear.app/oauth/token",
+    "revoke": "https://api.linear.app/oauth/revoke",
+    "scope": "read",
+    "port": 43117,
+    "path": "/oauth/callback/linear"
+  },
+  "key": {
+    "make": "https://linear.app/settings/account/security",
+    "how": "Under Personal API keys, choose New API key. Read is the only permission it needs.",
+    "check": {
+      "url": "https://api.linear.app/graphql",
+      "graphql": "{ viewer { id } }",
+      "has": "\"viewer\""
+    }
+  }
+}

@@ -13,21 +13,21 @@ Take the first of these that works. Only go further down if it doesn't, and say 
 
 1. **No account.** The address is public.
 2. **A program that's signed in already**, such as `gh` or `supabase`. Whittle never sees what it holds.
-3. **Signing in with OAuth**, in `lib/whittle/login.ex`. Whittle opens the site in the browser, and the person agrees there. This is the way for any site that has it.
+3. **Signing in with OAuth**, from the site's connector: see below. Whittle opens the site in the browser, and the person agrees there. This is the way for any site that has it.
 4. **A key the person makes**, pasted into the page that `whittle connect SITE` opens. Only for a site with no OAuth an app without a secret can use. Check the site's own documentation first, and tell the person what you found.
 
 ### Adding a site to sign in to
 
-Add it to `@sites` in `login.ex`, and its name to `@known` in `connect.ex`. All of this must be true:
+A site is a connector: data, not code. `whittle connector draft HOST` finds out what the site publishes about signing in (RFC 9728, then RFC 8414) and has a larger model fill in what it doesn't, such as the site's name and where to make a key. It's checked, and saved as a draft. The person reads it, and adds it with `whittle connector add FILE`. Whittle chooses the way in: signing in where the connector has `oauth`, otherwise a key. Those that come with Whittle are in `priv/connectors`, one file per site. All of this must be true, and `Whittle.Connectors.problems/1` checks it:
 
 - It's the authorization code flow, with PKCE using `S256`. Not the implicit or password flows, and not `plain`.
-- **No client secret.** Anything inside Whittle can be read out of it. If the site insists on one, don't add it: stop, and tell the person.
+- **No client secret.** Anything inside Whittle can be read out of it. The app is either one Whittle registered with the site (`client`), or one Whittle registers on this Mac the first time it signs in (`register`, RFC 7591), as an app without a secret. If the site insists on one, it's connected with a key: stop, and tell the person.
 - It comes back to `http://127.0.0.1` on a fixed port and path. Not `localhost`, `0.0.0.0`, a custom scheme, or a page inside an app.
-- It asks for the least it can, which is reading. Anything more needs the person to agree, with the scope's name said to them.
-- Every address is `https`, and copied from the site's documentation.
-- The app's id is Whittle's own. Registering an app, or using someone else's, is for the person to decide. Ask.
+- It asks for the least it can, which is reading. Every scope says `read`. Anything more needs the person to agree, with the scope's name said to them.
+- Every address is `https`, and on the site's own domain. Where it isn't published, it's copied from the site's documentation.
+- An app's id in `client` is Whittle's own. Registering an app, or using someone else's, is for the person to decide. Ask.
 
-The rest is done for you: proof, state, the Keychain, renewing and signing out. Use it rather than writing another. If a site needs something it doesn't do, extend `login.ex` for every site, with tests.
+The rest is done for you: proof, state, registering, the Keychain, renewing and signing out. Use it rather than writing another. If a site needs another way in, such as the device flow, add it to `login.ex` for every site, with tests.
 
 ### Never
 

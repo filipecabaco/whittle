@@ -1,0 +1,9 @@
+{
+  "host": "api.supabase.com",
+  "name": "Supabase",
+  "short": "supabase",
+  "key": {
+    "make": "https://supabase.com/dashboard/account/tokens",
+    "how": "Choose Generate new token."
+  }
+}

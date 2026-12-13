@@ -212,6 +212,27 @@ Linear is connected by signing in, in your browser, the first time it's needed. 
 
 Signing in is OAuth with PKCE, so there's no app secret to steal. GitHub and Supabase are read with `gh` and `supabase`, which have their own.
 
+### Connectors
+
+What Whittle knows about each site is a connector, a small JSON file: its name, the word to type, and the ways in it offers. A new site needs no new code. Linear, GitHub and Supabase come with Whittle, in `priv/connectors`, and can't be changed. Whittle chooses the way in, not the model: signing in where the connector has `oauth`, otherwise a key. A model only says which site its `curl` calls.
+
+    whittle connector draft api.example.com
+    whittle connector add ~/.whittle/connectors/drafts/api.example.com.json
+    whittle connector list
+    whittle connector remove api.example.com
+
+`draft` reads what the site publishes about signing in (RFC 9728's protected resource, then RFC 8414's authorization server), over https, with no redirects followed and nothing of yours sent. The large model fills in what isn't published: the site's name, the fewest scopes that only read, and where to make a key. Everything is checked, and what fails is left out with a note saying why:
+
+- every address is https and on the site's own domain;
+- PKCE uses S256;
+- every scope reads and nothing more;
+- the key is only tried against the site itself;
+- nothing secret can be in the file at all.
+
+Nothing is added until you've read it and said yes, in a terminal.
+
+A site that lets apps register themselves (RFC 7591) is signed in to with an app Whittle registers on your Mac the first time you connect, without a secret. A site that only signs in apps that keep a secret, as Supabase's API does, is connected with a key. So is a site that publishes nothing, such as GitHub's or Notion's API, unless someone registers Whittle as its app.
+
 ## The website
 
 It's built from `site/` into `docs/` with `mix run --no-start site/build.exs`, and CI puts it on GitHub Pages on every push to main. Its look, and Whittle's, is written down in `DESIGN.md`.

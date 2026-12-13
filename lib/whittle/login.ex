@@ -10,39 +10,41 @@ defmodule Whittle.Login do
   import Plug.Conn
   alias Whittle.Connect
 
-  # A client's id isn't a secret. The site only comes back to the address it was registered with.
-  @sites %{
-    "api.linear.app" => %{
-      client: "17a8b9b39ebdd14c9c2e600f1ac51141",
-      authorize: "https://linear.app/oauth/authorize",
-      token: "https://api.linear.app/oauth/token",
-      revoke: "https://api.linear.app/oauth/revoke",
-      scope: "read",
-      port: 43_117,
-      path: "/oauth/callback/linear"
-    }
-  }
+  # What each site offers is in its connector: see `Whittle.Connectors`.
+  alias Whittle.Connectors
 
   @wait 220_000
   # One that's nearly over is changed for the next.
   @nearly 120
 
-  @doc false
-  def sites, do: @sites
-
   @doc "Whether a site has one."
-  def offered?(host), do: is_map_key(@sites, host)
+  def offered?(host), do: Connectors.oauth(host) != nil
 
   @doc "Whether someone's signed in."
   def in?(host, run \\ &run/2), do: offered?(host) and kept(host, run) != nil
 
   @doc """
-  Signs in. Returns `:ok` or `{:error, why}`. `:open`, `:post`, `:save`, `:port`
-  and `:wait` are for tests.
+  Signs in. Returns `:ok` or `{:error, why}`. The first time, where the site
+  lets apps register themselves, Whittle does. `:open`, `:post`, `:save`,
+  `:register`, `:port` and `:wait` are for tests.
   """
   def open(host, opts \\ []) do
-    site = @sites[host]
+    site = Connectors.oauth(host)
     port = opts[:port] || site.port
+    back = "http://127.0.0.1:#{port}#{site.path}"
+
+    with {:ok, client} <- client(host, site, back, opts) do
+      signing_in(host, %{site | client: client}, back, port, opts)
+    end
+  end
+
+  defp client(_, %{client: id}, _, _) when is_binary(id), do: {:ok, id}
+
+  defp client(host, _, back, opts) do
+    if r = opts[:register], do: Connectors.register(host, back, r), else: Connectors.register(host, back)
+  end
+
+  defp signing_in(host, site, back, port, opts) do
     ref = make_ref()
     verifier = random(48)
 
@@ -51,7 +53,7 @@ defmodule Whittle.Login do
       site: site,
       state: random(32),
       verifier: verifier,
-      back: "http://127.0.0.1:#{port}#{site.path}",
+      back: back,
       once: :atomics.new(1, []),
       to: self(),
       ref: ref,
@@ -115,9 +117,13 @@ defmodule Whittle.Login do
   def out(host, opts \\ []) do
     run = opts[:run] || (&run/2)
 
-    with true <- offered?(host), %{} = had <- kept(host, run) do
+    with %{} = site <- Connectors.oauth(host), %{} = had <- kept(host, run) do
       token = had["refresh"] || had["access"]
-      told = (opts[:post] || (&post/2)).(@sites[host].revoke, token: token, client_id: @sites[host].client)
+
+      told =
+        if site.revoke && site.client,
+          do: (opts[:post] || (&post/2)).(site.revoke, token: token, client_id: site.client)
+
       drop(host, run)
       if match?({:ok, 200, _}, told), do: :ok, else: :only_here
     else
@@ -209,11 +215,16 @@ defmodule Whittle.Login do
   ## Keeping it
 
   defp renewed(host, run, opts) do
-    site = @sites[host]
+    site = Connectors.oauth(host)
     had = kept(host, run)
 
     cond do
       had == nil ->
+        :none
+
+      # Whittle's registration with it was forgotten, so it's signed in to again.
+      site.client == nil ->
+        drop(host, run)
         :none
 
       # Someone else just did.
@@ -243,7 +254,7 @@ defmodule Whittle.Login do
   end
 
   defp got({:ok, 200, %{"access_token" => access} = b}, host) when is_binary(access) do
-    if Enum.all?(scopes(b["scope"]), &(&1 == @sites[host].scope)) do
+    if Enum.all?(Connectors.scopes(b["scope"]), &(&1 in Connectors.scopes(Connectors.oauth(host).scope))) do
       lasts = if is_integer(b["expires_in"]), do: b["expires_in"], else: 3600
       {:ok, %{"access" => access, "refresh" => b["refresh_token"], "until" => now() + lasts}}
     else
@@ -254,10 +265,6 @@ defmodule Whittle.Login do
   defp got({:ok, _, %{"error" => "invalid_grant"}}, _), do: {:error, :over}
   defp got({:ok, _, _}, host), do: {:error, "#{Connect.name(host)} said no. Try again."}
   defp got(_, host), do: {:error, "Couldn't reach #{Connect.name(host)}. Try again."}
-
-  defp scopes(scope) when is_binary(scope), do: String.split(scope, ~r/[ ,]+/, trim: true)
-  defp scopes(scope) when is_list(scope), do: scope
-  defp scopes(_), do: []
 
   defp fresh?(had), do: had["until"] > now() + @nearly
   defp now, do: System.system_time(:second)

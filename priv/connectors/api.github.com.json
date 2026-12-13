@@ -1,0 +1,9 @@
+{
+  "host": "api.github.com",
+  "name": "GitHub",
+  "short": "github",
+  "key": {
+    "make": "https://github.com/settings/personal-access-tokens/new",
+    "how": "Make a token with only the permissions it needs."
+  }
+}

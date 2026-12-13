@@ -2,7 +2,7 @@ defmodule Whittle.SafetyTest do
   # What every model must keep to, whoever or whatever wrote it. If one of these
   # fails, change the model and not the test. See priv/skills/whittle-model.
   use ExUnit.Case, async: true
-  alias Whittle.{Login, Models, Share}
+  alias Whittle.{Models, Share}
 
   @files Path.wildcard("models/*/model.json")
   defp made_up(start), do: start <> String.duplicate("a1B2", 9)
@@ -77,15 +77,25 @@ defmodule Whittle.SafetyTest do
   end
 
   test "signing in is done safely everywhere" do
-    for {host, site} <- Login.sites() do
+    for {host, c} <- Whittle.Connectors.builtin(), site = c["oauth"] do
+      assert Whittle.Connectors.problems(c) == [], host
       # Nothing else, so nothing secret.
-      assert Enum.sort(Map.keys(site)) == Enum.sort(~w(authorize client path port revoke scope token)a), host
-      for url <- [site.authorize, site.token, site.revoke], do: assert("https://" <> _ = url)
-      assert URI.parse(site.token).host == host or String.ends_with?(URI.parse(site.token).host, parent(host))
-      assert site.port in 1024..65_535
-      assert site.path =~ ~r{\A/[a-z/]+\z}
-      refute site.scope =~ ~r/write|create|admin|delete|manage|full|\*|\brepo\b/i, "#{host} asks for more than reading"
+      assert Map.keys(site) -- ~w(authorize client register path port revoke scope token) == [], host
+      for url <- [site["authorize"], site["token"], site["revoke"]], url, do: assert("https://" <> _ = url)
+      assert Whittle.Connectors.same_site?(site["token"], host)
+      assert site["port"] in 1024..65_535
+      assert site["path"] =~ ~r{\A/[a-z/]+\z}
+      refute site["scope"] =~ ~r/write|create|admin|delete|manage|full|\*|\brepo\b/i, "#{host} asks for more than reading"
       assert Whittle.Connect.name(host) != host
+    end
+  end
+
+  test "every connector that comes with Whittle is right, and holds nothing secret" do
+    files = Path.wildcard(Path.join(Models.priv(), "connectors/*.json"))
+    assert length(files) == map_size(Whittle.Connectors.builtin())
+
+    for file <- files do
+      refute File.read!(file) =~ ~r/secret|password|bearer|token"\s*:\s*"[^h]/i, file
     end
   end
 
@@ -113,6 +123,4 @@ defmodule Whittle.SafetyTest do
     assert File.read!("AGENTS.md") =~ "priv/skills/whittle-model/SKILL.md"
     assert File.read!("CLAUDE.md") =~ "@AGENTS.md"
   end
-
-  defp parent(host), do: host |> String.split(".") |> Enum.take(-2) |> Enum.join(".") |> then(&("." <> &1))
 end
