@@ -71,12 +71,18 @@ defmodule Whittle.Reads do
   only an answer it gives both times is taken: a small model that isn't sure
   often says something different the second time.
 
-  With an adapter `whittle train` taught it, it's asked with that and without
-  the examples, which it was taught from, as it was taught. `adapter: false`
-  asks it without, to score it.
+  With an adapter, shared with its model or taught here, it's asked with the
+  one in use (see `Whittle.Reads.Adapter.of/1`) and without the examples, which
+  it was taught from, as it was taught. `adapter: false` asks it without, and
+  `adapter: FOLDER` with that one, to score it.
   """
   def ask(kit, input, opts \\ []) do
-    adapter = if Keyword.get(opts, :adapter, true), do: Adapter.of(kit)
+    adapter =
+      case Keyword.get(opts, :adapter, true) do
+        true -> Adapter.of(kit)
+        folder when is_binary(folder) -> folder
+        _ -> nil
+      end
 
     with %{} = reads <- drafted(kit) || {:error, "It doesn't read requests."},
          {:ok, [first, second]} <- Worker.with(&both(&1, kit, reads, input, adapter)),

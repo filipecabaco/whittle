@@ -6,26 +6,36 @@ defmodule Whittle.Collection do
       DIR/
         models/NAME/   each a model, as `Whittle.Folder` reads one
         listed.json    models kept in other repositories, listed by `whittle publish`
+        adapters/      the pins of adapters shared with them, as `whittle models adapter` writes
+                       them: NAME.json for a model's reader, orchestrator.json for the orchestrator
 
   It's how that repository's CI checks what's proposed and builds the index
   Whittle reads, with the same checks as `whittle add`, so there's one place
   they're written. Being checked here isn't being trusted: each model is
   checked again, and shown, when it's added.
+
+  An adapter is weights, kept in a GitHub release, not in Git: its pin says
+  where, its SHA-256 and size, and what it fits (see `Whittle.Shared`). One
+  that no longer fits its model, as the model's reader changed since it was
+  taught, or the orchestrator's, as the starter set's specialists did, is
+  said, and left out of the index, until it's taught again.
   """
-  alias Whittle.{Connectors, Folder, Index, Share}
-  alias Whittle.Reads.Score
+  alias Whittle.{Connectors, Folder, Index, Models, Share, Shared}
+  alias Whittle.Orchestrator.Teach
+  alias Whittle.Reads.{Adapter, Score}
 
   @doc """
   Checks every model in `dir`'s `models/`, as anyone's would be checked, and a
   bit more: no key in any of its text, a folder named as its model, what it says
   it needs to get in, and its tests.json where no model is needed to run it.
-  Gives `{:ok, report}` or `{:error, report}`.
+  And every adapter's pin in `adapters/`. Gives `{:ok, report}` or `{:error, report}`.
   """
   def check(dir) do
     with {:ok, names} <- names(dir) do
       rows = Enum.map(names, &{&1, one(dir, &1)})
       listed = listed(dir, names)
       starter = Enum.reject(Whittle.Setup.starter(), &(&1 in names))
+      adapters = adapters(dir, names)
 
       problems =
         for({name, {:error, why}} <- rows, do: "#{name}: #{why}") ++
@@ -35,7 +45,7 @@ defmodule Whittle.Collection do
             else: [
               "whittle setup offers #{Enum.join(starter, ", ")}, which isn't here. Keep it, or change Whittle's starter set first."
             ]
-          )
+          ) ++ adapters.problems
 
       lines =
         for {name, result} <- rows do
@@ -46,7 +56,14 @@ defmodule Whittle.Collection do
         end
 
       count = with({:ok, list} <- listed, do: length(list), else: (_ -> 0))
-      report = Enum.join(lines ++ ["", "#{length(names)} models here, #{count} listed from elsewhere."], "\n")
+
+      report =
+        Enum.join(
+          lines ++
+            if(adapters.lines == [], do: [], else: ["", "Adapters" | adapters.lines]) ++
+            ["", "#{length(names)} models here, #{count} listed from elsewhere."],
+          "\n"
+        )
 
       if problems == [],
         do: {:ok, report <> "\nEvery model passes Whittle's checks."},
@@ -175,10 +192,14 @@ defmodule Whittle.Collection do
   downloads. Options:
 
     * `:repo`, as owner/name, where it's on GitHub. `GITHUB_REPOSITORY`, or Whittle's own, if not said.
-    * `:online`, to download each model listed from elsewhere and check it too.
-    * `:get`, how `:online` gets an address, for tests.
+    * `:online`, to download each model listed from elsewhere and check it too,
+      and each adapter pinned, checking its size and SHA-256.
+    * `:get`, how `:online` gets an address, for tests, and `:download`, how it
+      gets an adapter's file.
 
-  Gives `{:ok, index_text, said}` or `{:error, why}`.
+  Each adapter in `adapters/` that fits its model as it is goes in its
+  listing, as `"adapter"`, and the orchestrator's, if it fits the starter set,
+  at the top, as `"orchestrator"`. Gives `{:ok, index_text, said}` or `{:error, why}`.
   """
   def pin(dir, opts \\ []) do
     repo = opts[:repo] || System.get_env("GITHUB_REPOSITORY") || Index.upstream()
@@ -192,14 +213,180 @@ defmodule Whittle.Collection do
          {:ok, names} <- names(dir),
          {:ok, own} <- pinned(dir, names, repo, owner),
          {:ok, others} <- listed(dir, names),
-         :ok <- if(opts[:online], do: online(others, opts[:get] || (&Index.download/1)), else: :ok) do
-      text = Index.format(%{"format" => Index.version(), "models" => Enum.sort_by(own ++ others, & &1["name"])})
+         {:ok, ""} <-
+           git(dir, ["status", "--porcelain", "--untracked-files=all", "--", "adapters"]) |> committed("adapters/"),
+         adapters = adapters(dir, names),
+         :ok <- if(opts[:online], do: online(others, opts[:get] || (&Index.download/1)), else: :ok),
+         :ok <- if(opts[:online], do: online_adapters(adapters, opts[:download] || (&Shared.download/1)), else: :ok) do
+      own = Enum.map(own, &if(pin = adapters.models[&1["name"]], do: Map.put(&1, "adapter", pin), else: &1))
+
+      text =
+        %{"format" => Index.version(), "models" => Enum.sort_by(own ++ others, & &1["name"])}
+        |> then(&if(adapters.orchestrator, do: Map.put(&1, "orchestrator", adapters.orchestrator), else: &1))
+        |> Index.format()
 
       with {:ok, _} <- Index.parse(text), :ok <- read_back(dir, own) do
         {:ok, text,
-         "#{length(own)} models pinned, #{length(others)} listed from elsewhere#{if opts[:online], do: " and checked"}."}
+         "#{length(own)} models pinned, #{length(others)} listed from elsewhere#{if opts[:online], do: " and checked"}." <>
+           if(adapters.count == 0,
+             do: "",
+             else: " #{adapters.count} adapters#{if opts[:online], do: " downloaded and checked", else: " pinned"}."
+           )}
       end
     end
+  end
+
+  defp committed({:ok, ""}, _), do: {:ok, ""}
+  defp committed({:ok, _}, what), do: {:error, "#{what} has changes that aren't committed. What's pinned must be what's in Git."}
+  defp committed(error, _), do: error
+
+  @doc """
+  The adapters pinned in `dir`'s `adapters/`, each checked: `%{models: %{name
+  => pin}, orchestrator: pin or nil, count, lines, problems}`. Only those that
+  fit their model, or the starter set, as they are, are in `models` and
+  `orchestrator`; the rest are said in `lines`. A pin that's wrong, or for a
+  model that isn't here, is a problem.
+  """
+  def adapters(dir, names) do
+    root = Path.join(dir, "adapters")
+
+    files =
+      case File.ls(root) do
+        {:ok, all} -> Enum.sort(all -- [".DS_Store", "README.md"])
+        _ -> []
+      end
+
+    results = for f <- files, f != "orchestrator.json", do: {f, model_adapter(dir, root, f, names)}
+    models = for {_, {:ok, name, pin, _}} <- results, into: %{}, do: {name, pin}
+    orchestrator = if "orchestrator.json" in files, do: orchestrator_adapter(dir, root, models)
+
+    all = results ++ if(orchestrator, do: [{"orchestrator.json", orchestrator}], else: [])
+
+    %{
+      models: models,
+      orchestrator: with({:ok, _, pin, _} <- orchestrator, do: pin, else: (_ -> nil)),
+      count: Enum.count(all, &match?({_, {:ok, _, _, _}}, &1)),
+      lines:
+        for {f, r} <- all do
+          case r do
+            {:ok, name, _, said} ->
+              "ok    #{String.pad_trailing(name, 16)}#{said}"
+
+            {:stale, name, why} ->
+              "left  #{String.pad_trailing(name, 16)}#{why}, so it's left out of the index until it's taught again"
+
+            {:error, why} ->
+              "FAIL  #{String.pad_trailing(Path.rootname(f), 16)}#{why}"
+          end
+        end,
+      problems: for({f, {:error, why}} <- all, do: "adapters/#{f}: #{why}")
+    }
+  end
+
+  defp model_adapter(dir, root, file, names) do
+    name = Path.rootname(file)
+
+    with true <- (Path.extname(file) == ".json" and name in names) || {:error, "isn't named for a model in models/, as NAME.json"},
+         {:ok, pin} <- pin_file(root, file),
+         nil <- Shared.wrong(pin, :model) |> as_error(),
+         {:ok, model} <- model_at(dir, name) do
+      case Shared.fits(pin, model) do
+        :ok -> {:ok, name, pin, scored(pin)}
+        {:error, why} -> {:stale, name, why}
+      end
+    end
+  end
+
+  defp orchestrator_adapter(dir, root, models) do
+    with {:ok, pin} <- pin_file(root, "orchestrator.json"),
+         nil <- Shared.wrong(pin, :orchestrator) |> as_error() do
+      cond do
+        pin["base"] != Models.base(%{"size" => "medium"}) ->
+          {:error, "is for #{pin["base"]}, and the orchestrator is the medium model, #{Models.base(%{"size" => "medium"})}"}
+
+        (fits = starter_fingerprint(dir, models)) != pin["fits"] ->
+          {:stale, "orchestrator", "it was taught for specialists #{pin["fits"]}, and the starter set's are #{fits} now"}
+
+        true ->
+          {:ok, "orchestrator", pin, scored(pin)}
+      end
+    end
+  end
+
+  defp as_error(nil), do: nil
+  defp as_error(why), do: {:error, "its pin #{why}"}
+
+  defp pin_file(root, file) do
+    case File.read(Path.join(root, file)) do
+      {:ok, text} when byte_size(text) < 64_000 ->
+        case JSON.decode(text) do
+          {:ok, %{} = pin} -> {:ok, pin}
+          _ -> {:error, "isn't a JSON object"}
+        end
+
+      _ ->
+        {:error, "couldn't be read"}
+    end
+  end
+
+  defp model_at(dir, name) do
+    with {:ok, text} <- File.read(Path.join([dir, "models", name, "model.json"])), {:ok, model} <- Share.check(text) do
+      {:ok, model}
+    else
+      _ -> {:error, "its model couldn't be read"}
+    end
+  end
+
+  defp scored(%{"score" => %{"after" => a, "tests" => n}} = pin),
+    do: "reader, trained #{pin["trained"]}: #{a["right"]} of #{n} right with it, #{mb(pin)}"
+
+  defp scored(%{"score" => %{"routing" => r, "compound" => c}} = pin),
+    do:
+      "orchestrator, trained #{pin["trained"]} for #{length(pin["specialists"])} specialists: #{r["trained"]["right"]} of #{r["trained"]["of"]} routed right, #{c["trained"]["right"]} of #{c["trained"]["of"]} compound, #{mb(pin)}"
+
+  defp mb(pin), do: "#{Float.round(Enum.sum(Enum.map(Shared.files(), &pin["files"][&1]["size"])) / 1_000_000, 1)} MB"
+
+  @doc """
+  The orchestrator's fingerprint for the starter set as `dir` has it, as a Mac
+  that ran `whittle setup` would have it: each model added, and each with its
+  shared adapter in `pins`, so its reader's on. It's worked out in a Whittle
+  folder of its own, which is removed after.
+  """
+  def starter_fingerprint(dir, pins) do
+    home = Path.join(System.tmp_dir!(), "whittle_starter_#{System.unique_integer([:positive])}")
+    old = System.get_env("WHITTLE_HOME")
+    System.put_env("WHITTLE_HOME", home)
+
+    try do
+      for name <- Whittle.Setup.starter(), File.dir?(Path.join([dir, "models", name])) do
+        {:ok, [m]} = Share.fetch(Path.join([dir, "models", name]) <> "/")
+        {:ok, _} = Share.add(m, lab: :agreed, run: fn _, _, _ -> {"", 0} end, npm: fn _ -> {:ok, "npm"} end)
+      end
+
+      # Only what says it's there: the weights aren't needed to say which specialists there are.
+      for {name, pin} <- pins, {:ok, m} <- [Models.find(name)], to <- [Adapter.shared_path(m)], is_binary(to) do
+        File.mkdir_p!(to)
+        for f <- Shared.files(), do: File.write!(Path.join(to, f), "")
+        Adapter.save_meta(to, %{"shared" => true, "on" => true, "base" => pin["base"], "score" => pin["score"]})
+      end
+
+      Teach.fingerprint()
+    after
+      if old, do: System.put_env("WHITTLE_HOME", old), else: System.delete_env("WHITTLE_HOME")
+      File.rm_rf(home)
+    end
+  end
+
+  # Each adapter pinned, downloaded as Whittle would, and checked.
+  defp online_adapters(adapters, download) do
+    pins = Enum.sort(adapters.models) ++ if(adapters.orchestrator, do: [{"orchestrator", adapters.orchestrator}], else: [])
+
+    Enum.find_value(pins, :ok, fn {name, pin} ->
+      case Shared.downloaded(pin, download) do
+        :ok -> nil
+        {:error, why} -> {:error, "adapters/#{name}.json: #{why}"}
+      end
+    end)
   end
 
   defp shallow({:ok, "true"}),

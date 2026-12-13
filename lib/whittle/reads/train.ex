@@ -41,7 +41,15 @@ defmodule Whittle.Reads.Train do
 
       with {:ok, taught} <- tune(kit, rows, scratch, opts, say) do
         folder = Adapter.keep(kit, scratch)
-        meta = %{"key" => Adapter.key(kit), "rows" => rows["counts"], "taught" => taught, "on" => false}
+
+        meta = %{
+          "key" => Adapter.key(kit),
+          "date" => Date.to_iso8601(Date.utc_today()),
+          "rows" => rows["counts"],
+          "taught" => taught,
+          "on" => false
+        }
+
         Adapter.save_meta(folder, meta)
         gate(kit, tests, folder, meta, before, read, say)
       end
@@ -59,16 +67,17 @@ defmodule Whittle.Reads.Train do
 
     with :ok <- trainable(kit, tests),
          folder when is_binary(folder) <-
-           Adapter.of(kit) || {:error, "#{kit["name"]} hasn't been taught. Try: whittle train #{kit["name"]}"} do
+           Adapter.trained(kit) || {:error, "#{kit["name"]} hasn't been taught here. Try: whittle train #{kit["name"]}"} do
       say.("Scoring it on #{length(tests)} tests as it was before it was taught…")
       before = Score.run(kit, tests, &read.(&1, &2, adapter: false))
-      gate(kit, tests, folder, Adapter.meta(kit), before, read, say)
+      gate(kit, tests, folder, Adapter.meta_at(folder), before, read, say)
     end
   end
 
   defp gate(kit, tests, folder, meta, before, read, say) do
     say.("Scoring it on the tests with what it was taught…")
-    after_ = Score.run(kit, tests, &read.(&1, &2, adapter: true))
+    # This one, not whichever is in use: a shared one may be.
+    after_ = Score.run(kit, tests, &read.(&1, &2, adapter: folder))
     on = Score.passes?(after_)
     score = %{"tests" => after_["tests"], "rules" => before["rules"], "before" => before["with"], "after" => after_["with"]}
     Adapter.save_meta(folder, Map.merge(meta, %{"score" => score, "on" => on}))
@@ -78,6 +87,7 @@ defmodule Whittle.Reads.Train do
        score: score,
        on: on,
        folder: folder,
+       shared: if(shared = Adapter.shared(kit), do: %{used: Adapter.of(kit) == shared, score: Adapter.meta_at(shared)["score"]}),
        megabytes: Adapter.megabytes(folder),
        taught: meta["taught"] || %{},
        rows: after_["rows"]
@@ -219,7 +229,20 @@ defmodule Whittle.Reads.Train do
   end
 
   @doc "How it did, for people."
-  def said(name, %{score: s, on: on, megabytes: mb, taught: t}) do
+  def said(name, %{score: s, on: on, megabytes: mb, taught: t} = result) do
+    said(name, s, on, mb, t) <> shared_said(result[:shared], on)
+  end
+
+  defp shared_said(nil, _), do: ""
+
+  defp shared_said(%{used: true, score: %{"after" => a, "tests" => n}}, on),
+    do:
+      "\nThe shared adapter, which got #{a["right"]} of #{n} right, stays in use, as #{if on, do: "this one scored lower", else: "this one didn't pass"}. This one is kept."
+
+  defp shared_said(%{used: false}, _), do: "\nIt did at least as well as the shared adapter, so it's used instead of that one."
+  defp shared_said(_, _), do: ""
+
+  defp said(name, s, on, mb, t) do
     n = s["tests"]
 
     """

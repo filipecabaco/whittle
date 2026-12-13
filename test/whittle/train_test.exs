@@ -34,7 +34,7 @@ defmodule Whittle.TrainTest do
 
     fn _kit, input, opts ->
       cond do
-        not opts[:adapter] -> {:error, "not sure"}
+        !opts[:adapter] -> {:error, "not sure"}
         Map.has_key?(wrong, input) -> {:ok, wrong[input]}
         wanted[input] in [nil, "none"] -> {:ok, %{"unknown" => true}}
         true -> {:ok, JSON.decode!(wanted[input])}
@@ -190,7 +190,7 @@ defmodule Whittle.TrainTest do
       assert s["after"]["through"] == 0
       assert Adapter.on?(model)
       assert Reads.of(model)
-      assert Adapter.said(model) =~ "trained reader on: #{s["after"]["right"]} of #{s["tests"]} right"
+      assert Adapter.said(model) =~ "reader trained here on: #{s["after"]["right"]} of #{s["tests"]} right"
       assert Train.said("timezone", result) =~ "It's on"
     end
 

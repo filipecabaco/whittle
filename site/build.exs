@@ -19,8 +19,10 @@ defmodule Site do
   def h(nil), do: ""
   def h(text), do: text |> to_string() |> Plug.HTML.html_escape()
 
-  # Rules answer most of what it's asked, and a tiny model, taught on this Mac
-  # with whittle train, reads the rest.
+  # Rules answer most of what it's asked, and a tiny model reads the rest: with
+  # the adapter shared with it, from the first request, or else once it's
+  # taught on this Mac with whittle train.
+  def needs(%{needs: "none", reads: true, adapter: true}), do: "Tiny"
   def needs(%{needs: "none", reads: true}), do: "Tiny, once taught"
   def needs(%{needs: needs}), do: needs(needs)
   def needs("none"), do: "No model"
@@ -81,8 +83,13 @@ examples = [
   }
 ]
 
-groups = Whittle.Decide.all()
 {:ok, shared} = Whittle.Index.all()
+# Those listed with an adapter shared with them, which `whittle add` downloads with them.
+adapted = for e <- shared, is_map(e["adapter"]), do: e["name"]
+
+groups =
+  for g <- Whittle.Decide.all(),
+      do: %{g | models: Enum.map(g.models, &Map.put(&1, :adapter, &1.name in adapted))}
 count = groups |> Enum.flat_map(& &1.models) |> length()
 
 html =

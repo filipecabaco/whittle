@@ -234,9 +234,14 @@ defmodule Whittle.Stats.Store do
   defp find(db, request, _) do
     request = request |> to_string() |> String.trim() |> String.trim_leading("#")
 
-    case Integer.parse(request) do
-      {n, ""} -> one(all(db, "select id, model, text from requests where id = ?", [n]))
-      _ -> one(all(db, "select id, model, text from requests where ref = ?", [request]))
+    # A ref is 8 hex characters, which can be all digits, so it's looked up
+    # as a ref first, and as a number only when no ref is that.
+    by_ref = all(db, "select id, model, text from requests where ref = ?", [String.downcase(request)])
+
+    case {by_ref, Integer.parse(request)} do
+      {[_ | _], _} -> one(by_ref)
+      {[], {n, ""}} -> one(all(db, "select id, model, text from requests where id = ?", [n]))
+      _ -> nil
     end
   end
 

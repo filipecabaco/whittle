@@ -95,7 +95,9 @@ defmodule Whittle.CLI do
 
   Share
     whittle search [WORDS]        find models people have shared
-    whittle add NAME              add one of those (or a FILE, a FOLDER/, or a GitHub repository of them)
+    whittle add NAME              add one of those (or a FILE, a FOLDER/, or a GitHub repository of them), with the
+                                  adapter shared with it, if any, so its reader works from the first request
+    whittle update                get the shared adapters for your models and the orchestrator, again if one failed
     whittle remove NAME           remove one you added
     whittle share NAME            save a model as a file, or a folder with its lab, to give someone
     whittle publish NAME          share it with everyone, from your GitHub, and ask for it to be listed
@@ -111,7 +113,11 @@ defmodule Whittle.CLI do
     whittle verify FILE           check a model, or a model's FOLDER/, without adding it
     whittle models check DIR      check every model in a repository of them, in DIR/models/NAME/, as whittle-models' CI does
     whittle models pin DIR        and write its index.json, each pinned to the commit that last changed it
-                                  (--repo OWNER/NAME, --out FILE, --online to check those listed from elsewhere too)
+                                  (--repo OWNER/NAME, --out FILE, --online to check those listed from elsewhere,
+                                  and download and check each adapter pinned, too)
+    whittle models adapter NAME --out DIR
+                                  pack the adapter taught here for NAME (or orchestrator) to share: its files in
+                                  DIR/NAME/, its pin in DIR/NAME.json, and the commands to publish it (--repo OWNER/NAME)
     whittle skills                list the skills models can use
     whittle skill add NAME        let models use one of yours (remove NAME to stop)
     whittle retro                 what went wrong: failed checks, and numbered requests no model was right for
@@ -836,26 +842,32 @@ defmodule Whittle.CLI do
 
   defp run(["add", source]) do
     with {:ok, models} <- Share.fetch(source) do
-      Enum.each(models, fn model ->
-        about = Enum.join([Share.summary(model) | Harness.news(model)], "\n")
+      added =
+        Enum.flat_map(models, fn model ->
+          about = Enum.join([Share.summary(model) | Harness.news(model)], "\n")
 
-        cond do
-          # Its lab would run on this Mac, so only someone who's here and has read it can say yes.
-          model["lab"] && not terminal?() ->
-            IO.puts("#{about}\n\nNot added: #{model["name"]} has a lab, which runs code on this Mac. Add it in a terminal.")
+          cond do
+            # Its lab would run on this Mac, so only someone who's here and has read it can say yes.
+            model["lab"] && not terminal?() ->
+              IO.puts("#{about}\n\nNot added: #{model["name"]} has a lab, which runs code on this Mac. Add it in a terminal.")
+              []
 
-          agree?(
-            "#{about}\n\nOnly add models from people you trust. " <>
-                if(model["lab"], do: "Add #{model["name"]}, and let its lab run? [y/N] ", else: "Add #{model["name"]}? [y/N] ")
-          ) ->
-            {_, message} = Share.add(model, lab: :agreed)
-            IO.puts(message)
+            agree?(
+              "#{about}\n\nOnly add models from people you trust. " <>
+                  if(model["lab"], do: "Add #{model["name"]}, and let its lab run? [y/N] ", else: "Add #{model["name"]}? [y/N] ")
+            ) ->
+              {ok, message} = Share.add(model, lab: :agreed)
+              IO.puts(message)
+              if ok == :ok, do: [model["name"]], else: []
 
-          true ->
-            IO.puts("Not added.")
-        end
-      end)
+            true ->
+              IO.puts("Not added.")
+              []
+          end
+        end)
 
+      # Weights only, checked against the index: a reader taught once, so it works from the first request.
+      if Enum.any?(added, &shared_reader?/1), do: Enum.each(Whittle.Shared.sync(added), &IO.puts/1)
       offer_steps(models)
       for said <- changed(), do: IO.puts(said)
       :ok
@@ -899,8 +911,35 @@ defmodule Whittle.CLI do
     end
   end
 
+  defp run(["models", "adapter", name | rest]) do
+    case OptionParser.parse(rest, strict: [out: :string, repo: :string]) do
+      {opts, [], []} ->
+        if opts[:out],
+          do: with({:ok, _, said} <- Whittle.Shared.package(name, Path.expand(opts[:out]), opts), do: {:ok, said}),
+          else: {:error, "Say where to pack it: whittle models adapter #{name} --out DIR"}
+
+      _ ->
+        {:error,
+         "Try: whittle models adapter NAME --out DIR [--repo OWNER/NAME], or whittle models adapter orchestrator --out DIR"}
+    end
+  end
+
   defp run(["models" | _]),
-    do: {:error, "Try: whittle models check DIR, or whittle models pin DIR, for a repository with models in models/NAME/."}
+    do:
+      {:error,
+       "Try: whittle models check DIR, or whittle models pin DIR, for a repository with models in models/NAME/, " <>
+         "or whittle models adapter NAME --out DIR, to share an adapter taught here."}
+
+  # The shared adapters for what's here, again: those that failed, or changed.
+  defp run(["update"]) do
+    lines = Whittle.Shared.sync(:all)
+
+    cond do
+      lines == [] -> {:ok, "The shared adapters pinned for your models are here, and up to date."}
+      Enum.any?(lines, &String.starts_with?(&1, "Couldn't")) -> {:error, Enum.join(lines, "\n")}
+      true -> {:ok, Enum.join(lines, "\n")}
+    end
+  end
 
   defp run(["publish", name]) do
     with {:ok, text} <- Share.export(name) do
@@ -940,6 +979,9 @@ defmodule Whittle.CLI do
   defp run([unknown | _]), do: {:error, "There's no command called #{unknown}. Try: whittle help"}
 
   ## Helpers
+
+  # One with a tiny model that reads requests, which may have an adapter shared with it.
+  defp shared_reader?(name), do: match?({:ok, %{"reads" => _}}, Models.find(name))
 
   # A chain needs the models it names. Those missing are offered, each asked about as it's added.
   defp offer_steps(models) do
@@ -1390,7 +1432,10 @@ defmodule Whittle.CLI do
       m["kind"] == "cli" && "Getting in: " <> Whittle.Connectors.said(m),
       examples != [] && "Examples\n" <> Enum.join(examples, "\n"),
       "How its answers are checked and put right\n" <> (m |> harness() |> String.replace(~r/^/m, "  ")),
-      "Score: " <> score(m)
+      "Score: " <> score(m),
+      Whittle.Reads.drafted(m) &&
+        "Its reader: " <>
+          (Whittle.Reads.Adapter.said(m) || "untrained. To get it: whittle update, or teach it here: whittle train #{m["name"]}")
     ]
     |> Enum.filter(&is_binary/1)
     |> Enum.join("\n\n")

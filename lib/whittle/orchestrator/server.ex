@@ -8,8 +8,11 @@ defmodule Whittle.Orchestrator.Server do
   An adapter in `~/.whittle/orchestrator/adapter/` (`adapter_config.json` and
   `adapters.safetensors`, as `mlx_lm.lora` writes them) is loaded with it, when
   there is one, as `whittle orchestrator teach` writes it (see
-  `Whittle.Orchestrator.Teach`). A server already loaded keeps what it started
-  with, so teaching stops it; after an adapter put there by hand: `whittle engine stop`.
+  `Whittle.Orchestrator.Teach`), or else the shared one in
+  `~/.whittle/orchestrator/shared/`, if it fits these specialists (see
+  `Whittle.Shared`); `Whittle.Orchestrator.Teach.in_use/0` says which. A server
+  already loaded keeps what it started with, so teaching stops it; after an
+  adapter put there by hand: `whittle engine stop`.
   """
   alias Whittle.{Engine, Engine.OpenAI, Engine.Served, Models}
 
@@ -20,22 +23,19 @@ defmodule Whittle.Orchestrator.Server do
   @doc "Its port."
   def port, do: @port
 
-  @doc "Where an adapter for it is kept."
+  @doc "Where an adapter taught for it here is kept."
   def adapter, do: Path.join([Models.home(), "orchestrator", "adapter"])
 
-  @doc "Whether there's an adapter to load."
-  def adapter? do
-    dir = adapter()
-    File.regular?(Path.join(dir, "adapter_config.json")) and File.regular?(Path.join(dir, "adapters.safetensors"))
-  end
+  @doc "Whether there's an adapter to load, taught here or shared."
+  def adapter?, do: Whittle.Orchestrator.Teach.in_use() != nil
 
   @doc """
-  What runs it, as `Whittle.Engine` takes it: with the adapter that's there,
-  or with `adapter`, a folder, or nil for none, as it's scored.
+  What runs it, as `Whittle.Engine` takes it: with the adapter in use, or
+  with `adapter`, a folder, or nil for none, as it's scored.
   """
   def engine(adapter \\ :installed) do
     model = Models.base(%{"size" => "medium"})
-    adapter = if adapter == :installed, do: if(adapter?(), do: adapter()), else: adapter
+    adapter = if adapter == :installed, do: Whittle.Orchestrator.Teach.in_use(), else: adapter
 
     %{"kind" => "mlx", "model" => model, "port" => @port, "hub" => Engine.hub(model), "adapter" => adapter}
     |> Map.reject(fn {_, v} -> v == nil end)

@@ -359,6 +359,16 @@ defmodule Whittle.StatsTest do
 
   ## Feedback
 
+  test "a ref that's all digits is found as a ref, not as a request number", %{db: file} do
+    noted("time in oslo", "answered", model: "timezone")
+    Stats.flush()
+    [[id]] = rows(file, "select id from requests where text = 'time in oslo'")
+    rows(file, "update requests set ref = '45565219' where id = ?", [id])
+
+    assert {:ok, _} = Stats.feedback_json(%{"request" => "45565219", "good" => true})
+    assert [[^id, 1]] = rows(file, "select request_id, good from feedback")
+  end
+
   test "good and bad note the last request from this terminal, or one by number or ref", %{db: file} do
     TestEnv.put(%{"TERM_SESSION_ID" => "this window"})
     noted("time in tokyo", "answered", model: "timezone")

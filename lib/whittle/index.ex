@@ -14,8 +14,11 @@ defmodule Whittle.Index do
   whoever adds it first.
 
   The list says which `"format"` it's in, as a model can: see `version/0`. A
-  listing can carry an `"adapter"`, kept for adapters shared with a model; this
-  Whittle doesn't use it.
+  listing can carry an `"adapter"`, the pin of an adapter shared with its
+  model, and the list an `"orchestrator"`, the orchestrator's: see
+  `Whittle.Shared`. Neither changes the format, as a Whittle that doesn't know
+  them reads the list as it always did, and one that does checks each pin
+  before it uses it.
   """
 
   @upstream "filipecabaco/whittle-models"
@@ -50,11 +53,30 @@ defmodule Whittle.Index do
   def update_hint, do: "Update Whittle: curl -fsSL https://filipecabaco.github.io/whittle/install.sh | sh"
 
   # What gets an address. Tests have it read this repository's own fixtures, so nothing goes online.
-  defp getter, do: Application.get_env(:whittle, :index_get, &get/1)
+  @doc false
+  def getter, do: Application.get_env(:whittle, :index_get, &get/1)
 
   @doc "Every model listed. `get` is given an address and returns `{:ok, text}`."
   def all(get \\ getter()) do
     with {:ok, text} <- list_text(get), {:ok, list} <- parse(text), do: {:ok, list}
+  end
+
+  @doc """
+  Every model listed, and the orchestrator's shared adapter, if the list pins
+  one: `{:ok, %{models: list, orchestrator: pin_or_nil}}`.
+  """
+  def everything(get \\ getter()) do
+    with {:ok, text} <- list_text(get), {:ok, list} <- parse(text) do
+      {:ok, %{models: list, orchestrator: orchestrator(text)}}
+    end
+  end
+
+  @doc "The orchestrator's pin in a list's text, if it has one. It's checked when it's used."
+  def orchestrator(text) do
+    case JSON.decode(text) do
+      {:ok, %{"orchestrator" => %{} = pin}} -> pin
+      _ -> nil
+    end
   end
 
   # The old list, only while the new one isn't there, and only if no other was asked for.

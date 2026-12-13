@@ -65,7 +65,54 @@ defmodule Whittle.Orchestrator.Teach do
   end
 
   @doc "What the adapter in use was taught on and scored, or nil."
-  def taught, do: if(Server.adapter?(), do: meta(Server.adapter()) |> nil_if_empty())
+  def taught, do: if(dir = in_use(), do: meta(dir) |> nil_if_empty())
+
+  @doc """
+  Where the orchestrator's shared adapter is kept, as `whittle add`, `setup`
+  and `update` download it (see `Whittle.Shared`), apart from one taught here.
+  """
+  def shared_dir, do: Path.join(dir(), "shared")
+
+  @doc """
+  The adapter the medium model is loaded with, or nil: the one taught here,
+  unless the shared one fits these specialists and the one taught here is out
+  of date or scored lower than it did.
+  """
+  def in_use do
+    local = if whole?(Server.adapter()), do: Server.adapter()
+
+    case {local, local && shared()} do
+      {nil, _} ->
+        shared()
+
+      {local, nil} ->
+        local
+
+      {local, shared} ->
+        mine = meta(local)
+
+        if mine["fingerprint"] == fingerprint() and
+             Whittle.Shared.at_least?(mine["scores"], meta(shared)["scores"], :orchestrator),
+           do: local,
+           else: shared
+    end
+  end
+
+  # The shared one, if it's whole and fits the medium model and these specialists.
+  defp shared do
+    dir = shared_dir()
+    m = meta(dir)
+
+    if whole?(dir) and m["shared"] == true and m["base"] == Models.base(%{"size" => "medium"}) and
+         m["fingerprint"] == fingerprint(),
+       do: dir
+  end
+
+  # A shared one that's here and doesn't fit these specialists, so isn't used.
+  defp shared_unfit do
+    m = meta(shared_dir())
+    if whole?(shared_dir()) and m["shared"] == true and shared() == nil, do: m
+  end
 
   @doc "The last teaching or scoring, kept or not, or nil."
   def last, do: Models.read_json(last_file(), %{}) |> nil_if_empty()
@@ -74,7 +121,7 @@ defmodule Whittle.Orchestrator.Teach do
 
   @doc "Whether it was taught, or tried, on other specialists than there are now."
   def out_of_date? do
-    case taught() || last() do
+    case taught() || last() || shared_unfit() do
       nil -> false
       record -> record["fingerprint"] != fingerprint()
     end
@@ -87,13 +134,28 @@ defmodule Whittle.Orchestrator.Teach do
   def state do
     taught = taught()
     last = last()
+    unfit = taught == nil && shared_unfit()
+    shared? = whole?(shared_dir()) and meta(shared_dir())["shared"] == true
 
     cond do
       taught && out_of_date?() ->
         {false, "taught #{taught["date"]}, but out of date: the specialists changed since", "whittle orchestrator teach"}
 
+      taught && taught["shared"] ->
+        {true, "shared, trained #{taught["date"]} for these specialists: #{scored(taught["scores"])}#{lower()}", nil}
+
+      taught && shared? ->
+        {true,
+         "taught here #{taught["date"]}: #{scored(taught["scores"])}; used instead of the shared one, which scored no better",
+         nil}
+
       taught ->
         {true, "taught #{taught["date"]}", nil}
+
+      unfit ->
+        {false,
+         "the shared one is for the starter set's specialists (#{Enum.join(unfit["specialists"] || [], ", ")}), not the ones here, so it isn't used",
+         "whittle orchestrator teach"}
 
       last && last["passed"] == false && out_of_date?() ->
         {false, "the last one taught didn't do better, and the specialists changed since", "whittle orchestrator teach"}
@@ -104,6 +166,16 @@ defmodule Whittle.Orchestrator.Teach do
       true ->
         {true, "untaught", nil}
     end
+  end
+
+  defp scored(%{"routing" => %{"trained" => r}, "compound" => %{"trained" => c}}),
+    do: "#{r["right"]} of #{r["of"]} routed right, #{c["right"]} of #{c["of"]} compound"
+
+  defp scored(_), do: "not scored"
+
+  # One taught here that isn't used, as the shared one scored better.
+  defp lower do
+    if whole?(Server.adapter()), do: "; the one taught here scored lower, or is out of date, so it isn't used", else: ""
   end
 
   ## Teaching
@@ -377,11 +449,16 @@ defmodule Whittle.Orchestrator.Teach do
 
     File.rm_rf(kept_dir())
 
-    if opts[:apply] do
-      Orchestrator.set(true)
-      "It did better, so it's kept, and the orchestrator is on. whittle orchestrator off stops it."
-    else
-      "It did better, so it's kept, and the medium model is loaded with it from now on. To use it: whittle orchestrator on"
+    cond do
+      in_use() == shared_dir() ->
+        "It did better than the decider, so it's kept, but the shared adapter scored higher, so the medium model is still loaded with that one."
+
+      opts[:apply] ->
+        Orchestrator.set(true)
+        "It did better, so it's kept, and the orchestrator is on. whittle orchestrator off stops it."
+
+      true ->
+        "It did better, so it's kept, and the medium model is loaded with it from now on. To use it: whittle orchestrator on"
     end
   end
 
@@ -391,7 +468,7 @@ defmodule Whittle.Orchestrator.Teach do
 
     if in_use,
       do:
-        "It didn't do better, so it's put aside, and the medium model is asked untaught. To score it again: whittle orchestrator teach --score",
+        "It didn't do better, so it's put aside, and the medium model is asked #{if shared(), do: "with the shared adapter", else: "untaught"}. To score it again: whittle orchestrator teach --score",
       else: "It didn't do better, so it isn't used; it's put aside. To score it again: whittle orchestrator teach --score"
   end
 

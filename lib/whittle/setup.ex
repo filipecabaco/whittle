@@ -8,6 +8,8 @@ defmodule Whittle.Setup do
   Whittle has no small models of its own. Setup offers a starter set, added from
   the index of shared models as `whittle add` adds any. One with a lab, which
   runs code on this Mac, is always asked about on its own, whatever else was agreed.
+  The adapters shared with them, and the orchestrator's, come with them (see
+  `Whittle.Shared`), so their readers work from the first request.
   """
   alias Whittle.{Capabilities, Decide, Decider, Engine, Memory, Models, Preflight, Share, Teacher}
 
@@ -132,7 +134,9 @@ defmodule Whittle.Setup do
     * `:yes` agrees to everything but a model's lab and the decider. `:uv`,
       `:tiny`, `:medium`, `:memory`, `:models` and `:decider` say yes or no to one.
     * `:say` prints a line, `:run` runs uv, `:find` finds a program and
-      `:fetch` gets a shared model as `Whittle.Share.fetch/1` does, for tests.
+      `:fetch` gets a shared model as `Whittle.Share.fetch/1` does, and
+      `:shared` the adapters shared with those added, as `Whittle.Shared.sync/1`
+      does, for tests.
   """
   def start(opts \\ []) do
     say = opts[:say] || (&IO.puts/1)
@@ -233,7 +237,12 @@ defmodule Whittle.Setup do
         end
       end
 
-    {:ok, "Added #{Enum.count(added, &is_binary/1)} of the starter set."}
+    names = Enum.filter(added, &is_binary/1)
+
+    # The adapters shared with them, so their readers work from the first request. One that can't be had is said.
+    if names != [], do: Enum.each((opts[:shared] || (&Whittle.Shared.sync/1)).(names), say)
+
+    {:ok, "Added #{length(names)} of the starter set."}
   end
 
   defp decider_question,
