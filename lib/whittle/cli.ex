@@ -1326,9 +1326,13 @@ defmodule Whittle.CLI do
       if opts[:json] do
         steps = for s <- o.steps, do: %{step: Orchestrator.title(s), ms: s.ms}
 
+        # `model` is only ever one model, from `whittle list`, as apps look it up: here no one
+        # model takes it, so it's nil, and `by` and `asked` say who looked and which were asked.
         {:ok,
          JSON.encode!(%{
-           model: "orchestrator",
+           model: nil,
+           by: "orchestrator",
+           asked: o.facts |> Enum.map(& &1.model) |> Enum.uniq(),
            needs: "medium",
            why: d.why,
            outcome: o.kind,
