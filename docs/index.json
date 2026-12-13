@@ -3,33 +3,33 @@
     {
       "about": "Bluetooth devices",
       "author": "filipecabaco",
-      "commit": "a1adb0cf99e1c3fe395b951c66b1252373896fbf",
+      "commit": "b818b2f9b100f1abf111e91e348839d317220b38",
       "kind": "cli",
       "name": "bluetooth",
       "path": "models/bluetooth/model.json",
       "repo": "filipecabaco/whittle",
-      "sha256": "beac19930f23bdb918d8a3ed522aead01ca8b655f86887ee1d6021a01d4547c1"
+      "sha256": "6e5671d4a098eba000e9cd599e11cfe1f83b48e7882c60583edd09ebc166685f"
     },
     {
       "about": "web addresses, sites and APIs",
       "author": "filipecabaco",
-      "commit": "2bf4d3db26d49b65af2706135dbafc53b5c54e62",
+      "commit": "b818b2f9b100f1abf111e91e348839d317220b38",
       "files": { "tests.json": "ce6d939825a4e6c83da4d29f8867772dd3b3fbdae1ba67ecc2fa1e7a63b8b987" },
       "kind": "cli",
       "name": "curl",
       "path": "models/curl/model.json",
       "repo": "filipecabaco/whittle",
-      "sha256": "190bf6ac7c439f6a9480a055c0211020b646c55a9fe5aba80b33cd91967ece61"
+      "sha256": "6415695418a5d5474c57e11cbc661361e5e0d5501c4b20cbe1c85eab6b9d0a75"
     },
     {
       "about": "Docker containers and OrbStack on this Mac",
       "author": "filipecabaco",
-      "commit": "a1adb0cf99e1c3fe395b951c66b1252373896fbf",
+      "commit": "b818b2f9b100f1abf111e91e348839d317220b38",
       "kind": "cli",
       "name": "docker",
       "path": "models/docker/model.json",
       "repo": "filipecabaco/whittle",
-      "sha256": "a81ffcedfe15f58c9d86d456a7e1c791bf4486f5d09b6b438bbc3e1a0ee96674"
+      "sha256": "755ed130f31a1b33863f0df535287eb815ab411ec95e550ac6227f928431cce0"
     },
     {
       "about": "Write Elixir",
@@ -68,22 +68,22 @@
     {
       "about": "Git repositories on this Mac",
       "author": "filipecabaco",
-      "commit": "e5f1d1a926572b3dd98021c6df43c1186b174cb3",
+      "commit": "b818b2f9b100f1abf111e91e348839d317220b38",
       "kind": "cli",
       "name": "git",
       "path": "models/git/model.json",
       "repo": "filipecabaco/whittle",
-      "sha256": "f266ba06991b4c56a841f19e013b2ff6c2c1578f5f1187bb9ee674474299e863"
+      "sha256": "2e258035c350d0c2968b0e5bac0279a5d5a9cc823f1ca4146668b48d66e092cc"
     },
     {
       "about": "GitHub pull requests, issues and workflow runs",
       "author": "filipecabaco",
-      "commit": "c321bb5bb6b0e9dac6e83cbfb10b54de3e1d5899",
+      "commit": "b818b2f9b100f1abf111e91e348839d317220b38",
       "kind": "cli",
       "name": "github",
       "path": "models/github/model.json",
       "repo": "filipecabaco/whittle",
-      "sha256": "7a2e708be6627d0ae217086006363d2228c7ee8a0a3aac17330543cb29e5c873"
+      "sha256": "f06af78439a484a9e640f9661fafb7dc55a6bf2f273312339af2a5a08408f5eb"
     },
     {
       "about": "Pick things out of JSON: some rows, a count, a total, or a few fields",
@@ -98,12 +98,12 @@
     {
       "about": "the local Kubernetes cluster on this Mac",
       "author": "filipecabaco",
-      "commit": "e5f1d1a926572b3dd98021c6df43c1186b174cb3",
+      "commit": "b818b2f9b100f1abf111e91e348839d317220b38",
       "kind": "cli",
       "name": "k8s",
       "path": "models/k8s/model.json",
       "repo": "filipecabaco/whittle",
-      "sha256": "f1fa6764bc19fb52cb896f01c2d67e77b8aa6560dfd4299711e6b359d62da8e8"
+      "sha256": "082ac851ea5d492064a896292b8349a09084836c378a6c332a6ff1acd3fa554e"
     },
     {
       "about": "Say whether words in a text are private, before it's shared",
@@ -118,22 +118,22 @@
     {
       "about": "Linear issues, projects and cycles",
       "author": "filipecabaco",
-      "commit": "c321bb5bb6b0e9dac6e83cbfb10b54de3e1d5899",
+      "commit": "b818b2f9b100f1abf111e91e348839d317220b38",
       "kind": "cli",
       "name": "linear",
       "path": "models/linear/model.json",
       "repo": "filipecabaco/whittle",
-      "sha256": "1b0c4c51e3dae0f99caa7b5598e75433830575ef0a27bd98a147123949c28a20"
+      "sha256": "4199270c3f93393837dadac67d67b159f0dfac91c1451b3add3fbfad8dcc83c2"
     },
     {
       "about": "this Mac: its sound, screen, sleep, battery, storage and speed",
       "author": "filipecabaco",
-      "commit": "e5f1d1a926572b3dd98021c6df43c1186b174cb3",
+      "commit": "b818b2f9b100f1abf111e91e348839d317220b38",
       "kind": "cli",
       "name": "mac",
       "path": "models/mac/model.json",
       "repo": "filipecabaco/whittle",
-      "sha256": "be3cc4ab1bd5eb5daafead6aa503f334abc2e38f50b5475d8fe42f16e59623f2"
+      "sha256": "446ed1e793573ba97f40078a0a7f1b820649b55a1c25959cfdcf8b6c63ea8eb6"
     },
     {
       "about": "Suggest playful names for a project",
@@ -220,13 +220,13 @@
     {
       "about": "reminders and things to do later, once or regularly",
       "author": "filipecabaco",
-      "commit": "1404e6562de90d99607d47ffb79aeb6fa99720bb",
+      "commit": "b818b2f9b100f1abf111e91e348839d317220b38",
       "files": { "tests.json": "8c1010eb1ba2a7d3ea2879eab1324016dd066c77d571a72ffe193f7972001d67" },
       "kind": "cli",
       "name": "schedule",
       "path": "models/schedule/model.json",
       "repo": "filipecabaco/whittle",
-      "sha256": "37824e9d59102a54e957bf2e227606d6d210a880cd40b6f820a63874f866fff7"
+      "sha256": "2e1464d779256e37edc68ad616ff9ac02bc049a962d97176291155aa9c4b1601"
     },
     {
       "about": "Lay out an answer on screen, from a fixed set of parts",
@@ -266,23 +266,23 @@
     {
       "about": "Supabase projects, and Supabase running on this Mac",
       "author": "filipecabaco",
-      "commit": "c321bb5bb6b0e9dac6e83cbfb10b54de3e1d5899",
+      "commit": "b818b2f9b100f1abf111e91e348839d317220b38",
       "kind": "cli",
       "name": "supabase",
       "path": "models/supabase/model.json",
       "repo": "filipecabaco/whittle",
-      "sha256": "930e928604089105cfb91379513ffa72a99a374aa0fdc83981627474d56e8cc1"
+      "sha256": "e1561bd423b2951da04cb36d7f65dd59aae0fdc38fa8584e078570712dfe9866"
     },
     {
       "about": "the time here or in other places",
       "author": "filipecabaco",
-      "commit": "2bf4d3db26d49b65af2706135dbafc53b5c54e62",
+      "commit": "b818b2f9b100f1abf111e91e348839d317220b38",
       "files": { "tests.json": "957241c27250d5e95d216602d512632264ce230718845847d27a1c8aeb8150a4" },
       "kind": "cli",
       "name": "timezone",
       "path": "models/timezone/model.json",
       "repo": "filipecabaco/whittle",
-      "sha256": "6429c3b76b48c4942d38926f578b41a783615b3c2984e06c777173355e71eee1"
+      "sha256": "0fb9c258d9644af1c0919f3d5aa68865faebebb35d1d36ec7712431476c65886"
     },
     {
       "about": "Turn text into JSON",
