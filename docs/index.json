@@ -231,12 +231,12 @@
     {
       "about": "Lay out an answer on screen, from a fixed set of parts",
       "author": "filipecabaco",
-      "commit": "e5f1d1a926572b3dd98021c6df43c1186b174cb3",
+      "commit": "a603617b63745e049b3a05999f50ab9048e723d3",
       "kind": "tool",
       "name": "screen-maker",
       "path": "models/screen-maker/model.json",
       "repo": "filipecabaco/whittle",
-      "sha256": "45e4a212652bc2d67943d7a63fe74358c9f9e04cb66f3ec835fe4bc79b46d59d"
+      "sha256": "251e815d5bf46d5c8484a5795c329ec84e4770abfc658aa8725fbad7e0c6d4ec"
     },
     {
       "about": "Write one shell command that uses jq or curl: reading, filtering or reshaping JSON, or calling an HTTP API",
@@ -320,14 +320,14 @@
       "sha256": "29b928867ae876a1a43de918bf7967419d892561f9789f309a71b5e334c14dfd"
     },
     {
-      "about": "Choose what a Raycast widget shows, from a fixed list",
+      "about": "Choose what a widget shows, from a fixed list",
       "author": "filipecabaco",
-      "commit": "e5f1d1a926572b3dd98021c6df43c1186b174cb3",
+      "commit": "a603617b63745e049b3a05999f50ab9048e723d3",
       "kind": "tool",
       "name": "widget-maker",
       "path": "models/widget-maker/model.json",
       "repo": "filipecabaco/whittle",
-      "sha256": "1399e69324f1ffc78d8ccccdd30ed5ab12d5e973fcabfec197882c82f987ce01"
+      "sha256": "518d3b7e220da1fb6b72355eeef2cae1dcc11e3c54157074deaaa0025d769862"
     }
   ]
 }
