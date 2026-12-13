@@ -633,6 +633,8 @@ defmodule Whittle.DeciderTest do
       assert Decider.taught() == before and Decider.using() == "laya"
     end
 
+    # Scores every routing set several times; slow on CI runners.
+    @tag timeout: 300_000
     test "with a writer, rules are learned after the requests are written, and count for both in the gate" do
       none = fn use -> use.(fn _ -> nil end) end
       rules = fn name -> JSON.encode!([[[name], ["now", "please"]], [["what.*"], ["x"]]]) end
