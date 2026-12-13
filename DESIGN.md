@@ -142,7 +142,7 @@ Two wood tones for ground, graphite for ink, and one chalk-line blue.
 
 ### Neutral
 - **Fresh cut** (cut): the reading ground for most of the page.
-- **Planed wood** (wood): whole bands where the page commits: the hero, the nav, getting better, sharing. Never a small accent.
+- **Planed wood** (wood): whole bands where the page commits: the hero, the nav, getting better, sharing, the assistant. Never a small accent.
 - **Raised** (raised): panels that sit on wood (the request bench, shared model cards).
 - **Sunk** (sunk): answers and commands set into a panel or band.
 - **Grain** (grain): hairlines, table rules, outline borders, the empty track of a bar.
@@ -222,7 +222,7 @@ Rules are 1px grain for rows and 3px graphite to open a section or group.
 - **Focus:** 2px chalk outline.
 
 ### Navigation
-- Sticky wood bar with a grain hairline under it. Wordmark left; five section links in soft graphite (label size, 500) that turn graphite on hover; theme toggle and GitHub at the end. Under 1000px the links wrap to their own scrolling row.
+- Sticky wood bar with a grain hairline under it. Wordmark left; six section links in soft graphite (label size, 500) that turn graphite on hover; theme toggle and GitHub at the end. Under 1000px the links wrap to their own scrolling row.
 
 ### Request bench (signature)
 Request chips over one raised panel, as tabs. The chosen one shows the command with `--why`, why Whittle took it that way, "Taken by" and the model in chalk with its size in soft graphite, and the answer set sunk below.
@@ -252,5 +252,5 @@ One row per model: name in mono, the size it needs in soft graphite, and what it
 - `site/assets/brand/wordmark.svg` and `wordmark-on-dark.svg`: the lowercase "whittle" wordmark, drawn as chamfered polygons, with the mark in front. Use it as the only name treatment; in running text the name is "Whittle", capital W.
 - `site/assets/brand/mark.svg`: the block with its top-right corner cut, and the chalk chip that came off it.
 - `site/assets/brand/favicon.svg` (switches with the color scheme), `favicon.ico`, `apple-touch-icon.png`.
-- `site/assets/brand/app-icon.svg`: the mark on planed wood, 512px. whittle-assistant renders its icons from it.
+- `site/assets/brand/app-icon.svg` and `app-icon-dark.svg`: the mark on ash, and on walnut-wood with walnut-ink and walnut-chalk, 512px. whittle-assistant renders its icons from them.
 - `site/assets/og.png`: the 1200x630 social card, made from `site/og-card.html`.

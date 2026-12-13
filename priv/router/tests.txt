@@ -1,4 +1,4 @@
-# Requests no micro model should take. The router's other tests are the micro models' own.
+# Requests no small model should take. The router's other tests are the small models' own.
 Write a poem about the sea
 What is the capital of Portugal?
 Rename the variable user to account in lib/accounts.ex
