@@ -145,6 +145,9 @@ defmodule Whittle.CLI do
     whittle orchestrator on       turn it on (off to stop). It's off at first
     whittle orchestrator score    compare it with picking one model, on the decider's requests and compound ones
         --apply                   and turn it on if it does as well on those and better on compound ones
+    whittle orchestrator teach    teach the medium model an adapter for it, from what your specialists say, at most
+                                  45 minutes. It's kept only if it then scores as above (--apply turns it on too;
+                                  --write makes what it's taught from again; --score scores the last one again)
 
   Set up
     whittle setup                 start here: says what's missing and sets it up, asking before each download,
@@ -720,8 +723,22 @@ defmodule Whittle.CLI do
     end
   end
 
+  defp run(["orchestrator", "teach" | rest]) do
+    case OptionParser.parse(rest, strict: [apply: :boolean, write: :boolean, score: :boolean]) do
+      {opts, [], []} ->
+        IO.puts("Press Ctrl-C to stop; nothing half taught is used.")
+        opts = [apply: opts[:apply] == true, write: opts[:write] == true, say: &IO.puts/1] ++ Keyword.take(opts, [:score])
+        if opts[:score], do: Orchestrator.Teach.rescore(opts), else: Orchestrator.Teach.run(opts)
+
+      _ ->
+        {:error, "Try: whittle orchestrator teach [--apply] [--write], or whittle orchestrator teach --score"}
+    end
+  end
+
   defp run(["orchestrator" | _]),
-    do: {:error, "Try: whittle orchestrator, orchestrator on, orchestrator off, or orchestrator score [--apply]"}
+    do:
+      {:error,
+       "Try: whittle orchestrator, orchestrator on, orchestrator off, orchestrator score [--apply], or orchestrator teach [--apply]"}
 
   defp run(["folders"]), do: {:ok, Enum.join(Repos.folders(), "\n")}
 
@@ -790,7 +807,7 @@ defmodule Whittle.CLI do
       end)
 
       offer_steps(models)
-      if said = Decider.changed(), do: IO.puts(said)
+      for said <- changed(), do: IO.puts(said)
       :ok
     end
   end
@@ -870,8 +887,10 @@ defmodule Whittle.CLI do
     end
   end
 
-  # Once what the decider chooses between has changed, one line says so. Only said, never asked.
-  defp decider_note(said), do: Enum.join([said | List.wrap(Decider.changed())], "\n")
+  # Once what the decider, or the orchestrator, chooses between has changed, a line each says so. Only said, never asked.
+  defp decider_note(said), do: Enum.join([said | changed()], "\n")
+
+  defp changed, do: Enum.reject([Decider.changed(), Orchestrator.Teach.changed()], &is_nil/1)
 
   # Retro offers to teach it again, to whoever's at a terminal.
   defp reteach do
@@ -884,6 +903,9 @@ defmodule Whittle.CLI do
         IO.puts("\n" <> said)
       end
     end
+
+    # Teaching it takes most of an hour, so it's only said.
+    if said = Orchestrator.Teach.changed(), do: IO.puts("\n" <> said)
   end
 
   defp tune(name) do

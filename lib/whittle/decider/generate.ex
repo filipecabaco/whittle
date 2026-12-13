@@ -269,7 +269,8 @@ defmodule Whittle.Decider.Generate do
     end
   end
 
-  defp large(instructions, prompt, how) do
+  @doc "Asks the large model, as `with_writer/1` does."
+  def large(instructions, prompt, how) do
     messages = [%{role: "system", content: instructions}, %{role: "user", content: prompt}]
 
     case Teacher.ask(messages, temperature: if(how == :write, do: 0.8, else: 0), most: 800, wait: 120_000) do

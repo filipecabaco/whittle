@@ -7,8 +7,9 @@ defmodule Whittle.Orchestrator.Server do
 
   An adapter in `~/.whittle/orchestrator/adapter/` (`adapter_config.json` and
   `adapters.safetensors`, as `mlx_lm.lora` writes them) is loaded with it, when
-  there is one. A server already loaded keeps what it started with, so after
-  a new adapter: `whittle engine stop`.
+  there is one, as `whittle orchestrator teach` writes it (see
+  `Whittle.Orchestrator.Teach`). A server already loaded keeps what it started
+  with, so teaching stops it; after an adapter put there by hand: `whittle engine stop`.
   """
   alias Whittle.{Engine, Engine.OpenAI, Engine.Served, Models}
 
@@ -28,22 +29,29 @@ defmodule Whittle.Orchestrator.Server do
     File.regular?(Path.join(dir, "adapter_config.json")) and File.regular?(Path.join(dir, "adapters.safetensors"))
   end
 
-  @doc "What runs it, as `Whittle.Engine` takes it."
-  def engine do
+  @doc """
+  What runs it, as `Whittle.Engine` takes it: with the adapter that's there,
+  or with `adapter`, a folder, or nil for none, as it's scored.
+  """
+  def engine(adapter \\ :installed) do
     model = Models.base(%{"size" => "medium"})
+    adapter = if adapter == :installed, do: if(adapter?(), do: adapter()), else: adapter
 
-    %{"kind" => "mlx", "model" => model, "port" => @port, "hub" => Engine.hub(model)}
-    |> Map.merge(if adapter?(), do: %{"adapter" => adapter()}, else: %{})
+    %{"kind" => "mlx", "model" => model, "port" => @port, "hub" => Engine.hub(model), "adapter" => adapter}
     |> Map.reject(fn {_, v} -> v == nil end)
   end
+
+  @doc "Stops it, so it's loaded again, with whatever adapter is there, next time."
+  def stop, do: Served.stop(engine())
 
   @doc """
   Its reply to `messages`, offered `tools`, waiting at most `wait` ms:
   `{:ok, %{text, calls}}`, each call `%{id, name, arguments}`, or `{:error, why}`.
-  Without thinking first, as Whittle asks Qwen.
+  Without thinking first, as Whittle asks Qwen. `opts`: `:adapter`, as for
+  `engine/1`. A server already loaded keeps its own, so stop it first.
   """
-  def chat(messages, tools, wait) do
-    with {:ok, url} <- Served.ready(engine()) do
+  def chat(messages, tools, wait, opts \\ []) do
+    with {:ok, url} <- Served.ready(engine(Keyword.get(opts, :adapter, :installed))) do
       # "default_model" is the one it was started with, and its adapter with it.
       body = %{model: "default_model", messages: messages, tools: tools, max_tokens: @most_tokens}
 

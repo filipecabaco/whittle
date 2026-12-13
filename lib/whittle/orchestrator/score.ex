@@ -33,14 +33,8 @@ defmodule Whittle.Orchestrator.Score do
     compound = Keyword.get_lazy(opts, :compound, &compound/0)
 
     say.("Scoring #{length(routing)} routing requests and #{length(compound)} compound ones, each both ways…")
-    picked = fn rows -> Enum.map(rows, &both(&1, decide, orchestrate)) end
-    r = picked.(Enum.map(routing, fn {text, want} -> %{request: text, want: want} end))
-    c = picked.(compound)
-
-    scores = %{
-      "routing" => %{"decider" => scored(r, :decider, &routed?/2), "orchestrator" => scored(r, :orchestrator, &routed?/2)},
-      "compound" => %{"decider" => scored(c, :decider, &compound?/2), "orchestrator" => scored(c, :orchestrator, &compound?/2)}
-    }
+    sets = decided(routing, compound, decide)
+    scores = scores(sets, [{"orchestrator", tried(sets, orchestrate)}])
 
     better = better?(scores)
     applied = opts[:apply] == true and better
@@ -66,31 +60,56 @@ defmodule Whittle.Orchestrator.Score do
         do: %{request: request, calls: calls, large: large}
   end
 
-  # Decided once, as both paths are. Only what isn't sure goes on to the orchestrator.
-  defp both(row, decide, orchestrate) do
-    {d_ms, d} = timed(fn -> decide.(row.request) end)
-    one = %{calls: List.wrap(d.model), large: d.model == nil, pick: d.model, ms: d_ms}
+  @doc """
+  The rows of both sets, `%{"routing" => rows, "compound" => rows}`, each decided
+  once by `decide`, as in use: a row's `decider` is what picking one model does.
+  """
+  def decided(routing, compound, decide) do
+    rows = fn list -> Enum.map(list, &decide(&1, decide)) end
+    %{"routing" => rows.(Enum.map(routing, fn {text, want} -> %{request: text, want: want} end)), "compound" => rows.(compound)}
+  end
 
-    other =
-      if Orchestrator.sure?(d) do
-        one
-      else
-        {o_ms, o} = timed(fn -> orchestrate.(row.request) end)
-        calls = for %{model: m, tool: t} <- o.steps, is_binary(m), t not in [nil, "hand_to_large", "memory_search"], do: m
-        %{calls: calls, large: o.kind == :hand, pick: List.first(calls), ms: d_ms + o_ms}
-      end
+  defp decide(row, decide) do
+    {ms, d} = timed(fn -> decide.(row.request) end)
+    Map.merge(row, %{decision: d, decider: %{calls: List.wrap(d.model), large: d.model == nil, pick: d.model, ms: ms}})
+  end
 
-    Map.merge(row, %{decider: one, orchestrator: other})
+  @doc """
+  What a path does with each row of `sets`, by set: what's sure is as deciding
+  left it, and only the rest is asked of `orchestrate`, as in use.
+  """
+  def tried(sets, orchestrate), do: Map.new(sets, fn {set, rows} -> {set, Enum.map(rows, &tried_one(&1, orchestrate))} end)
+
+  defp tried_one(row, orchestrate) do
+    if Orchestrator.sure?(row.decision) do
+      row.decider
+    else
+      {ms, o} = timed(fn -> orchestrate.(row.request) end)
+      calls = for %{model: m, tool: t} <- o.steps, is_binary(m), t not in [nil, "hand_to_large", "memory_search"], do: m
+      %{calls: calls, large: o.kind == :hand, pick: List.first(calls), ms: row.decider.ms + ms}
+    end
+  end
+
+  @doc """
+  How each path did on each set: today's decider, and each of `paths`, as
+  `[{name, tried}]`, `tried` as `tried/2` gives it.
+  """
+  def scores(sets, paths) do
+    for {set, rows} <- sets, into: %{} do
+      right? = if set == "routing", do: &routed?/2, else: &compound?/2
+      paths = [{"decider", Enum.map(rows, & &1.decider)} | Enum.map(paths, fn {name, tried} -> {name, tried[set]} end)]
+      {set, Map.new(paths, fn {name, got} -> {name, scored(rows, got, right?)} end)}
+    end
   end
 
   defp routed?(row, got), do: got.pick == row.want
   defp compound?(row, got), do: MapSet.new(got.calls) == MapSet.new(row.calls) and got.large == row.large
 
-  defp scored(rows, path, right?) do
-    ms = rows |> Enum.map(&get_in(&1, [path, :ms])) |> Enum.sort()
+  defp scored(rows, got, right?) do
+    ms = got |> Enum.map(& &1.ms) |> Enum.sort()
 
     %{
-      "right" => Enum.count(rows, &right?.(&1, &1[path])),
+      "right" => Enum.zip(rows, got) |> Enum.count(fn {row, g} -> right?.(row, g) end),
       "of" => length(rows),
       "median_ms" => at(ms, 0.5),
       "p90_ms" => at(ms, 0.9)
@@ -100,17 +119,19 @@ defmodule Whittle.Orchestrator.Score do
   defp at([], _), do: 0
   defp at(sorted, q), do: Enum.at(sorted, min(length(sorted) - 1, ceil(q * length(sorted)) - 1))
 
-  @doc "Whether the orchestrator is right at least as often on routing, and more often on compound."
-  def better?(%{"routing" => r, "compound" => c}),
-    do: r["orchestrator"]["right"] >= r["decider"]["right"] and c["orchestrator"]["right"] > c["decider"]["right"]
+  @doc "Whether `path` is right at least as often as today's decider on routing, and more often on compound."
+  def better?(%{"routing" => r, "compound" => c}, path \\ "orchestrator"),
+    do: r[path]["right"] >= r["decider"]["right"] and c[path]["right"] > c["decider"]["right"]
+
+  @doc "A line for each set and path, for people."
+  def lines(scores, paths) do
+    for set <- ["routing", "compound"], path <- paths, s = scores[set][path] do
+      "  #{String.pad_trailing(set, 9)} #{String.pad_trailing(path, 13)} #{s["right"]} of #{s["of"]} right, median #{s["median_ms"]} ms, p90 #{s["p90_ms"]} ms"
+    end
+  end
 
   defp said(scores, better, apply?) do
-    lines =
-      for set <- ["routing", "compound"], path <- ["decider", "orchestrator"] do
-        s = scores[set][path]
-
-        "  #{String.pad_trailing(set, 9)} #{String.pad_trailing(path, 13)} #{s["right"]} of #{s["of"]} right, median #{s["median_ms"]} ms, p90 #{s["p90_ms"]} ms"
-      end
+    lines = lines(scores, ["decider", "orchestrator"])
 
     verdict =
       cond do

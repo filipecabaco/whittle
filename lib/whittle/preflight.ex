@@ -77,6 +77,8 @@ defmodule Whittle.Preflight do
   defp orchestrator do
     adapter = if Whittle.Orchestrator.Server.adapter?(), do: ", with its adapter", else: ""
 
+    {taught?, taught, teach} = Whittle.Orchestrator.Teach.state()
+
     {detail, next} =
       if Whittle.Orchestrator.on?(),
         do:
@@ -84,7 +86,7 @@ defmodule Whittle.Preflight do
            "whittle orchestrator off, to stop it"},
         else: {"Off. Whittle picks one model for each request. Turn it on with: whittle orchestrator on", nil}
 
-    %{part(:orchestrator, "Orchestrator", true, detail, next) | optional: true}
+    %{part(:orchestrator, "Orchestrator", taught?, "#{detail}. Its adapter: #{taught}", teach || next) | optional: true}
   end
 
   # The model servers loaded now, by any Whittle of yours, and how long each stays unused.

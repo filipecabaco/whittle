@@ -1,5 +1,6 @@
-"""Whittle's model worker: runs small models with MLX, and trains them: classifiers, and
-adapters that teach a tiny model to read requests into JSON (`tune`).
+"""Whittle's model worker: runs small models with MLX, and trains them: classifiers, adapters
+that teach a tiny model to read requests into JSON (`tune`), and the orchestrator's adapter for
+the medium model (`tune_chat`).
 
 Speaks JSON lines: one request per line on stdin, one or more replies on stdout,
 each carrying the request's "id". Started and supervised by Whittle.Worker, and
@@ -11,6 +12,7 @@ valid label and comes with a confidence.
 """
 
 import base64
+import copy
 import json
 import os
 import random
@@ -29,7 +31,6 @@ import mlx.nn as nn  # noqa: E402
 import mlx.optimizers as optim  # noqa: E402
 from mlx.utils import tree_flatten  # noqa: E402
 from mlx_lm import generate as mlx_generate, load  # noqa: E402
-from mlx_lm.tuner.trainer import grad_checkpoint  # noqa: E402
 from mlx_lm.tuner.utils import linear_to_lora_layers  # noqa: E402
 
 LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -214,6 +215,43 @@ def train(request):
     reply(request["id"], ok=True, accuracy=round(best, 4), best_epoch=best_epoch, adapter=str(out), peak_gb=peak_gb)
 
 
+def checkpointed(layer, fresh=False):
+    """Has every layer of `layer`'s kind worked out again going back, rather than kept for every
+    token, until what it returns is called. With `fresh`, each is given a copy of its cache, so
+    working it out again starts from the same place."""
+    kind = type(layer)
+    original = kind.__dict__.get("_whittle_call") or kind.__call__
+    kind._whittle_call = original
+
+    def call(self, x, *args, **kwargs):
+        def inner(params, x):
+            self.update(params)
+            given = {**kwargs, "cache": copied(kwargs["cache"])} if fresh and kwargs.get("cache") is not None else kwargs
+            return original(self, x, *args, **given)
+
+        return mx.checkpoint(inner)(self.trainable_parameters(), x)
+
+    kind.__call__ = call
+
+    def restore():
+        kind.__call__ = original
+
+    return restore
+
+
+def copied(c, size=1):
+    """A copy of one layer's cache, its arrays repeated for a batch of `size`. Using the copy
+    leaves the one it was copied from as it was."""
+    new = copy.copy(c)
+    if isinstance(getattr(c, "cache", None), list):
+        new.cache = [None if a is None else mx.repeat(a, size, axis=0) if size > 1 else a for a in c.cache]
+    elif getattr(c, "keys", None) is not None:
+        # Cut to what's there, so adding to it makes new arrays rather than writing into these.
+        keys, values = c.keys[..., : c.offset, :], c.values[..., : c.offset, :]
+        new.keys, new.values = (mx.repeat(keys, size, axis=0), mx.repeat(values, size, axis=0)) if size > 1 else (keys, values)
+    return new
+
+
 # A small adapter for reading requests into JSON: the top 8 layers, low rank, as there are a few
 # hundred rows. Qwen3.5's linear attention has no fused kernel to learn through, so each step
 # steps through the tokens one by one: more layers or longer prompts cost time and memory fast.
@@ -276,9 +314,7 @@ def tune(request):
     linear_to_lora_layers(model, layers, lora)
     model.train()
     # What each layer works out is worked out again going back, rather than kept for every token.
-    if not getattr(type(model.layers[0]), "_checkpointed", False):
-        grad_checkpoint(model.layers[0])
-        type(model.layers[0])._checkpointed = True
+    restore = checkpointed(model.layers[0])
 
     train_rows, valid_rows = tune_rows(tokenizer, request["train"]), tune_rows(tokenizer, request.get("valid", []))
     batch_size = max(1, min(p["batch_size"], len(train_rows)))
@@ -336,10 +372,207 @@ def tune(request):
                 best, best_step = score, step
                 save()
 
+    restore()
     peak_gb = round(mx.get_peak_memory() / 1e9, 2)
     del model, optimizer
     mx.clear_cache()
     reply(request["id"], ok=True, adapter=str(out), valid_loss=best, best_step=best_step, seconds=round(time.time() - started, 1), peak_gb=peak_gb)
+
+
+# The orchestrator's adapter: whole conversations with tools, for the medium model. Each row
+# starts with the same long prompt, its system prompt and tools, so that's worked out once a step,
+# without learning through it, and only what follows is learnt through.
+TUNE_CHAT = {**TUNE, "iters": 300, "learning_rate": 5e-5, "most_seconds": 45 * 60}
+
+
+def chat_rows(tokenizer, rows):
+    """Each {"messages", "tools"} row as (tokens, where each target is): every token of each
+    assistant turn, as the chat template writes it after the prompt `mlx_lm.server` gives it,
+    without thinking first. A turn its prompt doesn't lead into exactly isn't learnt from."""
+    out = []
+    for row in rows:
+        messages, tools = row["messages"], row.get("tools")
+
+        def tokens(upto, prompt):
+            return list(
+                tokenizer.apply_chat_template(
+                    messages[:upto], tools=tools, add_generation_prompt=prompt, enable_thinking=False, tokenize=True, return_dict=False
+                )
+            )
+
+        whole = tokens(len(messages), False)
+        targets = []
+        for i, message in enumerate(messages):
+            if message["role"] == "assistant":
+                asked, said = tokens(i, True), tokens(i + 1, False)
+                if whole[: len(said)] == said and said[: len(asked)] == asked:
+                    targets += range(len(asked), len(said))
+        if targets:
+            out.append((whole, targets))
+    return out
+
+
+def shared(rows):
+    """How many tokens every row starts with, up to just before its first target."""
+    first = rows[0][0]
+    n = min(min(t) for _, t in rows) - 1
+    for tokens, _ in rows:
+        n = next((i for i in range(n) if tokens[i] != first[i]), n)
+    return max(n, 0)
+
+
+def prefix_cache(model, prefix):
+    """The model's cache after `prefix`, worked out as it's asked in use: not learnt through, and
+    with the fast kernel."""
+    lm = getattr(model, "language_model", model)
+    kind = type(lm.model.layers[0])
+    now, was = kind.__call__, [layer.training for layer in lm.model.layers]
+    kind.__call__ = kind.__dict__.get("_whittle_call") or now
+    try:
+        for layer in lm.model.layers:
+            layer.eval()
+        cache = model.make_cache()
+        lm.model(mx.array([prefix]), cache)
+        mx.eval([a for c in cache for a in (c.cache if isinstance(getattr(c, "cache", None), list) else [c.keys, c.values]) if a is not None])
+        return cache
+    finally:
+        kind.__call__ = now
+        for layer, training in zip(lm.model.layers, was):
+            layer.train(training)
+
+
+def chat_batch(chunk, start):
+    """What follows the shared prefix, right-padded, where each target is, and which are real."""
+    width = PAD_TO * ((max(len(t) - start for t, _ in chunk) + PAD_TO - 1) // PAD_TO)
+    batch = mx.array([t[start:] + [0] * (width - len(t) + start) for t, _ in chunk])
+    most = max(len(w) for _, w in chunk)
+    at = mx.array([[p - start for p in w] + [w[-1] - start] * (most - len(w)) for _, w in chunk])
+    real = mx.array([[1.0] * len(w) + [0.0] * (most - len(w)) for _, w in chunk])
+    return batch, at, real
+
+
+def chat_loss(model, batch, at, real, cache):
+    """Cross-entropy on what the model says only, after the prefix in `cache`."""
+    lm = getattr(model, "language_model", model)
+    hidden = lm.model(batch, cache)
+    picked = mx.take_along_axis(hidden, (at - 1)[:, :, None], axis=1)
+    logits = (lm.lm_head(picked) if hasattr(lm, "lm_head") else lm.model.embed_tokens.as_linear(picked)).astype(mx.float32)
+    ce = nn.losses.cross_entropy(logits, mx.take_along_axis(batch, at, axis=1)) * real
+    return ce.sum() / real.sum()
+
+
+def frozen_below(model, layers):
+    """The layers below those learnt through only run, with the fast kernel, as in use."""
+    for layer in model.layers[: len(model.layers) - layers]:
+        layer.eval()
+
+
+def tune_chat(request):
+    """LoRA on the medium model, on the orchestrator's conversations: `train` and `valid` are JSONL
+    files of {"messages", "tools"} rows. As `tune`: the top layers, and the step with the lowest
+    loss on `valid` kept in `out`, as `mlx_lm.server --adapter-path` loads it. It stops after
+    `most_seconds`, keeping the best so far, and says it was cut short."""
+    loaded.update(key=None, model=None, tokenizer=None)
+    mx.clear_cache()
+    mx.reset_peak_memory()
+    p = {**TUNE_CHAT, **{k: request[k] for k in TUNE_CHAT if k in request}}
+    seed = request.get("seed", 7)
+    rng = random.Random(seed)
+    mx.random.seed(seed)
+
+    model, tokenizer = load(request["model"])
+    lora = {"rank": p["rank"], "scale": p["scale"], "dropout": p["dropout"]}
+    layers = min(p["layers"], len(model.layers))
+    model.freeze()
+    linear_to_lora_layers(model, layers, lora)
+    model.train()
+    frozen_below(model, layers)
+
+    def read(path):
+        return [json.loads(line) for line in Path(path).read_text().splitlines() if line.strip()] if path else []
+
+    train_rows = chat_rows(tokenizer, read(request["train"]))
+    valid_rows = chat_rows(tokenizer, read(request.get("valid")))
+    if not train_rows:
+        raise ValueError("there's nothing to learn from")
+    start = shared(train_rows + valid_rows)
+    prefix = train_rows[0][0][:start]
+    longest = max(len(t) for t, _ in train_rows)
+    reply(request["id"], event="rows", train=len(train_rows), valid=len(valid_rows), shared=start, longest=longest)
+
+    batch_size = max(1, min(p["batch_size"], len(train_rows)))
+    total = p["iters"]
+    warmup = max(1, total // 10)
+    peak = p["learning_rate"]
+    schedule = optim.join_schedules(
+        [optim.linear_schedule(0.0, peak, warmup), optim.cosine_decay(peak, max(1, total - warmup), peak * 0.1)], [warmup]
+    )
+    optimizer = optim.AdamW(learning_rate=schedule, weight_decay=0.01)
+    restore = checkpointed(model.layers[0], fresh=True)
+
+    # The prefix with the adapter as it is now, copied for each batch: its arrays are never written into.
+    def batched():
+        cache = prefix_cache(model, prefix) if start else None
+        return lambda size: [copied(c, size) for c in cache] if cache else None
+
+    def valid_loss():
+        if not valid_rows:
+            return None
+        model.eval()
+        losses, copies = [], batched()
+        for at in range(0, len(valid_rows), batch_size):
+            chunk = valid_rows[at : at + batch_size]
+            loss = chat_loss(model, *chat_batch(chunk, start), copies(len(chunk)))
+            mx.eval(loss)
+            losses.append(loss.item())
+        model.train()
+        frozen_below(model, layers)
+        return sum(losses) / len(losses)
+
+    out = Path(request["out"])
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "adapter_config.json").write_text(
+        json.dumps({"model": request["model"], "num_layers": layers, "lora_parameters": lora, "fine_tune_type": "lora", **p})
+    )
+
+    def save():
+        mx.save_safetensors(str(out / "adapters.safetensors"), dict(tree_flatten(model.trainable_parameters())))
+
+    every = request.get("eval_every", 25)
+    order, at, step = [], 0, 0
+    best, best_step, started, cut = None, 0, time.time(), False
+    try:
+        for step in range(1, total + 1):
+            if at + batch_size > len(order):
+                order, at = list(range(len(train_rows))), 0
+                rng.shuffle(order)
+            chunk = [train_rows[i] for i in order[at : at + batch_size]]
+            at += batch_size
+            cache = batched()(len(chunk))
+            loss, grads = nn.value_and_grad(model, lambda m, b, a, r: chat_loss(m, b, a, r, cache))(model, *chat_batch(chunk, start))
+            grads, _ = optim.clip_grad_norm(grads, 1.0)
+            optimizer.update(model, grads)
+            mx.eval(model.parameters(), optimizer.state, loss)
+            seconds = time.time() - started
+            cut = seconds >= p["most_seconds"] and step < total
+            reply(request["id"], event="step", step=step, total=total, loss=round(loss.item(), 4), seconds=round(seconds, 1))
+            if step % every == 0 or step == total or cut:
+                score = valid_loss()
+                reply(request["id"], event="valid", step=step, total=total, loss=None if score is None else round(score, 4))
+                # Keep the best, not the last.
+                if score is None or best is None or score < best:
+                    best, best_step = score, step
+                    save()
+            if cut:
+                break
+    finally:
+        restore()
+
+    peak_gb = round(mx.get_peak_memory() / 1e9, 2)
+    del model, optimizer
+    mx.clear_cache()
+    reply(request["id"], ok=True, adapter=str(out), valid_loss=best, best_step=best_step, steps=step, cut=cut,
+          seconds=round(time.time() - started, 1), peak_gb=peak_gb)
 
 
 def generate(request):
@@ -392,7 +625,7 @@ def embed(request):
     reply(request["id"], ok=True, vectors=vectors)
 
 
-OPS = {"embed": embed, "generate": generate, "predict": predict, "train": train, "tune": tune, "ping": lambda request: reply(request["id"], ok=True)}
+OPS = {"embed": embed, "generate": generate, "predict": predict, "train": train, "tune": tune, "tune_chat": tune_chat, "ping": lambda request: reply(request["id"], ok=True)}
 
 
 def main():
