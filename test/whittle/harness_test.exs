@@ -260,7 +260,7 @@ defmodule Whittle.HarnessTest do
 
   test "every check is used by a model that's shared" do
     models =
-      Path.wildcard("models/*/model.json")
+      Path.wildcard("test/fixtures/models/*/model.json")
       |> Enum.map(&(&1 |> File.read!() |> JSON.decode!()))
 
     for m <- models, do: assert(Harness.wrong(m["harness"], m["kind"]) == nil)

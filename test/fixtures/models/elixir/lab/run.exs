@@ -11,8 +11,13 @@ say = fn pass, more ->
 end
 
 short = fn text ->
-  ~r/\e\[[\d;]*m/ |> Regex.replace(text, "") |> String.split("\n") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
-  |> Enum.join(" ") |> String.slice(0, 400)
+  ~r/\e\[[\d;]*m/
+  |> Regex.replace(text, "")
+  |> String.split("\n")
+  |> Enum.map(&String.trim/1)
+  |> Enum.reject(&(&1 == ""))
+  |> Enum.join(" ")
+  |> String.slice(0, 400)
 end
 
 # What it prints isn't wanted, and what it asks for isn't there.
@@ -26,7 +31,10 @@ defmodule WhittleLab.Told do
   def init(_), do: {:ok, nil}
 
   def handle_cast({:test_finished, %{state: {:failed, failed}} = test}, _) do
-    failed |> then(&ExUnit.Formatter.format_test_failure(test, &1, 1, 80, fn _, text -> text end)) |> then(&:persistent_term.put(:failed, &1))
+    failed
+    |> then(&ExUnit.Formatter.format_test_failure(test, &1, 1, 80, fn _, text -> text end))
+    |> then(&:persistent_term.put(:failed, &1))
+
     {:noreply, nil}
   end
 
@@ -46,7 +54,10 @@ needs =
 if needs, do: say.(false, %{needs: needs})
 
 lost = fn text ->
-  case Regex.run(~r/module ([A-Z][\w.]*) is not (?:loaded|available)|\(module ([A-Z][\w.]*) is not available\)|module ([A-Z][\w.]*) is not available/, text) do
+  case Regex.run(
+         ~r/module ([A-Z][\w.]*) is not (?:loaded|available)|\(module ([A-Z][\w.]*) is not available\)|module ([A-Z][\w.]*) is not available/,
+         text
+       ) do
     [_ | names] -> Enum.find(names, &(&1 != ""))
     nil -> nil
   end
@@ -64,10 +75,11 @@ end
   end)
 
 at = fn d ->
-  line = case d.position do
-    {line, _} -> line
-    line -> line
-  end
+  line =
+    case d.position do
+      {line, _} -> line
+      line -> line
+    end
 
   shown = is_integer(line) and line > 0 and code |> String.split("\n") |> Enum.at(line - 1)
   short.(d.message) <> if(shown, do: " On line #{line}: #{String.trim(shown) |> String.slice(0, 100)}", else: "")
@@ -78,7 +90,10 @@ case result do
     errors = Enum.filter(said, &(&1.severity == :error))
     text = Enum.map_join(errors, " ", & &1.message) <> why
     if name = lost.(text), do: say.(false, %{needs: name})
-    say.(false, %{why: "It doesn't compile: " <> if(errors == [], do: short.(why), else: Enum.map_join(Enum.take(errors, 2), " ", at))})
+
+    say.(false, %{
+      why: "It doesn't compile: " <> if(errors == [], do: short.(why), else: Enum.map_join(Enum.take(errors, 2), " ", at))
+    })
 
   {:ok, _} ->
     :ok

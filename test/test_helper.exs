@@ -27,12 +27,15 @@ defmodule Whittle.TestEnv do
     dir
   end
 
-  @models Path.expand("../models", __DIR__)
+  # A copy of the shared models in filipecabaco/whittle-models that the tests use, kept as it
+  # was, so a change there doesn't change what Whittle is tested with. That repository's CI
+  # checks the models themselves, with `whittle models check`.
+  @models Path.expand("fixtures/models", __DIR__)
 
   @doc """
-  Adds models from this repository's models/ folder to the WHITTLE_HOME in use,
-  as `whittle add models/NAME/` would. Whittle has none of its own, so a test
-  that needs one adds it. Nothing goes online, and nothing a lab uses is installed.
+  Adds models from test/fixtures/models to the WHITTLE_HOME in use, as
+  `whittle add FOLDER/` would. Whittle has none of its own, so a test that
+  needs one adds it. Nothing goes online, and nothing a lab uses is installed.
   """
   def models(names \\ Whittle.Setup.starter()) do
     for name <- List.wrap(names) do
@@ -43,7 +46,7 @@ defmodule Whittle.TestEnv do
   end
 
   @doc """
-  The index of shared models, as if this repository's models/ were listed, and
+  The index of shared models, as if test/fixtures/models were listed, and
   a `get` for `Whittle.Index` that reads them from here. Nothing goes online.
   """
   def index do
@@ -120,7 +123,7 @@ defmodule Whittle.FakeLarge do
   end
 end
 
-# The shared index is this repository's models/, and the starter set is added, as `whittle setup` would.
+# The shared index is test/fixtures/models, and the starter set is added, as `whittle setup` would.
 Application.put_env(:whittle, :index_get, Whittle.TestEnv.index())
 Whittle.TestEnv.models()
 

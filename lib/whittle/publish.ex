@@ -3,14 +3,20 @@ defmodule Whittle.Publish do
   Shares a model with everyone: `whittle publish NAME`.
 
   It goes in the person's own public GitHub repository, `whittle-models`, and a
-  pull request asks for it to be listed in Whittle's index, pinned to that
-  commit. One that's a folder goes with its lab, skills and tests, each pinned
-  by its SHA-256 too. It's all done with `gh`, as them, and each step is asked
-  first: what's public can't be taken back.
+  pull request asks for it to be listed in the shared index, in
+  `filipecabaco/whittle-models`' `listed.json`, pinned to that commit. One
+  that's a folder goes with its lab, skills and tests, each pinned by its
+  SHA-256 too. It's all done with `gh`, as them, and each step is asked first:
+  what's public can't be taken back.
+
+  Their fork of that repository is called `whittle-models-index`, as their own
+  is `whittle-models`. For whoever keeps that repository, the model is already
+  in it, and its CI lists it.
   """
   alias Whittle.{Folder, Index, Share}
 
   @repo "whittle-models"
+  @fork "whittle-models-index"
 
   @doc """
   Publishes a model. `ask` is given a question and returns whether they said
@@ -27,7 +33,10 @@ defmodule Whittle.Publish do
          :ok <- repo(repo, ask, gh),
          {:ok, commit} <- put_model(repo, dir, files, name, ask, gh) do
       say.("#{name} is in https://github.com/#{repo}, at #{String.slice(commit, 0, 7)}.")
-      list(Index.entry(text, repo, commit, "#{dir}/model.json", login, Folder.extra(files)), login, ask, gh)
+
+      if repo == Index.upstream(),
+        do: {:ok, "It's in the shared models themselves, so it's listed once their CI has checked it."},
+        else: list(Index.entry(text, repo, commit, "#{dir}/model.json", login, Folder.extra(files)), login, ask, gh)
     end
   end
 
@@ -54,7 +63,7 @@ defmodule Whittle.Publish do
                  repo,
                  "--public",
                  "--description",
-                 "Models for Whittle: https://github.com/#{Index.upstream()}"
+                 "Models for Whittle: https://github.com/filipecabaco/whittle"
                ]) do
             {_, 0} -> :ok
             {out, _} -> {:error, "Couldn't make #{repo}: #{String.slice(out, 0, 300)}"}
@@ -106,16 +115,17 @@ defmodule Whittle.Publish do
     end
   end
 
-  # A pull request to Whittle's own repository, from theirs.
+  # A pull request to the shared models' repository, from their fork of it.
   defp list(entry, login, ask, gh) do
     up = Index.upstream()
     branch = "list-#{entry["name"]}-#{String.slice(entry["commit"], 0, 7)}"
     {owner, _} = up |> String.split("/") |> List.to_tuple()
-    fork = if login == owner, do: up, else: "#{login}/#{up |> String.split("/") |> List.last()}"
+    fork = if login == owner, do: up, else: "#{login}/#{@fork}"
     title = "List #{entry["name"]} in the index"
     body = "#{entry["about"]}\n\nFrom https://github.com/#{entry["repo"]}/blob/#{entry["commit"]}/#{entry["path"]}"
 
-    with true <-
+    with :ok <- untaken(entry),
+         true <-
            ask.("Open a pull request on #{up}, titled “#{title}”, to list it for everyone?") ||
              {:ok, "Published, and not listed."},
          :ok <- fork(fork, up, gh),
@@ -142,12 +152,23 @@ defmodule Whittle.Publish do
     end
   end
 
+  # A name the index has already, by someone else, as the models in that repository aren't in listed.json.
+  # If the index can't be read, that repository's CI says so on the pull request.
+  defp untaken(%{"name" => name, "author" => mine}) do
+    with {:ok, list} <- Index.all(),
+         %{"author" => author} when author != mine <- Enum.find(list, &(&1["name"] == name)) do
+      {:error, "There's already a shared model called #{name}, by #{author}. Choose another name."}
+    else
+      _ -> :ok
+    end
+  end
+
   defp fork(same, same, _), do: :ok
 
   defp fork(fork, up, gh) do
     case gh.(["repo", "view", fork, "--json", "name"]) do
       {_, 0} -> with {:ok, _} <- out(gh.(["repo", "sync", fork, "--source", up])), do: :ok
-      _ -> with {:ok, _} <- out(gh.(["repo", "fork", up, "--clone=false"])), do: :ok
+      _ -> with {:ok, _} <- out(gh.(["repo", "fork", up, "--clone=false", "--fork-name", @fork])), do: :ok
     end
   end
 

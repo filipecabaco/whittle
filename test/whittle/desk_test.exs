@@ -23,7 +23,7 @@ defmodule Whittle.DeskTest do
   end
 
   # As it'd be once added, without adding it.
-  defp shared(name), do: with({:ok, [m]} <- Whittle.Share.fetch("models/#{name}/"), do: {:ok, m})
+  defp shared(name), do: with({:ok, [m]} <- Whittle.Share.fetch("test/fixtures/models/#{name}/"), do: {:ok, m})
 
   defp done, do: fn _ -> {:ok, "done"} end
 

@@ -59,7 +59,7 @@ defmodule Whittle.SearchTest do
   end
 
   test "counts only when asked how many", %{run: run} do
-    {:ok, [model]} = Share.fetch(Path.join(File.cwd!(), "models/github/model.json"))
+    {:ok, [model]} = Share.fetch(Path.join(File.cwd!(), "test/fixtures/models/github/model.json"))
     Share.add(model)
     plan = fn request -> Kit.plan(request, model: "github", pick: fn _, _ -> "prs" end, run: run) end
     {:ok, plan1} = plan.("how many prs do I have in acme")
@@ -70,7 +70,7 @@ defmodule Whittle.SearchTest do
   end
 
   test "a row can be followed up, wherever it's from", %{run: run} do
-    {:ok, [model]} = Share.fetch(Path.join(File.cwd!(), "models/github/model.json"))
+    {:ok, [model]} = Share.fetch(Path.join(File.cwd!(), "test/fixtures/models/github/model.json"))
     Share.add(model)
     plan = Kit.plan("my open prs", model: "github", command: "checks", target: "12", repo: "acme/web", run: run)
     assert {:ok, %{argv: ["gh", "pr", "checks", "12" | rest]}} = plan

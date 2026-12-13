@@ -197,7 +197,7 @@ defmodule Whittle.SetupTest do
   # A lab runs code on this Mac, so --yes never agrees to one: only someone who's there can.
   test "a starter model with a lab is asked about on its own, and --yes never adds it" do
     lab = fn
-      "namer" -> Share.fetch("models/elixir/")
+      "namer" -> Share.fetch("test/fixtures/models/elixir/")
       name -> Share.fetch(name)
     end
 

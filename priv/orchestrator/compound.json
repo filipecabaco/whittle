@@ -1,5 +1,5 @@
 {
-  "about": "Requests that need two or more specialists, or a specialist and the large model. Each says which specialists are to be called (calls, by model, once per call) and whether the large model is to be handed the rest (large). Only models in this repository's models/ are named; those not added are left out when it's scored. An answer that isn't checked by a program, or a change that would run, is handed on.",
+  "about": "Requests that need two or more specialists, or a specialist and the large model. Each says which specialists are to be called (calls, by model, once per call) and whether the large model is to be handed the rest (large). Only models shared in filipecabaco/whittle-models are named (test/fixtures/models has a copy); those not added are left out when it's scored. An answer that isn't checked by a program, or a change that would run, is handed on.",
   "requests": [
     {"request": "what time is it in Helsinki and in Tokyo right now", "calls": ["timezone", "timezone"], "large": false},
     {"request": "is my laptop battery low, and are my airpods connected", "calls": ["mac", "bluetooth"], "large": false},

@@ -58,7 +58,7 @@ It isn't a language model: it compares the request with ones each model is known
 
 ## Models
 
-Whittle has no models of its own. Every one is added, the same way, from the shared index, a file or a folder, and checked as it's added: see [What asks first](#what-asks-first). `whittle setup` offers a starter set, which is in this repository's `models/` and listed in the index like any other. Someone upgrading from a Whittle that had them inside is offered them again by `whittle setup`. This is the starter set, from `whittle list` once it's added. `whittle show NAME` gives each one's score, from its own tests.
+Whittle has no models of its own. Every one is added, the same way, from the shared index, a file or a folder, and checked as it's added: see [What asks first](#what-asks-first). `whittle setup` offers a starter set, which is in [whittle-models](https://github.com/filipecabaco/whittle-models) and listed in its index like any other. Someone upgrading from a Whittle that had them inside is offered them again by `whittle setup`. This is the starter set, from `whittle list` once it's added. `whittle show NAME` gives each one's score, from its own tests.
 
 | For | No model | Tiny | Medium | Large |
 | --- | --- | --- | --- | --- |
@@ -185,7 +185,7 @@ Read `whittle guide` first, or point your agent at it: it's a skill, in `priv/sk
 
 ## Sharing
 
-A model is a JSON file: words and checks. `whittle share NAME` saves one, without your own requests, and `whittle add FILE` adds one. So does `whittle add someone/their-models`, for a GitHub repository with models in `models/NAME/model.json`. The ones in `models/` here are added the same way.
+A model is a JSON file: words and checks. `whittle share NAME` saves one, without your own requests, and `whittle add FILE` adds one. So does `whittle add someone/their-models`, for a GitHub repository with models in `models/NAME/model.json`. The shared ones, in [whittle-models](https://github.com/filipecabaco/whittle-models), are laid out that way, and added the same way.
 
 A model that writes code is a folder, with what tries that code:
 
@@ -195,7 +195,7 @@ A model that writes code is a folder, with what tries that code:
       skills/      its own skills, each a folder with a SKILL.md
       tests.json   its tests, each a request and what tries the answer (optional)
 
-`models/elixir`, `rust`, `sql`, `typescript` and `react` are these. Its harness checks with `"lab"`. The lab gets a line of JSON, `{"code", "test", "request", "before", "token"}`, and answers with the token and `{"ok": true}`, or `{"ok": false, "why": "..."}`; `whittle guide` has the rest. A lab is someone else's code, so:
+`elixir`, `rust`, `sql`, `typescript` and `react` in whittle-models are these. Its harness checks with `"lab"`. The lab gets a line of JSON, `{"code", "test", "request", "before", "token"}`, and answers with the token and `{"ok": true}`, or `{"ok": false, "why": "..."}`; `whittle guide` has the rest. A lab is someone else's code, so:
 
 - It runs in a sandbox, new each time: no network, nothing to read in your home folder but its own lab and what runs it, nothing to write but a folder of its own that's removed after, 40 seconds and 2 MB of output.
 - `whittle add` shows what it runs, with what, and what it installs, and asks. It's only added from a terminal, never from a script, an agent or an app.
@@ -209,11 +209,13 @@ A chain is a model that's other models, in turn, each about what the one before 
      "steps": [{"model": "curl", "request": "get https://api.github.com/repos/{repo}"},
                {"model": "jq", "request": "stargazers_count and forks_count"}]}
 
-A step's request can use `{request}`, what was asked, `{repo}`, an owner/name said in it, and `{data}`, a line of what the step before gave. A chain has 2 to 6 steps, never names a chain, and passes at most 200 KB from one to the next. It's found by its `route`, like any model, or named with `--model`: Whittle never splits a request into steps itself. Adding one shows its steps, and offers to add the models it uses that aren't. `models/repo-stats` is one.
+A step's request can use `{request}`, what was asked, `{repo}`, an owner/name said in it, and `{data}`, a line of what the step before gave. A chain has 2 to 6 steps, never names a chain, and passes at most 200 KB from one to the next. It's found by its `route`, like any model, or named with `--model`: Whittle never splits a request into steps itself. Adding one shows its steps, and offers to add the models it uses that aren't. `repo-stats` in whittle-models is one.
 
-`whittle search` lists models people have shared, and `whittle add NAME` adds one. They're listed in `docs/index.json`, which the website shows too. Each stays in its author's GitHub repository, and the list pins it to a commit and the SHA-256 of its model.json and of every file in its folder, so what's added is what was listed, whatever changes there later. `mix run --no-start site/pin.exs NAME` lists one from `models/` here, once it's committed. Being listed isn't being trusted: it's checked like any other, and every command it has is shown before it's added.
+`whittle search` lists models people have shared, and `whittle add NAME` adds one. They're in [whittle-models](https://github.com/filipecabaco/whittle-models), whose CI publishes the list, https://filipecabaco.github.io/whittle-models/index.json, which the website shows too. `WHITTLE_INDEX` can point Whittle at another. The list pins each model to a commit and the SHA-256 of its model.json and of every file in its folder, so what's added is what was listed, whatever changes there later. Being listed isn't being trusted: it's checked like any other, and every command it has is shown before it's added.
 
-`whittle publish NAME` shares one of yours. It saves the file for you to read first, then, with `gh` and asking before each step, puts it in your public `whittle-models` repository and opens a pull request to list it.
+To share one with everyone, open a pull request on whittle-models that adds its folder, `models/NAME/`. Its CI runs `whittle models check`, the same checks `whittle add` makes and a few more, and once it's merged, `whittle models pin` lists it, pinned to that commit. `whittle publish NAME` does it another way: it saves the file for you to read first, then, with `gh` and asking before each step, puts it in your own public `whittle-models` repository and opens a pull request to list it from there, in whittle-models' `listed.json`.
+
+A model and the list each have a format, 1 for now: `"format"` in model.json, which is left out while it's 1, and at the top of the list. A Whittle refuses a model or a list in a newer format than it reads, and says to update. Whittle 0.1.4x and before read the list from this repository's `docs/index.json`; it's kept as it was when the models moved, so they still add the models they knew.
 
 ## Keys
 

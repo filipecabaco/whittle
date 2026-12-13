@@ -84,7 +84,7 @@ defmodule Whittle.ChainTest do
 
   test "each step is about what the one before gave, and the tests it comes with pass" do
     {:ok, m} = Models.get("repo-stats")
-    tests = "models/repo-stats/tests.json" |> File.read!() |> JSON.decode!()
+    tests = "test/fixtures/models/repo-stats/tests.json" |> File.read!() |> JSON.decode!()
 
     for [request, want] <- tests do
       assert {:ok, out} = Chain.run(m, request, nil, %{go: web(@repo)}), request
@@ -190,7 +190,7 @@ defmodule Whittle.ChainTest do
   test "adding a chain shows its steps, and offers what it uses, asking first" do
     Whittle.TestEnv.home("chain add", models: [])
 
-    out = capture_io("y\nn\n", fn -> CLI.main(["add", "models/repo-stats/"]) end)
+    out = capture_io("y\nn\n", fn -> CLI.main(["add", "test/fixtures/models/repo-stats/"]) end)
     assert out =~ "1. curl: get https://api.github.com/repos/{repo}"
     assert out =~ "It uses curl, jq, which aren't added."
     assert out =~ "It won't run until they're added: whittle add curl jq"

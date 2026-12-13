@@ -185,7 +185,7 @@ defmodule Whittle.CurlTest do
 
   describe "linear" do
     setup do
-      {:ok, [m]} = Share.fetch(Path.join(File.cwd!(), "models/linear/model.json"))
+      {:ok, [m]} = Share.fetch(Path.join(File.cwd!(), "test/fixtures/models/linear/model.json"))
       {:ok, _} = Share.add(m)
       {:ok, model: m}
     end

@@ -14,7 +14,8 @@ erl_crash.dump
 /.claude/*
 !/.claude/skills/
 
-# Built by site/build.exs, here and in CI. docs/index.json and docs/install.sh are sources.
+# Built by site/build.exs, here and in CI. docs/install.sh is a source. docs/index.json is the
+# list Whittle 0.1.4x and before read, kept as it was when the models moved to whittle-models.
 /docs/index.html
 /docs/style.css
 /docs/app.js

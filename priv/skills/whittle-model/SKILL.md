@@ -58,6 +58,10 @@ Any model or agent can write one. `format.md`, beside this file, says how, and `
 
 If you can't run `whittle`, as in a sandbox, give the person the file and that command.
 
+## Sharing it
+
+Shared models live in https://github.com/filipecabaco/whittle-models, each in `models/NAME/`, and its CI publishes the index `whittle search`, `whittle add` and `whittle setup` read. A model is shared with a pull request there that adds its folder: its CI runs `whittle models check`, which checks every model as `whittle add` would, and a bit more, and once it's merged `whittle models pin` lists it, pinned to that commit and the SHA-256 of every file. Or `whittle publish NAME` keeps it in the person's own `whittle-models` repository and asks for it to be listed. Either is public and can't be taken back, so only ever do it when the person asks, and show them the pull request first. Being listed isn't being trusted: whoever adds it is shown what it runs, and its lab is only ever agreed to in a terminal.
+
 Don't read the missed requests in `whittle retro` to write one unless the person asked you to: those are their own requests. Never put them in a model's examples, as models get shared.
 
 ## Its harness

@@ -14,7 +14,7 @@ defmodule Whittle.ReadsTest do
     for name <- ~w(timezone schedule curl) do
       dir = Path.join(home, "src/#{name}")
       File.mkdir_p!(dir)
-      model = Path.expand("../../models/#{name}/model.json", __DIR__) |> File.read!() |> JSON.decode!()
+      model = Path.expand("../fixtures/models/#{name}/model.json", __DIR__) |> File.read!() |> JSON.decode!()
       reads = Map.put(model["reads"] || @reads, "on", true)
       File.write!(Path.join(dir, "model.json"), JSON.encode!(Map.put(model, "reads", reads)))
       {:ok, [model]} = Share.fetch(dir <> "/")
@@ -74,10 +74,10 @@ defmodule Whittle.ReadsTest do
     end
 
     test "only the clock, the scheduler and curl have a model read for them" do
-      docker = Path.expand("../../models/docker/model.json", __DIR__) |> File.read!() |> JSON.decode!()
+      docker = Path.expand("../fixtures/models/docker/model.json", __DIR__) |> File.read!() |> JSON.decode!()
       assert {:error, why} = Share.check(JSON.encode!(Map.put(docker, "reads", @reads)))
       assert why =~ "only Whittle's clock, jobs or curl"
-      clock = Path.expand("../../models/timezone/model.json", __DIR__) |> File.read!() |> JSON.decode!()
+      clock = Path.expand("../fixtures/models/timezone/model.json", __DIR__) |> File.read!() |> JSON.decode!()
       assert {:ok, %{"reads" => _}} = Share.check(JSON.encode!(Map.put(clock, "reads", @reads)))
       assert {:error, _} = Share.check(JSON.encode!(Map.put(clock, "reads", %{"instructions" => 1, "examples" => []})))
     end

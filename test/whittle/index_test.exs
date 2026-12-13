@@ -1,8 +1,8 @@
 defmodule Whittle.IndexTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
   alias Whittle.{Index, Share}
 
-  @text File.read!("models/linear/model.json")
+  @text File.read!("test/fixtures/models/linear/model.json")
   @commit String.duplicate("a", 40)
 
   defp entry(more \\ %{}),
@@ -14,40 +14,61 @@ defmodule Whittle.IndexTest do
     fn url -> if url == Index.url(), do: {:ok, list(entries)}, else: Map.get(files, url, {:error, "It isn't there: #{url}"}) end
   end
 
-  test "the list it comes with is right, and each is what it says" do
-    {:ok, listed} = Index.parse(File.read!("docs/index.json"))
-    assert listed != []
+  # The list itself is built, pinned and read back from Git by whittle-models' CI: see Whittle.CollectionTest.
+  test "it's read from whittle-models' website, unless WHITTLE_INDEX says somewhere else" do
+    assert Index.url() == "https://filipecabaco.github.io/whittle-models/index.json"
+    Whittle.TestEnv.put(%{"WHITTLE_INDEX" => "https://example.com/mine.json"})
+    assert Index.url() == "https://example.com/mine.json"
+  end
 
-    for e <- listed do
-      {text, 0} = System.cmd("git", ["show", "#{e["commit"]}:#{e["path"]}"])
-      assert Index.sha256(text) == e["sha256"], e["name"]
-      assert {:ok, %{"name" => name} = model} = Share.check(text)
-      assert name == e["name"]
+  test "while the new list isn't there, the one older Whittles read is, unless another was asked for" do
+    old = list([entry(%{"name" => "old-one"})])
 
-      # Every other file in its folder is listed, and is what it says.
-      dir = Path.dirname(e["path"])
-      {tree, 0} = System.cmd("git", ["ls-tree", "-r", "--name-only", e["commit"], dir <> "/"])
-
-      assert Enum.sort(Map.keys(e["files"] || %{})) ==
-               tree
-               |> String.split("\n", trim: true)
-               |> Enum.map(&Path.relative_to(&1, dir))
-               |> Kernel.--(["model.json"])
-               |> Enum.sort()
-
-      files =
-        for {rel, sha} <- e["files"] || %{}, into: %{"model.json" => text} do
-          {got, 0} = System.cmd("git", ["show", "#{e["commit"]}:#{dir}/#{rel}"])
-          assert Index.sha256(got) == sha, "#{name}: #{rel}"
-          {rel, got}
-        end
-
-      assert Whittle.Folder.check(model, files) == :ok
+    get = fn
+      "https://filipecabaco.github.io/whittle-models/index.json" -> {:error, "It isn't there"}
+      "https://raw.githubusercontent.com/filipecabaco/whittle/main/docs/index.json" -> {:ok, old}
     end
+
+    assert {:ok, [%{"name" => "old-one"}]} = Index.all(get)
+
+    Whittle.TestEnv.put(%{"WHITTLE_INDEX" => "https://example.com/mine.json"})
+    assert {:error, _} = Index.all(fn _ -> {:error, "It isn't there"} end)
+  end
+
+  test "a list or a model in a newer format is refused, with what to do" do
+    assert {:ok, [_]} = Index.parse(Index.format(%{"format" => 1, "models" => [entry()]}))
+    assert {:error, why} = Index.parse(Index.format(%{"format" => 2, "models" => [entry()]}))
+    assert why =~ "newer format" and why =~ "install.sh"
+
+    # The list still reads, so it can be searched, but the model isn't added.
+    newer = entry(%{"format" => 2})
+    assert Index.valid?(newer)
+    refute Index.readable?(newer)
+    assert {:error, "linear is written for a newer Whittle (format 2)" <> _} = Index.fetch("linear", getting([newer]))
+
+    assert {:error, "linear is written for a newer Whittle (format 2" <> _} =
+             @text |> JSON.decode!() |> Map.put("format", 2) |> JSON.encode!() |> Share.check()
+
+    assert {:ok, _} = @text |> JSON.decode!() |> Map.put("format", 1) |> JSON.encode!() |> Share.check()
+    assert {:error, _} = @text |> JSON.decode!() |> Map.put("format", "1") |> JSON.encode!() |> Share.check()
+
+    # A first-format model's listing doesn't say so, so older Whittles read it as they always did.
+    refute Map.has_key?(entry(), "format")
+
+    assert Index.entry(~s({"name": "x", "about": "x", "kind": "text", "format": 2}), "a/b", @commit, "model.json", "a")["format"] ==
+             2
+  end
+
+  test "a listing can carry an adapter, kept for later, which this Whittle doesn't use" do
+    e = entry(%{"adapter" => %{"files" => %{"adapters.safetensors" => String.duplicate("a", 64)}}})
+    assert Index.valid?(e)
+    assert {:ok, file, ^e} = Index.fetch("linear", getting([e], %{Index.address(e) => {:ok, @text}}))
+    assert File.read!(file) == @text
+    refute Index.valid?(entry(%{"adapter" => "https://example.com/x"}))
   end
 
   test "a listed folder is added only if every file in it is what was listed" do
-    {:ok, files} = Whittle.Folder.read(Path.expand("models/elixir"))
+    {:ok, files} = Whittle.Folder.read(Path.expand("test/fixtures/models/elixir"))
     extra = Whittle.Folder.extra(files)
     e = Index.entry(files["model.json"], "someone/whittle-models", @commit, "models/elixir/model.json", "someone", extra)
     assert Index.valid?(e)

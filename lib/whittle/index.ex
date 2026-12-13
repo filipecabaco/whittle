@@ -1,55 +1,109 @@
 defmodule Whittle.Index do
   @moduledoc """
-  The list of models people have shared: `docs/index.json` in Whittle's own
-  repository, which its website shows too.
+  The list of models people have shared: `index.json` on the website of
+  `filipecabaco/whittle-models`, which that repository's CI builds and checks
+  with `whittle models pin`. `WHITTLE_INDEX` can say somewhere else.
 
-  Each model stays in its author's own GitHub repository. The list pins it to
-  a commit and the SHA-256 of its file, so what's added is what was listed,
-  whatever changes there later. A model that's a folder has the SHA-256 of
-  every other file in it too, in `files`: its lab, skills and tests. Being
+  The models in that repository's `models/` are pinned to the last commit that
+  changed each. One kept in its author's own GitHub repository is listed in its
+  `listed.json`, which `whittle publish` asks to change. Either way the list pins
+  it to a commit and the SHA-256 of its file, so what's added is what was
+  listed, whatever changes there later. A model that's a folder has the SHA-256
+  of every other file in it too, in `files`: its lab, skills and tests. Being
   listed isn't being trusted: a model's checked like any other, and shown to
   whoever adds it first.
+
+  The list says which `"format"` it's in, as a model can: see `version/0`. A
+  listing can carry an `"adapter"`, kept for adapters shared with a model; this
+  Whittle doesn't use it.
   """
 
-  @upstream "filipecabaco/whittle"
-  @path "docs/index.json"
+  @upstream "filipecabaco/whittle-models"
+  @url "https://filipecabaco.github.io/whittle-models/index.json"
+  # Where Whittle 0.1.4x and before read it, from Whittle's own repository. It's
+  # kept as it was when the models moved, so those still work, and read if the
+  # new one can't be, until it's been published.
+  @legacy "https://raw.githubusercontent.com/filipecabaco/whittle/main/docs/index.json"
+  @path "listed.json"
+  @version 1
   @biggest 500_000
   @biggest_folder 6_000_000
   @most_files 300
 
   def upstream, do: @upstream
+
+  @doc "Where, in the upstream repository, models kept in other repositories are listed."
   def path, do: @path
 
-  @doc "Where the list is. `WHITTLE_INDEX` can say somewhere else."
-  def url, do: System.get_env("WHITTLE_INDEX") || "https://raw.githubusercontent.com/#{@upstream}/main/#{@path}"
+  @doc """
+  The newest format of a list, and of a model, this Whittle reads. A model or
+  list in a newer one is refused, as it could mean what this Whittle can't check.
+  """
+  def version, do: @version
 
-  # What gets an address. Tests have it read this repository's own models/, so nothing goes online.
+  @doc "Where the list is. `WHITTLE_INDEX` can say somewhere else."
+  def url, do: System.get_env("WHITTLE_INDEX") || @url
+
+  def legacy_url, do: @legacy
+
+  @doc "How to get a Whittle that reads newer formats."
+  def update_hint, do: "Update Whittle: curl -fsSL https://filipecabaco.github.io/whittle/install.sh | sh"
+
+  # What gets an address. Tests have it read this repository's own fixtures, so nothing goes online.
   defp getter, do: Application.get_env(:whittle, :index_get, &get/1)
 
   @doc "Every model listed. `get` is given an address and returns `{:ok, text}`."
   def all(get \\ getter()) do
-    with {:ok, text} <- get.(url()), {:ok, list} <- parse(text), do: {:ok, list}
+    with {:ok, text} <- list_text(get), {:ok, list} <- parse(text), do: {:ok, list}
+  end
+
+  # The old list, only while the new one isn't there, and only if no other was asked for.
+  defp list_text(get) do
+    case get.(url()) do
+      {:error, _} = error -> if System.get_env("WHITTLE_INDEX"), do: error, else: with({:error, _} <- get.(@legacy), do: error)
+      ok -> ok
+    end
   end
 
   @doc "The models in a list's text, or why it isn't one."
   def parse(text) do
     case JSON.decode(text) do
-      {:ok, %{"models" => list}} when is_list(list) ->
-        if Enum.all?(list, &valid?/1) and unique?(list),
-          do: {:ok, list},
-          else: {:error, "The list of shared models isn't right."}
+      {:ok, %{"models" => list} = data} when is_list(list) ->
+        cond do
+          not known?(data["format"]) ->
+            {:error,
+             "The list of shared models is in a newer format (#{inspect(data["format"])}) than this Whittle reads. #{update_hint()}"}
+
+          Enum.all?(list, &valid?/1) and unique?(list) ->
+            {:ok, list}
+
+          true ->
+            {:error, "The list of shared models isn't right."}
+        end
 
       _ ->
         {:error, "The list of shared models isn't right."}
     end
   end
 
+  # No format is the first.
+  defp known?(nil), do: true
+  defp known?(n), do: is_integer(n) and n in 1..@version
+
+  @doc "Whether a listing's model is in a format this Whittle reads."
+  def readable?(e), do: known?(e["format"])
+
   defp unique?(list), do: length(Enum.uniq_by(list, & &1["name"])) == length(list)
 
-  @doc "Whether a listing has everything, and nothing that could lead anywhere else."
+  @doc """
+  Whether a listing has everything, and nothing that could lead anywhere else.
+  A model in a newer format is still a listing, so the list can be read, but it isn't added.
+  """
   def valid?(%{} = e) do
-    Map.keys(e) -- ~w(name about kind repo path commit sha256 author files) == [] and
+    Map.keys(e) -- ~w(name about kind repo path commit sha256 author files format adapter) == [] and
       files?(e["files"]) and
+      (e["format"] == nil or (is_integer(e["format"]) and e["format"] >= 1)) and
+      (e["adapter"] == nil or is_map(e["adapter"])) and
       is_binary(e["name"]) and e["name"] =~ ~r/\A[a-z][a-z0-9-]{0,39}\z/ and
       is_binary(e["about"]) and String.length(e["about"]) in 1..200 and
       e["kind"] in ~w(text writer cli tool command chain) and
@@ -92,8 +146,8 @@ defmodule Whittle.Index do
     "https://raw.githubusercontent.com/#{e["repo"]}/#{e["commit"]}/#{if dir == ".", do: rel, else: Path.join(dir, rel)}"
   end
 
-  # A listed model's files, if they're each what was listed.
-  defp download(e, get) do
+  @doc "A listed model's files, if they're each what was listed, by where each is in its folder."
+  def download(e, get \\ getter()) do
     wanted = Map.put(e["files"] || %{}, "model.json", e["sha256"])
 
     Enum.reduce_while(Enum.sort(wanted), {:ok, %{}, 0}, fn {rel, sha}, {:ok, got, size} ->
@@ -116,6 +170,7 @@ defmodule Whittle.Index do
     with {:ok, list} <- all(get),
          %{} = e <-
            Enum.find(list, &(&1["name"] == name)) || {:error, "There's no shared model called #{name}. Try: whittle search"},
+         true <- readable?(e) || {:error, "#{name} is written for a newer Whittle (format #{e["format"]}). #{update_hint()}"},
          {:ok, files} <- download(e, get) do
       dir = Path.join([Whittle.Models.home(), "tmp", "add", name])
       File.rm_rf!(Path.dirname(dir))
@@ -145,6 +200,8 @@ defmodule Whittle.Index do
       "author" => author
     }
     |> then(&if(files == %{}, do: &1, else: Map.put(&1, "files", Map.new(files, fn {rel, t} -> {rel, sha256(t)} end))))
+    # Only a model in a later format says so, so a list of first-format ones reads as it always did.
+    |> then(&if(m["format"] in [nil, 1], do: &1, else: Map.put(&1, "format", m["format"])))
   end
 
   @doc "The list with a listing added, or put in place of its author's last one."
@@ -159,7 +216,7 @@ defmodule Whittle.Index do
 
         _ ->
           list = list |> Enum.reject(&(&1["name"] == e["name"])) |> Kernel.++([e]) |> Enum.sort_by(& &1["name"])
-          {:ok, format(%{"models" => list})}
+          {:ok, format(%{"format" => @version, "models" => list})}
       end
     end
   end

@@ -4,7 +4,7 @@ defmodule Whittle.GlanceTest do
 
   setup do
     Whittle.TestEnv.home("glance")
-    {:ok, [model]} = Share.fetch(Path.join(File.cwd!(), "models/github/model.json"))
+    {:ok, [model]} = Share.fetch(Path.join(File.cwd!(), "test/fixtures/models/github/model.json"))
     Share.add(model)
     :ok
   end

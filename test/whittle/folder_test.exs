@@ -4,7 +4,7 @@ defmodule Whittle.FolderTest do
   import ExUnit.CaptureIO
   alias Whittle.{CLI, Folder, Lab, Models, Share}
 
-  @shared ~w(elixir rust sql typescript react)
+  @shared ~w(elixir rust typescript react)
 
   setup do
     home = Whittle.TestEnv.home("folder")
@@ -15,7 +15,7 @@ defmodule Whittle.FolderTest do
   defp copy(name, home) do
     to = Path.join([home, "given", name])
     File.mkdir_p!(Path.dirname(to))
-    File.cp_r!(Path.expand("models/#{name}"), to)
+    File.cp_r!(Path.expand("test/fixtures/models/#{name}"), to)
     to
   end
 
@@ -28,21 +28,21 @@ defmodule Whittle.FolderTest do
 
   test "the shared code models are whole, and pass every check" do
     for name <- @shared do
-      assert {:ok, [m]} = Share.fetch(Path.expand("models/#{name}")), name
+      assert {:ok, [m]} = Share.fetch(Path.expand("test/fixtures/models/#{name}")), name
       assert m["lab"] && Lab.runs(m["lab"]) in m["needs"]
       assert "lab" in m["harness"]["check"]
-      assert {:ok, files} = Folder.read(Path.expand("models/#{name}"))
+      assert {:ok, files} = Folder.read(Path.expand("test/fixtures/models/#{name}"))
       assert Map.keys(m["files"]) == Map.keys(Folder.extra(files))
       assert Share.summary(m) =~ "It's run in a sandbox"
       refute Share.summary(m) =~ "runs nothing"
     end
 
-    assert {:ok, [m]} = Share.fetch(Path.expand("models/elixir"))
+    assert {:ok, [m]} = Share.fetch(Path.expand("test/fixtures/models/elixir"))
     assert Share.summary(m) =~ "Its own skills: elixir-recipes"
   end
 
   test "whittle verify shows what a lab runs and what it installs" do
-    assert {:ok, said} = CLI.command(["verify", "models/react"])
+    assert {:ok, said} = CLI.command(["verify", "test/fixtures/models/react"])
     assert said =~ "Its lab runs lab/run.mjs on this Mac, with node"
     assert said =~ "npm ci --ignore-scripts"
     assert said =~ "It passes Whittle's checks."
@@ -106,13 +106,13 @@ defmodule Whittle.FolderTest do
   end
 
   test "a model with a lab is only added once someone here has said yes", %{home: home} do
-    {:ok, [m]} = Share.fetch(Path.expand("models/typescript"))
+    {:ok, [m]} = Share.fetch(Path.expand("test/fixtures/models/typescript"))
     assert {:error, why} = Share.add(m)
     assert why =~ "runs code on this Mac"
     refute File.exists?(Path.join([home, "models", "typescript"]))
 
     # Not from a script, an agent or an app, where nobody's there to read it: stdin isn't a terminal in tests.
-    said = capture_io("y\n", fn -> CLI.command(["add", "models/typescript"]) end)
+    said = capture_io("y\n", fn -> CLI.command(["add", "test/fixtures/models/typescript"]) end)
     assert said =~ "Not added: typescript has a lab"
     assert {:error, _} = Models.find("typescript")
   end
@@ -127,13 +127,13 @@ defmodule Whittle.FolderTest do
       {"", 0}
     end
 
-    {:ok, [m]} = Share.fetch(Path.expand("models/typescript"))
+    {:ok, [m]} = Share.fetch(Path.expand("test/fixtures/models/typescript"))
     assert {:ok, _} = Share.add(m, lab: :agreed, run: run, npm: fn _ -> {:ok, "/fake/npm"} end)
     assert_received {:ran, "/fake/npm", args, opts}
     assert ["ci", "--ignore-scripts" | _] = args
     assert {"npm_config_ignore_scripts", "true"} in opts[:env]
     assert opts[:cd] == Path.join([Models.home(), "models", "typescript", "lab"])
-    refute File.exists?(Path.expand("models/typescript/lab/node_modules"))
+    refute File.exists?(Path.expand("test/fixtures/models/typescript/lab/node_modules"))
 
     # What npm installed isn't part of what was agreed to.
     {:ok, m} = Models.find("typescript")
@@ -148,7 +148,7 @@ defmodule Whittle.FolderTest do
     refute_received {:ran, _, _, _}
 
     # So does a file added to it.
-    {:ok, [m]} = Share.fetch(Path.expand("models/typescript"))
+    {:ok, [m]} = Share.fetch(Path.expand("test/fixtures/models/typescript"))
     {:ok, _} = Share.add(m, lab: :agreed, run: run, npm: fn _ -> {:ok, "/fake/npm"} end)
     {:ok, m} = Models.find("typescript")
     assert Share.agreed?(m)
@@ -157,7 +157,7 @@ defmodule Whittle.FolderTest do
   end
 
   test "until node is here, what it uses isn't installed, and whittle check says what to do" do
-    {:ok, [m]} = Share.fetch(Path.expand("models/typescript"))
+    {:ok, [m]} = Share.fetch(Path.expand("test/fixtures/models/typescript"))
 
     assert {:ok, said} =
              Share.add(m, lab: :agreed, run: fn _, _, _ -> flunk("ran") end, npm: fn _ -> {:error, "Its lab needs node."} end)
@@ -178,14 +178,14 @@ defmodule Whittle.FolderTest do
   end
 
   test "whittle share gives its lab, skills and tests too, and they can be added from that", %{home: home} do
-    {:ok, [m]} = Share.fetch(Path.expand("models/elixir"))
+    {:ok, [m]} = Share.fetch(Path.expand("test/fixtures/models/elixir"))
     {:ok, _} = Share.add(m, lab: :agreed)
     File.write!(Path.join([home, "models", "elixir", "tests.json"]), ~s|[["add one", "assert S.up(1) == 2"]]|)
     # Only what's agreed to is shared, so this one's added again.
     {:ok, [m]} = Share.fetch(Path.join([home, "models", "elixir"]))
     {:ok, _} = Share.add(m, lab: :agreed)
 
-    run_exs = File.read!(Path.expand("models/elixir/lab/run.exs"))
+    run_exs = File.read!(Path.expand("test/fixtures/models/elixir/lab/run.exs"))
 
     File.cd!(home, fn ->
       assert {:ok, said} = CLI.command(["share", "elixir"])

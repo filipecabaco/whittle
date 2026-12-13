@@ -109,6 +109,9 @@ defmodule Whittle.CLI do
     whittle guide                 how to build a model safely, and the ways things can look
     whittle guide look NAME       the rules to design by, for any agent
     whittle verify FILE           check a model, or a model's FOLDER/, without adding it
+    whittle models check DIR      check every model in a repository of them, in DIR/models/NAME/, as whittle-models' CI does
+    whittle models pin DIR        and write its index.json, each pinned to the commit that last changed it
+                                  (--repo OWNER/NAME, --out FILE, --online to check those listed from elsewhere too)
     whittle skills                list the skills models can use
     whittle skill add NAME        let models use one of yours (remove NAME to stop)
     whittle retro                 what went wrong: failed checks, and numbered requests no model was right for
@@ -121,7 +124,7 @@ defmodule Whittle.CLI do
     whittle test [NAME]           score a model, or the router: whittle test router
     whittle train NAME            teach the tiny model that reads a request for schedule, timezone or curl,
                                   scored on its tests.json, and switched on only if it passes
-        --from FOLDER/            its model.json and tests.json from here (as models/NAME/), not as added
+        --from FOLDER/            its model.json and tests.json from here (as whittle-models' models/NAME/), not as added
         --write                   write what it's taught from again
         --score                   score what it was taught again, without teaching it, as when checks change
 
@@ -555,7 +558,7 @@ defmodule Whittle.CLI do
         end
 
       _ ->
-        {:error, "Try: whittle train NAME, or whittle train NAME --from models/NAME/"}
+        {:error, "Try: whittle train NAME, or whittle train NAME --from whittle-models/models/NAME/"}
     end
   end
 
@@ -869,11 +872,35 @@ defmodule Whittle.CLI do
 
         found ->
           {:ok,
-           Enum.map_join(found, "\n", &"#{String.pad_trailing(&1["name"], 16)}#{&1["about"]}  (by #{&1["author"]})") <>
+           Enum.map_join(found, "\n", fn e ->
+             newer = if Whittle.Index.readable?(e), do: "", else: "  (needs a newer Whittle)"
+             "#{String.pad_trailing(e["name"], 16)}#{e["about"]}  (by #{e["author"]})#{newer}"
+           end) <>
              "\n\nTo add one: whittle add NAME"}
       end
     end
   end
+
+  # For a repository of models to share, such as whittle-models: what its CI runs.
+  defp run(["models", "check", dir]), do: Whittle.Collection.check(dir)
+
+  defp run(["models", "pin", dir | rest]) do
+    case OptionParser.parse(rest, strict: [repo: :string, out: :string, online: :boolean]) do
+      {opts, [], []} ->
+        with {:ok, text, said} <- Whittle.Collection.pin(dir, opts) do
+          out = opts[:out] || Path.join(dir, "index.json")
+          File.mkdir_p!(Path.dirname(out))
+          File.write!(out, text)
+          {:ok, "#{said} Wrote #{out}."}
+        end
+
+      _ ->
+        {:error, "Try: whittle models pin DIR [--repo OWNER/NAME] [--out FILE] [--online]"}
+    end
+  end
+
+  defp run(["models" | _]),
+    do: {:error, "Try: whittle models check DIR, or whittle models pin DIR, for a repository with models in models/NAME/."}
 
   defp run(["publish", name]) do
     with {:ok, text} <- Share.export(name) do
@@ -1541,12 +1568,15 @@ defmodule Whittle.CLI do
     end
   end
 
-  # A model to train, and its tests: as added, or from a folder like models/NAME/.
+  # A model to train, and its tests: as added, or from a folder like whittle-models/models/NAME/.
   defp trainee(name, nil) do
     with {:ok, kit} <- Models.get(name) do
       case Models.read_json(Path.join(kit["dir"], "tests.json"), []) do
-        [_ | _] = tests -> {:ok, kit, tests}
-        _ -> {:error, "#{name} was added without its tests.json. Try: whittle train #{name} --from models/#{name}/"}
+        [_ | _] = tests ->
+          {:ok, kit, tests}
+
+        _ ->
+          {:error, "#{name} was added without its tests.json. Try: whittle train #{name} --from whittle-models/models/#{name}/"}
       end
     end
   end

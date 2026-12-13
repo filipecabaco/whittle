@@ -330,7 +330,7 @@ defmodule Whittle.ConnectorsTest do
 
   test "the models that use an account name their connector" do
     for name <- ~w(linear github supabase) do
-      m = Path.expand("../../models/#{name}/model.json", __DIR__) |> File.read!() |> JSON.decode!()
+      m = Path.expand("../fixtures/models/#{name}/model.json", __DIR__) |> File.read!() |> JSON.decode!()
       assert Connectors.get(m["connector"]), name
       assert m["key"] == nil, name
       assert Connectors.wrong(m) == nil, name
@@ -351,7 +351,7 @@ defmodule Whittle.ConnectorsTest do
     assert {:ok, %{"access" => "none"}} = Whittle.Share.check(JSON.encode!(model(%{})))
     assert {:error, _} = Whittle.Share.check(JSON.encode!(model(%{"access" => "program"})))
 
-    for file <- Path.wildcard(Path.expand("../../models/*/model.json", __DIR__)),
+    for file <- Path.wildcard(Path.expand("../fixtures/models/*/model.json", __DIR__)),
         m = file |> File.read!() |> JSON.decode!(),
         m["kind"] == "cli" do
       assert m["access"] == Connectors.access(m), m["name"]

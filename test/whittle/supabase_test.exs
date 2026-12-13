@@ -5,7 +5,7 @@ defmodule Whittle.SupabaseTest do
   setup do
     dir = Whittle.TestEnv.home("supabase")
     Repos.add(Path.join(dir, "code"))
-    {:ok, [model]} = Share.fetch(Path.join(File.cwd!(), "models/supabase/model.json"))
+    {:ok, [model]} = Share.fetch(Path.join(File.cwd!(), "test/fixtures/models/supabase/model.json"))
     Share.add(model)
 
     {:ok, dir: dir, model: model}
@@ -170,7 +170,7 @@ defmodule Whittle.SupabaseTest do
 
   test "the right model is asked" do
     for name <- ~w(git github) do
-      {:ok, [m]} = Share.fetch(Path.join(File.cwd!(), "models/#{name}/model.json"))
+      {:ok, [m]} = Share.fetch(Path.join(File.cwd!(), "test/fixtures/models/#{name}/model.json"))
       Share.add(m)
     end
 

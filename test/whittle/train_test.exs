@@ -3,7 +3,7 @@ defmodule Whittle.TrainTest do
   alias Whittle.{Reads, Share}
   alias Whittle.Reads.{Adapter, Data, Score, Train}
 
-  @models Path.expand("../../models", __DIR__)
+  @models Path.expand("../fixtures/models", __DIR__)
 
   setup do
     Whittle.TestEnv.home("train", models: [])

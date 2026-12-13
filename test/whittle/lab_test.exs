@@ -81,7 +81,7 @@ defmodule Whittle.LabRunTest do
 
   setup do
     Whittle.TestEnv.home("lab")
-    {:ok, [m]} = Share.fetch(Path.expand("models/elixir"))
+    {:ok, [m]} = Share.fetch(Path.expand("test/fixtures/models/elixir"))
     {:ok, _} = Share.add(m, lab: :agreed, run: fn _, _, _ -> flunk("it has nothing to install") end)
     {:ok, model} = Models.find("elixir")
     {:ok, model: model}
@@ -165,7 +165,7 @@ defmodule Whittle.LabRustTest do
 
   test "rust: what works, what doesn't, and what it can't reach" do
     Whittle.TestEnv.home("rust-lab")
-    {:ok, [m]} = Share.fetch(Path.expand("models/rust"))
+    {:ok, [m]} = Share.fetch(Path.expand("test/fixtures/models/rust"))
     {:ok, _} = Share.add(m, lab: :agreed)
     {:ok, m} = Models.find("rust")
 

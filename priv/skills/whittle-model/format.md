@@ -18,6 +18,7 @@ One JSON object, and nothing else. This one, which runs commands, is complete:
     }
 
 - `name`: lowercase letters, numbers and dashes. `about`: what it's for, in a few words.
+- `format`: leave it out. It's 1, the only one there is. A Whittle refuses a model in a newer format than it reads, and says to update.
 - `names`: words that can only mean this model. Saying one settles it, so leave out words that other things use. `words`: every word that goes with it.
 - `commands`: each does one thing. `about` is all the small model sees, so make each plainly different from the rest. Few is better: 2 to 8.
 - `examples`: requests as people say them, each with its command's name, or `none` for what it can't do. Three or more for each, and several for `none`. The small model learns from these.
@@ -91,7 +92,7 @@ Its harness must check `json`, which is how what it wrote is tried. It needs not
 
 ## A folder, with a lab
 
-Code is tried by running it, so a model that writes code is a folder that carries what runs it. `models/elixir`, `rust`, `sql`, `typescript` and `react` in Whittle's repository are examples.
+Code is tried by running it, so a model that writes code is a folder that carries what runs it. `elixir`, `rust`, `sql`, `typescript` and `react` in the shared models, https://github.com/filipecabaco/whittle-models, in `models/NAME/`, are examples.
 
     NAME/
       model.json   as above, with "lab" and "needs"

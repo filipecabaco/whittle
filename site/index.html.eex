@@ -133,7 +133,7 @@
       <div class="wrap">
         <div class="head">
           <h2>The starter agents.</h2>
-          <p>Smallest first. They live in the repository's <code>models/</code> and are listed in the index like anyone's. <code>whittle setup</code> offers them, and adds them as <code>whittle add</code> adds any. The harness checks every answer before you see it: JSON must parse, and a command must be on the agent's list.</p>
+          <p>Smallest first. They live in <a href="https://github.com/filipecabaco/whittle-models">whittle-models</a> and are listed in its index like anyone's. <code>whittle setup</code> offers them, and adds them as <code>whittle add</code> adds any. The harness checks every answer before you see it: JSON must parse, and a command must be on the agent's list.</p>
         </div>
         <div class="tally">
           <%= for g <- @groups do %>
@@ -174,7 +174,7 @@
         <ol class="steps">
           <li><h3>Make it</h3><p><code>whittle make "answer questions about our releases"</code> has your large model write one. Or start from what no agent took: <code>whittle retro new NAME 1 2</code>.</p></li>
           <li><h3>Test it</h3><p><code>whittle verify FOLDER/</code> checks it without adding it, and <code>whittle test NAME</code> runs its tests.</p></li>
-          <li><h3>Share it</h3><p><code>whittle publish NAME</code> puts it in your public <code>whittle-models</code> repository with <code>gh</code>, asking before each step, and opens a pull request to list it in the index.</p></li>
+          <li><h3>Share it</h3><p>Open a pull request that adds it to <a href="https://github.com/filipecabaco/whittle-models">whittle-models</a>, whose CI checks it as <code>whittle add</code> would. Or <code>whittle publish NAME</code> puts it in your own public <code>whittle-models</code> repository with <code>gh</code>, asking before each step, and opens a pull request to list it.</p></li>
         </ol>
 
         <div class="asks-grid">
@@ -210,7 +210,7 @@
       <div class="wrap">
         <div class="head">
           <h2>Shared agents.</h2>
-          <p>Everything in the index, starter agents included. <code>whittle search</code> lists them from the terminal.</p>
+          <p>Everything in the index, starter agents included, from <a href="https://filipecabaco.github.io/whittle-models/">whittle-models</a>. <code>whittle search</code> lists them from the terminal.</p>
         </div>
         <div class="search">
           <label class="vh" for="q">Search shared agents</label>

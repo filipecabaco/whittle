@@ -719,9 +719,9 @@ defmodule Whittle.OrchestratorTest do
     refute Orchestrator.on?()
   end
 
-  test "the compound set names only models in models/, each with what it should call" do
+  test "the compound set names only shared models (a copy of whittle-models is in test/fixtures), each with what it should call" do
     %{"requests" => rows} = JSON.decode!(File.read!(Path.join(Whittle.Models.priv(), "orchestrator/compound.json")))
-    ours = "../../models" |> Path.expand(__DIR__) |> File.ls!()
+    ours = "../fixtures/models" |> Path.expand(__DIR__) |> File.ls!()
     assert length(rows) >= 20
 
     for %{"request" => r, "calls" => calls, "large" => large} <- rows do

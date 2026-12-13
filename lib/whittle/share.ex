@@ -177,6 +177,15 @@ defmodule Whittle.Share do
 
   defp valid(m) do
     cond do
+      # First, as a newer format could mean what this Whittle can't check. None is the first.
+      is_integer(m["format"]) and m["format"] > Whittle.Index.version() ->
+        {:error,
+         "#{if is_binary(m["name"]) and m["name"] =~ ~r/\A[a-z][a-z0-9-]{0,39}\z/, do: m["name"], else: "That model"} is written for a newer Whittle (format #{m["format"]}, " <>
+           "and this one reads up to #{Whittle.Index.version()}). #{Whittle.Index.update_hint()}"}
+
+      not (m["format"] == nil or (is_integer(m["format"]) and m["format"] >= 1)) ->
+        {:error, "That model's format should be a number, such as 1."}
+
       not plain?(written(m)) ->
         {:error, "That model has hidden characters in it."}
 

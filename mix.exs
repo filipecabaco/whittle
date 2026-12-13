@@ -9,7 +9,9 @@ defmodule Whittle.MixProject do
       elixir: "~> 1.20",
       start_permanent: Mix.env() == :prod,
       deps: [{:bandit, "~> 1.5"}, {:req, "~> 0.7"}, {:exqlite, "~> 0.44"}],
-      releases: [whittle: [include_executables_for: [:unix]]]
+      releases: [whittle: [include_executables_for: [:unix]]],
+      # The models the tests use, a copy of some of whittle-models, have .exs labs that aren't tests.
+      test_ignore_filters: [&String.starts_with?(&1, "test/fixtures/")]
     ]
   end
 

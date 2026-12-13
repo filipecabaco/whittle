@@ -15,7 +15,7 @@ Developers on Apple-silicon Macs who already use a coding agent (Claude Code, op
 
 ## Product Purpose
 
-Whittle is a harness for local AI. Its agents are models of different sizes (tiny, medium and large), each tuned on the Mac for its own job, and they get better as they're used. It answers what doesn't need a large model with a program, a 0.8B model or a 4B model on the Mac, and hands the rest to a large model that Whittle starts on the Mac when it's wanted. It ships no models: every one is added with `whittle add`, the starter set from the repository's `models/`. Success is a request answered by the smallest thing that gets it right, with nothing leaving the Mac.
+Whittle is a harness for local AI. Its agents are models of different sizes (tiny, medium and large), each tuned on the Mac for its own job, and they get better as they're used. It answers what doesn't need a large model with a program, a 0.8B model or a 4B model on the Mac, and hands the rest to a large model that Whittle starts on the Mac when it's wanted. It ships no models: every one is added with `whittle add`, the starter set from the shared models in whittle-models. Success is a request answered by the smallest thing that gets it right, with nothing leaving the Mac.
 
 ## Positioning
 
@@ -28,7 +28,7 @@ It decides per request which size is enough, says why, and checks every answer i
 - Engines: tiny and medium run on MLX by default, or llama.cpp, splash or any OpenAI-style server on the Mac (`whittle engine`). Large models are added with `whittle large add` on any of those, and there are none until someone adds one. Several can be added; one is loaded at a time, and stays loaded until it's unused for an hour (`whittle engine idle`).
 - Deciding: one decision for every way a request comes in (`lib/whittle/coordinator.ex`). Rules first, then rules learned here, then the medium model says which helper a short request is for, or, once taught and only if it scores as well, Laya (`whittle setup decider`, `whittle decider teach`, taught from requests a local model writes and checks blind, and from what you tell `whittle retro`), or a SystemOne-compatible server you run (`whittle decider systemone`).
 - Settings: `whittle engine`, `whittle large`, `whittle websearch` (DuckDuckGo, or your SearXNG), `whittle folders` (where Git repositories are) and `whittle decider`.
-- Sharing: a public index in `docs/index.json`; `whittle search`, `whittle add`, `whittle publish`. A model that writes code is a folder with its own lab, which tries what it writes in a sandbox, its own skills and tests. Adding one asks first, in a terminal.
+- Sharing: the shared models are in https://github.com/filipecabaco/whittle-models, whose CI publishes the index at https://filipecabaco.github.io/whittle-models/index.json; `whittle search`, `whittle add`, `whittle publish`, and `whittle models check` and `pin` for that repository's CI. A model that writes code is a folder with its own lab, which tries what it writes in a sandbox, its own skills and tests. Adding one asks first, in a terminal.
 - Looking back: `whittle retro`, which also lists the requests no model took, to teach a model, start a new one, or forget.
 
 ## Capabilities and Constraints
@@ -49,8 +49,8 @@ It decides per request which size is enough, says why, and checks every answer i
 
 ## Evidence on Hand
 
-- The starter set: `models/*/model.json`, shared like any other model and offered by `whittle setup`, shown by `whittle list` once added (`lib/whittle/decide.ex`). Whittle has no models of its own.
-- Shared models: `docs/index.json`.
+- The starter set: `models/*/model.json` in whittle-models, shared like any other model and offered by `whittle setup`, shown by `whittle list` once added (`lib/whittle/decide.ex`). Whittle has no models of its own.
+- Shared models: whittle-models' index, https://filipecabaco.github.io/whittle-models/index.json.
 - Measured numbers in README.md (the site shows no figures, only real commands and output): routing (15 of 20 right, 1 wrong, 18 of 20 left alone), the ladder experiment (tiny got 16, 8 and 9 right against medium's 20, 14 and 14).
 - Real command output, captured on 2026-12-11 from this repository: `whittle run --why` and `whittle run` for timezone, to-json, triage and plain.
 - No testimonials, users, customers, download counts or benchmarks beyond the above. Don't invent any.

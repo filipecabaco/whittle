@@ -1,15 +1,17 @@
-# Builds the website into docs/, from the starter set in models/ and the index
-# of shared ones. Run from the repository: mix run --no-start site/build.exs
+# Builds the website into docs/, from the index of shared models, which
+# filipecabaco/whittle-models publishes. Run from the repository:
+# mix run --no-start site/build.exs. It goes online for the index.
 #
-# Whittle has no models of its own. The starter set is added from this
-# repository's models/, as `whittle add models/NAME/` would, into a folder of
-# the build's own, so nobody's own models end up on it.
+# Whittle has no models of its own. The starter set is added from the index,
+# as `whittle setup` adds it, into a folder of the build's own, so nobody's own
+# models end up on it.
+for app <- [:req], do: {:ok, _} = Application.ensure_all_started(app)
 home = Path.join(System.tmp_dir!(), "whittle_site_#{System.unique_integer([:positive])}")
 File.mkdir_p!(home)
 System.put_env("WHITTLE_HOME", home)
 
 for name <- Whittle.Setup.starter() do
-  {:ok, [model]} = Whittle.Share.fetch("models/#{name}/")
+  {:ok, [model]} = Whittle.Share.fetch(name)
   {:ok, _} = Whittle.Share.add(model, lab: :agreed)
 end
 
@@ -80,7 +82,7 @@ examples = [
 ]
 
 groups = Whittle.Decide.all()
-{:ok, shared} = Whittle.Index.parse(File.read!("docs/index.json"))
+{:ok, shared} = Whittle.Index.all()
 count = groups |> Enum.flat_map(& &1.models) |> length()
 
 html =

@@ -92,8 +92,9 @@ const valid = (e) =>
   /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(e.author);
 
 if (gallery && q) {
-  // The page has the list it was built with. A newer one replaces it, if there is one.
-  fetch("index.json", { cache: "no-store" })
+  // The page has the list it was built with. A newer one replaces it, if there is one. It's
+  // whittle-models' own, on the same site, so nothing comes from anywhere else.
+  fetch("/whittle-models/index.json", { cache: "no-store" })
     .then((r) => (r.ok ? r.json() : null))
     .then((data) => {
       const list = data && Array.isArray(data.models) ? data.models.filter(valid) : null;

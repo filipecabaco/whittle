@@ -10,7 +10,7 @@ defmodule Whittle.ShareTest do
         Map.merge(%{name: "theirs", kind: "cli", about: "x", examples: [], commands: [%{name: "go", about: "x", run: run}]}, more)
       )
 
-  defp model_file(name), do: Path.join([File.cwd!(), "models", name, "model.json"])
+  defp model_file(name), do: Path.join([File.cwd!(), "test/fixtures/models", name, "model.json"])
 
   test "git and github can be added, and work only once agreed to" do
     for name <- ["git", "github"] do
@@ -116,9 +116,9 @@ defmodule Whittle.ShareTest do
     assert Share.summary(m) =~ "Whittle's own clock"
   end
 
-  test "every model in models/ passes, as anyone's would, and the starter set is there" do
-    for dir <- Path.wildcard("models/*"), do: assert({_, {:ok, [_]}} = {dir, Share.fetch(dir <> "/")})
-    assert Whittle.Setup.starter() -- Enum.map(Path.wildcard("models/*"), &Path.basename/1) == []
+  test "every model in the fixtures passes, as anyone's would, and the starter set is there" do
+    for dir <- Path.wildcard("test/fixtures/models/*"), do: assert({_, {:ok, [_]}} = {dir, Share.fetch(dir <> "/")})
+    assert Whittle.Setup.starter() -- Enum.map(Path.wildcard("test/fixtures/models/*"), &Path.basename/1) == []
   end
 
   test "odd options aren't taken for looking" do

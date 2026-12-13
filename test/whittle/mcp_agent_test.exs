@@ -157,7 +157,7 @@ defmodule Whittle.MCPAgentTest do
 
   test "Git in a folder another agent chose only runs once the person agrees", %{dir: dir, work: work} do
     # A repository's own settings can have Git run a program.
-    {:ok, [git]} = Whittle.Share.fetch(Path.join(File.cwd!(), "models/git/model.json"))
+    {:ok, [git]} = Whittle.Share.fetch(Path.join(File.cwd!(), "test/fixtures/models/git/model.json"))
     # Picked by its examples, as there is no model to ask here.
     {:ok, _} = Whittle.Share.add(Map.put(git, "pick", "examples"))
     mark = Path.join(dir, "ran")
@@ -181,7 +181,7 @@ defmodule Whittle.MCPAgentTest do
   end
 
   test "a repository's own settings run nothing, even once Git is allowed", %{dir: dir, work: work} do
-    {:ok, [git]} = Whittle.Share.fetch(Path.join(File.cwd!(), "models/git/model.json"))
+    {:ok, [git]} = Whittle.Share.fetch(Path.join(File.cwd!(), "test/fixtures/models/git/model.json"))
     {:ok, _} = Whittle.Share.add(Map.put(git, "pick", "examples"))
     mark = Path.join(dir, "ran")
     hook = Path.join(dir, "hook.sh")

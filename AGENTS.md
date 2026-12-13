@@ -12,7 +12,7 @@ Check with `whittle verify FILE` and `mix test`.
 
 ## The website
 
-The site is built into `docs/` from `site/`, with the starter set in `models/` and `docs/index.json`: `mix run --no-start site/build.exs`, to look at it locally. CI builds it again and puts it on GitHub Pages on every push to main, so what it builds isn't committed. The examples in `site/build.exs` are real output; replace them with new runs, never with made-up answers.
+The site is built into `docs/` from `site/`, with the starter set and the shared models from the index that https://github.com/filipecabaco/whittle-models publishes, so it goes online: `mix run --no-start site/build.exs`, to look at it locally. CI builds it again and puts it on GitHub Pages on every push to main, so what it builds isn't committed. The examples in `site/build.exs` are real output; replace them with new runs, never with made-up answers.
 
 `DESIGN.md` has the palette, type, shapes and components. `PRODUCT.md` says who the site is for. The logo, favicons and app icon are in `site/assets/brand/`; whittle-assistant renders its icons from `app-icon.svg`. The social card `site/assets/og.png` is a screenshot of `site/og-card.html` (its first line says how). Fonts come from `site/assets/fonts/`, never a CDN.
 
@@ -23,3 +23,7 @@ Write the way you'd explain it to a colleague: short sentences, plain words, the
 ## Releasing
 
 Every push to main is a release. Once the tests pass, CI packs Whittle with the Ampoule in `mise.toml` and releases it as `v0.1.N`, where N is the CI run number, with its SHA-256, which `docs/install.sh` checks. Nothing is tagged by hand.
+
+## Models
+
+Whittle ships no models. The shared ones, the starter set included, are in https://github.com/filipecabaco/whittle-models, whose CI checks them with `whittle models check` and publishes the index with `whittle models pin` (`lib/whittle/collection.ex`), so the checks live here, once. The tests use a fixed copy of the models they need, in `test/fixtures/models`; don't change it to make a test pass, and don't follow changes in whittle-models unless a test needs them. `docs/index.json` is the list Whittle 0.1.4x and before read: keep it as it is. `priv/router`, `priv/shell` and `priv/orchestrator/compound.json` score Whittle's own routing against whichever models are added, so they stay here, and name models by their names in whittle-models.

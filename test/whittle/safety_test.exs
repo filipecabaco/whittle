@@ -1,10 +1,11 @@
 defmodule Whittle.SafetyTest do
   # What every model must keep to, whoever or whatever wrote it. If one of these
-  # fails, change the model and not the test. See priv/skills/whittle-model.
+  # fails, change the model and not the test. See priv/skills/whittle-model. The
+  # shared models themselves are checked by `whittle models check`, in whittle-models' CI.
   use ExUnit.Case, async: true
   alias Whittle.{Models, Share}
 
-  @files Path.wildcard("models/*/model.json")
+  @files Path.wildcard("test/fixtures/models/*/model.json")
   defp made_up(start), do: start <> String.duplicate("a1B2", 9)
 
   defp model(more),
