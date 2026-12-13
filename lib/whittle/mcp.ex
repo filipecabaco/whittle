@@ -32,6 +32,9 @@ defmodule Whittle.MCP do
     ACP.listen()
     # Small models share the Runner's model process, so one needn't load again each time.
     Runner.started()
+    # An agent that starts this may use Whittle's address for its model too
+    # (whittle attach), so that's started alongside, if there's a large model to serve.
+    if Whittle.Teacher.all() != %{} and System.get_env("WHITTLE_NO_SERVE") != "1", do: spawn(fn -> Whittle.Service.ensure() end)
     loop()
   end
 
