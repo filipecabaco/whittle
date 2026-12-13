@@ -40,96 +40,10 @@ defmodule Whittle.Service do
   def start do
     # Made before anyone needs it.
     key()
-    used()
 
     with {:ok, _} <- Whittle.Runner.start_link(),
          {:ok, _} <- Bandit.start_link(plug: __MODULE__, port: @port, ip: :loopback, startup_log: false),
          do: :ok
-  end
-
-  @doc """
-  Makes sure a Whittle is serving, starting `whittle serve --auto` on its own
-  if none is, and waits up to `wait` ms for it. Agents that use Whittle's
-  address call this as they start (`whittle mcp`, and pi's `whittle serve
-  --key`), so nobody has to keep it running. `:ok` or `{:error, why}`.
-  """
-  def ensure(wait \\ 15_000) do
-    cond do
-      serving?() ->
-        :ok
-
-      true ->
-        log = Path.join(Whittle.Models.private_dir!(Path.join(Whittle.Models.home(), "servers")), "serve.log")
-
-        case System.cmd(Path.join(Whittle.Models.priv(), "serve_up.sh"), [log], stderr_to_stdout: true) do
-          {_, 0} -> up_within(wait)
-          {out, _} -> {:error, String.trim(out)}
-        end
-    end
-  end
-
-  defp up_within(wait) when wait <= 0,
-    do: {:error, "Whittle didn't start serving. What it said is in ~/.whittle/servers/serve.log"}
-
-  defp up_within(wait) do
-    if serving?() do
-      :ok
-    else
-      Process.sleep(250)
-      up_within(wait - 250)
-    end
-  end
-
-  @doc "Stops the Whittle serving at its address, if it's yours. Says what was done."
-  def stop do
-    with {out, 0} <- System.cmd("/usr/sbin/lsof", ["-nP", "-t", "-iTCP:#{@port}", "-sTCP:LISTEN"], stderr_to_stdout: true),
-         [pid | _] <- String.split(out),
-         {said, 0} <- System.cmd("/bin/ps", ["-o", "pid=,uid=,command=", "-p", "#{pid},#{System.pid()}"]),
-         seen =
-           Map.new(
-             for(
-               l <- String.split(said, "\n", trim: true),
-               do: l |> String.split(" ", trim: true, parts: 3) |> then(fn [p, u, c] -> {p, {u, c}} end)
-             )
-           ),
-         {uid, command} <- seen[pid],
-         {^uid, _} <- seen[System.pid()],
-         true <- command =~ ~r/whittle\S* serve\b/ do
-      System.cmd("/bin/kill", [pid])
-      {:ok, "Stopped serving. It starts again when an agent needs it."}
-    else
-      _ -> {:ok, "Whittle isn't serving."}
-    end
-  end
-
-  @doc """
-  For `whittle serve --auto`: stops this Whittle once nobody's asked it
-  anything for as long as a model server stays loaded (`Engine.idle/0`).
-  """
-  def stop_when_unused(check_every \\ 60_000) do
-    spawn(fn -> watch(check_every) end)
-    :ok
-  end
-
-  defp watch(every) do
-    Process.sleep(every)
-
-    if System.monotonic_time(:second) - :atomics.get(:persistent_term.get({__MODULE__, :used}), 1) >= Whittle.Engine.idle() * 60 do
-      System.halt(0)
-    else
-      watch(every)
-    end
-  end
-
-  # When it was last asked, kept where every request can set it cheaply.
-  defp used do
-    ref =
-      case :persistent_term.get({__MODULE__, :used}, nil) do
-        nil -> tap(:atomics.new(1, signed: true), &:persistent_term.put({__MODULE__, :used}, &1))
-        ref -> ref
-      end
-
-    :atomics.put(ref, 1, System.monotonic_time(:second))
   end
 
   @doc "Whether a Whittle is serving at its address, and takes this key."
@@ -186,7 +100,6 @@ defmodule Whittle.Service do
         json(conn, 403, %{error: "Not allowed."})
 
       mine?(given(conn)) ->
-        used()
         route(conn, conn.method, conn.path_info)
 
       true ->

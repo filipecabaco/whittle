@@ -216,18 +216,7 @@ defmodule Whittle.CLI do
   defp run(["show", name]), do: with({:ok, m} <- Models.find(name), do: {:ok, shown(m)})
   defp run(["show" | _]), do: {:error, "Say which model, such as: whittle show NAME. To see them all: whittle list"}
 
-  defp run(["serve"]), do: serve(false)
-  defp run(["serve", "--auto"]), do: serve(true)
-
-  # For pi, which runs this for the key as it starts: it makes sure Whittle's serving first.
-  defp run(["serve", "--key"]) do
-    case Service.ensure() do
-      :ok -> {:ok, Service.key()}
-      error -> error
-    end
-  end
-
-  defp run(["serve", "stop"]), do: Service.stop()
+  defp run(["serve"]), do: serve()
 
   defp run(["connect", site]), do: connect(site, [])
   defp run(["connect", site, "key"]), do: connect(site, key: true)
@@ -446,7 +435,7 @@ defmodule Whittle.CLI do
     case OptionParser.parse(rest, strict: [count: :integer]) do
       {opts, names, []} ->
         with {:ok, name} <- one_name(names), :ok <- safe(), :ok <- Teacher.ready(), :ok <- start_test_server() do
-          IO.puts("Press Ctrl-C to stop; everything written is saved.")
+          IO.puts("Press Ctrl-C twice to stop; everything written is saved.")
           Practice.write(name, opts[:count] || 500, &say/1)
         end
 
@@ -668,12 +657,12 @@ defmodule Whittle.CLI do
   defp run(["decider", "rules", "remove", name]), do: Rules.clear(name)
 
   defp run(["decider", "teach"]) do
-    IO.puts("Press Ctrl-C to stop; nothing changes until it's scored.")
+    IO.puts("Press Ctrl-C twice to stop; nothing changes until it's scored.")
     Decider.teach(say: &IO.puts/1)
   end
 
   defp run(["decider", "score"]) do
-    IO.puts("Press Ctrl-C to stop; nothing changes until it's scored.")
+    IO.puts("Press Ctrl-C twice to stop; nothing changes until it's scored.")
     Decider.rescore(say: &IO.puts/1)
   end
 
@@ -1036,17 +1025,12 @@ defmodule Whittle.CLI do
     end
   end
 
-  defp serve(auto) do
+  defp serve do
     case Service.start() do
       :ok ->
-        if auto do
-          Service.stop_when_unused()
-          IO.puts("Serving at http://127.0.0.1:#{Service.port()}, until it's unused for #{Whittle.Engine.idle()} minutes.")
-        else
-          IO.puts(
-            "Serving #{Models.all() |> Enum.map_join(", ", & &1["name"])} at http://127.0.0.1:#{Service.port()}. Press Ctrl-C to stop."
-          )
-        end
+        IO.puts(
+          "Serving #{Models.all() |> Enum.map_join(", ", & &1["name"])} at http://127.0.0.1:#{Service.port()}. Press Ctrl-C twice to stop."
+        )
 
         Process.sleep(:infinity)
 

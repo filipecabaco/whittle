@@ -9,7 +9,7 @@ defmodule Whittle.Attach do
   file is copied next to it first. `remove: true` takes out what this put in.
 
   The key isn't written into their files: opencode reads it from
-  `~/.whittle/serve-key` with `{file:...}`, and pi from `whittle serve --key`, which starts Whittle serving first.
+  `~/.whittle/serve-key` with `{file:...}`, and pi with `!cat ...` as it asks.
 
   Where they keep their settings: opencode in `$XDG_CONFIG_HOME/opencode`
   (`~/.config/opencode`), pi in `$PI_CODING_AGENT_DIR` (`~/.pi/agent`).
@@ -108,20 +108,12 @@ defmodule Whittle.Attach do
 
     mcp = obj([{"type", "local"}, {"command", [program, "mcp"]}, {"enabled", true}])
     dir = dir("opencode")
-    jsonc = Path.join(dir, "opencode.jsonc")
 
-    # opencode reads opencode.jsonc too: that's the one changed when it's there
-    # and plain JSON. One with comments is left as it is, opencode.json changed
-    # instead, and the model it picks left alone.
-    {file, model} =
-      case read(jsonc) do
-        {:ok, nil} -> {Path.join(dir, "opencode.json"), [{:default, ["model"], "whittle/whittle"}]}
-        {:ok, _} -> {jsonc, [{:default, ["model"], "whittle/whittle"}]}
-        _ -> {Path.join(dir, "opencode.json"), []}
-      end
+    # A model picked in opencode.jsonc, which can't be read without its comments, is left as it is.
+    model = if File.exists?(Path.join(dir, "opencode.jsonc")), do: [], else: [{:default, ["model"], "whittle/whittle"}]
 
     [
-      {file,
+      {Path.join(dir, "opencode.json"),
        [
          {:default, ["$schema"], "https://opencode.ai/config.json"},
          {:put, ["provider", "whittle"], provider},
@@ -138,8 +130,7 @@ defmodule Whittle.Attach do
         {"name", "Whittle"},
         {"baseUrl", url()},
         {"api", "openai-completions"},
-        # pi runs this as it starts: it makes sure Whittle's serving, then gives the key.
-        {"apiKey", "!" <> quoted(program) <> " serve --key"},
+        {"apiKey", "!cat " <> quoted(key_file())},
         {"compat", obj([{"supportsDeveloperRole", false}, {"supportsReasoningEffort", false}, {"maxTokensField", "max_tokens"}])},
         {"models", models}
       ])
@@ -231,9 +222,11 @@ defmodule Whittle.Attach do
     copies =
       for %{path: path, old: old, new: new} <- changes do
         copy = if old != nil, do: "#{path}.whittle-backup-#{stamp}"
+        mode = if copy, do: File.stat!(path).mode
 
-        if copy, do: settings!(["copy", path, copy])
-        settings!(["write", path, encode(new) <> "\n"])
+        if copy, do: File.cp!(path, copy)
+        Models.write(path, encode(new) <> "\n")
+        if mode, do: File.chmod!(path, Bitwise.band(mode, 0o777))
         copy
       end
 
@@ -254,8 +247,8 @@ defmodule Whittle.Attach do
     pick = if harness == "opencode", do: "opencode -m whittle/whittle", else: "pi --provider whittle --model whittle"
 
     """
-    #{harness} reaches the large models through Whittle's address, which starts on its own as #{harness} does,
-    and stops once it's unused for #{Whittle.Engine.idle()} minutes. The large model loads on the first request.
+    #{harness} reaches the large models through whittle serve, so keep it running in a terminal: whittle serve
+    (whittle check says whether it is). Whittle starts the large model on the first request and keeps it loaded.
     To pick it: #{pick}. After adding or removing a large model, run this again so #{harness} lists it.
     To undo: whittle attach #{harness} --remove\
     """
@@ -268,7 +261,7 @@ defmodule Whittle.Attach do
 
   @doc false
   def read(path) do
-    case settings(["read", path]) do
+    case File.read(path) do
       {:ok, text} ->
         case decode(text) do
           {:ok, {:obj, _} = json} -> {:ok, json}
@@ -279,24 +272,7 @@ defmodule Whittle.Attach do
         {:ok, nil}
 
       {:error, why} ->
-        {:error, "Couldn't read #{path}: #{why}"}
-    end
-  end
-
-  # Their files are read and written through priv/settings.sh: packed, Whittle
-  # can't see their folders itself, and what it runs can.
-  defp settings(args) do
-    case System.cmd(Path.join(Models.priv(), "settings.sh"), args, stderr_to_stdout: true) do
-      {out, 0} -> {:ok, out}
-      {_, 3} -> {:error, :enoent}
-      {out, _} -> {:error, String.trim(out)}
-    end
-  end
-
-  defp settings!(args) do
-    case settings(args) do
-      {:ok, _} -> :ok
-      {:error, why} -> raise "Couldn't change #{Enum.at(args, 1)}: #{inspect(why)}"
+        {:error, "Couldn't read #{path}: #{:file.format_error(why)}"}
     end
   end
 

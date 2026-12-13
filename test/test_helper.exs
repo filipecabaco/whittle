@@ -123,5 +123,3 @@ Application.put_env(:whittle, :index_get, Whittle.TestEnv.index())
 Whittle.TestEnv.models()
 
 ExUnit.start()
-# Nor starts Whittle serving on its own.
-System.put_env("WHITTLE_NO_SERVE", "1")

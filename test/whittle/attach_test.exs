@@ -38,7 +38,7 @@ defmodule Whittle.AttachTest do
     )
 
     assert {:ok, said} = Attach.run("opencode", ask: &yes/1, program: "/bin/whittle")
-    assert said =~ "starts on its own"
+    assert said =~ "whittle serve"
 
     json = JSON.decode!(File.read!(opencode()))
     assert json["theme"] == "dark"
@@ -77,27 +77,6 @@ defmodule Whittle.AttachTest do
     assert {:ok, "opencode has nothing of Whittle's to remove."} = Attach.run("opencode", ask: &yes/1, remove: true)
   end
 
-  test "changes opencode.jsonc when that's the one there, keeping its mode, and leaves one with comments alone" do
-    jsonc = Path.join(Path.dirname(opencode()), "opencode.jsonc")
-    File.mkdir_p!(Path.dirname(jsonc))
-    File.write!(jsonc, ~s({"mcp": {"fs": {"type": "local", "command": ["fs"]}}}))
-    File.chmod!(jsonc, 0o600)
-
-    assert {:ok, _} = Attach.run("opencode", yes: true)
-    json = JSON.decode!(File.read!(jsonc))
-    assert json["mcp"]["fs"]["command"] == ["fs"]
-    assert json["provider"]["whittle"]["name"] == "Whittle"
-    assert Bitwise.band(File.stat!(jsonc).mode, 0o777) == 0o600
-    refute File.exists?(opencode())
-
-    File.write!(jsonc, "// mine\n{\"theme\": \"dark\"}")
-    assert {:ok, _} = Attach.run("opencode", yes: true)
-    assert File.read!(jsonc) == "// mine\n{\"theme\": \"dark\"}"
-    json = JSON.decode!(File.read!(opencode()))
-    assert json["provider"]["whittle"]["name"] == "Whittle"
-    refute Map.has_key?(json, "model")
-  end
-
   test "picks Whittle as opencode's model when none is, and takes it back out" do
     assert {:ok, _} = Attach.run("opencode", yes: true)
     json = JSON.decode!(File.read!(opencode()))
@@ -121,7 +100,7 @@ defmodule Whittle.AttachTest do
     provider = JSON.decode!(File.read!(pi("models.json")))["providers"]["whittle"]
     assert provider["baseUrl"] == "http://127.0.0.1:4748/v1"
     assert provider["api"] == "openai-completions"
-    assert provider["apiKey"] == "!'/bin/whittle' serve --key"
+    assert provider["apiKey"] == "!cat '#{Path.join(Whittle.Models.home(), "serve-key")}'"
     assert for(m <- provider["models"], do: m["id"]) == ["whittle", "qwen"]
 
     mcp = JSON.decode!(File.read!(pi("mcp.json")))["mcpServers"]
