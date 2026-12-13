@@ -1,6 +1,21 @@
 defmodule Whittle.ACP.Answer do
   @moduledoc "Works out the answer to one message from an editor or app."
-  alias Whittle.{ACP, ACP.Tools, Capabilities, Connect, Coordinator, Engine.Lease, Jq, Kit, Models, Runner, Screen, Teacher}
+  alias Whittle.{
+    ACP,
+    ACP.Tools,
+    Capabilities,
+    Connect,
+    Coordinator,
+    Engine.Lease,
+    Jq,
+    Kit,
+    Models,
+    Orchestrator,
+    Runner,
+    Screen,
+    Teacher
+  }
+
   alias Whittle.Coordinator.Trail
 
   @most 50
@@ -199,6 +214,9 @@ defmodule Whittle.ACP.Answer do
         d = work[:decision] || Coordinator.decide(words, entry: :acp, data: json && elem(json, 1))
 
         cond do
+          !json and Orchestrator.takes?(d) ->
+            orchestrate(words, files, work, main)
+
           Enum.any?(Kit.all(), &(&1["name"] == d.model)) ->
             words |> Kit.plan(model: d.model) |> planned(words, files, d, work, main)
 
@@ -227,19 +245,67 @@ defmodule Whittle.ACP.Answer do
     end
   end
 
+  # Not sure which model, so the medium model asks the specialists that fit (see
+  # `Whittle.Orchestrator`). It answers from what was checked, or the large
+  # model's told what was found. Each step shows as a tool call.
+  defp orchestrate(words, files, work, main) do
+    coordinator = work[:coordinator] || []
+
+    ctx =
+      [task: work[:task], entry: :acp, data: data(files), coordinator: coordinator, on_step: &step(main, &1)] ++
+        (coordinator[:orchestrator] || [])
+
+    case Orchestrator.run(words, ctx) do
+      %{kind: :answer, text: text} -> say(main, plain(text))
+      o -> escalate(work, o.why, main, Orchestrator.note(o))
+    end
+  end
+
+  defp step(main, s) do
+    id = "orchestrator-" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)
+    title = "Orchestrator: " <> Orchestrator.title(s)
+
+    tool = %{
+      sessionUpdate: "tool_call",
+      toolCallId: id,
+      title: title,
+      kind: "think",
+      status: "in_progress",
+      rawInput: s.args || %{}
+    }
+
+    send(main, {:update, self(), tool})
+
+    how = %{
+      model: s.model || "orchestrator",
+      size: Trail.size(s[:size] || "medium"),
+      source: "orchestrator",
+      verified: s.outcome == :passed,
+      ms: s.ms,
+      step: s.n
+    }
+
+    status = if s.outcome == :error, do: "failed", else: "completed"
+    done = %{sessionUpdate: "tool_call_update", toolCallId: id, status: status, rawOutput: %{whittle: how}}
+    send(main, {:update, self(), if(s.said, do: Map.put(done, :content, content(s.said)), else: done)})
+  end
+
   defp small_failed(work, words, model, why, main) do
     Trail.note(work[:task], %{request: words, model: model, size: nil, outcome: :error, why: why})
     escalate(work, why, main)
   end
 
-  # To the session's large model, told what was tried. Without one, what went wrong is said.
-  defp escalate(%{escalate: {large, big}} = work, why, main) do
+  # To the session's large model, told what was tried, and any facts found. Without one, what went wrong is said.
+  defp escalate(work, why, main, facts \\ nil)
+
+  defp escalate(%{escalate: {large, big}} = work, why, main, facts) do
     tried = Coordinator.summary(work[:task])
     note = "Whittle's small models couldn't answer this, so it's yours. Tried: #{if tried == "", do: why, else: tried}"
-    large.(%{big | system: Enum.join(List.wrap(big.system) ++ [note], "\n\n")} |> Map.put(:task, work[:task]), main)
+    system = Enum.join(List.wrap(big.system) ++ [note] ++ List.wrap(facts), "\n\n")
+    large.(%{big | system: system} |> Map.put(:task, work[:task]), main)
   end
 
-  defp escalate(_, why, main), do: say(main, plain(why))
+  defp escalate(_, why, main, facts), do: say(main, plain(Enum.join([why | List.wrap(facts)], "\n\n")))
 
   defp json?({_, text}), do: match?({:ok, x} when is_list(x) or is_map(x), JSON.decode(text))
 

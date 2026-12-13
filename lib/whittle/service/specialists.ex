@@ -21,11 +21,18 @@ defmodule Whittle.Service.Specialists do
   Then `Whittle.Coordinator.answer/2` is asked, and its answer is given only if
   it was checked, and nothing was left for the person to agree to. Anything
   else goes to the large model, as it would have.
+
+  With the orchestrator on (`whittle orchestrator on`), a first message the
+  decision isn't sure of goes to `Whittle.Orchestrator` instead. What its
+  specialists found is added to the large model's system prompt. Its own
+  answer is given only if every fact was checked and the message is short.
   """
-  alias Whittle.{Coordinator, Decide, Models}
+  alias Whittle.{Coordinator, Decide, Models, Orchestrator}
   alias Whittle.Coordinator.Result
 
   @sure [:rule, :learned, :laya, :sort]
+  # The most of a first message the orchestrator looks into.
+  @most_looked 4000
 
   @doc "Whether a small model may answer first, as the person said with `whittle serve specialists on`."
   def on?, do: Models.read_json(settings(), %{})["specialists"] != false
@@ -48,28 +55,81 @@ defmodule Whittle.Service.Specialists do
   defp settings, do: Path.join(Models.home(), "serve.json")
 
   @doc """
-  A checked answer to `asked`, an OpenAI chat request, as `{:ok, model, text}`,
-  or `:pass` for the large model to answer it. `opts` takes `:decide` and
-  `:answer`, in place of those in `Whittle.Coordinator`, for tests.
+  A checked answer to `asked`, an OpenAI chat request, as `{:ok, model, text}`;
+  `{:facts, note}`, what the orchestrator found, for the large model's system
+  prompt; or `:pass` for the large model to answer it as it is. `opts` takes
+  `:decide` and `:answer`, in place of those in `Whittle.Coordinator`, and
+  `:orchestrator`, options for `Whittle.Orchestrator.run/2`, for tests.
   """
   def answer(asked, opts \\ []) do
-    decide = opts[:decide] || (&Coordinator.decide/2)
+    if Orchestrator.on?(), do: orchestrated(asked, opts), else: specialist(asked, opts)
+  rescue
+    _ -> :pass
+  catch
+    :exit, _ -> :pass
+  end
+
+  # `decided`, if it was already, isn't decided again.
+  defp specialist(asked, opts, decided \\ nil) do
+    decide = fn request -> decided || (opts[:decide] || (&Coordinator.decide/2)).(request, entry: :serve) end
     answer = opts[:answer] || (&Coordinator.answer/2)
 
     with true <- on?() and askable?(asked),
          request when is_binary(request) <- last_said(asked["messages"]),
          false <- request == "" or Decide.too_long?(request),
-         %{model: name, source: source} = d when is_binary(name) and source in @sure <- decide.(request, entry: :serve),
+         %{model: name, source: source} = d when is_binary(name) and source in @sure <- decide.(request),
          {:ok, %Result{verified: true, proposal: nil, text: text}} when is_binary(text) <-
            answer.(request, entry: :serve, decision: d) do
       {:ok, name, text}
     else
       _ -> :pass
     end
-  rescue
-    _ -> :pass
-  catch
-    :exit, _ -> :pass
+  end
+
+  # What's sure goes as it would. The rest of a first message is looked into,
+  # and only answered here when every fact was checked and it's short.
+  defp orchestrated(asked, opts) do
+    decide = opts[:decide] || (&Coordinator.decide/2)
+
+    with true <- askable?(asked),
+         request when is_binary(request) <- last_said(asked["messages"]),
+         false <- request == "" or byte_size(request) > @most_looked,
+         d = decide.(request, entry: :serve),
+         {false, _} <- {Orchestrator.sure?(d), d} do
+      o = Orchestrator.run(request, [entry: :serve] ++ (opts[:orchestrator] || []))
+
+      cond do
+        o.kind == :answer and on?() and not Decide.too_long?(request) and Enum.all?(o.facts, & &1.verified) ->
+          {:ok, "orchestrator", o.text}
+
+        note = Orchestrator.note(o) ->
+          {:facts, note}
+
+        true ->
+          :pass
+      end
+    else
+      {true, d} -> specialist(asked, opts, d)
+      _ -> :pass
+    end
+  end
+
+  @doc """
+  `asked`, with `note` added to its system prompt: to the first message, if
+  that's the system's, or else as a system message before the rest. Qwen's
+  chat template only takes a system message first.
+  """
+  def told(asked, note) do
+    case asked["messages"] do
+      [%{"role" => "system", "content" => content} = first | rest] when is_binary(content) ->
+        Map.put(asked, "messages", [%{first | "content" => content <> "\n\n" <> note} | rest])
+
+      [%{"role" => "system", "content" => [_ | _] = parts} = first | rest] ->
+        Map.put(asked, "messages", [%{first | "content" => parts ++ [%{"type" => "text", "text" => "\n\n" <> note}]} | rest])
+
+      messages ->
+        Map.put(asked, "messages", [%{"role" => "system", "content" => note} | messages || []])
+    end
   end
 
   defp askable?(asked) do

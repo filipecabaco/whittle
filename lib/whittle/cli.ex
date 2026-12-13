@@ -17,6 +17,7 @@ defmodule Whittle.CLI do
     Maker,
     Missed,
     Models,
+    Orchestrator,
     Practice,
     Preflight,
     Repos,
@@ -53,7 +54,8 @@ defmodule Whittle.CLI do
     whittle run "REQUEST"         answer a request, or run a command with a model you've added
         --model NAME              use this model
         --file FILE               what the request is about. JSON goes to the jq model (--file - reads it from stdin)
-        --why                     say which model would take it, and why, without running it
+        --why                     say which model would take it, and why, without running it. With the orchestrator
+                                  on, what it looked into, step by step (it only looks)
         --yes                     run a command that changes something without asking first
         --command NAME            which of the model's commands (and --target, --repo, --count N for what on)
         --json                    for other programs
@@ -138,6 +140,11 @@ defmodule Whittle.CLI do
                                   use a SystemOne-compatible server you run on this Mac, such as Clef
     whittle decider rules remove [NAME]
                                   forget the rules teaching learned, all or one model's
+    whittle orchestrator          whether the medium model looks into what Whittle isn't sure of, asking several
+                                  specialists, then answers or hands the large model what they found
+    whittle orchestrator on       turn it on (off to stop). It's off at first
+    whittle orchestrator score    compare it with picking one model, on the decider's requests and compound ones
+        --apply                   and turn it on if it does as well on those and better on compound ones
 
   Set up
     whittle setup                 start here: says what's missing and sets it up, asking before each download,
@@ -699,6 +706,23 @@ defmodule Whittle.CLI do
       {:error,
        "Try: whittle decider, decider teach, decider score, decider laya, decider systemone --at URL, decider rules remove [NAME], or decider off"}
 
+  defp run(["orchestrator"]), do: {:ok, Orchestrator.said()}
+  defp run(["orchestrator", on_off]) when on_off in ["on", "off"], do: Orchestrator.set(on_off == "on")
+
+  defp run(["orchestrator", "score" | rest]) do
+    case OptionParser.parse(rest, strict: [apply: :boolean]) do
+      {opts, [], []} ->
+        IO.puts("Press Ctrl-C to stop; nothing changes until it's scored.")
+        Orchestrator.Score.run(apply: opts[:apply] == true, say: &IO.puts/1)
+
+      _ ->
+        {:error, "Try: whittle orchestrator score [--apply]"}
+    end
+  end
+
+  defp run(["orchestrator" | _]),
+    do: {:error, "Try: whittle orchestrator, orchestrator on, orchestrator off, or orchestrator score [--apply]"}
+
   defp run(["folders"]), do: {:ok, Enum.join(Repos.folders(), "\n")}
 
   defp run(["folders", folder]) do
@@ -987,6 +1011,54 @@ defmodule Whittle.CLI do
 
   defp running(request, text, opts) do
     d = run_decision(request, opts)
+
+    if d && Orchestrator.takes?(d),
+      do: orchestrated(request, text, opts),
+      else: picked_one(request, text, d, opts)
+  end
+
+  # Not sure which, so the orchestrator looks into it. What it can't answer from
+  # what was checked goes to the large model, with what it found, if there is one.
+  defp orchestrated(request, text, opts) do
+    with {:ok, data} <- sample(opts[:file], text) do
+      Runner.started()
+      o = Orchestrator.run(request, entry: :run, data: data)
+      facts = Enum.map(o.facts, &Orchestrator.Tools.fact/1)
+      {by, said} = if o.kind == :answer, do: {"orchestrator", {:ok, o.text}}, else: {"large", large(request, o)}
+
+      json = opts[:json] == true
+
+      case said do
+        {:ok, answer} when json -> {:ok, JSON.encode!(%{model: by, answer: answer, facts: facts})}
+        {:ok, answer} -> tap({:ok, answer}, fn _ -> IO.puts(:stderr, by) end)
+        error -> error
+      end
+    end
+  end
+
+  defp large(request, o) do
+    note = Orchestrator.note(o)
+
+    cond do
+      Teacher.all() == %{} ->
+        {:error,
+         Enum.join(["No small model does all of that, and there's no large model for the rest." | List.wrap(note)], "\n\n")}
+
+      true ->
+        system = Enum.join(["Answer the person's request." | List.wrap(note)], "\n\n")
+
+        case Teacher.ask([%{role: "system", content: system}, %{role: "user", content: request}], most: 2000) do
+          text when is_binary(text) -> {:ok, String.trim(text)}
+          _ -> {:error, "The large model didn't say anything."}
+        end
+    end
+  rescue
+    _ -> {:error, "The large model stopped, or isn't ready. See: whittle large"}
+  catch
+    :exit, _ -> {:error, "The large model stopped, or took too long."}
+  end
+
+  defp picked_one(request, text, d, opts) do
     name = opts[:model] || (d && d.model)
 
     # A model that runs commands may have one for it. If not, the others are asked.
@@ -1046,11 +1118,31 @@ defmodule Whittle.CLI do
           chosen(request, nil)
       end
 
-    if opts[:json] do
-      {:ok, JSON.encode!(%{model: d.model, needs: d.needs, why: d.why})}
-    else
-      IO.puts(:stderr, "#{d.why} It needs #{if d.needs == "none", do: "no model", else: "a #{d.needs} model"}.")
-      {:ok, d.model || "none"}
+    cond do
+      is_map_key(d, :source) and Orchestrator.takes?(d) -> looked(request, text, d, opts)
+      opts[:json] -> {:ok, JSON.encode!(%{model: d.model, needs: d.needs, why: d.why})}
+      true -> tap({:ok, d.model || "none"}, fn _ -> IO.puts(:stderr, "#{d.why} It needs #{needs(d.needs)}.") end)
+    end
+  end
+
+  defp needs("none"), do: "no model"
+  defp needs(size), do: "a #{size} model"
+
+  # What the orchestrator looked into, step by step. It only looks, so it's run.
+  defp looked(request, text, d, opts) do
+    with {:ok, data} <- sample(opts[:file], text) do
+      Runner.started()
+      o = Orchestrator.run(request, entry: :run, data: data)
+      ends = if o.kind == :answer, do: "It answers: #{o.text}", else: "It hands it to the large model: #{o.why}"
+      facts = Enum.map(o.facts, &Orchestrator.Tools.fact/1)
+
+      if opts[:json] do
+        steps = for s <- o.steps, do: %{step: Orchestrator.title(s), ms: s.ms}
+        {:ok, JSON.encode!(%{model: "orchestrator", needs: "medium", why: d.why, outcome: o.kind, steps: steps, facts: facts})}
+      else
+        IO.puts(:stderr, "#{d.why} Not sure enough, so the orchestrator looked into it:\n#{Orchestrator.steps(o)}\n#{ends}")
+        {:ok, "orchestrator"}
+      end
     end
   end
 

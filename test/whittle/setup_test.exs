@@ -259,6 +259,7 @@ defmodule Whittle.SetupTest do
              :large,
              :loaded,
              :serve_specialists,
+             :orchestrator,
              :decider,
              :memory,
              :mcp_web

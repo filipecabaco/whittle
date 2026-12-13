@@ -1,0 +1,148 @@
+defmodule Whittle.Orchestrator.Tools do
+  @moduledoc """
+  What the orchestrator's medium model is shown, all in one place: its system
+  prompt, its tools, and each message of the conversation, in the exact shape
+  sent to `mlx_lm.server`. Training data for its adapter is written with these
+  same functions, so what it's taught on is what it's asked with.
+
+  The tools:
+
+    * one for each small model another model may ask (`Whittle.MCP.model_tools/0`),
+      which only looks: `request`, and `data` for those that take it
+    * `memory_search`, what agents on this Mac remembered
+    * `hand_to_large`, the task for the large model, with the facts found
+
+  A call's `arguments` are an object, not a JSON string: `mlx_lm.server` takes
+  either, and Qwen's chat template, which training uses, only an object.
+  """
+
+  @system """
+  You are Whittle's orchestrator, on this Mac. Each specialist tool is a small model that looks one thing up and says whether a program checked its answer.
+  Call a specialist for each part of the request it fits, at most 4 calls in all. memory_search finds what agents here remembered.
+  If a part needs writing, reasoning or code, no specialist fits, or a result failed or wasn't checked, call hand_to_large with the task and the facts you found.
+  Answer yourself, in a sentence or two, only from checked results that cover the whole request.\
+  """
+
+  @most_request 1000
+
+  @doc "The system prompt."
+  def system, do: @system
+
+  @doc "The specialists offered: each small model another model may ask, as `%{tool, model, spec}`."
+  def specialists, do: Whittle.MCP.model_tools()
+
+  @doc """
+  The messages and tools sent for `request`, as `%{"messages" => [system, user],
+  "tools" => tools}`. Options: `:specialists`, as `specialists/0` gives them,
+  and `:data`, what the request is about.
+  """
+  def render(request, opts \\ []) do
+    specialists = Keyword.get_lazy(opts, :specialists, &specialists/0)
+    %{"messages" => [%{"role" => "system", "content" => @system}, user(request, opts[:data])], "tools" => tools(specialists)}
+  end
+
+  @doc "The person's message: the request, and what it's about, if anything."
+  def user(request, nil), do: %{"role" => "user", "content" => request}
+  def user(request, data), do: %{"role" => "user", "content" => "#{request}\n\nAttached:\n#{String.slice(data, 0, 2000)}"}
+
+  @doc "The tools, OpenAI-style: the specialists', then `memory_search` and `hand_to_large`."
+  def tools(specialists), do: Enum.map(specialists, &specialist/1) ++ [memory(), hand()]
+
+  @doc "The schema each tool's arguments are checked against, by name."
+  def schemas(tools), do: Map.new(tools, &{&1["function"]["name"], &1["function"]["parameters"]})
+
+  defp specialist(%{tool: tool, spec: spec}) do
+    schema = spec[:inputSchema] || spec["inputSchema"] || %{}
+    data? = is_map_key(schema[:properties] || %{}, :data) or is_map_key(schema["properties"] || %{}, "data")
+
+    properties =
+      %{"request" => %{"type" => "string", "maxLength" => @most_request, "description" => "What to ask it, in plain words."}}
+      |> Map.merge(if data?, do: %{"data" => %{"type" => "string", "description" => "What it's about, such as JSON."}}, else: %{})
+
+    required = Enum.map(schema[:required] || schema["required"] || ["request"], &to_string/1)
+
+    function(tool, short(spec[:description] || spec["description"] || tool), properties, required)
+  end
+
+  defp memory do
+    function(
+      "memory_search",
+      "Finds what agents on this Mac remembered: decisions, facts and notes. Unchecked.",
+      %{
+        "query" => %{"type" => "string", "maxLength" => 200, "description" => "What to look for."},
+        "limit" => %{"type" => "integer", "description" => "How many, 5 at most."}
+      },
+      ["query"]
+    )
+  end
+
+  defp hand do
+    function(
+      "hand_to_large",
+      "Hands the task to the large model, with the facts you found, each with who said it and whether it was checked.",
+      %{
+        "task" => %{"type" => "string", "maxLength" => 2000, "description" => "What the large model is to do."},
+        "facts" => %{
+          "type" => "array",
+          "items" => %{"type" => "string"},
+          "description" => ~s[Such as "Helsinki: Europe/Helsinki, now 13:30 (timezone, checked)".]
+        }
+      },
+      ["task"]
+    )
+  end
+
+  defp function(name, description, properties, required) do
+    %{
+      "type" => "function",
+      "function" => %{
+        "name" => name,
+        "description" => description,
+        "parameters" => %{"type" => "object", "properties" => properties, "required" => required, "additionalProperties" => false}
+      }
+    }
+  end
+
+  @doc "What the model said, with the tools it called, as `%{id, name, arguments}` each."
+  def assistant(text, calls) do
+    said = %{"role" => "assistant", "content" => text || ""}
+
+    case calls do
+      [] ->
+        said
+
+      calls ->
+        Map.put(
+          said,
+          "tool_calls",
+          for(
+            c <- calls,
+            do: %{"id" => c.id, "type" => "function", "function" => %{"name" => c.name, "arguments" => c.arguments}}
+          )
+        )
+    end
+  end
+
+  @doc "What a tool gave back, for the model."
+  def result(id, name, said), do: %{"role" => "tool", "tool_call_id" => id, "name" => name, "content" => said}
+
+  @doc """
+  A fact found, for the model and for the large one: what was asked, what was
+  said, who said it, and whether it was checked, such as
+  "time in Helsinki: It's 13:30 (timezone, checked)".
+  """
+  def fact(%{request: request, text: text, model: model} = f) do
+    "#{one_line(request, 200)}: #{one_line(text, 600)} (#{model}, #{checked(f)})"
+  end
+
+  defp checked(%{kind: :proposal}), do: "not run: it would change something or go online"
+  defp checked(%{verified: true}), do: "checked"
+  defp checked(_), do: "unchecked"
+
+  @doc "One training row: the whole conversation, ending with the model's last message, and the tools."
+  def row(messages, tools), do: %{"messages" => messages, "tools" => tools}
+
+  defp short(text), do: one_line(to_string(text), 300)
+
+  defp one_line(text, most), do: text |> to_string() |> String.replace(~r/\s+/, " ") |> String.trim() |> String.slice(0, most)
+end

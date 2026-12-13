@@ -21,7 +21,7 @@ defmodule Whittle.MCP do
   checks (see `Whittle.ACP.Web`). It's off, and not listed, until the person
   runs `whittle mcp web on`.
   """
-  alias Whittle.{ACP, Capabilities, Coordinator, Decide, Desk, MCP.Agent, MCP.Memory, Models, Runner, Teacher}
+  alias Whittle.{ACP, Capabilities, Coordinator, Decide, Desk, MCP.Agent, MCP.Memory, Models, Orchestrator, Runner, Teacher}
   alias Whittle.ACP.Web
 
   @versions ~w(2025-11-25 2025-06-18 2025-03-26 2024-11-05)
@@ -482,8 +482,18 @@ defmodule Whittle.MCP do
     right("#{d.model || "none"}: #{d.why}", Map.from_struct(d))
   end
 
-  defp call("small_model", %{"request" => request} = a, io) when is_binary(request),
-    do: answered(request, if(is_binary(a["model"]), do: a["model"]), a["data"], io)
+  defp call("small_model", %{"request" => request} = a, {_, ctx} = io) when is_binary(request) do
+    model = if is_binary(a["model"]), do: a["model"]
+
+    # With the orchestrator on, what Whittle isn't sure of is looked into by several (see `Whittle.Orchestrator`).
+    if model != nil or not Orchestrator.on?() do
+      answered(request, model, a["data"], io)
+    else
+      d = pick(request, ctx)
+      data = if is_binary(a["data"]), do: a["data"]
+      if Orchestrator.sure?(d), do: answered(request, d.model, data, io), else: orchestrated(request, data, ctx)
+    end
+  end
 
   defp call("web_fetch", args, _) do
     cond do
@@ -515,6 +525,30 @@ defmodule Whittle.MCP do
 
       {:error, why} ->
         wrong(why)
+    end
+  end
+
+  # The medium model's answer from checked specialists, or what they found, for the agent to finish.
+  defp orchestrated(request, data, ctx) do
+    if not fits?(request, data) do
+      wrong("That's too much for a small model.")
+    else
+      {us, o} = :timer.tc(fn -> Orchestrator.run(request, [entry: :mcp, data: data] ++ (ctx[:orchestrator] || [])) end)
+      ms = div(us, 1000)
+      facts = Enum.map(o.facts, &Orchestrator.Tools.fact/1)
+      data = %{model: "orchestrator", ms: ms, facts: facts, steps: Enum.map(o.steps, &Orchestrator.title/1)}
+
+      cond do
+        o.kind == :answer ->
+          right("#{o.text}\n\n(orchestrator, on this Mac, #{ms} ms)", Map.merge(data, %{answer: o.text, handed: false}))
+
+        facts == [] ->
+          wrong("No small model does that, so do it yourself.")
+
+        true ->
+          text = "No small model does all of that, so do the rest yourself. #{Orchestrator.note(o)}"
+          right("#{text}\n\n(orchestrator, on this Mac, #{ms} ms)", Map.merge(data, %{handed: true}))
+      end
     end
   end
 

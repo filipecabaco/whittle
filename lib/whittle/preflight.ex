@@ -41,7 +41,7 @@ defmodule Whittle.Preflight do
         )
         | optional: true
       }
-    ] ++ [loaded(), serving(), specialists(), decider(), memory(), mcp_web()] ++ labs() ++ readers()
+    ] ++ [loaded(), serving(), specialists(), orchestrator(), decider(), memory(), mcp_web()] ++ labs() ++ readers()
   end
 
   # Whether agents using whittle mcp may fetch web pages. Off until the person turns it on.
@@ -71,6 +71,20 @@ defmodule Whittle.Preflight do
         else: {"Off. Every /v1 request goes to the large model. Turn it on with: whittle serve specialists on", nil}
 
     %{part(:serve_specialists, "Small models first in whittle serve", true, detail, next) | optional: true}
+  end
+
+  # Whether the medium model looks into what Whittle isn't sure of. Off until the person turns it on.
+  defp orchestrator do
+    adapter = if Whittle.Orchestrator.Server.adapter?(), do: ", with its adapter", else: ""
+
+    {detail, next} =
+      if Whittle.Orchestrator.on?(),
+        do:
+          {"On#{adapter}: when Whittle isn't sure, the medium model asks several specialists, then answers or hands the large model what they found",
+           "whittle orchestrator off, to stop it"},
+        else: {"Off. Whittle picks one model for each request. Turn it on with: whittle orchestrator on", nil}
+
+    %{part(:orchestrator, "Orchestrator", true, detail, next) | optional: true}
   end
 
   # The model servers loaded now, by any Whittle of yours, and how long each stays unused.

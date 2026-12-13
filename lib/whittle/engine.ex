@@ -76,13 +76,21 @@ defmodule Whittle.Engine do
     sizes = for {size, %{} = e} <- all(), size != except, do: e
     large = for {name, %{} = e} <- Whittle.Teacher.all(), {:large, name} != except, do: e
     decider = for %{} = e <- [Whittle.Decider.engine()], except != :decider, do: e
-    for e <- sizes ++ large ++ decider, !opts[:started] or start(e) != nil, port = port(e), do: port
+    orchestrator = if except != :orchestrator, do: [Whittle.Orchestrator.Server.engine()], else: []
+    for e <- sizes ++ large ++ decider ++ orchestrator, !opts[:started] or start(e) != nil, port = port(e), do: port
   end
 
-  @doc "Those Whittle starts, each with what it's called: `{\"tiny\", engine}`, a large model's name, or `{\"the decider\", engine}`."
+  @doc """
+  Those Whittle starts, each with what it's called: `{\"tiny\", engine}`, a
+  large model's name, `{\"the decider\", engine}` or `{\"the orchestrator\", engine}`.
+  """
   def started do
     decider = for %{} = e <- [Whittle.Decider.engine()], do: {"the decider", e}
-    for {_, e} = named <- Enum.sort(all()) ++ Enum.sort(Whittle.Teacher.all()) ++ decider, start(e) != nil, do: named
+    orchestrator = [{"the orchestrator", Whittle.Orchestrator.Server.engine()}]
+
+    for {_, e} = named <- Enum.sort(all()) ++ Enum.sort(Whittle.Teacher.all()) ++ decider ++ orchestrator,
+        start(e) != nil,
+        do: named
   end
 
   @doc """
@@ -202,8 +210,10 @@ defmodule Whittle.Engine do
   def start(%{"kind" => "splash", "model" => model, "port" => port}),
     do: ["splash", "serve", "--model", model, "--host", "127.0.0.1", "--port", "#{port}", "--offline", "--no-webui"]
 
-  def start(%{"kind" => "mlx", "model" => model, "port" => port}),
-    do: [python(), "-m", "mlx_lm.server", "--model", model, "--host", "127.0.0.1", "--port", "#{port}"]
+  def start(%{"kind" => "mlx", "model" => model, "port" => port} = e),
+    do:
+      [python(), "-m", "mlx_lm.server", "--model", model, "--host", "127.0.0.1", "--port", "#{port}"] ++
+        if(e["adapter"], do: ["--adapter-path", e["adapter"]], else: [])
 
   # Laya is told everything in its environment: see `env/1`.
   def start(%{"kind" => "laya", "model" => _, "port" => _}), do: [laya_serve()]

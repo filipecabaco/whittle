@@ -301,6 +301,10 @@ defmodule Whittle.Service do
           :pass ->
             # Held while it answers, so another isn't loaded in its place.
             Lease.hold(Teacher.engine(name), "a /v1 request", fn -> passed(conn, asked, name) end)
+
+          {:facts, note} ->
+            asked = Specialists.told(asked, note)
+            Lease.hold(Teacher.engine(name), "a /v1 request", fn -> passed(conn, asked, name) end)
         end
     end
   end

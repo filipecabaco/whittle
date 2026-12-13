@@ -21,7 +21,19 @@ defmodule Whittle.ACP do
   When the small model a prompt went to can't answer it, the prompt goes to the
   session's large model, if there is one, told what was tried.
   """
-  alias Whittle.{ACP.Answer, ACP.Folders, ACP.MCPClient, ACP.Sessions, ACP.SkillFinder, Coordinator, Kit, Models, Runner, Teacher}
+  alias Whittle.{
+    ACP.Answer,
+    ACP.Folders,
+    ACP.MCPClient,
+    ACP.Sessions,
+    ACP.SkillFinder,
+    Coordinator,
+    Kit,
+    Models,
+    Orchestrator,
+    Runner,
+    Teacher
+  }
 
   @version 1
   # Turns of a session the large model is given, the latest, and those kept.
@@ -604,8 +616,11 @@ defmodule Whittle.ACP do
       true ->
         json = Enum.find_value(files, fn {_, text} = f -> json?(f) && text end)
         d = Coordinator.decide(words, entry: :acp, sort: s.sort, decider: s[:decider], data: json)
-        # A JSON file is picked from, by a small model, whatever's decided.
-        if d.model != nil or json, do: {:small, message(words, files), d}, else: {:large, message(words, files), nil}
+        # A JSON file is picked from, by a small model, whatever's decided. With the
+        # orchestrator on, what isn't sure is looked into first (see `Whittle.Orchestrator`).
+        if d.model != nil || json || Orchestrator.takes?(d),
+          do: {:small, message(words, files), d},
+          else: {:large, message(words, files), nil}
     end
   end
 

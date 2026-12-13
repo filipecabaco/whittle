@@ -11,13 +11,14 @@ defmodule Whittle.MCP.Agent do
   The rest goes to the large model, which is given the task's words and nothing
   else: no folder, no tools. It only answers, so there's nothing to ask first.
   """
-  alias Whittle.{ACP, Capabilities, Coordinator, Kit, Runner, Teacher}
+  alias Whittle.{ACP, Capabilities, Coordinator, Kit, Orchestrator, Runner, Teacher}
 
   @doc """
   Runs one task. `io` has `:elicit`, given a message and returning whether the
   person agreed, `:progress`, given a line about what's happening, and `:line`,
   given what the client says meanwhile, which returns `:cancel` to stop. Options
-  are for tests: `:sort`, `:decider`, `:claim`, `:answer` and `:large`.
+  are for tests: `:sort`, `:decider`, `:claim`, `:answer`, `:large` and
+  `:coordinator`.
   """
   def run(args, io, opts \\ [])
 
@@ -31,6 +32,11 @@ defmodule Whittle.MCP.Agent do
       large? = model in [nil, "large"] or named != nil
 
       cond do
+        # Not sure which, so ACP decides again and the orchestrator looks into it (see `Whittle.Orchestrator`).
+        model == :orchestrator ->
+          prompt = String.trim_leading(task, "/")
+          work(acp(opts, sort), folder, prompt, io, "orchestrator")
+
         not large? and not match?({:ok, _}, Whittle.Models.find(model)) ->
           {:error, "There's no small model called #{String.slice(model, 0, 50)}."}
 
@@ -45,17 +51,30 @@ defmodule Whittle.MCP.Agent do
 
         true ->
           prompt = if large?, do: "/large#{if named, do: ":" <> named} " <> task, else: "/#{model} " <> task
-          me = self()
-          acp = ACP.new(&send(me, {:acp, &1}), Keyword.get(opts, :answer, &ACP.Answer.give/2), sort: sort, large: opts[:large])
-          work(acp, folder, prompt, io, if(large?, do: named || "large", else: model))
+          work(acp(opts, sort), folder, prompt, io, if(large?, do: named || "large", else: model))
       end
     end
   end
 
   def run(_, _, _), do: {:error, "Say the task, and the full path of the folder it's in."}
 
-  # Decided once, here. The model's then named to ACP, so it isn't decided again.
-  defp model(nil, task, ctx), do: {:ok, Coordinator.decide(task, [entry: :local_agent] ++ ctx).model}
+  defp acp(opts, sort) do
+    me = self()
+
+    ACP.new(&send(me, {:acp, &1}), Keyword.get(opts, :answer, &ACP.Answer.give/2),
+      sort: sort,
+      large: opts[:large],
+      coordinator: opts[:coordinator]
+    )
+  end
+
+  # Decided once, here. The model's then named to ACP, so it isn't decided again,
+  # unless the orchestrator is to look into it.
+  defp model(nil, task, ctx) do
+    d = Coordinator.decide(task, [entry: :local_agent] ++ ctx)
+    {:ok, if(Orchestrator.takes?(d), do: :orchestrator, else: d.model)}
+  end
+
   defp model(name, _, _) when is_binary(name), do: {:ok, name}
   defp model(_, _, _), do: {:error, "Say which model by its name, or leave it out."}
 
