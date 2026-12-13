@@ -11,7 +11,8 @@ defmodule Whittle.Coordinator do
   hand the request to (an editor's, or the agent asking), a guess like that
   isn't good enough, so those entries go without it.
   """
-  alias Whittle.{Capabilities, Decide}
+  alias Whittle.{Capabilities, Decide, Models}
+  alias Whittle.Coordinator.{Rungs, Trail}
 
   defmodule Decision do
     @moduledoc """
@@ -28,6 +29,16 @@ defmodule Whittle.Coordinator do
       * `:none`: no small model takes it
     """
     defstruct model: nil, needs: "large", why: nil, source: :none
+  end
+
+  defmodule Result do
+    @moduledoc """
+    An answer from `Whittle.Coordinator.answer/2`: its `text`, the model it's
+    `by` at which `size`, where the decision came from, its `source`, whether
+    a program checked it and could have told it was wrong, `verified`, and
+    what was `tried` for the task.
+    """
+    defstruct [:text, :by, :size, :source, verified: false, tried: []]
   end
 
   # Where there's a larger model to hand the request to.
@@ -80,4 +91,109 @@ defmodule Whittle.Coordinator do
   defp router?(ctx), do: Keyword.get_lazy(ctx, :router, fn -> ctx[:entry] not in @sure end)
 
   defp decision(d), do: struct(Decision, Map.merge(Decide.of(d.model), Map.take(d, [:model, :why, :source])))
+
+  @doc """
+  Answers `request` with a small model, going up a rung only when the one
+  below was shown to be wrong:
+
+    1. the model decided, at its own size, after any smaller sizes its
+       ladder says to try
+    2. the same model at medium size, only where a program can tell when
+       it's wrong, as `Whittle.Ladder.telling?/1` says
+    3. nothing more here: it's handed back for a larger model to answer
+
+  Returns `{:ok, %Result{}}`, `{:escalate, tried, why}` or `{:error, why}`. An
+  answer nothing could tell was wrong is `verified: false`; it's still given,
+  so the caller can say so.
+
+  `ctx` is what `decide/2` takes, and:
+
+    * `:task`: an id for the task or turn. What's tried is kept under it,
+      and a model that was wrong isn't decided on again for it
+    * `:small`, `:medium` and `:medium?`, in place of those in
+      `Whittle.Coordinator.Rungs`, and `:find`, in place of
+      `Whittle.Models.get/1`, for tests
+  """
+  def answer(request, ctx \\ []) do
+    if ctx[:task] do
+      answered(request, ctx)
+    else
+      # Without a task, it's one of its own, for this answer only.
+      task = make_ref()
+      tap(answered(request, [task: task] ++ ctx), fn _ -> Trail.done(task) end)
+    end
+  end
+
+  defp answered(request, ctx) do
+    failed = Trail.failed(ctx[:task])
+    d = decide(request, Keyword.update(ctx, :exclude, failed, &(List.wrap(&1) ++ failed)))
+
+    case d.model && (ctx[:find] || (&Models.get/1)).(d.model) do
+      nil -> handed(ctx, d.why || "No small model takes it.")
+      {:ok, model} -> climb(request, model, d, ctx)
+      {:error, why} -> {:error, why}
+    end
+  end
+
+  @doc "What's been tried for `task`, oldest first."
+  def trail(task), do: Trail.get(task)
+
+  @doc ~S(What's been tried for `task`, for a larger model to read, such as "tiny jq failed: not json".)
+  def summary(task), do: task |> Trail.get() |> Trail.summary()
+
+  @doc """
+  Ends `task`, and gives back what was tried. Each size of a text model or
+  writer is already noted for `whittle retro` as it answers, by `Whittle.Ladder`.
+  """
+  # TODO: a model decided on that turned out wrong could teach the decider.
+  # Its only log now, Whittle.Decider's failed.jsonl, is for when it couldn't
+  # answer at all, so nothing's written there.
+  def finish(task), do: Trail.done(task)
+
+  defp climb(request, model, d, ctx) do
+    small = (ctx[:small] || (&Rungs.small/3)).(request, model, ctx)
+
+    case tried(small, request, model, ctx) do
+      :wrong -> if (ctx[:medium?] || (&Rungs.medium?/1)).(model), do: medium(request, model, d, ctx), else: given_up(model, ctx)
+      :error -> given_up(model, ctx)
+      answer -> {:ok, result(answer, d, ctx)}
+    end
+  end
+
+  defp medium(request, model, d, ctx) do
+    case (ctx[:medium] || (&Rungs.medium/3)).(request, model, ctx) |> tried(request, model, ctx) do
+      answer when is_map(answer) -> {:ok, result(answer, d, ctx)}
+      _ -> given_up(model, ctx)
+    end
+  end
+
+  # Noted on the trail. What answered, or how it went wrong.
+  defp tried(rung, request, model, ctx) do
+    {entry, back} = entry(rung)
+    Trail.note(ctx[:task], Map.merge(entry, %{request: request, model: model["name"]}))
+    back
+  end
+
+  defp entry({:ok, text, %{size: size, verified: true}}),
+    do: {%{size: size, outcome: :passed, why: nil}, %{text: text, size: size, verified: true}}
+
+  defp entry({:ok, text, %{size: size}}),
+    do:
+      {%{size: size, outcome: :unverified, why: "nothing could tell if it was wrong"}, %{text: text, size: size, verified: false}}
+
+  defp entry({:wrong, why, %{size: size}}), do: {%{size: size, outcome: :wrong, why: short(why)}, :wrong}
+  defp entry({:error, why}), do: {%{size: nil, outcome: :error, why: short(why)}, :error}
+
+  defp result(answer, d, ctx),
+    do: struct(Result, Map.merge(answer, %{by: d.model, source: d.source, tried: Trail.get(ctx[:task])}))
+
+  defp given_up(model, ctx), do: handed(ctx, "#{model["name"]} couldn't answer it")
+
+  defp handed(ctx, why) do
+    tried = Trail.get(ctx[:task])
+    {:escalate, tried, if(tried == [], do: why, else: "#{String.trim_trailing(why, ".")}. Tried: #{Trail.summary(tried)}")}
+  end
+
+  defp short(why) when is_binary(why), do: why |> String.split("\n") |> hd() |> String.slice(0, 200)
+  defp short(why), do: why |> inspect() |> short()
 end
