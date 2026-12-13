@@ -22,7 +22,7 @@ defmodule Whittle.Connectors do
   # Asking for more than reading.
   @more ~r/write|create|admin|delete|manage|full|\*|\brepo\b/i
 
-  @top ~w(host name short oauth key)
+  @top ~w(host name short header program oauth key)
   @oauth ~w(client register authorize token revoke scope port path)
   @key ~w(make how check)
   @check ~w(url graphql has)
@@ -48,11 +48,67 @@ defmodule Whittle.Connectors do
         do: {host, c}
   end
 
-  @doc "How Whittle gets in, in the order it tries them: `[:oauth, :key]`, or either."
+  @doc "How Whittle gets in, in the order it tries them: a signed-in `:program`, `:oauth`, then a `:key`."
   def ways(host) do
     case get(host) do
-      %{"oauth" => _} = c -> if(c["key"], do: [:oauth, :key], else: [:oauth])
-      _ -> [:key]
+      nil -> [:key]
+      c -> for {k, way} <- [{"program", :program}, {"oauth", :oauth}, {"key", :key}], c[k] || way == :key, do: way
+    end
+  end
+
+  ## In a model
+
+  @doc """
+  The site whose connector a model uses, or nil. A model names it in
+  `"connector"`, by its host, so it's the same on every Mac. One written
+  before that has a `"key"` header instead, and goes to one site.
+  """
+  def of(%{"connector" => host}) when is_binary(host), do: host
+  def of(%{"key" => key} = m) when is_binary(key), do: m |> web_hosts() |> List.first()
+  def of(_), do: nil
+
+  @doc "How what gets in is sent, for a model's own address: its connector's header, or its own."
+  def header(%{"connector" => host}) when is_binary(host), do: (get(host) || %{})["header"] || "Authorization: "
+  def header(m), do: m["key"]
+
+  @doc "The sites a model's curl commands call."
+  def web_hosts(m) do
+    lists = for {_, %{} = c} <- m["lists"] || %{}, do: c
+
+    for %{"run" => ["curl", url | _]} <- (m["commands"] || []) ++ lists, uniq: true, do: URI.parse(url).host
+  end
+
+  @doc "What's wrong with how a model names its connector, or nil."
+  def wrong(m) do
+    host = m["connector"]
+
+    cond do
+      host == nil ->
+        nil
+
+      problems(%{"host" => host, "name" => "x", "short" => "x"}) != [] ->
+        "names a connector that isn't a site, such as api.linear.app"
+
+      m["key"] != nil ->
+        "has a connector, so it doesn't say how a key is sent: its connector does"
+
+      bad = Enum.find(web_hosts(m), &(&1 != host)) ->
+        "calls #{bad}, but its connector is #{host}"
+
+      true ->
+        nil
+    end
+  end
+
+  @doc "How a model gets into a site, for the person."
+  def gets_in(host) do
+    c = get(host)
+
+    case ways(host) do
+      [:program | _] -> "Uses #{c["program"]["run"]}, signed in as you#{if s = c["program"]["signin"], do: " (#{s})"}."
+      [:oauth | _] -> "You sign in to #{c["name"]} in your browser."
+      _ when c != nil -> "Uses the key you've saved for #{c["name"]}."
+      _ -> "Uses the key you've saved for #{host}. There's no connector for it yet: whittle connector draft #{host}"
     end
   end
 
@@ -99,6 +155,10 @@ defmodule Whittle.Connectors do
           unless(is_binary(c["short"]) and c["short"] =~ ~r/\A[a-z0-9][a-z0-9-]{0,30}\z/,
             do: "Its short name should be a word people type, such as linear."
           ),
+          unless(c["header"] == nil or header?(c["header"]),
+            do: "Its header should be how the site wants it sent, such as \"Authorization: Bearer \"."
+          ),
+          program_problems(c["program"]),
           oauth_problems(c["oauth"], host),
           key_problems(c["key"], host)
         ])
@@ -107,6 +167,23 @@ defmodule Whittle.Connectors do
   end
 
   def problems(_), do: ["It isn't a connector."]
+
+  @doc false
+  def header?(h), do: is_binary(h) and h =~ ~r/\A[A-Za-z][A-Za-z-]{0,40}: ?([A-Za-z]{1,20} )?\z/
+
+  defp program_problems(nil), do: nil
+
+  defp program_problems(%{"run" => run} = p) when is_binary(run) do
+    [
+      extra(p, ~w(run signin), "program"),
+      unless(run =~ ~r/\A[a-z][a-z0-9-]{0,30}\z/, do: "Its program should be a program's name, such as gh."),
+      unless(p["signin"] == nil or (text?(p["signin"], 80) and String.starts_with?(p["signin"], run <> " ")),
+        do: "How to sign in should be that program's own command, such as gh auth login."
+      )
+    ]
+  end
+
+  defp program_problems(_), do: "program should say which program, such as {\"run\": \"gh\"}."
 
   defp oauth_problems(nil, _), do: []
 
@@ -548,6 +625,7 @@ defmodule Whittle.Connectors do
 
     [
       "#{c["name"]} (#{c["host"]}), connected with: whittle connect #{c["short"]}",
+      if(p = c["program"], do: "  Its programs use #{p["run"]}, signed in as you#{if p["signin"], do: ": " <> p["signin"]}"),
       if(o, do: "  You sign in at #{URI.parse(o["authorize"]).host}, in your browser. It asks for: #{o["scope"]}"),
       if(o && o["register"], do: "  The first time, Whittle registers itself with #{c["name"]} as an app, at #{o["register"]}"),
       if(o && o["client"], do: "  As the app #{o["client"]}"),

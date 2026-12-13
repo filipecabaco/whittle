@@ -523,6 +523,7 @@
     ]
   ],
   "kind": "cli",
+  "connector": "api.github.com",
   "lists": {
     "failed": [
       "gh",

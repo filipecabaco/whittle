@@ -678,7 +678,7 @@
       "none"
     ]
   ],
-  "key": "Authorization: ",
+  "connector": "api.linear.app",
   "kind": "cli",
   "lists": {
     "issue": {

@@ -150,7 +150,7 @@ defmodule Whittle.Share do
 
           {:ok,
            m
-           |> Map.take(~w(name kind about examples off lists join holds key pick harness route reads score))
+           |> Map.take(~w(name kind about examples off lists join holds key connector pick harness route reads score))
            |> Map.merge(%{"commands" => commands, "words" => m["words"] || [], "names" => m["names"] || []})}
 
         "text" ->
@@ -409,6 +409,7 @@ defmodule Whittle.Share do
 
     cond do
       bad -> {:error, "The #{m["name"]} model #{bad}."}
+      why = Whittle.Connectors.wrong(m) -> {:error, "The #{m["name"]} model #{why}."}
       m["key"] && length(hosts(m)) != 1 -> {:error, "The #{m["name"]} model uses a key, so it must go to one site."}
       true -> :ok
     end
@@ -587,25 +588,30 @@ defmodule Whittle.Share do
     end
 
     part = fn title, list -> if list == [], do: "", else: "\n  #{title}\n" <> Enum.map_join(list, "\n", show) end
-    key = if m["key"], do: "\n  " <> Enum.map_join(hosts(m), "\n  ", &gets_in/1)
+    key = if host = Whittle.Connectors.of(m), do: "\n  " <> Whittle.Connectors.gets_in(host)
 
     "#{m["name"]}: #{m["about"]}#{key}" <>
       part.("Runs straight away, as it only looks:", looks) <> part.("Asks you each time:", asks)
   end
 
-  defp gets_in(host) do
-    if Whittle.Login.offered?(host),
-      do: "You sign in to #{Whittle.Connect.name(host)} in your browser.",
-      else: "Uses the key you've saved for #{host}."
-  end
-
   @doc "What whoever's building a model should know, or nil."
   def advice(m) do
-    case m["kind"] == "cli" && m["key"] && Enum.reject(hosts(m), &Whittle.Login.offered?/1) do
-      [host | _] ->
+    host = m["kind"] == "cli" && Whittle.Connectors.of(m)
+
+    cond do
+      !host ->
+        nil
+
+      Whittle.Connectors.get(host) == nil ->
+        "There's no connector for #{host} yet. Draft one, which finds out if it has OAuth with PKCE: whittle connector draft #{host}"
+
+      m["connector"] == nil ->
+        "Name its connector, \"connector\": \"#{host}\", rather than a key header."
+
+      Whittle.Connectors.ways(host) == [:key] ->
         "It needs a key someone makes for #{host}. If #{host} has OAuth with PKCE, find out with: whittle connector draft #{host}"
 
-      _ ->
+      true ->
         nil
     end
   end

@@ -40,12 +40,10 @@ defmodule Whittle.Connect do
     _ -> false
   end
 
-  @doc "The site a model needs a key for, or nil."
-  def needed(%{"key" => key, "commands" => commands}) when is_binary(key) do
-    Enum.find_value(commands, fn c -> with ["curl", url | _] <- c["run"], do: URI.parse(url).host, else: (_ -> nil) end)
+  @doc "The site a model's own addresses need signing in to or a key for, or nil. Its programs sign in themselves."
+  def needed(m) do
+    if Connectors.web_hosts(m) != [], do: Connectors.of(m)
   end
-
-  def needed(_), do: nil
 
   @doc "Connects a site, and waits. Returns `:ok` or `{:error, why}`. `key: true` is for a key, even where there's signing in."
   def open(host, opts \\ []) do

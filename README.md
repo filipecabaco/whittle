@@ -214,7 +214,7 @@ Signing in is OAuth with PKCE, so there's no app secret to steal. GitHub and Sup
 
 ### Connectors
 
-What Whittle knows about each site is a connector, a small JSON file: its name, the word to type, and the ways in it offers. A new site needs no new code. Linear, GitHub and Supabase come with Whittle, in `priv/connectors`, and can't be changed. Whittle chooses the way in, not the model: signing in where the connector has `oauth`, otherwise a key. A model only says which site its `curl` calls.
+What Whittle knows about each site is a connector, a small JSON file: its name, the word to type, and the ways in it offers. A new site needs no new code. Linear, GitHub and Supabase come with Whittle, in `priv/connectors`, and can't be changed. Each model that uses an account names its connector, by the site's host: `"connector": "api.linear.app"`. That's all it says about getting in; every `curl` command it has must go to that host, which `whittle verify` checks. Whittle chooses the way in, not the model: a signed-in program where the connector names one (`gh` for GitHub, `supabase` for Supabase), signing in where it has `oauth`, otherwise a key. The connector also says how what gets in is sent, in `header` (`Authorization: ` unless it says otherwise). Older models with a `"key"` header still work, and `whittle verify` suggests naming the connector instead.
 
     whittle connector draft api.example.com
     whittle connector add ~/.whittle/connectors/drafts/api.example.com.json

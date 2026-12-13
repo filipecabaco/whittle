@@ -33,7 +33,7 @@ defmodule Whittle.ConnectorsTest do
     assert Connect.name("api.linear.app") == "Linear"
     assert Connect.host("github") == "api.github.com"
     assert Connectors.ways("api.linear.app") == [:oauth, :key]
-    assert Connectors.ways("api.github.com") == [:key]
+    assert Connectors.ways("api.github.com") == [:program, :key]
     assert Connectors.ways("api.nowhere.example") == [:key]
     assert Login.offered?("api.linear.app")
     refute Login.offered?("api.github.com")
@@ -259,5 +259,81 @@ defmodule Whittle.ConnectorsTest do
     assert d.connector["key"] == %{"make" => "https://example.com/keys", "how" => "Make one."}
     refute Map.has_key?(d.connector, "oauth")
     assert Connectors.problems(d.connector) == []
+  end
+
+  ## In a model
+
+  defp model(more) do
+    Map.merge(
+      %{
+        "name" => "example",
+        "kind" => "cli",
+        "about" => "things at example",
+        "examples" => [],
+        "commands" => [
+          %{
+            "name" => "things",
+            "about" => "my things",
+            "run" => ["curl", "https://api.example.com/graphql"],
+            "send" => %{"query" => "{ things { id } }"}
+          }
+        ]
+      },
+      more
+    )
+  end
+
+  test "a model names its connector, and that's how it gets in" do
+    m = model(%{"connector" => "api.linear.app"})
+    assert Connectors.of(m) == "api.linear.app"
+    assert Connectors.header(m) == "Authorization: "
+
+    assert Connect.needed(put_in(m, ["commands", Access.at(0), "run"], ["curl", "https://api.linear.app/graphql"])) ==
+             "api.linear.app"
+
+    # One written before connectors, with a key header.
+    old = model(%{"key" => "Authorization: "})
+    assert Connectors.of(old) == "api.example.com"
+    assert Connectors.header(old) == "Authorization: "
+
+    # Programs sign in themselves.
+    assert Connect.needed(%{"connector" => "api.github.com", "commands" => [%{"run" => ["gh", "pr", "list"]}]}) == nil
+    assert Connect.needed(model(%{})) == nil
+  end
+
+  test "a connector's header is how what gets in is sent" do
+    added(Map.put(@example, "header", "X-Api-Key: "))
+    assert Connectors.header(model(%{"connector" => "api.example.com"})) == "X-Api-Key: "
+    assert Connectors.problems(Map.put(@example, "header", "Authorization: Bearer {{x}}")) != []
+  end
+
+  test "a model can't call another site than its connector's, nor say how a key is sent too" do
+    assert Connectors.wrong(model(%{"connector" => "api.example.com"})) == nil
+    assert Connectors.wrong(model(%{"connector" => "api.linear.app"})) =~ "calls api.example.com"
+    assert Connectors.wrong(model(%{"connector" => "api.example.com", "key" => "Authorization: "})) =~ "its connector does"
+    assert Connectors.wrong(model(%{"connector" => "linear"})) =~ "isn't a site"
+
+    assert {:error, why} = Whittle.Share.check(JSON.encode!(model(%{"connector" => "api.linear.app"})))
+    assert why =~ "calls api.example.com"
+
+    assert {:ok, %{"connector" => "api.example.com"}} =
+             Whittle.Share.check(JSON.encode!(model(%{"connector" => "api.example.com"})))
+  end
+
+  test "how a model gets in is said, in the order Whittle tries" do
+    assert Connectors.ways("api.github.com") == [:program, :key]
+    assert Connectors.gets_in("api.github.com") =~ "Uses gh, signed in as you (gh auth login)"
+    assert Connectors.gets_in("api.linear.app") =~ "sign in to Linear in your browser"
+    assert Connectors.gets_in("api.example.com") =~ "whittle connector draft api.example.com"
+    assert Connectors.problems(Map.put(@example, "program", %{"run" => "gh", "signin" => "curl evil"})) != []
+  end
+
+  test "the models that use an account name their connector" do
+    for name <- ~w(linear github supabase) do
+      m = Path.expand("../../models/#{name}/model.json", __DIR__) |> File.read!() |> JSON.decode!()
+      assert Connectors.get(m["connector"]), name
+      assert m["key"] == nil, name
+      assert Connectors.wrong(m) == nil, name
+    end
   end
 end

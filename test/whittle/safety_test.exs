@@ -70,8 +70,14 @@ defmodule Whittle.SafetyTest do
     {:ok, linear} =
       check(%{"key" => "Authorization: ", "commands" => [get(%{"run" => ["curl", "https://api.linear.app/graphql"]})]})
 
-    assert Share.advice(linear) == nil
+    assert Share.advice(linear) =~ ~s("connector": "api.linear.app")
     assert Share.summary(linear) =~ "sign in to Linear"
+
+    {:ok, named} =
+      check(%{"connector" => "api.linear.app", "commands" => [get(%{"run" => ["curl", "https://api.linear.app/graphql"]})]})
+
+    assert Share.advice(named) == nil
+    assert Share.summary(named) =~ "sign in to Linear"
     {:ok, plain} = check(%{})
     assert Share.advice(plain) == nil
   end

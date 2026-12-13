@@ -508,7 +508,7 @@ defmodule Whittle.Kit do
 
   defp site(url, send, plan) do
     url = Regex.replace(~r/\{\w+\}/, url, &(&1 |> put(plan) |> URI.encode(fn c -> URI.char_unreserved?(c) end)))
-    header = plan.kit["key"]
+    header = Whittle.Connectors.header(plan.kit)
     %{web: true, argv: Curl.call(url, filled(send, plan), header), key: header && URI.parse(url).host}
   end
 
