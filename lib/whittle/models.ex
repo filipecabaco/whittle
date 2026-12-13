@@ -1,6 +1,6 @@
 defmodule Whittle.Models do
   @moduledoc """
-  The micro models. Each is a folder: model.json says what it's for.
+  The models you added. Each is a folder: model.json says what it's for.
 
   Whittle has none of its own. Every model is added, as any shared one is (see
   `Whittle.Share`), and kept in ~/.whittle/models (or WHITTLE_HOME), with

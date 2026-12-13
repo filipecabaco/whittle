@@ -57,7 +57,7 @@ defmodule Whittle.Preflight do
   # opencode and pi, once attached, reach the large models through it. A quick look, on this Mac only.
   defp serving do
     ok = Whittle.Service.serving?()
-    detail = if ok, do: "At #{Whittle.Attach.url()}", else: "Not running. It starts on its own when opencode or pi do"
+    detail = if ok, do: "At #{Whittle.Attach.url()}", else: "Not running. It starts on its own when an agent needs it"
     %{part(:serving, "whittle serve", ok, detail, nil) | optional: true}
   end
 

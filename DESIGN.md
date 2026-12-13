@@ -122,7 +122,7 @@ components:
 
 Whittle cuts a job down to the smallest model that can do it. The look does the same: a fresh-cut wood face, carpenter's-pencil graphite, and one chalk-line blue that marks the route a request took. Nothing is rounded, nothing floats on a shadow. Edges are cut square or chamfered at 45°, and depth comes from tone, the way a planed face sits next to a fresh cut.
 
-The page is dense with real data: requests, the model that took them, pass counts, commands you can copy. Type does the hierarchy work. A condensed, heavy Archivo carries headlines; plain Archivo carries reading; JetBrains Mono is kept for anything you would type or anything that is a number from a run.
+The page is dense with real things: requests, the model that took them, what it answered, commands you can copy. It shows no scores or figures. Type does the hierarchy work. A condensed, heavy Archivo carries headlines; plain Archivo carries reading; JetBrains Mono is kept for anything you would type or anything a run produced.
 
 The walnut theme is its own set of steps from the same wood, not an inversion. Light and dark are both first class.
 
@@ -138,23 +138,21 @@ The walnut theme is its own set of steps from the same wood, not an inversion. L
 Two wood tones for ground, graphite for ink, and one chalk-line blue.
 
 ### Primary
-- **Chalk line** (chalk): the route a request took on the size rail, the model that took it, the prompt `$`, links, the primary button, focus rings and text selection. Walnut uses walnut-chalk so it reads on the dark ground.
+- **Chalk line** (chalk): the model that took a request, the prompt `$`, links, the primary button, focus rings and text selection. Walnut uses walnut-chalk so it reads on the dark ground.
 
 ### Neutral
 - **Fresh cut** (cut): the reading ground for most of the page.
-- **Planed wood** (wood): whole bands where the page commits: the hero, the nav, the measured section, sharing. Never a small accent.
-- **Raised** (raised): panels that sit on wood (the request bench, chart cards, shared model cards).
+- **Planed wood** (wood): whole bands where the page commits: the hero, the nav, getting better, sharing. Never a small accent.
+- **Raised** (raised): panels that sit on wood (the request bench, shared model cards).
 - **Sunk** (sunk): answers and commands set into a panel or band.
 - **Grain** (grain): hairlines, table rules, outline borders, the empty track of a bar.
-- **Graphite** (ink): all text, 3px section rules, the smaller-size bar in a chart pair, the inverted install band.
-- **Soft graphite** (ink-2): secondary text, captions, labels, the "less" series in charts.
+- **Graphite** (ink): all text, 3px section rules, the inverted install band.
+- **Soft graphite** (ink-2): secondary text, captions, labels, the size that took a request.
 
 ### Named Rules
-**The One Chalk Rule.** Chalk marks the route and the one action. Rule numbers, step numbers, big figures, tool names and bullets are graphite. If two chalk things compete in one view, one of them is wrong.
+**The One Chalk Rule.** Chalk marks the route and the one action. Rule numbers, step numbers, tool names and bullets are graphite. If two chalk things compete in one view, one of them is wrong.
 
 **The Whole Band Rule.** Wood owns whole regions edge to edge. It never shows up as a tag, pill or highlight.
-
-**The Text Is Ink Rule.** Values, labels and legends in charts stay in ink colors; a colored mark beside them carries the series.
 
 ## Typography
 
@@ -174,19 +172,17 @@ Both fonts are SIL Open Font License 1.1 and ship from `site/assets/fonts/` with
 - **Body** (400, 1.0625rem, 1.6): reading text.
 - **Label** (500, 0.9375rem): nav, table cells, captions.
 - **Button** (650, 1rem): button labels, and the model that took a request.
-- **Caption** (600, 0.8125rem): chart column headers, rail state ("takes it"); copy buttons go down to 0.75rem.
-- **Mono** (500, 0.875rem, 1.6): commands, model names, answers, pass counts. Numbers use tabular figures.
+- **Caption** (600, 0.8125rem): small labels; copy buttons go down to 0.75rem.
+- **Mono** (500, 0.875rem, 1.6): commands, model names, answers. Numbers use tabular figures.
 
 ### Named Rules
 **The Mono Means Real Rule.** JetBrains Mono is for something you can type or something a run produced. Never for decoration, labels or headings.
-
-**The Big Number Rule.** A headline figure ("15 of 20") is set in the display face, condensed, in graphite, with its sentence beside it.
 
 ## Layout
 
 Content sits in a 1200px column with side padding clamp(20px, 5vw, 56px). Sections are full-width bands with clamp(64px, 9vw, 120px) of vertical room; the band's background changes, the column does not. Most sections are a 5fr/7fr split: the headline and lede on the left, the evidence on the right.
 
-Under 1000px the split stacks and the nav links become a horizontally scrolling row under the wordmark. Under 640px tables become two-row grids (name and score on top, what it does below), chart pairs stack, request chips scroll sideways and the copy button moves above its command.
+Under 1000px the split stacks and the nav links become a horizontally scrolling row under the wordmark. Under 640px tables become two-row grids (name and size on top, what it does below), request chips scroll sideways and the copy button moves above its command.
 
 ## Elevation & Depth
 
@@ -196,7 +192,7 @@ There are no shadows. Depth is tone: raised sits lighter than wood, sunk sits da
 
 ## Shapes
 
-Corners are square (0px radius) everywhere. The one exception is the 45° chamfer cut off the top-right corner with `clip-path`: 12px on the primary button, 14px (chamfer) on chart cards and shared model cards, 28px on the request bench. The wordmark and the mark use the same cut: a block with its top-right corner taken off, and the chip that came off it in chalk.
+Corners are square (0px radius) everywhere. The one exception is the 45° chamfer cut off the top-right corner with `clip-path`: 12px on the primary button, 14px (chamfer) on shared model cards, 28px on the request bench. The wordmark and the mark use the same cut: a block with its top-right corner taken off, and the chip that came off it in chalk.
 
 Rules are 1px grain for rows and 3px graphite to open a section or group.
 
@@ -228,19 +224,16 @@ Rules are 1px grain for rows and 3px graphite to open a section or group.
 ### Navigation
 - Sticky wood bar with a grain hairline under it. Wordmark left; five section links in soft graphite (label size, 500) that turn graphite on hover; theme toggle and GitHub at the end. Under 1000px the links wrap to their own scrolling row.
 
-### Size rail (signature)
-Four rungs (Program, Tiny, Medium, Large) with their sizes in mono. When a request is chosen, the rung that took it fills chalk and says "takes it", smaller rungs dim, and larger rungs are shaved away with a `clip-path: inset(0 100% 0 0)` transition (0.8s, house ease), leaving a grain hairline where the wood was. Reduced motion skips the transition.
+### Request bench (signature)
+Request chips over one raised panel, as tabs. The chosen one shows the command with `--why`, why Whittle took it that way, "Taken by" and the model in chalk with its size in soft graphite, and the answer set sunk below.
 
 ### Tally table
-One row per model: name in mono, size pips (four 6x11px bars, filled graphite up to the size), what it does, and its pass count in mono with "blind" or "own tests" underneath. Columns are fixed (name 11rem, needs 9rem, score 7rem) so every group lines up.
-
-### Chart pair
-A table with a visible header naming both sizes. The smaller size is a soft graphite bar, the larger a chalk bar, each followed by its "N of M" count in mono. Bars are 14px tall and square.
+One row per model: name in mono, the size it needs in soft graphite, and what it does. Columns are fixed (name 11rem, needs 9rem) so every group lines up. No scores.
 
 ## Do's and Don'ts
 
 ### Do:
-- **Do** use real requests, real answers and real pass counts. If a number isn't from a run, it doesn't go on the page.
+- **Do** use real requests and real answers, from runs. No scores, benchmarks or invented figures.
 - **Do** keep chalk to the route and the one main action per view.
 - **Do** cut corners only top-right at 45° with `clip-path`.
 - **Do** show depth by tone: raised on wood, sunk in raised.
@@ -259,5 +252,5 @@ A table with a visible header naming both sizes. The smaller size is a soft grap
 - `site/assets/brand/wordmark.svg` and `wordmark-on-dark.svg`: the lowercase "whittle" wordmark, drawn as chamfered polygons, with the mark in front. Use it as the only name treatment; in running text the name is "Whittle", capital W.
 - `site/assets/brand/mark.svg`: the block with its top-right corner cut, and the chalk chip that came off it.
 - `site/assets/brand/favicon.svg` (switches with the color scheme), `favicon.ico`, `apple-touch-icon.png`.
-- `site/assets/brand/app-icon.svg`: the mark on planed wood, 512px. Rendered to `raycast/assets/whittle.png` in whittle-apps.
+- `site/assets/brand/app-icon.svg`: the mark on planed wood, 512px. whittle-apps renders its icons from it.
 - `site/assets/og.png`: the 1200x630 social card, made from `site/og-card.html`.

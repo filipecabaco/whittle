@@ -45,8 +45,9 @@ defmodule Whittle.CLI do
   }
 
   @help """
-  Whittle makes and runs micro models: small, offline, and good at one job. It has none
-  of its own: whittle setup offers a starter set, and whittle add adds any other.
+  Whittle is a harness for local AI. Its agents are models of every size, tiny to large,
+  each tuned on this Mac for its own job. It has none of its own: whittle setup offers a
+  starter set, and whittle add adds any other.
 
   Use
     whittle run "REQUEST"         answer a request, or run a command with a model you've added
@@ -62,7 +63,7 @@ defmodule Whittle.CLI do
     whittle show NAME             what a model is for, some examples, how its answers are checked, and its score
     whittle widget "REQUEST"      fill one of four widgets apps show, with anything Whittle can look up (--slot 1 to 4)
     whittle clean < FILE          hide private things in text
-    whittle serve                 let apps and other programs on this Mac use them
+    whittle serve                 let agents and apps on this Mac use your models
     whittle serve stop            stop serving; it starts again when an agent needs it
     whittle serve specialists off stop small models answering /v1 requests they're sure of first (on again with on)
     whittle connect SITE          connect a site in your browser, such as: whittle connect linear

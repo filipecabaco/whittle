@@ -88,7 +88,7 @@
       <div class="wrap split">
         <div class="head">
           <h2>Each request finds its agent.</h2>
-          <p>The harness tries four things in order, and the first that's sure settles it. <code>whittle run "REQUEST" --why</code> says which agent would take a request, and why, without running it.</p>
+          <p>The harness tries four things in order, and the first that's sure settles it. It's the same decision whether a request comes from the terminal, an editor or another agent. <code>whittle run "REQUEST" --why</code> says which agent would take a request, and why, without running it. Once an agent is chosen, it only goes up a size when a program shows its answer was wrong.</p>
         </div>
         <ol class="rules">
           <li>
@@ -106,7 +106,7 @@
           </li>
           <li>
             <h3>Otherwise, the large model</h3>
-            <p>A wrong small model costs more than a slow answer. Whittle downloads no large model: you name one you have with <code>whittle large add</code>, and it's started only when it's wanted.</p>
+            <p>A wrong small model costs more than a slow answer. Whittle downloads no large model: you name one you have with <code>whittle large add</code>. You can add several. One is loaded at a time, when it's wanted, and stays loaded until it's unused for an hour.</p>
           </li>
         </ol>
       </div>
@@ -241,7 +241,7 @@
           <article class="item">
             <div class="item-name"><h3>ACP</h3><p>yaah, Zed and any app that speaks the <a href="https://agentclientprotocol.com">Agent Client Protocol</a></p></div>
             <div class="item-body">
-              <p>Whittle as an agent. Each prompt goes to the smallest agent that does it, and the rest to the large model, which works through the app's files, terminal and MCP tools. The app asks you before anything is written, run or fetched. Pick the large model in the app, or send one prompt with <code>/large:NAME</code>. In yaah, add <code>whittle acp</code> as an agent. In Zed:</p>
+              <p>Whittle as an agent. Each prompt goes to the smallest agent that does it, and the rest to the large model, which works through the app's files, terminal and MCP tools, and hands narrow steps back to small agents. The app asks you before anything is written, run or fetched. Pick the large model in the app, or send one prompt with <code>/large:NAME</code>. In yaah, add <code>whittle acp</code> as an agent. In Zed:</p>
               <pre class="code">"agent_servers": {"Whittle": {"type": "custom",
   "command": "/full/path/to/whittle", "args": ["acp"]}}</pre>
             </div>
@@ -256,7 +256,7 @@
                 <dt><code>pick_model</code></dt><dd>Which model would take a request, and what it needs.</dd>
                 <dt><code>list_models</code></dt><dd>Every model.</dd>
                 <dt><code>web_fetch</code></dt><dd>A public web page as readable text, or only the part about a <code>question</code>. Off until you run <code>whittle mcp web on</code>.</dd>
-                <dt><code>memory_save</code>, <code>memory_search</code></dt><dd>One memory every agent on this Mac shares: decisions, progress and facts, by effort. It's kept in <code>~/.whittle/memory.db</code>, keys hidden. Search finds words even misspelt, and by meaning once the medium model is set up. <code>memory_recent</code> and <code>memory_forget</code> too, and <code>whittle memory</code> to look yourself.</dd>
+                <dt><code>memory_save</code>, <code>memory_search</code></dt><dd>One memory every agent on this Mac shares: decisions, progress and facts, by effort. It's kept in <code>~/.whittle/memory.db</code>, keys hidden. Search finds words even misspelt, and by meaning once <code>whittle setup memory</code> has downloaded its embedding model. <code>memory_recent</code> and <code>memory_forget</code> too, and <code>whittle memory</code> to look yourself.</dd>
               </dl>
               <pre class="code"><button class="copy" type="button" data-copy="claude mcp add --scope user whittle -- whittle mcp">Copy</button>claude mcp add --scope user whittle -- whittle mcp</pre>
             </div>
@@ -264,7 +264,7 @@
           <article class="item">
             <div class="item-name"><h3>opencode and pi</h3><p>With Whittle's large models as their model</p></div>
             <div class="item-body">
-              <p><code>whittle attach opencode</code> or <code>whittle attach pi</code> adds Whittle as their model provider, with its large models, and <code>whittle mcp</code> for its tools. It shows what changes and asks first, keeps a copy of the old file, and <code>--remove</code> undoes it. They reach the models through <code>whittle serve</code>, which starts on its own. Whittle decides first: a small model answers what it's sure of, once checked, and the large model takes the rest, started on the first request and kept loaded. The key stays in <code>~/.whittle/serve-key</code>: they read it from there.</p>
+              <p><code>whittle attach opencode</code> or <code>whittle attach pi</code> adds Whittle as their model provider, with its large models, and <code>whittle mcp</code> for its tools. It shows what changes and asks first, keeps a copy of the old file, and <code>--remove</code> undoes it. They reach the models through <code>whittle serve</code>, which starts on its own. Whittle decides first: a small model answers what it's sure of, once checked, and the large model takes the rest, started on the first request and kept loaded until it's unused for an hour. The key stays in <code>~/.whittle/serve-key</code>: they read it from there.</p>
               <pre class="code"><button class="copy" type="button" data-copy="whittle attach opencode">Copy</button>whittle attach opencode</pre>
             </div>
           </article>

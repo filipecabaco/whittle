@@ -1,5 +1,5 @@
 defmodule Whittle.Runner do
-  @moduledoc "Answers requests with micro models. Keeps one model process open once it's needed, and takes requests in turn."
+  @moduledoc "Answers requests with small models. Keeps one model process open once it's needed, and takes requests in turn."
   use GenServer
   alias Whittle.{Coordinator, Decide, Harness, Look, Missed, Models, Shell, Talk, Worker, Writer}
 
@@ -120,11 +120,11 @@ defmodule Whittle.Runner do
     Missed.add(request)
 
     case Missed.draft_for(request) do
-      nil -> {:error, "No micro model is right for this. Whittle has noted it."}
-      name -> {:error, "No micro model is right for this yet, but #{name} may be when it's built. Whittle has noted it."}
+      nil -> {:error, "No small model is right for this. Whittle has noted it."}
+      name -> {:error, "No small model is right for this yet, but #{name} may be when it's built. Whittle has noted it."}
     end
   rescue
-    _ -> {:error, "No micro model is right for this."}
+    _ -> {:error, "No small model is right for this."}
   end
 
   # Each kind has its own way to ask and check.

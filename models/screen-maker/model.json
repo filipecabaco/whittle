@@ -38,5 +38,5 @@
   "kind": "tool",
   "name": "screen-maker",
   "own": "screen",
-  "use": "whittle run, in Raycast"
+  "use": "whittle run, in an app"
 }

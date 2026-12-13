@@ -1,6 +1,6 @@
 defmodule Whittle.Router do
   @moduledoc """
-  Decides which micro model should take a request, if any.
+  Decides which small model should take a request, if any.
 
   Not a language model: it compares the request's words, and pieces of words,
   with requests each model is known to handle, and picks the closest. If nothing

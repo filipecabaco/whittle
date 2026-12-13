@@ -1,6 +1,6 @@
 defmodule Whittle.Service do
   @moduledoc """
-  Lets other programs on this Mac, such as apps built on Whittle, use the micro models.
+  Lets other programs on this Mac, such as apps built on Whittle, use the models you added.
 
       GET  /models
       POST /ask     {"request": "...", "model": "...", "data": "..."}
@@ -14,8 +14,8 @@ defmodule Whittle.Service do
                                   Whittle starts if it isn't loaded, as it's written
                                   with "stream": true. Tools and tool calls pass through.
 
-  With `whittle serve specialists on`, a short request with no tools that a
-  small model is sure to take is answered by it first, if a program checked
+  Unless `whittle serve specialists off` is run, an agent's short first message
+  that a small model is sure to take is answered by it first, if a program checked
   its answer (see `Whittle.Service.Specialists`). Its `model` is that one's,
   such as `whittle/timezone`, and so is the `x-whittle-model` header.
 
@@ -26,7 +26,7 @@ defmodule Whittle.Service do
   It hands back text and never runs it. Web pages are refused.
 
   Anyone on this Mac can reach its address, so every request needs a key.
-  Programs that run as you, such as Whittle itself and its apps, send the one in
+  Programs that run as you, such as Whittle itself and apps built on it, send the one in
   `~/.whittle/serve-key`, which only you can read, in the `x-whittle-key` header,
   or as `Authorization: Bearer KEY`, as OpenAI clients do.
   """
