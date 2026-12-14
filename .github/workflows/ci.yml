@@ -81,13 +81,6 @@ jobs:
   site:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
 
@@ -109,6 +102,18 @@ jobs:
         with:
           path: docs
 
+  # Its own job, as whittle-models does: deployed in the job that uploaded it, the
+  # site was sometimes not found yet ("No artifacts named github-pages").
+  deploy:
+    needs: site
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
       # node24, checked for v5.0.1 on 2026-12-11.
       - id: deploy
         uses: actions/deploy-pages@v5
