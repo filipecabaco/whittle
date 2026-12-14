@@ -23,7 +23,7 @@ defmodule Whittle.TUI.Draw do
 
   @doc "The Breeze classes for a tone: the terminal's own colours, never fixed ones."
   def class(:bold), do: "bold"
-  def class(:muted), do: "text-8"
+  def class(tone) when tone in [:muted, :border], do: "text-8"
   def class(:accent), do: "text-accent"
   def class(:picked), do: "text-accent bold"
   def class(:key), do: "text-accent bold"
@@ -32,6 +32,17 @@ defmodule Whittle.TUI.Draw do
   def class(:error), do: "text-error"
   def class(:chip), do: "bg-accent text-15 bold"
   def class(_), do: ""
+
+  @doc "A style's colours, as a run of text in a line takes them: the theme's, which Breeze only looks up for classes."
+  def style(:bold), do: %{bold: true}
+  def style(tone) when tone in [:muted, :border], do: %{foreground_color: 8}
+  def style(:accent), do: %{foreground_color: tone(:accent)}
+  def style(tone) when tone in [:picked, :key], do: %{foreground_color: tone(:accent), bold: true}
+  def style(tone) when tone in [:success, :warning, :error], do: %{foreground_color: tone(tone)}
+  def style(:chip), do: %{background_color: tone(:accent), foreground_color: 15, bold: true}
+  def style(_), do: %{}
+
+  defp tone(name), do: Breeze.Theme.resolve_color(Breeze.Theme.default(), name)
 
   ## The frame
 
@@ -157,6 +168,35 @@ defmodule Whittle.TUI.Draw do
       height: h,
       lines: lines |> Enum.take(rows) |> Enum.map(&line(&1, inner)) |> fill(rows, inner)
     }
+  end
+
+  @doc """
+  The rows of panels as the lines of the screen, each a line of pieces, the
+  borders drawn as text: one box a line is far quicker for Breeze to draw than
+  a panel each, with its layers, so moving through a list keeps up with a key
+  held down.
+  """
+  def screen_lines(rows) do
+    Enum.flat_map(rows, fn panels ->
+      drawn = Enum.map(panels, &bordered/1)
+      tallest = drawn |> Enum.map(&length/1) |> Enum.max(fn -> 0 end)
+
+      panels
+      |> Enum.zip(drawn)
+      |> Enum.map(fn {p, lines} ->
+        lines ++ List.duplicate([{String.duplicate(" ", p.width), :plain}], tallest - length(lines))
+      end)
+      |> Enum.zip_with(&Enum.concat/1)
+    end)
+  end
+
+  defp bordered(p) do
+    aside = if p.aside, do: [{" ", :plain}, {cut(p.aside, 24), :accent}, {" ─╮", :border}], else: [{"╮", :border}]
+    title = [{"╭─ ", :border}, {cut(p.title, max(p.width - pieces_width(aside) - 6, 1)), :bold}, {" ", :plain}]
+    fill = p.width - pieces_width(title) - pieces_width(aside)
+    top = title ++ [{String.duplicate("─", max(fill, 0)), :border}] ++ aside
+    body = Enum.map(p.lines, &([{"│ ", :border} | &1] ++ [{" │", :border}]))
+    [top | body] ++ [[{"╰" <> String.duplicate("─", max(p.width - 2, 0)) <> "╯", :border}]]
   end
 
   defp screen(%{screen: :models} = s, w, h), do: models(s, w, h)

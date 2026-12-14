@@ -32,9 +32,7 @@ defmodule Whittle.TUI.View do
       <.line pieces={@frame.tabs} width={@frame.width} />
       <.line pieces={@frame.rule} width={@frame.width} />
       <box class={"w-#{@frame.width} h-#{@frame.height - 3} overflow-hidden"}>
-        <box :for={row <- @frame.rows} class={"inline w-#{@frame.width}"}>
-          <.region :for={p <- row} panel={p} />
-        </box>
+        <.line :for={l <- Draw.screen_lines(@frame.rows)} pieces={l} width={@frame.width} />
       </box>
       <.footer frame={@frame} />
       <.modal :if={@frame.dialog} id="dialog" br-change="closed" width={@frame.dialog.width} height={@frame.dialog.height} dim class="border-rounded border-accent bg-none">
@@ -62,28 +60,13 @@ defmodule Whittle.TUI.View do
   # A line of `{text, tone}` pieces, each in its own colour.
   defp line(assigns) do
     ~H"""
-    <box class={"inline h-1 w-#{@width} overflow-hidden"}>
-      <box :for={{text, tone} <- @pieces} class={"h-1 w-#{Draw.width(text)} #{Draw.class(tone)}"}>{text}</box>
-    </box>
+    <box class={"h-1 w-#{@width} overflow-hidden"}>{spans(@pieces)}</box>
     """
   end
 
-  attr(:panel, :map, required: true)
-
-  # A rounded panel with its title on the border, and what's beside the title on the right.
-  defp region(assigns) do
-    ~H"""
-    <box class={"w-#{@panel.width} h-#{@panel.height}"}>
-      <.panel class={"w-#{@panel.width} h-#{@panel.height} border-rounded border-8 bg-none"} title_class="bold text-none bg-none" hide_focus_indicator>
-        <:title> {@panel.title} </:title>
-        <box class="pl-1">
-          <.line :for={l <- @panel.lines} pieces={l} width={@panel.width - 4} />
-        </box>
-      </.panel>
-      <box :if={@panel.aside} class="absolute top-0 right-2 layer-2 text-accent"> {@panel.aside} </box>
-    </box>
-    """
-  end
+  # One box a line, its pieces styled runs of text in it: a box a piece made each key take far longer.
+  defp spans([]), do: ""
+  defp spans(pieces), do: Enum.map(pieces, fn {text, tone} -> BackBreeze.TextSpan.new(text, Draw.style(tone)) end)
 
   attr(:frame, :map, required: true)
 

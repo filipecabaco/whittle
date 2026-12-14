@@ -315,6 +315,11 @@ defmodule Whittle.TUITest do
 
         assert frame.rows |> Enum.map(fn row -> row |> Enum.map(& &1.height) |> Enum.max() end) |> Enum.sum() <= h - 3
 
+        # Drawn as text, a line each, with their borders: every line as wide as the window.
+        lines = Draw.screen_lines(frame.rows)
+        assert length(lines) <= h - 3
+        for l <- lines, do: assert(line_width(l) == w)
+
         for row <- frame.rows do
           assert Enum.sum_by(row, & &1.width) == w
 
