@@ -78,6 +78,27 @@ defmodule Whittle.TestEnv do
     System.put_env(env)
     on_exit(fn -> for {k, v} <- old, do: if(v, do: System.put_env(k, v), else: System.delete_env(k)) end)
   end
+
+  @doc "A model for an iPhone, made from the Mac's fixture: it reads the phone instead."
+  def phone_model(changes \\ %{}) do
+    Path.join([Path.expand("fixtures/models", __DIR__), "mac", "model.json"])
+    |> File.read!()
+    |> JSON.decode!()
+    |> Map.merge(%{
+      "name" => "iphone",
+      "about" => "this iPhone: its battery, storage and steps",
+      "devices" => ["iphone"],
+      "format" => 2,
+      "words" => ["iphone", "phone"],
+      "names" => ["iphone", "phone", "battery", "steps"],
+      "commands" => [
+        %{"name" => "battery", "about" => "battery left", "read" => ["battery"]},
+        %{"name" => "steps", "about" => "steps today", "read" => ["steps"]}
+      ],
+      "examples" => [["how much battery is left", "battery"], ["how many steps have I taken", "steps"]]
+    })
+    |> Map.merge(changes)
+  end
 end
 
 defmodule Whittle.FakeLarge do

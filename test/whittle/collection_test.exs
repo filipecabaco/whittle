@@ -65,7 +65,7 @@ defmodule Whittle.CollectionTest do
   end
 
   test "each device gets its own list: one for an iPhone only in iphone.json, one for both in both", %{dir: dir} do
-    phone = Whittle.DeviceTest.phone_model()
+    phone = Whittle.TestEnv.phone_model()
     File.mkdir_p!(Path.join(dir, "models/iphone"))
     File.write!(Path.join(dir, "models/iphone/model.json"), JSON.encode!(phone))
     edit(dir, "models/emoji/model.json", &(&1 |> JSON.decode!() |> Map.put("devices", ["mac", "iphone"]) |> JSON.encode!()))

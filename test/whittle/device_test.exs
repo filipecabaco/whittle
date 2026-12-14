@@ -13,26 +13,8 @@ defmodule Whittle.DeviceTest do
     {:ok, dir: dir}
   end
 
-  # A model for an iPhone, made from the Mac's: it reads the phone instead.
-  def phone_model(changes \\ %{}) do
-    Path.join([@fixtures, "mac", "model.json"])
-    |> File.read!()
-    |> JSON.decode!()
-    |> Map.merge(%{
-      "name" => "iphone",
-      "about" => "this iPhone: its battery, storage and steps",
-      "devices" => ["iphone"],
-      "format" => 2,
-      "words" => ["iphone", "phone"],
-      "names" => ["iphone", "phone", "battery", "steps"],
-      "commands" => [
-        %{"name" => "battery", "about" => "battery left", "read" => ["battery"]},
-        %{"name" => "steps", "about" => "steps today", "read" => ["steps"]}
-      ],
-      "examples" => [["how much battery is left", "battery"], ["how many steps have I taken", "steps"]]
-    })
-    |> Map.merge(changes)
-  end
+  # A model for an iPhone, made from the Mac's: in test_helper.exs, as CollectionTest uses it too.
+  def phone_model(changes \\ %{}), do: Whittle.TestEnv.phone_model(changes)
 
   defmodule Phone do
     @moduledoc "What an iPhone app would hand Whittle."
