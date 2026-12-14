@@ -549,6 +549,9 @@ defmodule Whittle.Clock do
           "Difference\t#{gap}#{other}"
         end
     end
+  rescue
+    # A Mac's date says the offsets; where it can't, the times are still right without it.
+    MatchError -> []
   end
 
   # Between two that are named, or one that's named and here.
