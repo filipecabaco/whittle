@@ -246,13 +246,135 @@ defmodule Whittle.Lab do
   sandbox goes by. It's only worked out again when the program found changes.
   """
   def runtime(need) when need in @needs do
-    case System.find_executable(need) do
+    case where(need) do
       nil -> :missing
       path -> Models.remember({:lab_runtime, need}, path, fn -> locate(need, path) end)
     end
   end
 
   def runtime(_), do: :missing
+
+  # What each is called by mise, and by asdf, where that's different.
+  @mise %{"node" => "node", "npm" => "node", "elixir" => "elixir", "erl" => "erlang", "rustc" => "rust"}
+  @asdf %{"node" => "nodejs", "npm" => "nodejs"}
+
+  @doc """
+  Where a program is on this Mac: on PATH, or else where mise, asdf or
+  Homebrew put it, so one installed with any of them is found, even from a
+  shell that hasn't put it on PATH, as mise only does in a folder it's set up
+  for. mise's own choice comes first (`mise which`), then its newest install.
+  Never a shim, which needs a shell to choose a version; `runtime/1` then asks
+  the program where it really is, which is what the sandbox goes by.
+
+  It's looked for on the Mac itself, by `priv/find.sh`, as packed, Whittle
+  sees only what Ampoule shows it, which isn't these. What's found is kept
+  for the run. `:env`, added to the script's environment (such as `HOME` or
+  `MISE_DATA_DIR`), is for tests.
+  """
+  def where(program, opts \\ []) do
+    key = {__MODULE__, :where, program}
+
+    case opts == [] && :persistent_term.get(key, nil) do
+      path when is_binary(path) ->
+        path
+
+      _ ->
+        found = look(program, opts[:env] || [])
+        if opts == [] and found, do: :persistent_term.put(key, found)
+        found
+    end
+  end
+
+  @doc "Forgets where programs were found, once something's been installed."
+  def forget_where, do: for(p <- @needs ++ ~w(erl npm mise brew), do: :persistent_term.erase({__MODULE__, :where, p}))
+
+  defp look(program, env) do
+    mise = @mise[program] || program
+
+    case System.cmd(Path.join(Models.priv(), "find.sh"), [program, mise, @asdf[program] || mise], env: Enum.to_list(env)) do
+      {out, 0} -> out |> String.split("\n", trim: true) |> List.last()
+      _ -> nil
+    end
+  rescue
+    _ -> nil
+  end
+
+  @doc "mise, if it's on this Mac. `:mise` is for tests, as are the options `where/2` takes."
+  def mise(opts \\ []), do: if(Keyword.has_key?(opts, :mise), do: opts[:mise], else: where("mise", Keyword.take(opts, [:env])))
+
+  @doc "Homebrew's brew, if it's on this Mac. `:brew` is for tests."
+  def brew(opts \\ []), do: if(Keyword.has_key?(opts, :brew), do: opts[:brew], else: where("brew", Keyword.take(opts, [:env])))
+
+  @doc """
+  How Whittle would install something a lab needs: with mise if it's here, or
+  else Homebrew, as `%{argv: [...], shown: "mise use -g node@lts", takes:
+  "a minute or so"}`, or nil when neither is, or for Rust, which needs Xcode's
+  tools as well. Elixir with mise brings Erlang too, if it isn't here. Takes
+  the options `where/2` does, and `:brew`.
+  """
+  def installer(need, opts \\ []) do
+    mise = mise(opts)
+    brew = brew(opts)
+
+    {tool, args, takes} =
+      cond do
+        need == "rustc" ->
+          {nil, nil, nil}
+
+        mise && need == "node" ->
+          {mise, ~w(use -g node@lts), "a minute or so"}
+
+        mise && need == "elixir" ->
+          if where("erl", opts),
+            do: {mise, ~w(use -g elixir@latest), "a minute or so"},
+            else: {mise, ~w(use -g erlang@latest elixir@latest), "a few minutes, or up to 20 if Erlang is built on this Mac"}
+
+        brew && need in ["node", "elixir"] ->
+          {brew, ["install", need], "a few minutes"}
+
+        true ->
+          {nil, nil, nil}
+      end
+
+    if tool, do: %{argv: [tool | args], shown: Enum.join([Path.basename(tool) | args], " "), takes: takes}
+  end
+
+  @doc """
+  Installs something a lab needs, as `installer/2` says, each line it prints
+  reported as it comes (see `Whittle.Progress`), then looks for it again:
+  `{:ok, said}` or `{:error, why}`. It's run through `/usr/bin/env`, as
+  everything a lab needs is, as packed, that's what Whittle may start. Takes
+  the options `installer/2` does, and `:cmd`, in place of `System.cmd/3`, for tests.
+  """
+  def get(need, opts \\ []) do
+    cmd = opts[:cmd] || (&System.cmd/3)
+
+    case installer(need, opts) do
+      nil ->
+        {:error, "Whittle can't install #{need} itself on this Mac. #{install(need)}"}
+
+      %{argv: [tool | args], shown: shown} ->
+        Whittle.Progress.line("Running: #{shown}")
+
+        # Through env, as packed, Whittle may only start the programs it's allowed, and env is one.
+        case cmd.("/usr/bin/env", [tool | args], cd: System.user_home!(), stderr_to_stdout: true, into: Whittle.Progress.lines()) do
+          {_, 0} ->
+            forget_where()
+
+            case runtime(need) do
+              {:ok, _} -> {:ok, "#{shown} finished, and Whittle finds #{need}: #{where(need)}"}
+              _ -> {:error, "#{shown} finished, but Whittle still can't find #{need}. #{install(need)}"}
+            end
+
+          {out, status} ->
+            {:error, "#{shown} stopped (#{status}): #{out |> printed() |> String.trim() |> String.slice(-400, 400)}"}
+        end
+    end
+  end
+
+  defp printed(%Whittle.Progress.Lines{} = l), do: Whittle.Progress.text(l)
+  defp printed(out) when is_binary(out), do: out
+  defp printed(out), do: inspect(out)
 
   defp locate("node", node) do
     with {:ok, real} <- got(node, ["-p", "process.execPath"]) do
@@ -267,12 +389,27 @@ defmodule Whittle.Lab do
     end
   end
 
-  # Started without the scripts that do this, as they'd need a shell.
+  # Started without the scripts that do this, as they'd need a shell. Asked where it is, it's
+  # given the erl it needs, as it's found, as a version manager may have it off PATH too.
   defp locate("elixir", elixir) do
+    erl = where("erl")
+
+    path =
+      Enum.uniq([Path.dirname(elixir)] ++ if(erl, do: [Path.dirname(erl)], else: []) ++ [System.get_env("PATH", "/usr/bin:/bin")])
+
     with {:ok, said} <-
-           got(elixir, ["-e", "IO.puts(:code.root_dir()); IO.puts(Path.dirname(to_string(:code.lib_dir(:elixir))))"]),
-         [root, lib] <- said |> String.split("\n", trim: true) |> Enum.take(-2) |> Enum.map(&real/1),
-         [bin | _] <- Path.wildcard(Path.join(root, "erts-*/bin")) do
+           got(
+             elixir,
+             [
+               "-e",
+               "IO.puts(:code.root_dir()); IO.puts(Path.dirname(to_string(:code.lib_dir(:elixir)))); IO.puts(:erlang.system_info(:version))"
+             ],
+             env: [{"PATH", Enum.join(path, ":")}]
+           ),
+         [root, lib, erts] <- said |> String.split("\n", trim: true) |> Enum.take(-3),
+         [root, lib] = Enum.map([root, lib], &real/1),
+         # Its erts, by its version, as packed, Whittle can't look in the folder itself.
+         bin = Path.join(root, "erts-#{erts}/bin") do
       {:ok,
        %{
          program: Path.join(bin, "erlexec"),
@@ -313,8 +450,9 @@ defmodule Whittle.Lab do
     end
   end
 
-  defp got(program, args) do
-    case System.cmd(program, args, stderr_to_stdout: true) do
+  # Through env, as packed, Whittle may only start the programs it's allowed, and env is one.
+  defp got(program, args, opts \\ []) do
+    case System.cmd("/usr/bin/env", [program | args], [stderr_to_stdout: true] ++ opts) do
       {out, 0} -> {:ok, String.trim(out)}
       _ -> :missing
     end

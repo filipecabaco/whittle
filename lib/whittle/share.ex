@@ -715,17 +715,28 @@ defmodule Whittle.Share do
          true <- agreed?(model) || {:error, "#{name} has changed since it was agreed to. Add it again: whittle add"},
          {:ok, npm} <- (opts[:npm] || (&npm/1)).(name) do
       File.rm_rf!(Path.join(lab, "node_modules"))
+      Whittle.Progress.line("Installing what #{name}'s lab uses: npm ci --ignore-scripts")
+      # npm is run by the node beside it, which may be a version manager's, off PATH.
+      path = "#{Path.dirname(npm)}:#{System.get_env("PATH", "/usr/bin:/bin")}"
 
-      case run.(npm, ~w(ci --ignore-scripts --no-bin-links --no-audit --no-fund),
+      # Through env, as packed, Whittle may only start the programs it's allowed, and env is one.
+      case run.("/usr/bin/env", [npm | ~w(ci --ignore-scripts --no-bin-links --no-audit --no-fund)],
              cd: lab,
              stderr_to_stdout: true,
-             env: [{"npm_config_ignore_scripts", "true"}]
+             into: Whittle.Progress.lines(),
+             env: [{"npm_config_ignore_scripts", "true"}, {"PATH", path}]
            ) do
-        {_, 0} -> {:ok, "Its lab is ready."}
-        {out, _} -> {:error, "npm couldn't install what its lab uses: #{out |> String.trim() |> String.slice(-300, 300)}"}
+        {_, 0} ->
+          {:ok, "Its lab is ready."}
+
+        {out, _} ->
+          {:error, "npm couldn't install what its lab uses: #{out |> printed() |> String.trim() |> String.slice(-300, 300)}"}
       end
     end
   end
+
+  defp printed(%Whittle.Progress.Lines{} = lines), do: Whittle.Progress.text(lines)
+  defp printed(out), do: out
 
   defp ready(%{"lab" => _} = m), do: Lab.ready(m)
   defp ready(_), do: :ok
@@ -734,7 +745,8 @@ defmodule Whittle.Share do
   defp npm(name) do
     with {:ok, %{program: node}} <- Lab.runtime("node"),
          npm = Path.join(Path.dirname(node), "npm"),
-         true <- File.exists?(npm) do
+         # Looked for on the Mac itself, as packed, Whittle doesn't see it.
+         true <- Lab.where(npm) == npm do
       {:ok, npm}
     else
       _ -> {:error, "Its lab needs node. #{Lab.install("node")} Then run: whittle setup #{name}"}

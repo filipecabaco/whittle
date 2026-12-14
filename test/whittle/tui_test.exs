@@ -538,7 +538,7 @@ defmodule Whittle.TUITest do
       assert p.about =~ "triage: "
       refute match?({:ok, _}, Models.find("triage"))
 
-      assert {:done, "Adding triage", {:ok, said}, [:installed]} = Effects.run({:add, p.models})
+      assert {:done, "Adding triage", {:ok, said}, [:installed], _offers} = Effects.run({:add, p.models})
       assert said =~ "Added triage."
       assert {:ok, _} = Models.find("triage")
       assert Enum.any?(Data.installed(), &(&1.name == "triage" and &1.state == :added))
@@ -559,9 +559,9 @@ defmodule Whittle.TUITest do
     end
 
     test "removing is whittle remove" do
-      assert {:done, "Removing jq", {:ok, "Removed jq." <> _}, [:installed]} = Effects.run({:remove, "jq"})
+      assert {:done, "Removing jq", {:ok, "Removed jq." <> _}, [:installed], _} = Effects.run({:remove, "jq"})
       assert {:error, _} = Models.find("jq")
-      assert {:done, _, {:error, "nothing isn't a model you added."}, _} = Effects.run({:remove, "nothing"})
+      assert {:done, _, {:error, "nothing isn't a model you added."}, _, _} = Effects.run({:remove, "nothing"})
     end
 
     test "details are whittle show's, with what it can do" do
@@ -575,7 +575,9 @@ defmodule Whittle.TUITest do
       for r <- ["Frobnicate the wombat", "Frobnicate every wombat", "Keep me", "Start me"], do: Missed.add(r)
       assert %{groups: [_ | _]} = Data.retro()
 
-      assert {:done, "Teaching shell-helper", {:ok, said}, [:retro, :installed]} = Effects.run({:teach, "shell-helper", [1, 2]})
+      assert {:done, "Teaching shell-helper", {:ok, said}, [:retro, :installed], _} =
+               Effects.run({:teach, "shell-helper", [1, 2]})
+
       assert said =~ "shell-helper now takes"
       assert "Frobnicate the wombat" in Models.yours("shell-helper")
 
@@ -585,6 +587,183 @@ defmodule Whittle.TUITest do
 
       assert {:done, "Forgetting", {:ok, "Forgotten."}, [:retro]} = Effects.run({:forget, [3]})
       assert Missed.load() == []
+    end
+  end
+
+  describe "jobs, and what's offered after" do
+    @teach %{
+      title: "Teach the decider now?",
+      lines: ["It's out of date."],
+      yes: "teach it",
+      effect: :teach_decider,
+      doing: "Teaching the decider",
+      job: true
+    }
+
+    defp dialog_text(s, size \\ {100, 30}) do
+      %{dialog: d} = Draw.frame(s, size)
+      Enum.map_join(d.lines, "\n", fn pieces -> Enum.map_join(pieces, &elem(&1, 0)) end)
+    end
+
+    test "a yes to something long shows how far it's got; Esc hides it, and it carries on until it says it's done" do
+      {s, [:teach_decider]} = State.key(loaded(mode: {:confirm, @teach}), "y")
+      assert s.mode == :job and s.job.doing == "Teaching the decider"
+      assert dialog_text(s) =~ "doesn't say how far it's got"
+
+      s =
+        State.progress(s, [
+          %{line: "Writing requests for jq, and checking each…"},
+          %{line: "epoch 1/6 step 10 loss 0.5"},
+          %{line: "epoch 1/6 step 20 loss 0.4"},
+          %{line: "epoch 2/6 step 5 loss 0.3"}
+        ])
+
+      # 20 steps an epoch, once the first is done: 25 of 120.
+      assert s.job.progress.done == 25 and s.job.progress.total == 120
+      text = dialog_text(s)
+      assert text =~ "█" and text =~ "░" and text =~ "20%" and text =~ "epoch 2 of 6" and text =~ "epoch 2/6 step 5"
+      assert Draw.keys(s) == [{"esc", "hide it, it carries on"}]
+      # Other keys don't hide it, or start anything.
+      assert State.key(s, "a") == {s, []}
+
+      {s, []} = State.key(s, "Escape")
+      assert s.mode == :list and s.flash =~ "carries on"
+      frame = Draw.frame(s, {100, 30})
+      assert frame.dialog == nil and frame.busy =~ "Teaching the decider 20%" and frame.busy =~ "█"
+      assert hd(Draw.keys(s)) == {"p", "progress"}
+
+      # Nothing else that changes anything starts meanwhile, and quitting asks, as it stops it.
+      assert {%{flash: "Teaching the decider is still going" <> _, mode: :list}, []} = State.key(s, "d")
+      assert {%{mode: :list}, []} = State.key(s, "f")
+      {asked, []} = State.key(s, "q")
+      assert {:confirm, %{title: "Quit while it's still going?"}} = asked.mode
+      assert {_, [:quit]} = State.key(asked, "y")
+      assert {%{mode: :list}, []} = State.key(asked, "n")
+      assert {%{mode: :job}, []} = State.key(s, "p")
+
+      {done, [{:load, :installed}]} = State.got(s, {:done, "Teaching the decider", {:ok, "It's kept."}, [:installed], []})
+      assert done.job == nil and done.mode == {:message, %{title: "Teaching the decider", lines: ["It's kept."]}}
+      # What it reports too late is let go.
+      assert State.progress(done, [%{line: "late"}]) == done
+    end
+
+    test "f goes on to the next filter even when this one shows nothing" do
+      {s, []} = State.key(loaded(installed: [], index: {:ok, []}), "f")
+      assert s.filter == :added
+      {s, []} = State.key(s, "f")
+      assert s.filter == :shared
+    end
+
+    test "what's offered comes with what was done, a question at a time, and n goes on to the next" do
+      offers = [
+        {:confirm,
+         %{
+           title: "Install Elixir now?",
+           lines: ["Whittle runs:  mise use -g elixir@latest"],
+           yes: "install it",
+           effect: {:get_runtime, "elixir", ["elixir"]},
+           doing: "Installing Elixir",
+           job: true
+         }},
+        {:message, %{title: "The decider is out of date", lines: ["It can't start now."]}}
+      ]
+
+      {s, [{:load, :installed}]} = State.got(loaded(), {:done, "Adding elixir", {:ok, "Added elixir."}, [:installed], offers})
+      assert {:confirm, c} = s.mode
+      assert c.title == "Install Elixir now?" and c.lines == ["Added elixir.", "", "Whittle runs:  mise use -g elixir@latest"]
+      assert Draw.keys(s) == [{"y", "install it"}, {"n", "no, change nothing"}]
+      assert dialog_text(s) =~ "mise use -g elixir@latest"
+
+      {s, []} = State.key(s, "n")
+      assert {:message, %{title: "The decider is out of date"}} = s.mode
+      {s, []} = State.key(s, "x")
+      assert s.mode == :list and s.offers == []
+
+      # A yes runs it, and what's left is offered again after it, if it still applies.
+      {s, _} = State.got(loaded(), {:done, "Adding elixir", {:ok, "Added elixir."}, [:installed], offers})
+      {s, [{:get_runtime, "elixir", ["elixir"]}]} = State.key(s, "y")
+      assert s.mode == :job and s.offers == []
+    end
+
+    test "a command's output and reports reach the view, a few at a time, and a question gets no answer" do
+      out = Whittle.TUI.Output.start(self())
+
+      task =
+        Task.async(fn ->
+          Process.group_leader(self(), out)
+          IO.puts("one\ntwo")
+          IO.write("\e[32m50%\e[0m\r")
+          Whittle.Progress.with(Whittle.TUI.Output.reporter(out), fn -> Whittle.Progress.report(%{done: 3, total: 4}) end)
+          IO.gets("Install it? ")
+        end)
+
+      assert Task.await(task) == :eof
+      assert_receive {:tui_progress, [%{line: "one"}, %{line: "two"}, %{line: "50%"}, %{done: 3, total: 4}]}, 1000
+    end
+  end
+
+  describe "offers, on a home of their own" do
+    setup do: Whittle.TestEnv.home("tui offers", models: ["jq", "elixir"]) && :ok
+
+    @out_of_date ["The decider is out of date: whittle decider teach"]
+    @unplugged %{name: "Plugged in", ok: false, detail: "Running on battery", next: "Plug the Mac in"}
+
+    test "what a lab needs is offered with the command that installs it, and the decider with whether the Mac is fit" do
+      installer = fn "elixir" -> %{shown: "mise use -g elixir@latest", takes: "a minute or so"} end
+
+      assert [{:confirm, install}, {:confirm, teach}] =
+               Effects.offers(["elixir", "jq"], [],
+                 status: fn _ -> {:needs, "elixir"} end,
+                 installer: installer,
+                 changed: @out_of_date,
+                 unfit: []
+               )
+
+      assert install.title == "Install Elixir now?" and install.effect == {:get_runtime, "elixir", ["elixir"]} and install.job
+      assert Enum.join(install.lines, "\n") =~ "Whittle runs:  mise use -g elixir@latest"
+      assert teach.title == "Teach the decider now?" and teach.effect == :teach_decider and teach.job
+
+      assert Enum.join(teach.lines, "\n") =~ "about 5 to 10 minutes" and
+               Enum.join(teach.lines, "\n") =~ "The Mac is fit for it now"
+
+      # Unfit, it's only said why it can't start, with nothing to say yes to.
+      assert [{:message, m}] = Effects.offers([], [], changed: @out_of_date, unfit: [@unplugged])
+      assert Enum.join(m.lines, "\n") =~ "Plugged in: Running on battery. Plug the Mac in."
+
+      # With neither mise nor Homebrew, what was said, with its link, is all.
+      assert [] = Effects.offers(["elixir"], [], status: fn _ -> {:needs, "elixir"} end, installer: fn _ -> nil end, changed: [])
+
+      assert [{:confirm, %{effect: {:setup_lab, "elixir"}}}] =
+               Effects.offers(["elixir"], [], status: fn _ -> :uninstalled end, changed: [])
+
+      assert [{:confirm, %{effect: :update}}] =
+               Effects.offers(
+                 [],
+                 ["Couldn't get jq's shared adapter: no. It works by its rules until then. To try again: whittle update"],
+                 changed: []
+               )
+    end
+
+    test "teaching the decider only starts if the Mac is fit for it then, and says how far it's got" do
+      on_exit(fn -> for k <- [:tui_teach_decider, :tui_preflight], do: Application.delete_env(:whittle, k) end)
+      me = self()
+
+      Application.put_env(:whittle, :tui_preflight, fn -> [%{@unplugged | ok: true}] end)
+
+      Application.put_env(:whittle, :tui_teach_decider, fn opts ->
+        opts[:say].("epoch 1/6 mean loss 0.3")
+        {:ok, "It's kept."}
+      end)
+
+      assert {:done, "Teaching the decider", {:ok, "It's kept."}, [:installed]} =
+               Whittle.Progress.with(&send(me, {:reported, &1}), fn -> Effects.run(:teach_decider) end)
+
+      assert_received {:reported, %{line: "epoch 1/6 mean loss 0.3"}}
+
+      Application.put_env(:whittle, :tui_preflight, fn -> [@unplugged] end)
+      Application.put_env(:whittle, :tui_teach_decider, fn _ -> flunk("it was taught") end)
+      assert {:done, _, {:error, why}, _} = Effects.run(:teach_decider)
+      assert why =~ "didn't start" and why =~ "Running on battery" |> String.downcase()
     end
   end
 end

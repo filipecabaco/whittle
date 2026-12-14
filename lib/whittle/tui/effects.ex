@@ -8,12 +8,19 @@ defmodule Whittle.TUI.Effects do
 
   Adding a model with a lab shows all `whittle add` shows about what its lab
   runs, to scroll through, and asks the same question. A chain whose steps
-  aren't added shows and asks about them with it. Nothing here trains a
-  model: what would is only said, with the command to run.
+  aren't added shows and asks about them with it.
 
-  Each returns what `Whittle.TUI.State.got/2` takes.
+  Once models have changed, `offers/3` says what could be done next, each a
+  question that's only acted on with a yes: installing what a lab needs, with
+  mise or Homebrew, or what it uses, with npm; getting the shared adapters
+  again, if they failed; and teaching the decider, or the orchestrator, which
+  trains on this Mac, so it's only offered with whether the Mac is fit for it
+  now, and only starts if it is.
+
+  Long work reports how far it's got with `Whittle.Progress`, which
+  `Whittle.TUI.View` shows. Each returns what `Whittle.TUI.State.got/2` takes.
   """
-  alias Whittle.{CLI, Models, Preflight, Share}
+  alias Whittle.{CLI, Decider, Lab, Models, Orchestrator, Preflight, Progress, Share}
   alias Whittle.TUI.Data
 
   def run({:load, :installed}), do: {:installed, Data.installed()}
@@ -58,6 +65,8 @@ defmodule Whittle.TUI.Effects do
   def run({:add, models}) when is_list(models) do
     {added, said} =
       Enum.reduce_while(models, {[], []}, fn model, {added, said} ->
+        Progress.line("Adding #{model["name"]}…")
+
         case Share.add(model, lab: :agreed) do
           {:ok, message} -> {:cont, {[model["name"] | added], [message | said]}}
           {:error, why} -> {:halt, {added, ["#{model["name"]}: #{why}" | said]}}
@@ -65,21 +74,17 @@ defmodule Whittle.TUI.Effects do
       end)
 
     added = Enum.reverse(added)
-    lines = Enum.reverse(said) ++ Share.after_adding(added) ++ CLI.changed()
+    adapters = Share.after_adding(added)
+    lines = Enum.reverse(said) ++ adapters
     result = if length(added) == length(models), do: {:ok, Enum.join(lines, "\n")}, else: {:error, Enum.join(lines, "\n")}
-    {:done, "Adding #{List.last(models)["name"]}", result, [:installed]}
+    {:done, "Adding #{List.last(models)["name"]}", result, [:installed], offers(added, adapters)}
   end
 
-  def run({:remove, name}), do: {:done, "Removing #{name}", CLI.command(["remove", name]), [:installed]}
+  def run({:remove, name}), do: {:done, "Removing #{name}", unsaid(CLI.command(["remove", name])), [:installed], offers([])}
 
   def run({:teach, name, ids}) do
-    said =
-      case CLI.command(["retro", "teach", name | Enum.map(ids, &to_string/1)]) do
-        {:ok, text} -> {:ok, Enum.join([text | training(text)], "\n")}
-        error -> error
-      end
-
-    {:done, "Teaching #{name}", said, [:retro, :installed]}
+    {:done, "Teaching #{name}", unsaid(CLI.command(["retro", "teach", name | Enum.map(ids, &to_string/1)])), [:retro, :installed],
+     offers([])}
   end
 
   def run({:new, name, about, ids}),
@@ -97,6 +102,51 @@ defmodule Whittle.TUI.Effects do
     {:done, "Forgetting", said, [:retro]}
   end
 
+  ## What's offered, once someone's said yes to it
+
+  def run({:get_runtime, need, names}) do
+    said = Lab.get(need)
+    {:done, "Installing #{named(need)}", said, [:installed], if(match?({:ok, _}, said), do: offers(names), else: [])}
+  end
+
+  def run({:setup_lab, name}) do
+    said = Share.install(name)
+    {:done, "Installing what #{name}'s lab uses", said, [:installed], if(match?({:ok, _}, said), do: offers([name]), else: [])}
+  end
+
+  def run(:update) do
+    lines = Whittle.Shared.sync(:all)
+
+    said =
+      cond do
+        lines == [] -> {:ok, "The shared adapters pinned for your models are here, and up to date."}
+        Enum.any?(lines, &String.starts_with?(&1, "Couldn't")) -> {:error, Enum.join(lines, "\n")}
+        true -> {:ok, Enum.join(lines, "\n")}
+      end
+
+    {:done, "Getting the shared adapters", said, [:installed]}
+  end
+
+  # Teaching trains on this Mac, so it's only started if the Mac is fit for it now, whatever was said before.
+  def run(:teach_decider) do
+    teach = Application.get_env(:whittle, :tui_teach_decider, &Decider.teach/1)
+    {:done, "Teaching the decider", if_fit(fn -> teach.(say: &Progress.line/1) end), [:installed]}
+  end
+
+  def run(:teach_orchestrator) do
+    teach = Application.get_env(:whittle, :tui_teach_orchestrator, &Orchestrator.Teach.run/1)
+
+    {:done, "Teaching the orchestrator", if_fit(fn -> teach.(say: &Progress.line/1, apply: false, write: false) end),
+     [:installed]}
+  end
+
+  defp if_fit(teach) do
+    case unfit() do
+      [] -> teach.()
+      failed -> {:error, "It didn't start, as the Mac isn't fit for it now. " <> because(failed)}
+    end
+  end
+
   @doc "What the details of a model say: what `whittle show` does, and what it can do, as `whittle add` shows it."
   def details(%{"draft" => true} = m), do: CLI.shown(m)
 
@@ -109,6 +159,151 @@ defmodule Whittle.TUI.Effects do
 
     Enum.join([CLI.shown(m) | if(can == [], do: [], else: [Enum.join(can, "\n")])], "\n\n")
   end
+
+  ## What's offered
+
+  @doc """
+  What could be done next, now that the models `names` were added, or others
+  changed, each `{:confirm, question}` to answer with y or n, or `{:message,
+  what}` for what can't be done now, as `Whittle.TUI.State` shows them:
+
+    * what a lab needs, such as Elixir, isn't on this Mac: install it with
+      mise, or else Homebrew, naming the command, if either is here
+    * what a lab uses isn't installed yet: install it from its lockfile with npm
+    * a shared adapter couldn't be got (`adapters`, what `Share.after_adding/1`
+      said): try again, as `whittle update` does
+    * the decider, or the orchestrator, is out of date: teach it, saying whether
+      the Mac is fit for it now, and roughly how long it takes; if it isn't fit,
+      only why not
+
+  `:status`, as `Whittle.Lab.status/1`, `:installer`, as `Whittle.Lab.installer/1`,
+  `:unfit`, the Preflight checks that fail, and `:changed`, what
+  `Whittle.CLI.changed/0` says, are for tests.
+  """
+  def offers(names, adapters \\ [], opts \\ []) do
+    models = for name <- names, {:ok, %{"lab" => _} = m} <- [Models.find(name)], do: {m, (opts[:status] || (&Lab.status/1)).(m)}
+
+    needs =
+      for {m, {:needs, need}} <- models, reduce: %{} do
+        acc -> Map.update(acc, need, [m["name"]], &(&1 ++ [m["name"]]))
+      end
+
+    runtimes = for {need, names} <- needs, offer = runtime_offer(need, names, opts), do: offer
+    labs = for {m, :uninstalled} <- models, do: lab_offer(m["name"])
+    again = if Enum.any?(adapters, &(&1 =~ "whittle update")), do: [update_offer()], else: []
+    changed = Keyword.get_lazy(opts, :changed, &CLI.changed/0)
+
+    teach =
+      [
+        {"decider", "about 5 to 10 minutes", :teach_decider},
+        {"orchestrator", "up to 90 minutes", :teach_orchestrator}
+      ]
+      |> Enum.filter(fn {what, _, _} -> Enum.any?(changed, &(&1 =~ "whittle #{what} teach")) end)
+
+    unfit = if teach == [], do: [], else: Keyword.get_lazy(opts, :unfit, &unfit/0)
+    runtimes ++ labs ++ again ++ Enum.map(teach, &teach_offer(&1, unfit))
+  end
+
+  defp runtime_offer(need, names, opts) do
+    with %{shown: shown, takes: takes} <- (opts[:installer] || (&Lab.installer/1)).(need) do
+      {:confirm,
+       %{
+         title: "Install #{named(need)} now?",
+         lines: [
+           "Whittle didn't find #{need} for #{Enum.join(names, " and ")}'s lab: not on PATH, nor where mise, asdf or Homebrew put it.",
+           "",
+           "Whittle runs:  #{shown}",
+           "It takes #{takes}, and what it prints is shown as it goes. Then it looks for #{need} again."
+         ],
+         yes: "install it",
+         effect: {:get_runtime, need, names},
+         doing: "Installing #{named(need)}",
+         job: true
+       }}
+    end
+  end
+
+  defp lab_offer(name) do
+    {:confirm,
+     %{
+       title: "Install what #{name}'s lab uses?",
+       lines: [
+         "#{name}'s lab uses packages its package-lock.json pins, which aren't installed yet.",
+         "",
+         "Whittle runs:  npm ci --ignore-scripts",
+         "Only what the lockfile pins is installed, into Whittle's copy of #{name}, and nothing it installs is run while that's done, as whittle setup #{name} does."
+       ],
+       yes: "install them",
+       effect: {:setup_lab, name},
+       doing: "Installing what #{name}'s lab uses",
+       job: true
+     }}
+  end
+
+  defp update_offer do
+    {:confirm,
+     %{
+       title: "Try getting the shared adapters again?",
+       lines: [
+         "Models work by their rules without them. They're downloaded again and checked against the index, as whittle update does."
+       ],
+       yes: "try again",
+       effect: :update,
+       doing: "Getting the shared adapters",
+       job: true
+     }}
+  end
+
+  defp teach_offer({what, takes, effect}, []) do
+    {:confirm,
+     %{
+       title: "Teach the #{what} now?",
+       lines: [
+         "The #{what} is out of date: what it chooses between has changed since it was taught.",
+         "",
+         "Teaching it trains a model on this Mac, for #{takes}. The Mac is fit for it now: plugged in, charged, with enough memory free and no other large model running.",
+         "It stops if that changes, and what it learns is only used if it scores at least as well. Esc hides it while it runs.",
+         "Or later, in a terminal: whittle #{what} teach"
+       ],
+       yes: "teach it",
+       effect: effect,
+       doing: "Teaching the #{what}",
+       job: true
+     }}
+  end
+
+  defp teach_offer({what, takes, _}, unfit) do
+    {:message,
+     %{
+       title: "The #{what} is out of date",
+       lines:
+         [
+           "What it chooses between has changed since it was taught. Teaching it trains a model on this Mac, for #{takes}, and it can't start now:",
+           ""
+         ] ++
+           Enum.map(unfit, &"  #{&1.name}: #{&1.detail}. #{&1.next}.") ++
+           ["", "Once it can: whittle #{what} teach, in a terminal. Or add or remove a model here, to be asked again."]
+     }}
+  end
+
+  # The Preflight checks that fail now. `:tui_preflight` is for tests.
+  defp unfit, do: Enum.reject(Application.get_env(:whittle, :tui_preflight, &Preflight.checks/0).(), & &1.ok)
+
+  defp because(failed), do: Enum.map_join(failed, " ", &"#{&1.name}: #{String.downcase(&1.detail)}.")
+
+  @doc "What a lab needs, as it's called."
+  def named("node"), do: "Node"
+  def named("elixir"), do: "Elixir"
+  def named("rustc"), do: "Rust"
+  def named(need), do: need
+
+  # Without the lines saying the decider or the orchestrator is out of date, as they're offered instead.
+  defp unsaid({:ok, text}) when is_binary(text) do
+    changed = CLI.changed()
+    {:ok, text |> String.split("\n") |> Enum.reject(&(&1 in changed)) |> Enum.join("\n") |> String.trim_trailing()}
+  end
+
+  defp unsaid(other), do: other
 
   defp one({:ok, [_]} = one), do: one
   defp one({:ok, _}), do: {:error, "It's more than one model. Add it from the command line: whittle add NAME"}
@@ -126,24 +321,4 @@ defmodule Whittle.TUI.Effects do
   end
 
   defp steps(_), do: {:ok, []}
-
-  # Teaching the decider trains it on this Mac, so it's only said here, with whether the Mac is fit for it now.
-  defp training(text) do
-    if text =~ "whittle decider teach" do
-      now =
-        case Enum.reject(Preflight.checks(), & &1.ok) do
-          [] -> "The Mac is ready for it now."
-          failed -> "It wouldn't start now: " <> Enum.map_join(failed, " ", &"#{&1.name}: #{String.downcase(&1.detail)}.")
-        end
-
-      [
-        "",
-        "Teaching the decider trains a model on this Mac, for about 5 to 10 minutes, so it isn't done from here.",
-        now,
-        "To teach it, in a terminal: whittle decider teach"
-      ]
-    else
-      []
-    end
-  end
 end

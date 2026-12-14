@@ -14,6 +14,7 @@ defmodule Whittle.TUI.Draw do
   `:warning` and `:error` for how things are. `class/1` gives the Breeze
   classes for each, from the terminal's own palette.
   """
+  alias Whittle.Progress
   alias Whittle.TUI.{Data, State}
 
   @tabs [models: "Models", stats: "Stats", retro: "Retro"]
@@ -57,6 +58,7 @@ defmodule Whittle.TUI.Draw do
   def frame(%State{} = s, {w, h}) do
     w = max(w, 40)
     h = max(h, 10)
+    busy = busy(s)
 
     %{
       width: w,
@@ -66,10 +68,14 @@ defmodule Whittle.TUI.Draw do
       rows: screen(s, w, h - 3),
       dialog: dialog(s, w, h),
       keys: keys(s),
-      busy: busy(s),
-      flash: if(is_binary(s.flash) and busy(s) == nil, do: s.flash)
+      busy: busy && pieces_text(busy),
+      busy_pieces: busy || [],
+      # While a job carries on, what's said about it still shows.
+      flash: if(is_binary(s.flash) and (busy == nil or s.job != nil), do: s.flash)
     }
   end
+
+  defp pieces_text(pieces), do: Enum.map_join(pieces, fn {text, _} -> text end)
 
   @lead "  whittle   "
 
@@ -120,16 +126,33 @@ defmodule Whittle.TUI.Draw do
     end
   end
 
-  defp busy(%{mode: {:busy, doing}}), do: doing
-  defp busy(%{screen: :models, installed: :loading}), do: "Reading your models…"
-  defp busy(%{screen: :stats, stats: :loading}), do: "Reading Whittle's stats…"
-  defp busy(%{screen: :retro, retro: :loading}), do: "Reading what was missed…"
+  # What's being done, for the bottom line, as pieces: a job hidden away has its bar there.
+  defp busy(%{mode: {:busy, doing}}), do: [{doing, :muted}]
+
+  defp busy(%{job: %{doing: doing, progress: p}, mode: mode}) when mode != :job do
+    case Progress.share(p) do
+      nil -> [{doing <> "…", :muted}]
+      share -> [{doing <> " ", :muted}, {Progress.pct(share), :plain}, {" ", :plain} | bar_pieces(share, 12)]
+    end
+  end
+
+  defp busy(%{screen: :models, installed: :loading}), do: [{"Reading your models…", :muted}]
+  defp busy(%{screen: :stats, stats: :loading}), do: [{"Reading Whittle's stats…", :muted}]
+  defp busy(%{screen: :retro, retro: :loading}), do: [{"Reading what was missed…", :muted}]
   defp busy(_), do: nil
+
+  # A bar in the accent on a muted track, as the Stats screen's.
+  defp bar_pieces(share, w) do
+    {filled, empty} = Progress.bar(share, w)
+    [{filled, :accent}, {empty, :muted}]
+  end
 
   ## Keys
 
   @doc "The keys the bottom line names, for what's on the screen, as `{key, what it does}`."
   def keys(%{mode: {:busy, _}}), do: []
+  def keys(%{mode: :job}), do: [{"esc", "hide it, it carries on"}]
+  def keys(%{mode: :list, job: %{}} = s), do: [{"p", "progress"} | keys(%{s | job: nil})]
   def keys(%{mode: :help}), do: [{"any key", "back"}]
   def keys(%{mode: {:message, _}}), do: [{"any key", "back"}]
   def keys(%{mode: {:confirm, c}}), do: [{"y", c.yes}, {"n", "no, change nothing"}]
@@ -465,9 +488,8 @@ defmodule Whittle.TUI.Draw do
 
   @doc "A bar `w` wide with `share` of it filled, to an eighth of a column."
   def bar(share, w) do
-    eighths = round(min(max(share, 0), 1) * w * 8)
-    part = Enum.at(["", "▏", "▎", "▍", "▌", "▋", "▊", "▉"], rem(eighths, 8))
-    pad(String.duplicate("█", div(eighths, 8)) <> part, w)
+    {filled, _} = Progress.bar(share, w)
+    pad(filled, w)
   end
 
   @doc "A bar for each hour of the day, 0 to 23, as high as it was busy, under it the hours, and the busiest three."
@@ -598,6 +620,33 @@ defmodule Whittle.TUI.Draw do
     box(title, Enum.slice(text, scroll, room) ++ [[], buttons ++ more], w, h, 76)
   end
 
+  # A job: a bar, if it says how far it's got, else what it says it's doing, and the latest line it printed.
+  defp dialog(%{mode: :job, job: %{doing: doing, progress: p}}, w, h) do
+    inner = min(w - 10, 76)
+    said = Progress.said(p)
+
+    gauge =
+      case Progress.share(p) do
+        nil ->
+          [[{"⋯ ", :accent}, {"Working. It doesn't say how far it's got, so here's what it last said.", :muted}]]
+
+        share ->
+          bar = max(min(inner - 8, 48), 10)
+          [bar_pieces(share, bar) ++ [{"  " <> Progress.pct(share), :bold}]] ++ if(said, do: [[{said, :plain}]], else: [])
+      end
+
+    # Two lines of it, always, so the dialog doesn't jump as it changes.
+    latest = (p[:line] || "Starting…") |> wrap(inner) |> Enum.take(2) |> Enum.map(&[{&1, :muted}])
+    latest = latest ++ List.duplicate([], 2 - length(latest))
+
+    lines =
+      gauge ++
+        [[] | latest] ++
+        [[], [{"esc", :key}, {"  hide it; it carries on, and says here when it's done", :muted}]]
+
+    box(doing, lines, w, h, 76, 60)
+  end
+
   defp dialog(%{mode: {:details, d}}, w, h) do
     text = text(d.lines, min(w - 10, 92))
     room = min(max(h - 10, 1), length(text))
@@ -673,7 +722,17 @@ defmodule Whittle.TUI.Draw do
         {"t", "have a model take it from now on"},
         {"n", "start a new model from it"},
         {"f", "forget it"}
-      ]) ++ [[{"Each of those asks first. Nothing here trains a model.", :muted}]]
+      ]) ++
+      [[]] ++
+      section.("While something long runs", [
+        {"esc", "hide it; it carries on, with its bar at the bottom"},
+        {"p", "show it again"}
+      ]) ++
+      [
+        [{"Each of those asks first. So does what's offered after, such as", :muted}],
+        [{"installing what a lab needs, or teaching the decider, which trains", :muted}],
+        [{"on this Mac: only with a y, and only when the Mac is fit for it.", :muted}]
+      ]
   end
 
   ## Pieces

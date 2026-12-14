@@ -1,0 +1,82 @@
+defmodule Whittle.Settings do
+  @moduledoc """
+  What `whittle settings` shows: each setting, what it is now and the command
+  that changes it. Each value is read the way its own command reads it; this
+  only puts them on one screen. Nothing here changes anything.
+  """
+  alias Whittle.{ACP.Web, Decider, Engine, MCP, Orchestrator, Repos, Service, Stats, Teacher}
+
+  @doc "Every setting, as data, for `whittle settings --json`."
+  def all do
+    {ready, detail, next} = Decider.state()
+    stats = Stats.settings()
+
+    %{
+      engine: Map.new(["tiny", "medium"], fn size -> {size, Engine.all()[size] || %{"kind" => "mlx"}} end),
+      engine_idle_minutes: Engine.idle(),
+      large: %{default: Teacher.default(), models: Teacher.all()},
+      websearch: Web.searxng() || %{"searxng" => nil},
+      folders: Repos.folders(),
+      decider: %{
+        using: Decider.using(),
+        taught: get_in(Decider.taught() || %{}, ["date"]),
+        ready: ready,
+        said: detail,
+        next: next
+      },
+      orchestrator: %{on: Orchestrator.on?(), adapter: adapter()},
+      mcp_web: MCP.web?(),
+      serve_specialists: Service.Specialists.on?(),
+      stats: %{on: stats.on, keep_days: stats.days}
+    }
+  end
+
+  # The orchestrator's adapter in use: shared, taught here, or none.
+  defp adapter do
+    case Orchestrator.Teach.in_use() do
+      nil -> nil
+      dir -> if String.starts_with?(dir, Orchestrator.Teach.shared_dir()), do: "shared", else: "here"
+    end
+  end
+
+  @doc "Every setting, for someone to read: its value, and under it the command to change it."
+  def said(s \\ all()) do
+    rows = [
+      {"engine", Enum.map_join(["tiny", "medium"], ". ", &"#{&1}: #{engine(s.engine[&1])}"), "whittle engine SIZE KIND [MODEL]"},
+      {"engine idle", "a model server stops after #{s.engine_idle_minutes} unused minutes", "whittle engine idle MINUTES"},
+      {"large", large(s.large), "whittle large add NAME KIND MODEL, default NAME, remove NAME"},
+      {"websearch", if(url = s.websearch["searxng"], do: url, else: "DuckDuckGo"), "whittle websearch URL (or duckduckgo)"},
+      {"folders", if(s.folders == [], do: "none yet", else: Enum.join(s.folders, ", ")), "whittle folders FOLDER"},
+      {"decider", s.decider.said, s.decider.next || "whittle decider laya, systemone --at URL, or off"},
+      {"orchestrator", orchestrator(s.orchestrator), "whittle orchestrator #{on_off(!s.orchestrator.on)}, or teach"},
+      {"mcp web", on_off(s.mcp_web), "whittle mcp web #{on_off(!s.mcp_web)}"},
+      {"specialists", "#{on_off(s.serve_specialists)}, for whittle serve's /v1",
+       "whittle serve specialists #{on_off(!s.serve_specialists)}"},
+      {"stats", "#{on_off(s.stats.on)}, kept #{s.stats.keep_days} days", "whittle stats #{on_off(!s.stats.on)}, or keep DAYS"}
+    ]
+
+    Enum.map_join(rows, "\n", fn {name, value, change} ->
+      "#{String.pad_trailing(name, 14)}#{value}\n#{String.duplicate(" ", 14)}#{change}"
+    end) <> "\n\nMore on each: whittle help settings"
+  end
+
+  defp engine(%{"kind" => "mlx"} = e) when map_size(e) == 1, do: "MLX"
+  defp engine(e), do: Engine.describe(e)
+
+  defp large(%{models: models}) when models == %{}, do: "none yet"
+
+  defp large(%{default: default, models: models}),
+    do: models |> Map.keys() |> Enum.sort() |> Enum.map_join(", ", &if(&1 == default, do: "#{&1} (default)", else: &1))
+
+  defp orchestrator(%{on: on, adapter: adapter}) do
+    "#{on_off(on)}, " <>
+      case adapter do
+        "shared" -> "with the shared adapter"
+        "here" -> "with the adapter taught here"
+        nil -> "with no adapter"
+      end
+  end
+
+  defp on_off(true), do: "on"
+  defp on_off(false), do: "off"
+end

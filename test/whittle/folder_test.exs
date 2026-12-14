@@ -129,7 +129,7 @@ defmodule Whittle.FolderTest do
 
     {:ok, [m]} = Share.fetch(Path.expand("test/fixtures/models/typescript"))
     assert {:ok, _} = Share.add(m, lab: :agreed, run: run, npm: fn _ -> {:ok, "/fake/npm"} end)
-    assert_received {:ran, "/fake/npm", args, opts}
+    assert_received {:ran, "/usr/bin/env", ["/fake/npm" | args], opts}
     assert ["ci", "--ignore-scripts" | _] = args
     assert {"npm_config_ignore_scripts", "true"} in opts[:env]
     assert opts[:cd] == Path.join([Models.home(), "models", "typescript", "lab"])

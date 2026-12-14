@@ -598,7 +598,7 @@ defmodule Whittle.StatsTest do
   end
 
   test "help says how" do
-    help = capture_io(fn -> CLI.main(["help"]) end)
+    help = capture_io(fn -> CLI.main(["help", "all"]) end)
     assert help =~ "whittle stats [MODEL]"
     assert help =~ "whittle good [ID] [NOTE]"
   end

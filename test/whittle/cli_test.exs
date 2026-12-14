@@ -94,9 +94,99 @@ defmodule Whittle.CLITest do
     assert CLI.run_model("name and age as json from: Ana is 30", model: "shell-helper") == "shell-helper"
   end
 
+  test "whittle on its own opens the TUI in a terminal, and prints the help anywhere else" do
+    said = fn argv -> capture_io(fn -> CLI.main(argv) end) end
+    # The tests' stdin and stdout aren't a terminal, as a script's or CI's aren't.
+    assert Whittle.TUI.refused() =~ "needs a terminal"
+    assert said.([]) == said.(["help"])
+    assert said.([]) =~ "open the TUI"
+    assert said.(["help", "all"]) =~ "whittle on its own opens it too"
+  end
+
+  test "help is short, help all has the rest, grouped, and help COMMAND gives one" do
+    said = fn argv -> capture_io(fn -> CLI.main(argv) end) end
+    help = said.(["help"])
+    assert length(String.split(String.trim(help), "\n")) < 20
+
+    for command <-
+          ["whittle run", "whittle setup", "whittle check", "whittle add", "whittle connect", "whittle attach"] ++
+            ["whittle make", "whittle settings", "whittle help all"],
+        do: assert(help =~ command)
+
+    refute help =~ "whittle serve" or help =~ "whittle decider" or help =~ "whittle train"
+
+    all = said.(["help", "all"])
+
+    for heading <- ["Everyday", "In the TUI too", "Started by apps", "Settings", "Building and sharing models"],
+        do: assert(all =~ "\n" <> heading)
+
+    # What apps and scripts run is still there, and still works.
+    for command <-
+          ["whittle list", "whittle stats", "whittle widget", "whittle clean", "whittle serve", "whittle mcp"] ++
+            ["whittle acp", "whittle memory", "whittle update", "whittle good", "whittle retro"],
+        do: assert(all =~ command)
+
+    build = said.(["help", "build"])
+
+    for command <- ~w(make guide verify practice review test train share publish search skills skill models connector),
+        do: assert(build =~ "whittle #{command} ")
+
+    assert said.(["help", "train"]) =~ "--from FOLDER/"
+    refute said.(["help", "train"]) =~ "whittle make"
+    assert said.(["help", "engine"]) =~ "whittle engine idle MINUTES"
+    assert said.(["help", "skill"]) =~ "whittle skills" and said.(["help", "skill"]) =~ "whittle skill add"
+    assert {:error, "There's no command called nope. Try: whittle help all"} = CLI.command(["help", "nope"])
+    assert {:error, "There's no command called nope. Try: whittle help all"} = CLI.command(["nope"])
+  end
+
+  test "settings shows each setting, what it is and how to change it, and as JSON for apps" do
+    said = fn argv -> capture_io(fn -> CLI.main(argv) end) |> String.trim() end
+    shown = said.(["settings"])
+
+    for {setting, change} <- [
+          {"engine", "whittle engine SIZE KIND"},
+          {"engine idle", "whittle engine idle MINUTES"},
+          {"large", "whittle large add"},
+          {"websearch", "whittle websearch URL"},
+          {"folders", "whittle folders FOLDER"},
+          {"decider", "whittle (setup )?decider"},
+          {"orchestrator", "whittle orchestrator on"},
+          {"mcp web", "whittle mcp web on"},
+          {"specialists", "whittle serve specialists off"},
+          {"stats", "whittle stats off"}
+        ],
+        do: assert(shown =~ ~r/^#{setting} .*\n +#{change}/m)
+
+    assert shown =~ "tiny: MLX. medium: MLX" and shown =~ "60 unused minutes" and shown =~ "DuckDuckGo"
+    assert length(String.split(shown, "\n")) < 25
+
+    json = JSON.decode!(said.(["settings", "--json"]))
+
+    assert Map.keys(json) |> Enum.sort() ==
+             ~w(decider engine engine_idle_minutes folders large mcp_web orchestrator serve_specialists stats websearch)
+
+    assert json["engine"] == %{"tiny" => %{"kind" => "mlx"}, "medium" => %{"kind" => "mlx"}}
+    assert json["engine_idle_minutes"] == 60
+    assert json["large"] == %{"default" => nil, "models" => %{}}
+    assert json["websearch"] == %{"searxng" => nil}
+    assert json["orchestrator"] == %{"on" => false, "adapter" => nil}
+    assert json["mcp_web"] == false and json["serve_specialists"] == true
+    assert json["stats"] == %{"on" => true, "keep_days" => 90}
+    assert %{"using" => "off", "taught" => nil, "ready" => false, "said" => _, "next" => _} = json["decider"]
+
+    # What they say follows the commands that change them, which work under settings too.
+    said.(["settings", "engine", "idle", "30"])
+    said.(["mcp", "web", "on"])
+    said.(["settings", "stats", "keep", "10"])
+    json = JSON.decode!(said.(["settings", "--json"]))
+    assert json["engine_idle_minutes"] == 30 and json["mcp_web"] == true and json["stats"]["keep_days"] == 10
+    assert said.(["settings"]) =~ ~r/^mcp web +on\n +whittle mcp web off/m
+    assert {:error, "Try: whittle settings" <> _} = CLI.command(["settings", "mcp"])
+  end
+
   test "large models are set with whittle large, and the sizes with whittle engine" do
     said = fn argv -> capture_io(fn -> CLI.main(argv) end) |> String.trim() end
-    help = said.(["help"])
+    help = said.(["help", "settings"])
     assert help =~ "whittle large add NAME KIND MODEL [--at URL] [--port N] [--key-from FILE]"
     assert help =~ "whittle large default NAME" and help =~ "remove NAME"
     refute help =~ "engine large"
@@ -123,7 +213,7 @@ defmodule Whittle.CLITest do
   # `whittle search` finds shared models, so where the agent searches the web is `websearch`.
   test "websearch sets where the agent searches the web" do
     said = fn argv -> capture_io(fn -> CLI.main(argv) end) |> String.trim() end
-    help = said.(["help"])
+    help = said.(["help", "build"]) <> said.(["help", "settings"])
     assert help =~ "whittle search [WORDS]" and help =~ "whittle websearch URL"
     refute help =~ "whittle search URL"
 
@@ -135,9 +225,8 @@ defmodule Whittle.CLITest do
   end
 
   test "help groups the settings, and run takes what do did" do
-    help = capture_io(fn -> CLI.main(["help"]) end)
-    [_, settings] = String.split(help, "\nSettings\n")
-    [settings, _] = String.split(settings, "\nSet up\n")
+    help = capture_io(fn -> CLI.main(["help", "all"]) end)
+    settings = capture_io(fn -> CLI.main(["help", "settings"]) end)
     for word <- ["whittle engine", "whittle large", "whittle websearch", "whittle folders"], do: assert(settings =~ word)
     refute help =~ "whittle do " or help =~ "whittle missed" or help =~ "whittle teach" or help =~ "whittle forget"
     assert help =~ "--yes" and help =~ "--command NAME"

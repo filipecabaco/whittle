@@ -296,6 +296,8 @@ defmodule Whittle.Shared do
         "url" => pin["files"]["adapters.safetensors"]["url"]
       }
 
+      Whittle.Progress.line("Getting #{model["name"]}'s shared adapter…")
+
       with :ok <- put(to, pin, "meta.json", meta, opts) do
         for old <- Path.wildcard(Path.join(Path.dirname(to), "*")), old != to, do: File.rm_rf!(old)
         a = pin["score"]["after"]
@@ -326,6 +328,8 @@ defmodule Whittle.Shared do
         "sha256" => pin["files"]["adapters.safetensors"]["sha256"],
         "url" => pin["files"]["adapters.safetensors"]["url"]
       }
+
+      Whittle.Progress.line("Getting the orchestrator's shared adapter…")
 
       with :ok <- put(to, pin, "whittle.json", meta, opts) do
         # The server keeps what it was loaded with.
@@ -373,13 +377,29 @@ defmodule Whittle.Shared do
     with {:ok, got} <- fetch(pin, download), do: verify(got, pin)
   end
 
+  # Each file's bytes, as they come, are reported as part of all of them, which the pin says.
   defp fetch(pin, download) do
-    Enum.reduce_while(@files, {:ok, %{}}, fn name, {:ok, got} ->
-      case download.(pin["files"][name]["url"]) do
-        {:ok, bytes} when is_binary(bytes) -> {:cont, {:ok, Map.put(got, name, bytes)}}
+    outer = Whittle.Progress.reporter()
+    total = Enum.sum_by(@files, &(get_in(pin, ["files", &1, "size"]) || 0))
+
+    @files
+    |> Enum.reduce_while({:ok, %{}, 0}, fn name, {:ok, got, before} ->
+      report =
+        outer &&
+          fn
+            %{done: done} -> outer.(%{done: before + done, total: total, unit: :bytes})
+            other -> outer.(other)
+          end
+
+      case Whittle.Progress.with(report, fn -> download.(pin["files"][name]["url"]) end) do
+        {:ok, bytes} when is_binary(bytes) -> {:cont, {:ok, Map.put(got, name, bytes), before + byte_size(bytes)}}
         {:error, why} -> {:halt, {:error, why}}
       end
     end)
+    |> case do
+      {:ok, got, _} -> {:ok, got}
+      error -> error
+    end
   end
 
   @doc """
@@ -465,6 +485,7 @@ defmodule Whittle.Shared do
       got = Req.Response.get_private(resp, :got, [])
       size = Req.Response.get_private(resp, :size, 0) + byte_size(data)
       resp = resp |> Req.Response.put_private(:got, [got | data]) |> Req.Response.put_private(:size, size)
+      Whittle.Progress.report(%{done: size})
       if size > @most_bytes, do: {:halt, {req, Req.Response.put_private(resp, :too_big, true)}}, else: {:cont, {req, resp}}
     end
 

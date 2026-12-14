@@ -49,12 +49,30 @@ defmodule Whittle.CLI do
     "clear" => "whittle retro clear"
   }
 
-  @help """
+  @intro """
   Whittle is a harness for local AI. Its agents are models of every size, tiny to large,
   each tuned on this Mac for its own job. It has none of its own: whittle setup offers a
   starter set, and whittle add adds any other.
+  """
 
-  Use
+  @help """
+  #{@intro}
+    whittle                       open the TUI: your models, what Whittle did and what it missed
+    whittle run "REQUEST"         ask (--model NAME, --file FILE, --json; whittle help run for more)
+    whittle setup                 download what's missing, and add the starter models
+    whittle check                 what's ready, and what to do next
+    whittle add NAME              add a model (search WORDS finds one, remove NAME drops it)
+    whittle connect SITE          sign in to a site (disconnect SITE signs out)
+    whittle attach APP            use Whittle from opencode, pi or an MCP app
+    whittle make "WHAT IT'S FOR"  have the large model build a small one
+    whittle settings              every setting, what it is now and how to change it
+    whittle help all              everything else (whittle help COMMAND for one)
+  """
+
+  @help_all """
+  #{@intro}
+  Everyday
+    whittle                       in a terminal, the TUI (whittle tui); from a script, this help
     whittle run "REQUEST"         answer a request, or run a command with a model you've added
         --model NAME              use this model
         --file FILE               what the request is about. JSON goes to the jq model (--file - reads it from stdin)
@@ -65,85 +83,74 @@ defmodule Whittle.CLI do
         --json                    for other programs
         --raw                     print what the model gave as it came, such as the JSON curl got, to pipe on:
                                   whittle run "get URL" --raw | whittle run "the stars" --file -
-    whittle list                  show your models, by what they're for and what they need
-    whittle show NAME             what a model is for, some examples, how its answers are checked, and its score
-    whittle tui                   your models, what Whittle did and what it missed, a screen each, in the terminal.
-                                  Add, remove and teach from there, each asked first (? for the keys, q to quit)
-    whittle widget "REQUEST"      fill one of four widgets apps show, with anything Whittle can look up (--slot 1 to 4)
-    whittle clean < FILE          hide private things in text
-    whittle serve                 let agents and apps on this Mac use your models
-    whittle serve stop            stop serving; it starts again when an agent needs it
-    whittle serve specialists off stop small models answering /v1 requests they're sure of first (on again with on)
+    whittle setup                 start here: says what's missing and sets it up, asking before each download,
+                                  and recommends a starter set of models, from the shared index, which you can change
+        --yes                     agree to everything but a lab, for scripts and editors
+                                  (or --uv, --tiny, --medium, --memory, --models, --decider, --no-medium)
+    whittle setup medium          download what medium models are made from (also: tiny)
+    whittle setup memory          download the embedding model memory is searched by meaning with (about 350 MB)
+    whittle setup decider         set up Laya, which says which small model a request is for (about 1.4 GB)
+    whittle setup NAME            install what a model's lab uses, from its lockfile
+    whittle check                 what's set up, what to run next, and is the Mac ready for heavy work?
+    whittle add NAME              add a shared model (or a FILE, a FOLDER/, or a GitHub repository of them), with the
+                                  adapter shared with it, if any, so its reader works from the first request
+    whittle remove NAME           remove one you added
     whittle connect SITE          connect a site in your browser, such as: whittle connect linear
     whittle connect SITE key      the same, with a key you make
     whittle disconnect SITE       sign out of it
-    whittle connector list        the sites Whittle knows how to get into, and how
-    whittle connector draft HOST  find out how to get into a new site, such as api.example.com, and draft a connector
-    whittle connector add FILE    add a connector, once you've read what it does
-    whittle connector remove HOST remove one you added
-    whittle mcp                   for agents that speak the Model Context Protocol (whittle attach mcp):
-                                  a tool for each small model, such as timezone, and small_model to pick one
-    whittle mcp web on            let those agents fetch public web pages as text, with web_fetch (off to stop)
     whittle attach opencode       have opencode use Whittle's large models and tools, through whittle serve
                                   (also: pi). Shows what changes and asks first. --remove undoes it
-    whittle memory                what agents on this Mac remembered, newest first (recent EFFORT for one effort)
-    whittle memory search WORDS   find memories, even misspelt (--effort NAME, --kind KIND; forget ID drops one)
-    whittle acp                   for editors and apps that speak the Agent Client Protocol
+    whittle attach mcp            what to add to an MCP app's settings so it uses whittle mcp
+    whittle help COMMAND          just that command (whittle help build, whittle help settings)
+
+  In the TUI too, kept as commands for scripts and --json
+    whittle tui                   your models, what Whittle did and what it missed, a screen each, in the terminal
+                                  (whittle on its own opens it too). Add, remove and teach from there, and install
+                                  what a lab needs, each asked first, with a bar for long work (? for the keys, q to quit)
+    whittle list                  show your models, by what they're for and what they need (--json)
+    whittle show NAME             what a model is for, some examples, how its answers are checked, and its score
     whittle stats [MODEL]         what Whittle did: requests by model, how each came out and how long it took,
                                   busiest hours, what was missed, model servers and teaching (--days N, --json)
     whittle stats off             keep nothing more (on to start again; keep DAYS, 90 at first; forget wipes it)
-    whittle good [ID] [NOTE]      say the last answer from this terminal was good, or one by its number
-    whittle bad [ID] [NOTE]       or that it was bad
-
-  Share
-    whittle search [WORDS]        find models people have shared
-    whittle add NAME              add one of those (or a FILE, a FOLDER/, or a GitHub repository of them), with the
-                                  adapter shared with it, if any, so its reader works from the first request
-    whittle update                get the shared adapters for your models and the orchestrator, again if one failed
-    whittle remove NAME           remove one you added
-    whittle share NAME            save a model as a file, or a folder with its lab, to give someone
-    whittle publish NAME          share it with everyone, from your GitHub, and ask for it to be listed
-                                  A chain is a model that's other models in turn, each about what the one
-                                  before gave: "kind": "chain" with "steps" (see whittle guide)
-
-  Build
-    whittle make "WHAT IT'S FOR"   have the large model build a small one
-        --brief                   or print what to ask of any other model
-        --draft FILE              and check and score what it wrote (--json)
-    whittle guide                 how to build a model safely, and the ways things can look
-    whittle guide look NAME       the rules to design by, for any agent
-    whittle verify FILE           check a model, or a model's FOLDER/, without adding it
-    whittle models check DIR      check every model in a repository of them, in DIR/models/NAME/, as whittle-models' CI does
-    whittle models pin DIR        and write its index.json for a Mac and iphone.json for an iPhone, beside it,
-                                  each model in the list of each device it's for, pinned to the commit that last changed it
-                                  (--repo OWNER/NAME, --out FILE, --online to check those listed from elsewhere,
-                                  and download and check each adapter pinned, too)
-    whittle models adapter NAME --out DIR
-                                  pack the adapter taught here for NAME (or orchestrator) to share: its files in
-                                  DIR/NAME/, its pin in DIR/NAME.json, and the commands to publish it (--repo OWNER/NAME)
-    whittle skills                list the skills models can use
-    whittle skill add NAME        let models use one of yours (remove NAME to stop)
-    whittle retro                 what went wrong: failed checks, and numbered requests no model was right for
+    whittle retro                 what went wrong: failed checks, and numbered requests no model was right for (--json)
     whittle retro NAME            have the large model suggest better words for one (retro undo NAME, retro clear)
     whittle retro teach NAME 1 2  have a model take requests 1 and 2 from now on
     whittle retro new NAME 1 2    start building a model from them (--about "what it's for")
     whittle retro forget 1 2      drop them
-    whittle practice [NAME]       have the large model write examples (--count 500)
-    whittle review [NAME]         check the examples
-    whittle test [NAME]           score a model, or the router: whittle test router
-    whittle train NAME            teach the tiny model that reads a request for schedule, timezone or curl,
-                                  scored on its tests.json, and switched on only if it passes
-        --from FOLDER/            its model.json and tests.json from here (as whittle-models' models/NAME/), not as added
-        --write                   write what it's taught from again
-        --score                   score what it was taught again, without teaching it, as when checks change
+    whittle good [ID] [NOTE]      say the last answer from this terminal was good, or one by its number
+    whittle bad [ID] [NOTE]       or that it was bad
+    whittle memory                what agents on this Mac remembered, newest first (recent EFFORT for one effort)
+    whittle memory search WORDS   find memories, even misspelt (--effort NAME, --kind KIND; forget ID drops one)
+    whittle update                get the shared adapters for your models and the orchestrator, again if one failed
+
+  Started by apps
+    whittle serve                 let agents and apps on this Mac use your models
+    whittle serve stop            stop serving; it starts again when an agent needs it
+    whittle serve specialists off stop small models answering /v1 requests they're sure of first (on again with on)
+    whittle mcp                   for agents that speak the Model Context Protocol (whittle attach mcp):
+                                  a tool for each small model, such as timezone, and small_model to pick one
+    whittle mcp web on            let agents using whittle mcp fetch public web pages as text, with web_fetch (off to stop)
+    whittle acp                   for editors and apps that speak the Agent Client Protocol
+    whittle widget "REQUEST"      fill one of four widgets apps show, with anything Whittle can look up (--slot 1 to 4)
+    whittle clean < FILE          hide private things in text (--json)
 
   Settings
+    whittle settings              every setting, what it is now and the command to change it (--json)
+    whittle help settings         the commands that change them
+
+  Building and sharing models
+    whittle help build            make, guide, verify, practice, review, test, train, share, publish and the rest
+  """
+
+  @help_settings """
+  Settings
+    whittle settings              every setting, what it is now and the command to change it (--json for apps)
     whittle engine                what runs tiny and medium (mlx, llama.cpp, splash or openai)
     whittle engine SIZE KIND [MODEL] [--at URL] [--port N] [--key-from FILE]
                                   such as: whittle engine tiny llama.cpp unsloth/Qwen3.5-0.8B-GGUF:Q8_0
     whittle engine stop           stop the model servers Whittle started, which otherwise stay loaded
     whittle engine idle MINUTES   how long a model server stays loaded unused (60 at first)
-    whittle large               the large models, which take what no small one does and write examples
+    whittle large                 the large models, which take what no small one does and write examples
     whittle large add NAME KIND MODEL [--at URL] [--port N] [--key-from FILE]
                                   KIND is mlx, llama.cpp, splash or openai, such as:
                                   whittle large add qwen mlx mlx-community/Qwen3.5-9B-MLX-4bit
@@ -169,17 +176,46 @@ defmodule Whittle.CLI do
     whittle orchestrator teach    teach the medium model an adapter for it, from what your specialists say, at most
                                   90 minutes. It's kept only if it then scores as above (--apply turns it on too;
                                   --write makes what it's taught from again; --score scores the last one again)
+    whittle mcp web on            let agents using whittle mcp fetch public web pages as text, with web_fetch (off to stop)
+    whittle serve specialists off stop small models answering /v1 requests they're sure of first (on again with on)
+    whittle stats off             keep nothing more (on to start again; keep DAYS, 90 at first; forget wipes it)
+  """
 
-  Set up
-    whittle setup                 start here: says what's missing and sets it up, asking before each download,
-                                  and recommends a starter set of models, from the shared index, which you can change
-        --yes                     agree to everything but a lab, for scripts and editors
-                                  (or --uv, --tiny, --medium, --memory, --models, --decider, --no-medium)
-    whittle setup medium          download what medium models are made from (also: tiny)
-    whittle setup memory          download the embedding model memory is searched by meaning with (about 350 MB)
-    whittle setup decider         set up Laya, which says which small model a request is for (about 1.4 GB)
-    whittle setup NAME            install what a model's lab uses, from its lockfile
-    whittle check                 what's set up, what to run next, and is the Mac ready for heavy work?
+  @help_build """
+  Building and sharing models
+    whittle make "WHAT IT'S FOR"  have the large model build a small one
+        --brief                   or print what to ask of any other model
+        --draft FILE              and check and score what it wrote (--json)
+    whittle guide                 how to build a model safely, and the ways things can look
+    whittle guide look NAME       the rules to design by, for any agent
+    whittle verify FILE           check a model, or a model's FOLDER/, without adding it
+    whittle practice [NAME]       have the large model write examples (--count 500)
+    whittle review [NAME]         check the examples
+    whittle test [NAME]           score a model, or the router: whittle test router
+    whittle train NAME            teach the tiny model that reads a request for schedule, timezone or curl,
+                                  scored on its tests.json, and switched on only if it passes
+        --from FOLDER/            its model.json and tests.json from here (as whittle-models' models/NAME/), not as added
+        --write                   write what it's taught from again
+        --score                   score what it was taught again, without teaching it, as when checks change
+    whittle search [WORDS]        find models people have shared
+    whittle share NAME            save a model as a file, or a folder with its lab, to give someone
+    whittle publish NAME          share it with everyone, from your GitHub, and ask for it to be listed
+                                  A chain is a model that's other models in turn, each about what the one
+                                  before gave: "kind": "chain" with "steps" (see whittle guide)
+    whittle skills                list the skills models can use
+    whittle skill add NAME        let models use one of yours (remove NAME to stop)
+    whittle models check DIR      check every model in a repository of them, in DIR/models/NAME/, as whittle-models' CI does
+    whittle models pin DIR        and write its index.json for a Mac and iphone.json for an iPhone, beside it,
+                                  each model in the list of each device it's for, pinned to the commit that last changed it
+                                  (--repo OWNER/NAME, --out FILE, --online to check those listed from elsewhere,
+                                  and download and check each adapter pinned, too)
+    whittle models adapter NAME --out DIR
+                                  pack the adapter taught here for NAME (or orchestrator) to share: its files in
+                                  DIR/NAME/, its pin in DIR/NAME.json, and the commands to publish it (--repo OWNER/NAME)
+    whittle connector list        the sites Whittle knows how to get into, and how
+    whittle connector draft HOST  find out how to get into a new site, such as api.example.com, and draft a connector
+    whittle connector add FILE    add a connector, once you've read what it does
+    whittle connector remove HOST remove one you added
   """
 
   def main(argv) do
@@ -203,8 +239,30 @@ defmodule Whittle.CLI do
     System.halt(1)
   end
 
-  defp run([]), do: run(["help"])
+  # On its own, in a terminal that can draw, it's the TUI; from a script, a pipe or CI, the help, as ever.
+  defp run([]), do: if(Whittle.TUI.refused() == nil, do: run(["tui"]), else: run(["help"]))
   defp run([help]) when help in ["help", "--help", "-h"], do: IO.puts(@help)
+  defp run(["help", "all"]), do: IO.puts(@help_all)
+  defp run(["help", "build"]), do: IO.puts(@help_build)
+  defp run(["help", "settings"]), do: IO.puts(@help_settings)
+
+  defp run(["help", command]) do
+    case helped(command) do
+      [] -> {:error, "There's no command called #{command}. Try: whittle help all"}
+      blocks -> {:ok, Enum.join(blocks, "\n")}
+    end
+  end
+
+  defp run(["settings"]), do: {:ok, Whittle.Settings.said()}
+  defp run(["settings", "--json"]), do: {:ok, JSON.encode!(Whittle.Settings.all())}
+  # The commands that change a setting, under settings too: whittle settings engine idle 30.
+  defp run(["settings", setting | rest]) when setting in ~w(engine large websearch folders decider orchestrator),
+    do: run([setting | rest])
+
+  defp run(["settings", "mcp", "web" | rest]), do: run(["mcp", "web" | rest])
+  defp run(["settings", "serve", "specialists" | rest]), do: run(["serve", "specialists" | rest])
+  defp run(["settings", "stats", word | rest]) when word in ~w(on off keep), do: run(["stats", word | rest])
+  defp run(["settings" | _]), do: {:error, "Try: whittle settings, or whittle settings --json"}
   defp run([version]) when version in ["version", "--version"], do: IO.puts(Application.spec(:whittle, :vsn))
 
   defp run(["tui"]), do: Whittle.TUI.run()
@@ -600,7 +658,14 @@ defmodule Whittle.CLI do
       # Someone who isn't there can't be asked, so it's no.
       # The starter set is the one choice with an answer that isn't no: Enter takes it, or the names typed.
       {opts, [], []} ->
-        Setup.start([ask: if(terminal?(), do: &yes?/1, else: fn _ -> false end), choose: if(terminal?(), do: &IO.gets/1)] ++ opts)
+        Setup.start(
+          [
+            ask: if(terminal?(), do: &yes?/1, else: fn _ -> false end),
+            choose: if(terminal?(), do: &IO.gets/1),
+            # The shared adapters' downloads, as a bar on a terminal.
+            shared: &Whittle.Progress.on_terminal(fn -> Whittle.Shared.sync(&1) end)
+          ] ++ opts
+        )
 
       _ ->
         {:error, "Try: whittle setup --yes"}
@@ -625,7 +690,7 @@ defmodule Whittle.CLI do
           {:error, "Run this in a terminal, so you can say yes: whittle setup #{name}"}
 
         yes?("Install what #{name}'s lab uses, from its package-lock.json, with npm ci --ignore-scripts? [y/N] ") ->
-          Share.install(name)
+          Whittle.Progress.on_terminal(fn -> Share.install(name) end)
 
         true ->
           {:ok, "Nothing was installed."}
@@ -858,8 +923,9 @@ defmodule Whittle.CLI do
               []
 
             agree?("#{about}\n\n#{question} [y/N] ") ->
-              {ok, message} = Share.add(model, lab: :agreed)
+              {ok, message} = Whittle.Progress.on_terminal(fn -> Share.add(model, lab: :agreed) end)
               IO.puts(message)
+              if ok == :ok, do: offer_runtime(model["name"])
               if ok == :ok, do: [model["name"]], else: []
 
             true ->
@@ -869,7 +935,7 @@ defmodule Whittle.CLI do
         end)
 
       # Weights only, checked against the index: a reader taught once, so it works from the first request.
-      Enum.each(Share.after_adding(added), &IO.puts/1)
+      Enum.each(Whittle.Progress.on_terminal(fn -> Share.after_adding(added) end), &IO.puts/1)
       offer_steps(models)
       for said <- changed(), do: IO.puts(said)
       :ok
@@ -937,7 +1003,7 @@ defmodule Whittle.CLI do
 
   # The shared adapters for what's here, again: those that failed, or changed.
   defp run(["update"]) do
-    lines = Whittle.Shared.sync(:all)
+    lines = Whittle.Progress.on_terminal(fn -> Whittle.Shared.sync(:all) end)
 
     cond do
       lines == [] -> {:ok, "The shared adapters pinned for your models are here, and up to date."}
@@ -981,9 +1047,21 @@ defmodule Whittle.CLI do
     end
   end
 
-  defp run([unknown | _]), do: {:error, "There's no command called #{unknown}. Try: whittle help"}
+  defp run([unknown | _]), do: {:error, "There's no command called #{unknown}. Try: whittle help all"}
 
   ## Helpers
+
+  # A command's lines from the help, with the lines under each: whittle help train. Skill and skills are one.
+  defp helped(command) do
+    word = String.trim_trailing(command, "s")
+
+    for text <- [@help_all, @help_settings, @help_build],
+        block <- String.split(text, ~r/\n(?=  whittle)/),
+        [_, said] <- [Regex.run(~r/\A  whittle "?([a-z]+)/, block)],
+        String.trim_trailing(said, "s") == word,
+        uniq: true,
+        do: block |> String.split(~r/\n(?!   )/) |> hd()
+  end
 
   # A chain needs the models it names. Those missing are offered, each asked about as it's added.
   defp offer_steps(models) do
@@ -1002,6 +1080,31 @@ defmodule Whittle.CLI do
          ),
          do: Enum.each(missing, &run(["add", &1])),
          else: IO.puts("It won't run until they're added: whittle add #{Enum.join(missing, " ")}")
+    end
+  end
+
+  # What a lab needs and isn't here, such as Elixir, is offered to whoever's at a terminal, as whittle tui offers it:
+  # installed with mise, or Homebrew, if either is here, with the command said first, and only on a yes.
+  defp offer_runtime(name) do
+    with true <- terminal?(),
+         {:ok, %{"lab" => _} = m} <- Models.find(name),
+         {:needs, need} <- Whittle.Lab.status(m),
+         %{shown: shown, takes: takes} <- Whittle.Lab.installer(need),
+         true <- yes?("\nWhittle can install #{need} with: #{shown}\nIt takes #{takes}. Install it now? [y/N] ") do
+      print = fn
+        %{line: line} -> IO.puts("  " <> line)
+        _ -> :ok
+      end
+
+      case Whittle.Progress.with(print, fn -> Whittle.Lab.get(need) end) do
+        {:ok, said} -> IO.puts(said)
+        {:error, why} -> IO.puts(why)
+      end
+
+      case Models.find(name) |> then(fn {:ok, m} -> Whittle.Lab.ready(m) end) do
+        {:ok, _} -> IO.puts("#{name}'s lab is ready.")
+        {:unready, why} -> IO.puts(why)
+      end
     end
   end
 

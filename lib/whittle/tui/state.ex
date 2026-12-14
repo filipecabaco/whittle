@@ -7,12 +7,23 @@ defmodule Whittle.TUI.State do
   "jq"}`. What an effect finds comes back through `got/2`.
 
   Nothing that changes anything is an effect of one key: adding, removing,
-  teaching, starting a model and forgetting each ask first, with `y`.
+  teaching, starting a model and forgetting each ask first, with `y`. So does
+  what's offered once something's done (see `Whittle.TUI.Effects.offers/1`),
+  such as installing what a lab needs, or teaching the decider, which trains
+  on this Mac: each is a question of its own, one after the other.
+
+  Long work, a job, shows how far it's got in a dialog (`progress/2` takes
+  what it reports). Esc hides it, and it carries on, with how far it's got
+  at the bottom, until it's done and says so; nothing else that changes
+  anything starts meanwhile, and quitting asks first, as it would stop it.
   """
   alias Whittle.TUI.Data
 
   @screens [:models, :stats, :retro]
   @page 10
+
+  # The keys that start something that changes something, which wait while a job is going.
+  @changes ["a", "d", "x", "t", "n", "f"]
 
   defstruct screen: :models,
             installed: :loading,
@@ -24,7 +35,9 @@ defmodule Whittle.TUI.State do
             at: %{models: 0, retro: 0},
             marked: MapSet.new(),
             mode: :list,
-            flash: nil
+            flash: nil,
+            job: nil,
+            offers: []
 
   def screens, do: @screens
 
@@ -48,12 +61,17 @@ defmodule Whittle.TUI.State do
   @doc "What a key does. Keys are Breeze's names, such as \"ArrowDown\", \"Enter\" or \"q\"."
   def key(%__MODULE__{mode: {:busy, _}} = s, _), do: {s, []}
   def key(%__MODULE__{mode: :help} = s, _), do: {%{s | mode: :list}, []}
-  def key(%__MODULE__{mode: {:message, _}} = s, _), do: {%{s | mode: :list}, []}
+  def key(%__MODULE__{mode: {:message, _}} = s, _), do: {next(%{s | mode: :list}), []}
+
+  def key(%__MODULE__{mode: :job} = s, k) when k in ["Escape", "q", "Enter"],
+    do: {%{s | mode: :list, flash: "It carries on, and says when it's done. p shows it."}, []}
+
+  def key(%__MODULE__{mode: :job} = s, _), do: {s, []}
 
   def key(%__MODULE__{mode: {:confirm, c}} = s, k) do
     case k do
-      y when y in ["y", "Y"] -> {%{s | mode: {:busy, c.doing}}, [c.effect]}
-      n when n in ["n", "N", "Escape", "q"] -> {%{s | mode: :list, flash: "Nothing changed."}, []}
+      y when y in ["y", "Y"] -> start(s, c)
+      n when n in ["n", "N", "Escape", "q"] -> {next(%{s | mode: :list, flash: "Nothing changed."}), []}
       k when k in ["ArrowDown", "j"] -> {%{s | mode: {:confirm, Map.update(c, :scroll, 1, &(&1 + 1))}}, []}
       k when k in ["ArrowUp", "k"] -> {%{s | mode: {:confirm, Map.update(c, :scroll, 0, &max(&1 - 1, 0))}}, []}
       "PageDown" -> {%{s | mode: {:confirm, Map.update(c, :scroll, @page, &(&1 + @page))}}, []}
@@ -114,6 +132,34 @@ defmodule Whittle.TUI.State do
     end
   end
 
+  def key(%__MODULE__{mode: :list, job: %{doing: doing}} = s, k) when k in ["q", "p"] or k in @changes do
+    case k do
+      "p" ->
+        {%{s | mode: :job}, []}
+
+      "q" ->
+        {%{
+           s
+           | mode:
+               {:confirm,
+                %{
+                  title: "Quit while it's still going?",
+                  lines: ["#{doing} hasn't finished. Quitting stops it, and what it was doing is left as it was."],
+                  yes: "quit, and stop it",
+                  effect: :quit,
+                  doing: "Quitting..."
+                }}
+         }, []}
+
+      # f filters the Models screen, which changes nothing.
+      "f" when s.screen == :models ->
+        act(s, k)
+
+      _ ->
+        {%{s | flash: "#{doing} is still going. p shows how far."}, []}
+    end
+  end
+
   def key(%__MODULE__{mode: :list} = s, k) do
     case k do
       "q" -> {s, [:quit]}
@@ -131,6 +177,18 @@ defmodule Whittle.TUI.State do
       _ -> act(s, k)
     end
   end
+
+  # Yes to a question: quit, a job, which shows how far it's got, or anything else, shown at the bottom.
+  defp start(s, %{effect: :quit}), do: {s, [:quit]}
+
+  defp start(s, %{job: true} = c),
+    do: {%{s | mode: :job, job: %{doing: c.doing, progress: %{}}, offers: [], flash: nil}, [c.effect]}
+
+  defp start(s, c), do: {%{s | mode: {:busy, c.doing}, offers: []}, [c.effect]}
+
+  # The next thing offered, if there is one, once the last is answered.
+  defp next(%{offers: [offer | rest]} = s), do: %{s | mode: offer, offers: rest, flash: nil}
+  defp next(s), do: s
 
   defp go(s, screen), do: {%{s | screen: screen, flash: nil}, if(screen == :stats, do: [{:load, :stats}], else: [])}
 
@@ -157,12 +215,13 @@ defmodule Whittle.TUI.State do
 
   defp act(%{screen: :models} = s, k) do
     case {k, picked(s)} do
-      {_, nil} ->
-        {s, []}
-
+      # Even with none shown, as one filter can show none and the next some.
       {"f", _} ->
         filter = %{all: :added, added: :shared, shared: :all}[s.filter]
         {%{s | filter: filter, at: %{s.at | models: 0}, flash: "Showing #{filter_said(filter)}."}, []}
+
+      {_, nil} ->
+        {s, []}
 
       {"Enter", row} ->
         {%{s | mode: {:details, %{title: row.name, lines: ["Reading #{row.name}..."], scroll: 0}}},
@@ -371,8 +430,19 @@ defmodule Whittle.TUI.State do
   def got(s, {:prepared, name, {:error, why}}),
     do: {%{s | mode: {:message, %{title: "Couldn't get #{name}", lines: String.split(why, "\n")}}}, []}
 
-  def got(s, {:done, title, result, reload}) do
-    {%{s | mode: {:message, %{title: title, lines: lines(result)}}}, Enum.map(reload, &{:load, &1})}
+  def got(s, {:done, title, result, reload}), do: got(s, {:done, title, result, reload, []})
+
+  # What was done, and the first thing offered with it, if anything is; the rest follow, each answered in turn.
+  def got(s, {:done, title, result, reload, offers}) do
+    said = lines(result)
+
+    mode =
+      case offers do
+        [] -> {:message, %{title: title, lines: said}}
+        [{kind, o} | _] -> {kind, %{o | lines: said ++ [""] ++ o.lines}}
+      end
+
+    {%{s | mode: mode, job: nil, offers: Enum.drop(offers, 1)}, Enum.map(reload, &{:load, &1})}
   end
 
   def got(s, _), do: {s, []}
@@ -391,6 +461,16 @@ defmodule Whittle.TUI.State do
 
     %{s | at: at}
   end
+
+  @doc """
+  What a job reported, in order, each as `Whittle.Progress.report/1` takes it,
+  put together with what it had reported before. With no job, it's too late, and
+  it's let go.
+  """
+  def progress(%__MODULE__{job: nil} = s, _), do: s
+
+  def progress(%__MODULE__{job: job} = s, updates),
+    do: %{s | job: %{job | progress: Enum.reduce(updates, job.progress, &Whittle.Progress.read(&2, &1))}}
 
   @doc "Every few seconds: the Stats screen reads again, while it's shown."
   def tick(%__MODULE__{screen: :stats, mode: :list} = s), do: {s, [{:load, :stats}]}

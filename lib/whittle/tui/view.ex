@@ -5,15 +5,17 @@ defmodule Whittle.TUI.View do
   `keybinding_bar`, a `spinner` while something's read or done, and a
   `flash_group` toast for what just happened. It hands keys to
   `Whittle.TUI.State`, and carries out effects with `Whittle.TUI.Effects`,
-  each in a process of its own whose output goes nowhere, so nothing is
-  written over the screen.
+  each in a process of its own whose output goes to a `Whittle.TUI.Output`,
+  not the terminal, so nothing is written over the screen. What it prints,
+  and what it reports with `Whittle.Progress`, comes back as how far a job
+  has got, for the dialog that shows it, or the bottom line once that's hidden.
 
   `mount/2` takes `run:`, in place of `Whittle.TUI.Effects.run/1`, and
   `async: false`, to carry effects out at once, for tests.
   """
   use Breeze.View
   import Breeze.Blocks
-  alias Whittle.TUI.{Draw, Effects, State}
+  alias Whittle.TUI.{Draw, Effects, Output, State}
 
   @every 5_000
 
@@ -89,7 +91,7 @@ defmodule Whittle.TUI.View do
       </box>
       <box :if={@frame.busy} class={"inline h-1 w-#{@right} overflow-hidden"}>
         <.spinner id="busy" active class="w-1 h-1 text-accent bg-none" />
-        <box class={"h-1 w-#{@right - 1} text-8 overflow-hidden"}> {Draw.cut(@frame.busy, @right - 3)}</box>
+        <box class={"h-1 w-#{@right - 1} overflow-hidden"}>{spans(Draw.line([{" ", :plain} | @frame.busy_pieces], @right - 2))}</box>
       </box>
     </box>
     """
@@ -111,6 +113,9 @@ defmodule Whittle.TUI.View do
     {state, effects} = State.got(term.assigns.state, found)
     {:noreply, term |> assign(state: state) |> carry(effects)}
   end
+
+  def handle_info({:tui_progress, updates}, term),
+    do: {:noreply, assign(term, state: State.progress(term.assigns.state, updates))}
 
   def handle_info(:tick, term) do
     Process.send_after(self(), :tick, @every)
@@ -148,10 +153,12 @@ defmodule Whittle.TUI.View do
 
     for effect <- effects do
       Task.start(fn ->
-        # Whatever it prints goes nowhere, so it can't be written over the screen.
-        {:ok, io} = StringIO.open("")
-        Process.group_leader(self(), io)
-        send(view, {:tui, safely(run, effect)})
+        # Whatever it prints, and reports, goes to the view as how far it's got, never over the screen.
+        out = Output.start(view)
+        Process.group_leader(self(), out)
+        found = Whittle.Progress.with(Output.reporter(out), fn -> safely(run, effect) end)
+        Output.stop(out)
+        send(view, {:tui, found})
       end)
     end
 

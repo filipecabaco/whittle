@@ -282,6 +282,6 @@ defmodule Whittle.MemoryTest do
     assert {:error, _} = CLI.command(["memory", "search"])
     assert CLI.command(["memory", "forget", "#{m.id}"]) == {:ok, "Forgotten."}
     assert {:error, _} = CLI.command(["memory", "nope"])
-    assert capture_io(fn -> CLI.main(["help"]) end) =~ "whittle memory search WORDS"
+    assert capture_io(fn -> CLI.main(["help", "all"]) end) =~ "whittle memory search WORDS"
   end
 end

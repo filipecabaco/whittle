@@ -181,4 +181,101 @@ defmodule Whittle.LabRustTest do
         ],
         do: assert({^bad, {:error, _}} = {bad, Lab.try(m, "pub fn f() {}", test: bad)})
   end
+
+  describe "finding what a lab needs, off PATH" do
+    setup do
+      dir = Path.join(System.tmp_dir!(), "lab where #{System.unique_integer([:positive])}")
+      on_exit(fn -> File.rm_rf!(dir) end)
+      {:ok, dir: dir}
+    end
+
+    defp program(path, body \\ "", mode \\ 0o755) do
+      File.mkdir_p!(Path.dirname(path))
+      File.write!(path, "#!/bin/sh\n" <> body)
+      File.chmod!(path, mode)
+      path
+    end
+
+    # The Mac as the script sees it: only what's in the test's own folder.
+    defp mac(dir, more \\ []),
+      do: [
+        env:
+          [
+            {"PATH", "/usr/bin:/bin"},
+            {"HOME", dir},
+            {"MISE_DATA_DIR", Path.join(dir, "mise")},
+            {"ASDF_DATA_DIR", nil},
+            {"XDG_DATA_HOME", nil}
+          ] ++ more
+      ]
+
+    test "on PATH, else mise's choice, else its newest install, else asdf's; never a shim, nor what can't run", %{dir: dir} do
+      data = Path.join(dir, "mise")
+      old = program(Path.join(data, "installs/elixir/1.19.4-otp-27/bin/elixir"))
+      new = program(Path.join(data, "installs/elixir/1.20.5-otp-29/bin/elixir"))
+      program(Path.join(data, "installs/elixir/1.21.0/bin/elixir"), "", 0o644)
+      shim = program(Path.join(dir, "shims/elixir"))
+
+      # The newest that runs: one that can't isn't taken.
+      assert Lab.where("elixir", mac(dir)) == new
+
+      # PATH first, as ever.
+      on_path = program(Path.join(dir, "bin/elixir"))
+      assert Lab.where("elixir", mac(dir, [{"PATH", "#{dir}/bin:/usr/bin:/bin"}])) == on_path
+
+      # What mise says, from its home, comes first; a shim it gives isn't taken.
+      mise = Path.join(dir, ".local/bin/mise")
+      program(mise, ~s([ "$1 $2" = "which elixir" ] && [ "$PWD" = "$HOME" ] && echo "#{old}"\n))
+      assert Lab.where("elixir", mac(dir)) == old
+      program(mise, ~s(echo "#{shim}"\n))
+      assert Lab.where("elixir", mac(dir)) == new
+      program(mise, "exit 1\n")
+      assert Lab.where("elixir", mac(dir)) == new
+      assert Lab.where("mise", mac(dir)) == mise
+
+      # asdf calls node nodejs.
+      node = program(Path.join(dir, "asdf/installs/nodejs/22.1.0/bin/node"))
+      assert Lab.where("node", mac(dir, [{"ASDF_DATA_DIR", Path.join(dir, "asdf")}])) == node
+      assert Lab.where("wombat-runtime", mac(dir)) == nil
+      # A path is only checked.
+      assert Lab.where(node, mac(dir)) == node
+      assert Lab.where(Path.join(dir, "nothing"), mac(dir)) == nil
+    end
+
+    test "it's installed with mise, else Homebrew, saying the command; Rust, or neither, only with the link", %{dir: dir} do
+      none = mac(dir)
+
+      assert %{argv: ["/fake/mise", "use", "-g", "node@lts"], shown: "mise use -g node@lts"} =
+               Lab.installer("node", [mise: "/fake/mise", brew: "/fake/brew"] ++ none)
+
+      # Elixir brings Erlang with it, unless erl is here.
+      assert %{shown: "mise use -g erlang@latest elixir@latest"} =
+               Lab.installer("elixir", [mise: "/fake/mise", brew: nil] ++ none)
+
+      program(Path.join(dir, "bin/erl"))
+
+      assert %{shown: "mise use -g elixir@latest"} =
+               Lab.installer("elixir", [mise: "/fake/mise", brew: nil] ++ mac(dir, [{"PATH", "#{dir}/bin:/usr/bin:/bin"}]))
+
+      assert %{argv: ["/fake/brew", "install", "elixir"], shown: "brew install elixir"} =
+               Lab.installer("elixir", [mise: nil, brew: "/fake/brew"] ++ none)
+
+      assert Lab.installer("rustc", [mise: "/fake/mise", brew: "/fake/brew"] ++ none) == nil
+      assert Lab.installer("node", [mise: nil, brew: nil] ++ none) == nil
+
+      # It's run through env, what it prints is reported as it goes, and if it fails, that's said.
+      me = self()
+
+      cmd = fn "/usr/bin/env", ["/fake/mise", "use", "-g", "node@lts"], opts ->
+        {Enum.into(["installing node\n", "boom\n"], opts[:into]), 1}
+      end
+
+      said = Whittle.Progress.with(&send(me, {:reported, &1}), fn -> Lab.get("node", [mise: "/fake/mise", cmd: cmd] ++ none) end)
+      assert said == {:error, "mise use -g node@lts stopped (1): installing node\nboom"}
+      assert_received {:reported, %{line: "Running: mise use -g node@lts"}}
+      assert_received {:reported, %{line: "installing node"}}
+
+      assert {:error, "Whittle can't install rustc itself" <> _} = Lab.get("rustc", none)
+    end
+  end
 end

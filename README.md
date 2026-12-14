@@ -37,7 +37,22 @@ Then:
     whittle run "which docker containers are running"         # runs a command with a model that has one, such as docker
     whittle list                                              # every model, by what it's for
     whittle show to-json                                      # one model: examples, checks and score
-    whittle tui                                               # models, stats and retro, a screen each
+    whittle                                                   # in a terminal: models, stats and retro, a screen each (or whittle tui)
+
+`whittle help` lists only the everyday commands:
+
+    whittle                       open the TUI: your models, what Whittle did and what it missed
+    whittle run "REQUEST"         ask (--model NAME, --file FILE, --json; whittle help run for more)
+    whittle setup                 download what's missing, and add the starter models
+    whittle check                 what's ready, and what to do next
+    whittle add NAME              add a model (search WORDS finds one, remove NAME drops it)
+    whittle connect SITE          sign in to a site (disconnect SITE signs out)
+    whittle attach APP            use Whittle from opencode, pi or an MCP app
+    whittle make "WHAT IT'S FOR"  have the large model build a small one
+    whittle settings              every setting, what it is now and how to change it
+    whittle help all              everything else (whittle help COMMAND for one)
+
+`whittle help all` has the rest, grouped: the everyday commands with all their flags; those the TUI does too, kept as commands for scripts and `--json` (`list`, `show`, `stats`, `retro`, `good`, `bad`, `memory`, `update`); those apps start (`serve`, `mcp`, `acp`, `widget`, `clean`); and pointers to the next two. `whittle settings` shows each setting on one screen, what it is now and the command that changes it: the engine for tiny and medium and how long a server stays loaded, the large models and the default, web search, your folders, the decider, the orchestrator and its adapter, `mcp web`, `serve specialists` and stats (`--json` for apps); `whittle help settings` lists those commands, which also work as `whittle settings engine idle 30` and so on. `whittle help build` has what builds and shares models: `make`, `guide`, `verify`, `practice`, `review`, `test`, `train`, `share`, `publish`, `search`, `skills`, `models check`, `pin` and `adapter`, and `connector`. `whittle help COMMAND` gives one command's lines, such as `whittle help train`.
 
 ## How it picks
 
@@ -172,13 +187,24 @@ Only words change, kept in `~/.whittle/tuned`, never a model's checks. Nothing i
 
 ### In the terminal
 
-`whittle tui` shows three screens, switched with 1, 2 and 3 or Tab; `?` lists the keys, and q or Ctrl+C quits and puts the terminal back as it was.
+`whittle tui`, or `whittle` on its own in a terminal, shows three screens, switched with 1, 2 and 3 or Tab; `?` lists the keys, and q or Ctrl+C quits and puts the terminal back as it was. Run from a script, a pipe or CI, `whittle` on its own prints the help, as `whittle help` does.
 
 - Models: every model added here and every one in the shared index, each with what it's for, its kind, the size it needs, its score and its reader's adapter (shared, taught here, or none). Enter shows what `whittle show` does, and what it can run. `a` adds a shared one, `d` removes one, each the way `whittle add` and `whittle remove` do, after you've read what it does and said yes. One with a lab shows all `whittle add` shows about what its lab runs, to scroll through with the arrows before saying yes, and a chain whose steps aren't added shows and asks about them with it.
 - Stats: what `whittle stats` shows for the last 7 days, read again every 5 seconds. It only reads.
-- Retro: the requests no model was right for, by the model that might take them, and the models whose answers failed their checks. `t` has a model take one, `n` starts a new model from it, and `f` forgets it, as `whittle retro teach`, `new` and `forget` do, each after a yes. Nothing there trains a model: when the decider needs teaching again, it says so, whether the Mac is fit for it now, and the command, `whittle decider teach`.
+- Retro: the requests no model was right for, by the model that might take them, and the models whose answers failed their checks. `t` has a model take one, `n` starts a new model from it, and `f` forgets it, as `whittle retro teach`, `new` and `forget` do, each after a yes.
 
-It needs a terminal: run from a script or an editor, or with TERM unset or `dumb`, it says so and stops.
+Once something's done, what it leaves to do is offered there, a question at a time, and only done with `y`:
+
+- A lab needs a program that isn't on this Mac, such as Elixir or Node: it names the command that installs it, `mise use -g elixir@latest` (with `erlang@latest` too if Erlang isn't here) or `mise use -g node@lts` when mise is installed, or else `brew install elixir` or `brew install node`, runs it, shows what it prints, and says whether the lab is ready. With neither, it gives the link, as before. `whittle add` asks the same in a terminal.
+- What a lab uses isn't installed yet: `npm ci --ignore-scripts`, as `whittle setup NAME` does.
+- A shared adapter couldn't be downloaded: try again, as `whittle update` does.
+- The decider, or the orchestrator, is out of date: teach it. That trains a model on this Mac, for about 5 to 10 minutes (the orchestrator, up to 90), so the question says first whether the Mac is fit for it now, as `whittle check` does: plugged in, charged, enough memory free, no other large model running. If it isn't, it only says why, and nothing starts; and it's checked again when you say yes.
+
+Long work, such as installing, downloading or teaching, shows a bar in the accent colour with how far it's got, where it says (bytes downloaded, teaching's epochs and steps, an installer's percentages), and the last line it printed. Esc hides it and it carries on, with its bar at the bottom, until it says it's done (`p` shows it again); nothing else that changes anything starts meanwhile, and q asks first, as quitting stops it. On a terminal, `whittle add`, `whittle update` and `whittle setup` draw the same bar for the shared adapters' downloads and npm.
+
+It needs a terminal: run from a script or an editor, or with TERM unset or `dumb`, `whittle tui` says so and stops.
+
+A lab's program is found on PATH, or else where mise (`mise which`, then `~/.local/share/mise/installs`, or `$MISE_DATA_DIR`), asdf or Homebrew installed it, so one that's installed is found even where your shell hasn't put it on PATH. Shims aren't taken: the sandbox goes by where the program really is.
 
 ### Stats
 

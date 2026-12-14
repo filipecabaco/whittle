@@ -1,11 +1,13 @@
 defmodule Whittle.TUI do
   @moduledoc """
-  `whittle tui`: your models, what Whittle did, and what it missed, in the
-  terminal, a screen each. The screens are `Whittle.TUI.View`, drawn by
-  `Whittle.TUI.Draw` from `Whittle.TUI.State`, with Breeze.
+  `whittle tui`, or `whittle` on its own in a terminal: your models, what
+  Whittle did, and what it missed, in the terminal, a screen each. The
+  screens are `Whittle.TUI.View`, drawn by `Whittle.TUI.Draw` from
+  `Whittle.TUI.State`, with Breeze.
 
   It needs a terminal it can draw in, so it says why not, rather than start,
-  when it's run from a script or an editor, or TERM is unset or dumb.
+  when it's run from a script or an editor, or TERM is unset or dumb; bare
+  `whittle` prints its help then instead.
   """
 
   @doc "Why it can't start, or nil: given whether stdin and stdout are a terminal, and TERM."
@@ -27,12 +29,20 @@ defmodule Whittle.TUI do
   given `:stdin` or `:stdout`, says whether it's a terminal, for tests.
   """
   def run(opts \\ []) do
-    tty = opts[:tty] || (&(:prim_tty.isatty(&1) == true))
-
-    case refusal(tty.(:stdin), tty.(:stdout), System.get_env("TERM")) do
+    case refused(opts) do
       nil -> start()
       why -> {:error, why}
     end
+  end
+
+  @doc """
+  Why it can't start here and now, or nil: `refusal/3` for this process's
+  stdin, stdout and TERM. `whittle` on its own opens it when it's nil, and
+  prints the help otherwise. `:tty` is as `run/1` takes it.
+  """
+  def refused(opts \\ []) do
+    tty = opts[:tty] || (&(:prim_tty.isatty(&1) == true))
+    refusal(tty.(:stdin), tty.(:stdout), System.get_env("TERM"))
   end
 
   defp start do
