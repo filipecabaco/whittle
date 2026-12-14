@@ -61,15 +61,18 @@ defmodule Whittle.Settings do
     end) <> "\n\nMore on each: whittle help settings"
   end
 
-  defp engine(%{"kind" => "mlx"} = e) when map_size(e) == 1, do: "MLX"
-  defp engine(e), do: Engine.describe(e)
+  @doc "What runs a size, in words, as `said/1` shows it."
+  def engine(%{"kind" => "mlx"} = e) when map_size(e) == 1, do: "MLX"
+  def engine(e), do: Engine.describe(e)
 
-  defp large(%{models: models}) when models == %{}, do: "none yet"
+  @doc "The large models, the default marked, as `said/1` shows them."
+  def large(%{models: models}) when models == %{}, do: "none yet"
 
-  defp large(%{default: default, models: models}),
+  def large(%{default: default, models: models}),
     do: models |> Map.keys() |> Enum.sort() |> Enum.map_join(", ", &if(&1 == default, do: "#{&1} (default)", else: &1))
 
-  defp orchestrator(%{on: on, adapter: adapter}) do
+  @doc "Whether the orchestrator's on, and with which adapter, as `said/1` shows it."
+  def orchestrator(%{on: on, adapter: adapter}) do
     "#{on_off(on)}, " <>
       case adapter do
         "shared" -> "with the shared adapter"

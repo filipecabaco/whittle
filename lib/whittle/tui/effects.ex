@@ -6,6 +6,9 @@ defmodule Whittle.TUI.Effects do
   `Whittle.CLI.command/1`, and adding is `whittle add`'s own steps, in
   `Whittle.Share`, with the same summary and question.
 
+  A setting is changed with what its command calls (see `set/2`), so it's
+  checked the same way and says the same.
+
   Adding a model with a lab shows all `whittle add` shows about what its lab
   runs, to scroll through, and asks the same question. A chain whose steps
   aren't added shows and asks about them with it.
@@ -26,6 +29,18 @@ defmodule Whittle.TUI.Effects do
   def run({:load, :installed}), do: {:installed, Data.installed()}
   def run({:load, :index}), do: {:index, Whittle.Index.all()}
   def run({:load, :retro}), do: {:retro, Data.retro()}
+
+  def run({:load, :settings}) do
+    {:settings, Data.settings()}
+  rescue
+    e -> {:settings, {:error, "Couldn't read the settings: #{Exception.message(e)}"}}
+  end
+
+  # A setting, changed as its command changes it. `:tui_set` is for tests, as the decider may stop a server.
+  def run({:setting, key, value}) do
+    set = Application.get_env(:whittle, :tui_set, &set/2)
+    {:set, key, value, set.(key, value)}
+  end
 
   def run({:load, :stats}) do
     # Only what the Stats screen shows: what might take a missed request is the Retro screen's.
@@ -189,6 +204,27 @@ defmodule Whittle.TUI.Effects do
       failed -> {:error, "It didn't start, as the Mac isn't fit for it now. " <> because(failed)}
     end
   end
+
+  @doc """
+  Changes a setting on the Settings screen with what its command calls, so it's
+  checked the same way and says the same: `whittle orchestrator on|off`, `mcp
+  web`, `serve specialists`, `stats on|off` and `keep DAYS`, `engine idle
+  MINUTES`, `large default NAME`, `websearch URL|duckduckgo` and `decider
+  laya|off|systemone --at URL`.
+  """
+  def set(:orchestrator, on) when is_boolean(on), do: Orchestrator.set(on)
+  def set(:mcp_web, on) when is_boolean(on), do: Whittle.MCP.web(on)
+  def set(:serve_specialists, on) when is_boolean(on), do: Whittle.Service.Specialists.set(on)
+  def set(:stats, on) when is_boolean(on), do: Whittle.Stats.set(on)
+  def set(:stats_keep, days), do: Whittle.Stats.keep(days)
+  def set(:engine_idle, minutes), do: Whittle.Engine.idle(minutes)
+  def set(:large_default, name), do: Whittle.Teacher.make_default(name)
+  def set(:websearch, :duckduckgo), do: Whittle.ACP.Web.use(nil)
+  def set(:websearch, url) when is_binary(url), do: Whittle.ACP.Web.use(url)
+  def set(:decider, "laya"), do: Decider.use_laya()
+  def set(:decider, "off"), do: Decider.off()
+  def set(:decider, {:systemone, at}), do: Decider.use_systemone(at)
+  def set(key, _), do: {:error, "That's changed in a terminal: whittle settings says how. (#{key})"}
 
   @teachable [
     {"decider", "about 5 to 10 minutes", :teach_decider},

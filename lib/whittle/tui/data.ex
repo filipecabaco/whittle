@@ -1,7 +1,7 @@
 defmodule Whittle.TUI.Data do
   @moduledoc """
   What `whittle tui` shows, put in shape. The functions that read from this
-  Mac (`installed/0`, `retro/0`) are kept apart from those that only shape
+  Mac (`installed/0`, `retro/0`, `settings/0`) are kept apart from those that only shape
   what they're given, which are tested without any of it.
   """
   alias Whittle.{Decide, Missed, Models}
@@ -164,6 +164,168 @@ defmodule Whittle.TUI.Data do
   def why(:draft), do: "it's being built for these"
   def why(nil), do: "a guess from what they're like"
   def why(_), do: "it's like what that's for"
+
+  ## Settings
+
+  @idle [10, 30, 60, 120, 240]
+  @keep [7, 30, 90, 180, 365]
+
+  @doc "A row for each setting, as `settings/1` has it, from `Whittle.Settings.all/0`."
+  def settings, do: settings(Whittle.Settings.all())
+
+  @doc """
+  A row for each setting in `all`, as `Whittle.Settings.all/0` gives them, in
+  order: those switched on and off (`kind: :toggle`, with `on`), those picked
+  from a few choices, or typed (`kind: :choose`, with `options`, each `{label,
+  value}`, a value of `{:url, label}` asking for an address, and `current`), and
+  those only changed in a terminal (`kind: :fixed`). Each says what it is now
+  (`value`), what it does (`about`) and the command that changes it. `typed`
+  says what digits typed in the chooser are, for a number.
+  """
+  def settings(all) do
+    large = all.large.models |> Map.keys() |> Enum.sort()
+    searxng = all.websearch["searxng"]
+
+    [
+      %{
+        key: :orchestrator,
+        name: "orchestrator",
+        kind: :toggle,
+        on: all.orchestrator.on,
+        value: Whittle.Settings.orchestrator(all.orchestrator),
+        about:
+          "When Whittle isn't sure which small model a request is for, the medium model asks the specialists that fit, then answers, or hands the large model what they found.",
+        command: "whittle orchestrator on, or off",
+        teach: true
+      },
+      %{
+        key: :mcp_web,
+        name: "mcp web",
+        kind: :toggle,
+        on: all.mcp_web,
+        value: on_off(all.mcp_web),
+        about: "Agents using whittle mcp can fetch public web pages, with web_fetch.",
+        command: "whittle mcp web on, or off"
+      },
+      %{
+        key: :serve_specialists,
+        name: "specialists",
+        kind: :toggle,
+        on: all.serve_specialists,
+        value: on_off(all.serve_specialists),
+        about:
+          "Short requests to whittle serve's /v1 that a small model is sure of are answered by it, once checked; the rest go to the large model.",
+        command: "whittle serve specialists on, or off"
+      },
+      %{
+        key: :stats,
+        name: "stats",
+        kind: :toggle,
+        on: all.stats.on,
+        value: on_off(all.stats.on),
+        about:
+          "Whittle notes each request it answers or hands on, and which model took it, only on this Mac, for Stats and Retro.",
+        command: "whittle stats on, or off"
+      },
+      %{
+        key: :stats_keep,
+        name: "stats kept",
+        kind: :choose,
+        current: "#{all.stats.keep_days}",
+        value: plural(all.stats.keep_days, "day"),
+        about: "How long what Whittle notes is kept, before it's dropped.",
+        command: "whittle stats keep DAYS",
+        options: Enum.map(@keep, &{plural(&1, "day"), "#{&1}"}),
+        typed: "days, from 1 to 3650"
+      },
+      %{
+        key: :engine_idle,
+        name: "engine idle",
+        kind: :choose,
+        current: "#{all.engine_idle_minutes}",
+        value: plural(all.engine_idle_minutes, "minute"),
+        about:
+          "A model server Whittle starts stops after this many unused minutes, which frees its memory. It starts again when it's next needed.",
+        command: "whittle engine idle MINUTES",
+        options: Enum.map(@idle, &{plural(&1, "minute"), "#{&1}"}),
+        typed: "minutes, from 1 to 1440"
+      },
+      if large == [] do
+        %{
+          key: :large_default,
+          name: "large",
+          kind: :fixed,
+          value: "none yet",
+          about:
+            "The large models take what no small one does, write practice examples and build new ones. Adding one downloads it, so it's done in a terminal.",
+          command: "whittle large add NAME KIND MODEL"
+        }
+      else
+        %{
+          key: :large_default,
+          name: "large default",
+          kind: :choose,
+          current: all.large.default,
+          value: all.large.default || "none",
+          about:
+            "The large model used unless another is picked: it takes what no small one does, writes practice examples and builds new ones. Adding one is done in a terminal.",
+          command: "whittle large default NAME, or large add NAME KIND MODEL",
+          options: Enum.map(large, &{&1, &1})
+        }
+      end,
+      %{
+        key: :websearch,
+        name: "websearch",
+        kind: :choose,
+        current: if(searxng, do: :url, else: :duckduckgo),
+        value: searxng || "DuckDuckGo",
+        about: "Where the agent searches the web: DuckDuckGo, or a SearXNG of your own. A key for it is given in a terminal.",
+        command: "whittle websearch URL [--key-from FILE], or duckduckgo",
+        options: [
+          {"DuckDuckGo", :duckduckgo},
+          {"Your SearXNG, at an address…", {:url, "its address, such as https://searx.example"}}
+        ]
+      },
+      %{
+        key: :decider,
+        name: "decider",
+        kind: :choose,
+        current: if(all.decider.using == "systemone", do: :url, else: all.decider.using),
+        value: all.decider.said,
+        about:
+          "What says which small model a request is for: Laya, taught on this Mac, a SystemOne server you run, or the medium model.",
+        command: all.decider.next || "whittle decider laya, systemone --at URL, or off",
+        options: [
+          {"Laya, taught on this Mac", "laya"},
+          {"Off: the medium model decides", "off"},
+          {"A SystemOne server on this Mac…", {:url, "its address on this Mac, such as http://127.0.0.1:8000"}}
+        ],
+        teach: true
+      },
+      %{
+        key: :engine,
+        name: "engine",
+        kind: :fixed,
+        value: Enum.map_join(["tiny", "medium"], ". ", &"#{&1}: #{Whittle.Settings.engine(all.engine[&1])}"),
+        about:
+          "What runs the tiny and medium models: MLX, llama.cpp, splash or a server you run. Another may download a model, so it's changed in a terminal.",
+        command: "whittle engine SIZE KIND [MODEL]"
+      },
+      %{
+        key: :folders,
+        name: "folders",
+        kind: :fixed,
+        value: if(all.folders == [], do: "none yet", else: Enum.join(all.folders, ", ")),
+        about: "Where your Git repositories are, for the models that work in them.",
+        command: "whittle folders FOLDER"
+      }
+    ]
+    # With no large model, its row is only changed in a terminal, so it goes with those.
+    |> Enum.sort_by(&%{toggle: 0, choose: 1, fixed: 2}[&1.kind])
+  end
+
+  defp on_off(true), do: "on"
+  defp on_off(_), do: "off"
 
   ## Words and numbers
 

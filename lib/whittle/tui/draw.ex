@@ -18,7 +18,7 @@ defmodule Whittle.TUI.Draw do
   alias Whittle.Progress
   alias Whittle.TUI.{Data, State}
 
-  @tabs [models: "Models", stats: "Stats", retro: "Retro"]
+  @tabs [models: "Models", stats: "Stats", retro: "Retro", settings: "Settings"]
 
   # A window narrower than this has the panels one above the other.
   @split 96
@@ -154,6 +154,7 @@ defmodule Whittle.TUI.Draw do
   defp busy(%{screen: :models, installed: :loading}), do: [{"Reading your models…", :muted}]
   defp busy(%{screen: :stats, stats: :loading}), do: [{"Reading Whittle's stats…", :muted}]
   defp busy(%{screen: :retro, retro: :loading}), do: [{"Reading what was missed…", :muted}]
+  defp busy(%{screen: :settings, settings: :loading}), do: [{"Reading the settings…", :muted}]
   defp busy(_), do: nil
 
   # A bar in the accent on a muted track, as the Stats screen's.
@@ -178,6 +179,11 @@ defmodule Whittle.TUI.Draw do
   def keys(%{mode: {:pick, _}}), do: [{"▴▾", "pick"}, {"enter", "choose"}, {"esc", "back"}]
   def keys(%{mode: {:input, _}}), do: [{"enter", "next"}, {"esc", "back"}]
 
+  def keys(%{mode: {:choose, c}}) do
+    typed = if c.number, do: [{"0-9", "type a number"}], else: []
+    [{"▴▾", "pick"}, {"enter", "choose"}] ++ typed ++ [{"esc", "back"}]
+  end
+
   def keys(%{mode: {:details, _}} = s) do
     act = if match?(%{state: :shared}, State.picked(s)), do: {"a", "add"}, else: {"d", "remove"}
     [{"▴▾", "scroll"}, act, {"esc", "back"}]
@@ -199,6 +205,19 @@ defmodule Whittle.TUI.Draw do
     do: [{"o", "start noting"}, {"r", "reload"}, {"?", "keys"}, {"q", "quit"}]
 
   def keys(%{screen: :stats}), do: [{"r", "reload"}, {"?", "keys"}, {"q", "quit"}]
+
+  def keys(%{screen: :settings} = s) do
+    acts =
+      case State.picked(s) do
+        %{kind: :toggle, on: on} -> [{"enter", "turn #{if on, do: "off", else: "on"}"}]
+        %{kind: :choose} -> [{"enter", "change"}]
+        %{kind: :fixed} -> [{"enter", "how to change it"}]
+        nil -> []
+      end
+
+    teach = if match?(%{teach: true}, State.picked(s)), do: [{"T", "teach"}], else: []
+    acts ++ teach ++ [{"r", "reload"}, {"?", "keys"}, {"q", "quit"}]
+  end
 
   def keys(%{screen: :retro} = s) do
     marks = MapSet.size(s.marked)
@@ -287,6 +306,7 @@ defmodule Whittle.TUI.Draw do
   defp screen(%{screen: :models} = s, w, h), do: models(s, w, h)
   defp screen(%{screen: :stats} = s, w, h), do: stats(s, w, h)
   defp screen(%{screen: :retro} = s, w, h), do: retro(s, w, h)
+  defp screen(%{screen: :settings} = s, w, h), do: settings(s, w, h)
 
   ## Models
 
@@ -695,6 +715,101 @@ defmodule Whittle.TUI.Draw do
       such ++ tuned
   end
 
+  ## Settings
+
+  defp settings(%{settings: :loading}, w, h), do: [[panel("Settings", w, h, [[{"Reading the settings…", :muted}]])]]
+
+  defp settings(%{settings: {:error, why}}, w, h),
+    do: [[panel("Settings", w, h, Enum.map(wrap(why, w - 4), &[{&1, :warning}]))]]
+
+  defp settings(s, w, h) do
+    rows = State.settings(s)
+    picked = Enum.at(rows, s.at.settings)
+    title = if picked, do: picked.name, else: "Setting"
+
+    if w >= @split do
+      left = w - max(div(w * 2, 5), 36)
+      list = panel("Settings", left, h, setting_list(rows, s.at.settings, left - 4, h - 2))
+      [[list, panel(title, w - left, h, setting_card(picked, w - left - 4))]]
+    else
+      card = if h >= 20 and picked, do: min(12, div(h, 2)), else: 0
+      list = panel("Settings", w, h - card, setting_list(rows, s.at.settings, w - 4, h - card - 2))
+      if card > 0, do: [[list], [panel(title, w, card, setting_card(picked, w - 4))]], else: [[list]]
+    end
+  end
+
+  @kinds [toggle: "On or off", choose: "Chosen here", fixed: "Changed in a terminal"]
+
+  # The settings, under a heading for how each is changed, around the one picked.
+  defp setting_list([], _, _, _), do: [[{"No settings read.", :muted}]]
+
+  defp setting_list(rows, at, w, h) do
+    body =
+      rows
+      |> Enum.with_index()
+      |> Enum.chunk_by(fn {row, _} -> row.kind end)
+      |> Enum.flat_map(fn [{first, _} | _] = group ->
+        [:gap, {:head, [{"  " <> @kinds[first.kind], :bold}]} | Enum.map(group, fn {row, i} -> {:row, i, row} end)]
+      end)
+      |> tl()
+
+    picked = Enum.find_index(body, fn item -> match?({:row, ^at, _}, item) end) || 0
+
+    body
+    |> Enum.map(fn
+      :gap -> []
+      {:head, pieces} -> pieces
+      {:row, i, row} -> setting_line(row, w, i == at)
+    end)
+    |> window(picked, h)
+  end
+
+  @doc "A setting's row on the Settings list, `w` wide: its name and what it is now."
+  def setting_line(row, w, picked? \\ false) do
+    mark = if picked?, do: {"▍ ", :accent}, else: {"  ", :plain}
+    [mark, {pad(cut(row.name, 15), 16), if(picked?, do: :picked, else: :plain)}, setting_value(row, max(w - 18, 8))]
+  end
+
+  defp setting_value(%{kind: :toggle, on: true}, _), do: {"● on", :success}
+  defp setting_value(%{kind: :toggle}, _), do: {"○ off", :muted}
+  defp setting_value(%{kind: :fixed} = row, w), do: {cut(one_line(row.value), w), :muted}
+  defp setting_value(row, w), do: {cut(one_line(row.value), w), :plain}
+
+  # The setting picked, in full: what it does, what it is now, and how it's changed.
+  defp setting_card(nil, _), do: [[{"Nothing picked.", :muted}]]
+
+  defp setting_card(row, w) do
+    tone =
+      case row do
+        %{kind: :toggle, on: true} -> :success
+        %{kind: :toggle} -> :muted
+        _ -> :plain
+      end
+
+    next =
+      case row do
+        %{kind: :toggle, on: on} -> [{"enter", :key}, {" turn it #{if on, do: "off", else: "on"}", :muted}]
+        %{kind: :choose} -> [{"enter", :key}, {" choose another", :muted}]
+        %{kind: :fixed} -> [{"It's changed in a terminal, with the command above.", :muted}]
+      end
+
+    teach = if row[:teach], do: [[{"T", :key}, {" teaches it again", :muted}]], else: []
+
+    Enum.map(wrap(row.about, w), &[{&1, :plain}]) ++
+      [[]] ++
+      labelled("Now", one_line(row.value), tone, w) ++
+      labelled("Command", row.command, :plain, w) ++
+      [[], next | teach]
+  end
+
+  # A fact on a card: its label, and its text wrapped beside it.
+  defp labelled(label, text, tone, w) do
+    text
+    |> wrap(max(w - 10, 8))
+    |> Enum.with_index()
+    |> Enum.map(fn {line, i} -> [{pad(if(i == 0, do: label, else: ""), 10), :muted}, {line, tone}] end)
+  end
+
   ## Dialogs, over the screen
 
   defp dialog(%{mode: :help} = s, w, h), do: box("Keys", help(s.screen), w, h, 76)
@@ -811,6 +926,25 @@ defmodule Whittle.TUI.Draw do
     box(p.title, window(rows, p.at, max(h - 10, 1)), w, h, 60)
   end
 
+  defp dialog(%{mode: {:choose, c}}, w, h) do
+    rows =
+      for {{label, value}, i} <- Enum.with_index(c.options) do
+        now = if State.current?(c.current, value), do: [{"   now", :muted}], else: []
+        picked? = i == c.at and c.typed == ""
+        if picked?, do: [{"▍ ", :accent}, {label, :picked}] ++ now, else: [{"  ", :plain}, {label, :plain}] ++ now
+      end
+
+    typed =
+      if c.number do
+        on = c.typed != ""
+        [[], [{if(on, do: "▸ ", else: "  "), :accent}, {"Or type the #{c.number}: ", :muted}, {c.typed, :bold}, {"▏", :bold}]]
+      else
+        []
+      end
+
+    box(c.title, window(rows, c.at, max(h - 12, 1)) ++ typed, w, h, 64)
+  end
+
   defp dialog(%{mode: {:input, i}}, w, h) do
     fields =
       for {f, n} <- Enum.with_index(i.fields) do
@@ -864,6 +998,14 @@ defmodule Whittle.TUI.Draw do
         :stats ->
           section.("Stats", [{"o", "start noting requests, when it isn't"}])
 
+        :settings ->
+          section.("Settings", [
+            {"enter  space", "turn a setting that's on or off the other way"},
+            {"enter", "on a value: choose another; on a number, or type it"},
+            {"", "on one changed in a terminal: the command that does"},
+            {"T", "teach the decider or the orchestrator"}
+          ])
+
         :retro ->
           section.("Retro", [
             {"enter", "on a group: teach it to the model shown, or forget it"},
@@ -878,7 +1020,7 @@ defmodule Whittle.TUI.Draw do
       end
 
     section.("Everywhere", [
-      {"1 2 3", "Models, Stats, Retro"},
+      {"1 2 3 4", "Models, Stats, Retro, Settings"},
       {"▴▾  j k", "move; PgUp PgDn, g G: a page, the top, the end"},
       {"r", "read again"},
       {"T", "teach the decider or the orchestrator again"},

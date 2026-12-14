@@ -37,11 +37,11 @@ Then:
     whittle run "which docker containers are running"         # runs a command with a model that has one, such as docker
     whittle list                                              # every model, by what it's for
     whittle show to-json                                      # one model: examples, checks and score
-    whittle                                                   # in a terminal: models, stats and retro, a screen each (or whittle tui)
+    whittle                                                   # in a terminal: models, stats, retro and settings (or whittle tui)
 
 `whittle help` lists only the everyday commands:
 
-    whittle                       open the TUI: your models, what Whittle did and what it missed
+    whittle                       open the TUI: your models, what Whittle did, what it missed, and settings
     whittle run "REQUEST"         ask (--model NAME, --file FILE, --json; whittle help run for more)
     whittle setup                 download what's missing, and add the starter models
     whittle check                 what's ready, and what to do next
@@ -189,11 +189,12 @@ Only words change, kept in `~/.whittle/tuned`, never a model's checks. Nothing i
 
 ### In the terminal
 
-`whittle tui`, or `whittle` on its own in a terminal, shows three screens, switched with 1, 2 and 3 or Tab; `?` lists the keys, and q or Ctrl+C quits and puts the terminal back as it was. Run from a script, a pipe or CI, `whittle` on its own prints the help, as `whittle help` does.
+`whittle tui`, or `whittle` on its own in a terminal, shows four screens, switched with 1 to 4 or Tab; `?` lists the keys, and q or Ctrl+C quits and puts the terminal back as it was. Run from a script, a pipe or CI, `whittle` on its own prints the help, as `whittle help` does.
 
 - Models: every model added here and every one in the shared index, each with what it's for, its kind, the size it needs, its score and its reader's adapter (shared, taught here, or none). Enter shows what `whittle show` does, and what it can run. `a` adds a shared one, `d` removes one, each the way `whittle add` and `whittle remove` do, after you've read what it does and said yes. One with a lab shows all `whittle add` shows about what its lab runs, to scroll through with the arrows before saying yes, and a chain whose steps aren't added shows and asks about them with it.
 - Stats: what `whittle stats` shows for the last 7 days, read again every 5 seconds. It only reads.
 - Retro: the requests no model was right for, by the model that might take them, and the models whose answers failed their checks. `t` has a model take one, `n` starts a new model from it, and `f` forgets it, as `whittle retro teach`, `new` and `forget` do, each after a yes.
+- Settings: every setting `whittle settings` shows, what it is now and what it does. Enter or space turns the orchestrator, `mcp web`, `serve specialists` and stats on or off, at once; Enter on how long stats are kept, how long an idle model server stays loaded, the default large model, web search or the decider opens a small chooser, with typed digits for a number and a typed address for SearXNG or a SystemOne server. Each change is its command's, checked the same way, and what it says shows at the bottom. The engine, adding a large model and your folders, which download or need more than a key, show their command instead, and `T` teaches the decider or the orchestrator.
 
 Once something's done, what it leaves to do is offered there, a question at a time, and only done with `y`:
 

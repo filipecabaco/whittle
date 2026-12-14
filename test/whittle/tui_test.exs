@@ -144,7 +144,7 @@ defmodule Whittle.TUITest do
       assert {%{screen: :stats}, [{:load, :stats}]} = State.key(s, "2")
       assert {%{screen: :retro}, []} = State.key(s, "3")
       assert {%{screen: :stats}, _} = State.key(s, "\t")
-      assert {%{screen: :retro}, _} = State.key(s, "ShiftTab")
+      assert {%{screen: :settings}, _} = State.key(s, "ShiftTab")
       assert {_, [:quit]} = State.key(s, "q")
       assert {%{mode: :help}, []} = State.key(s, "?")
       assert {%{mode: :list}, []} = State.key(%{s | mode: :help}, "x")
@@ -1051,6 +1051,261 @@ defmodule Whittle.TUITest do
       Application.put_env(:whittle, :tui_teach_decider, fn _ -> flunk("it was taught") end)
       assert {:done, _, {:error, why}, _} = Effects.run(:teach_decider)
       assert why =~ "didn't start" and why =~ "Running on battery" |> String.downcase()
+    end
+  end
+
+  ## Settings
+
+  @all %{
+    engine: %{"tiny" => %{"kind" => "mlx"}, "medium" => %{"kind" => "mlx"}},
+    engine_idle_minutes: 60,
+    large: %{default: nil, models: %{}},
+    websearch: %{"searxng" => nil},
+    folders: [],
+    decider: %{
+      using: "off",
+      taught: nil,
+      ready: false,
+      said: "Not set up. The medium model decides.",
+      next: "whittle setup decider"
+    },
+    orchestrator: %{on: false, adapter: nil},
+    mcp_web: false,
+    serve_specialists: true,
+    stats: %{on: true, keep_days: 90}
+  }
+
+  defp on_settings(all \\ @all, at \\ 0) do
+    loaded(screen: :settings, settings: Data.settings(all), at: %{models: 0, retro: 0, settings: at})
+  end
+
+  defp at_setting(s, key), do: %{s | at: %{s.at | settings: Enum.find_index(State.settings(s), &(&1.key == key))}}
+
+  describe "settings" do
+    test "every setting is a row: those switched, those chosen, then those changed in a terminal" do
+      rows = Data.settings(@all)
+
+      assert Enum.map(rows, &{&1.key, &1.kind}) == [
+               orchestrator: :toggle,
+               mcp_web: :toggle,
+               serve_specialists: :toggle,
+               stats: :toggle,
+               stats_keep: :choose,
+               engine_idle: :choose,
+               websearch: :choose,
+               decider: :choose,
+               large_default: :fixed,
+               engine: :fixed,
+               folders: :fixed
+             ]
+
+      idle = Enum.find(rows, &(&1.key == :engine_idle))
+      assert idle.value == "60 minutes" and idle.current == "60"
+      assert Enum.map(idle.options, &elem(&1, 1)) == ["10", "30", "60", "120", "240"]
+      assert Enum.find(rows, &(&1.key == :large_default)).command =~ "whittle large add"
+
+      # With a large model, the default is chosen here.
+      rows = Data.settings(%{@all | large: %{default: "big", models: %{"big" => %{}, "art" => %{}}}})
+      large = Enum.find(rows, &(&1.key == :large_default))
+      assert large.kind == :choose and large.options == [{"art", "art"}, {"big", "big"}] and large.current == "big"
+
+      assert Enum.find(Data.settings(%{@all | websearch: %{"searxng" => "https://s.example"}}), &(&1.key == :websearch)).current ==
+               :url
+    end
+
+    test "4 shows it, read each time, and Tab gets there too" do
+      assert {%{screen: :settings}, [{:load, :settings}]} = State.key(loaded(), "4")
+      assert {%{screen: :settings}, [{:load, :settings}]} = State.key(loaded(screen: :retro), "\t")
+      assert {%{screen: :models}, []} = State.key(on_settings(), "\t")
+      assert {%{flash: "Reading again..."}, [{:load, :settings}]} = State.key(on_settings(), "r")
+      assert {%{at: %{settings: 9}}, []} = State.key(on_settings(), "PageDown") |> elem(0) |> State.key("k")
+    end
+
+    test "Enter or space switches one that's on or off, at once, as its command does" do
+      s = on_settings()
+      assert {%{mode: {:busy, "Turning orchestrator on…"}}, [{:setting, :orchestrator, true}]} = State.key(s, "Enter")
+      s = at_setting(s, :serve_specialists)
+      assert {%{mode: {:busy, "Turning specialists off…"}}, [{:setting, :serve_specialists, false}]} = State.key(s, " ")
+    end
+
+    test "what it says comes back as a flash, and the screen's read again" do
+      s = %{on_settings() | mode: {:busy, "Turning orchestrator on…"}}
+
+      assert {%{mode: :list, flash: "Orchestrator is on."}, [{:load, :settings}]} =
+               State.got(s, {:set, :orchestrator, true, {:ok, "When Whittle isn't sure, it asks. To stop that: off"}})
+
+      assert {%{flash: "Stats is off."}, [{:load, :settings}, {:load, :stats}]} = State.got(s, {:set, :stats, false, {:ok, "x"}})
+
+      assert {%{flash: "Whittle keeps what it does for 30 days."}, [{:load, :settings}, {:load, :stats}]} =
+               State.got(s, {:set, :stats_keep, "30", {:ok, "Whittle keeps what it does for 30 days. More here."}})
+
+      assert {%{flash: "Done."}, _} = State.got(s, {:set, :engine_idle, "30", :ok})
+
+      # An error is a message, not a crash, and the screen's still read again.
+      assert {%{mode: {:message, m}}, [{:load, :settings}]} =
+               State.got(s, {:set, :engine_idle, "0", {:error, "Give the minutes, from 1 to 1440."}})
+
+      assert m.title == "Engine idle didn't change" and m.lines == ["Give the minutes, from 1 to 1440."]
+      assert {%{settings: [_ | _] = rows}, []} = State.got(%State{}, {:settings, Data.settings(@all)})
+      assert length(rows) == 11
+    end
+
+    test "a number is chosen from a few, or typed" do
+      s = at_setting(on_settings(), :engine_idle)
+      {s, []} = State.key(s, "Enter")
+      assert {:choose, %{at: 2, setting: :engine_idle, number: "minutes, from 1 to 1440"}} = s.mode
+      assert {%{flash: "It's 60 minutes already.", mode: :list}, []} = State.key(s, "Enter")
+      assert {%{mode: {:busy, _}}, [{:setting, :engine_idle, "120"}]} = keys(s, ["j", "Enter"])
+
+      {typed, []} = keys(s, ["4", "5", "x", "7", "Backspace"])
+      assert {:choose, %{typed: "45"}} = typed.mode
+      assert {_, [{:setting, :engine_idle, "45"}]} = State.key(typed, "Enter")
+      assert {%{mode: :list, flash: "Nothing changed."}, []} = State.key(typed, "Escape")
+
+      # Typed digits the command refuses come back as its error.
+      assert {_, [{:setting, :engine_idle, "0"}]} = keys(s, ["0", "Enter"])
+    end
+
+    test "websearch and the decider take an address, typed" do
+      s = at_setting(on_settings(), :websearch)
+      {s, []} = keys(s, ["Enter", "j", "Enter"])
+      assert {:input, %{setting: :websearch, fields: [%{value: ""}]}} = s.mode
+      {s, _} = keys(s, String.graphemes("https://s.example"))
+      assert {%{mode: {:busy, _}}, [{:setting, :websearch, "https://s.example"}]} = State.key(s, "Enter")
+
+      assert {_, [{:setting, :websearch, :duckduckgo}]} =
+               keys(on_settings(%{@all | websearch: %{"searxng" => "x"}}, 6), ["Enter", "k", "Enter"])
+
+      s = at_setting(on_settings(), :decider)
+      assert {%{flash: "It's Off: the medium model decides already."}, []} = keys(s, ["Enter", "Enter"])
+      assert {_, [{:setting, :decider, "laya"}]} = keys(s, ["Enter", "k", "Enter"])
+      {s, _} = keys(s, ["Enter", "j", "Enter" | String.graphemes("http://127.0.0.1:8000")])
+      assert {_, [{:setting, :decider, {:systemone, "http://127.0.0.1:8000"}}]} = State.key(s, "Enter")
+    end
+
+    test "one changed in a terminal says the command, and nothing changes while a job runs" do
+      s = at_setting(on_settings(), :engine)
+      assert {%{mode: {:message, %{lines: lines}}}, []} = State.key(s, "Enter")
+      assert List.last(lines) == "In a terminal: whittle engine SIZE KIND [MODEL]"
+
+      busy = %{on_settings() | job: %{doing: "Teaching the decider", progress: %{}}}
+      assert {%{flash: "Teaching the decider is still going. p shows how far."}, []} = State.key(busy, "Enter")
+      assert {%{flash: "Teaching the decider is still going. p shows how far."}, []} = State.key(busy, " ")
+    end
+
+    test "it's drawn with each value, the one picked in full, and its keys" do
+      for size <- [{120, 30}, {80, 24}, {40, 10}] do
+        frame = Draw.frame(on_settings(), size)
+        for l <- Draw.screen_lines(frame.rows), do: assert(line_width(l) == elem(size, 0))
+      end
+
+      frame = Draw.frame(on_settings(), {120, 30})
+      assert {"Settings", :picked} in frame.tabs
+      assert said(frame) =~ ~r/▍ orchestrator\s+○ off/u
+      assert said(frame) =~ ~r/specialists\s+● on/u
+      assert said(frame) =~ ~r/engine idle\s+60 minutes/
+      assert said(frame) =~ "Changed in a terminal"
+      assert said(frame) =~ ~r/Command\s+whittle orchestrator on, or off/
+      assert frame.keys == [{"enter", "turn on"}, {"T", "teach"}, {"r", "reload"}, {"?", "keys"}, {"q", "quit"}]
+      assert Draw.keys(at_setting(on_settings(), :folders)) |> hd() == {"enter", "how to change it"}
+
+      {choosing, []} = State.key(at_setting(on_settings(), :engine_idle), "Enter")
+      frame = Draw.frame(choosing, {100, 30})
+      assert frame.dialog.title == "Engine idle: 60 minutes"
+      assert said(frame) =~ ~r/▍ 60 minutes\s+now/u
+      assert said(frame) =~ "Or type the minutes, from 1 to 1440"
+      assert {"0-9", "type a number"} in frame.keys
+
+      help = Draw.frame(%{on_settings() | mode: :help}, {100, 40})
+      assert said(help) =~ "Models, Stats, Retro, Settings"
+      assert said(help) =~ "turn a setting that's on or off the other way"
+    end
+
+    test "the view shows them, and carries out a change" do
+      me = self()
+
+      run = fn
+        {:load, :settings} ->
+          {:settings, Data.settings(@all)}
+
+        {:setting, key, _} = effect ->
+          send(me, {:ran, effect})
+          {:set, key, true, {:ok, "Changed."}}
+
+        effect ->
+          found(effect)
+      end
+
+      session = Breeze.Test.start!(View, size: {100, 24}, start_opts: [async: false, run: run])
+      on_exit(fn -> Breeze.Test.stop(session) end)
+
+      Breeze.Test.input(session, "4")
+      assert text(session) =~ ~r/┌─ Settings ─+┐┌─ orchestrator ─+┐/u
+      assert text(session) =~ ~r/▍ orchestrator\s+○ off/u
+      Breeze.Test.input(session, "Enter")
+      assert_received {:ran, {:setting, :orchestrator, true}}
+      assert text(session) =~ "Orchestrator is on."
+    end
+  end
+
+  describe "settings, on a home of their own" do
+    setup do: Whittle.TestEnv.home("tui settings", models: []) && :ok
+
+    test "they're read as whittle settings reads them" do
+      assert {:settings, rows} = Effects.run({:load, :settings})
+      assert Enum.find(rows, &(&1.key == :engine_idle)).current == "#{Whittle.Engine.idle()}"
+    end
+
+    test "each change is its command's, checked the same way" do
+      assert {:set, :engine_idle, _, {:ok, said}} = Effects.run({:setting, :engine_idle, "45"})
+      assert said =~ "45 unused minutes" and Whittle.Engine.idle() == 45
+      assert {:set, :engine_idle, _, {:error, "Give the minutes" <> _}} = Effects.run({:setting, :engine_idle, "0"})
+      assert Whittle.Engine.idle() == 45
+
+      assert {:set, :stats_keep, _, {:ok, _}} = Effects.run({:setting, :stats_keep, "30"})
+      assert Whittle.Stats.settings().days == 30
+      assert {:set, :stats_keep, _, {:error, _}} = Effects.run({:setting, :stats_keep, "99999"})
+
+      for {key, read} <- [
+            orchestrator: &Whittle.Orchestrator.on?/0,
+            mcp_web: &Whittle.MCP.web?/0,
+            serve_specialists: &Whittle.Service.Specialists.on?/0,
+            stats: fn -> Whittle.Stats.settings().on end
+          ],
+          on <- [true, false] do
+        assert {:set, ^key, _, {:ok, _}} = Effects.run({:setting, key, on})
+        assert read.() == on
+      end
+
+      assert {:set, :websearch, _, {:error, "Give the address of your SearXNG" <> _}} =
+               Effects.run({:setting, :websearch, "nope"})
+
+      assert {:set, :websearch, _, {:ok, _}} = Effects.run({:setting, :websearch, "https://s.example"})
+      assert Whittle.ACP.Web.searxng()["searxng"] == "https://s.example"
+
+      assert {:set, :websearch, _, {:ok, "The agent searches with DuckDuckGo."}} =
+               Effects.run({:setting, :websearch, :duckduckgo})
+
+      assert Whittle.ACP.Web.searxng() == nil
+
+      assert {:set, :large_default, _, {:error, _}} = Effects.run({:setting, :large_default, "nobody"})
+      {:ok, _} = Whittle.Teacher.add("big", "openai", at: "http://127.0.0.1:1/v1", model: "big")
+      {:ok, _} = Whittle.Teacher.add("art", "openai", at: "http://127.0.0.1:1/v1", model: "art")
+      assert {:set, :large_default, _, {:ok, "art is the default large model."}} = Effects.run({:setting, :large_default, "art"})
+      assert Whittle.Teacher.default() == "art"
+
+      assert {:set, :decider, _, {:error, "The decider isn't set up" <> _}} = Effects.run({:setting, :decider, "laya"})
+
+      assert {:set, :decider, _, {:error, "Give an address on this Mac" <> _}} =
+               Effects.run({:setting, :decider, {:systemone, "https://far.example"}})
+
+      assert {:set, :engine, _, {:error, _}} = Effects.run({:setting, :engine, "llama.cpp"})
+    end
+
+    test "the change itself can be swapped, as the decider may stop a server" do
+      Application.put_env(:whittle, :tui_set, fn key, value -> {:ok, "#{key} #{inspect(value)}"} end)
+      on_exit(fn -> Application.delete_env(:whittle, :tui_set) end)
+      assert {:set, :decider, _, {:ok, ~s(decider "off")}} = Effects.run({:setting, :decider, "off"})
     end
   end
 end

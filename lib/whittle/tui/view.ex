@@ -49,7 +49,7 @@ defmodule Whittle.TUI.View do
         :if={@frame.flash && !@frame.dialog}
         id="flash"
         flash={[%{kind: :info, message: @frame.flash, highlight: 8}]}
-        width={min(Draw.width(@frame.flash) + 6, 60)}
+        width={min(Draw.width(@frame.flash) + 6, max(60, min(@frame.width - 10, 90)))}
         offset={2}
         variant="default"
         class="bg-none"
@@ -183,6 +183,8 @@ defmodule Whittle.TUI.View do
   defp failed({:load, :index}, why), do: {:index, {:error, why}}
   defp failed({:load, :stats}, why), do: {:stats, {:error, why}, System.os_time(:second)}
   defp failed({:load, :retro}, why), do: {:retro, {:error, why}}
+  defp failed({:load, :settings}, why), do: {:settings, {:error, why}}
+  defp failed({:setting, key, value}, why), do: {:set, key, value, {:error, why}}
   defp failed({:details, name}, why), do: {:details, name, {:error, why}}
   defp failed({:fetch, name, :details}, why), do: {:details, name, {:error, why}}
   defp failed({:fetch, name, :add}, why), do: {:prepared, name, {:error, why}}

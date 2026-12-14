@@ -12,6 +12,11 @@ defmodule Whittle.TUI.State do
   such as installing what a lab needs, or teaching the decider, which trains
   on this Mac: each is a question of its own, one after the other.
 
+  Settings are the one exception: on the Settings screen, Enter or space
+  switches one that's on or off, as its command does, since the same key puts
+  it back; one with a value is chosen in a dialog first. Either way, what its
+  command says comes back as `{:set, key, value, result}`, and the screen is read again.
+
   Long work, a job, shows how far it's got in a dialog (`progress/2` takes
   what it reports). Esc hides it, and it carries on, with how far it's got
   at the bottom, until it's done and says so; nothing else that changes
@@ -19,7 +24,7 @@ defmodule Whittle.TUI.State do
   """
   alias Whittle.TUI.Data
 
-  @screens [:models, :stats, :retro]
+  @screens [:models, :stats, :retro, :settings]
   @page 10
 
   # The keys that start something that changes something, which wait while a job is going.
@@ -34,7 +39,8 @@ defmodule Whittle.TUI.State do
             stats: :loading,
             updated: nil,
             retro: :loading,
-            at: %{models: 0, retro: 0},
+            settings: :loading,
+            at: %{models: 0, retro: 0, settings: 0},
             marked: MapSet.new(),
             mode: :list,
             flash: nil,
@@ -54,9 +60,14 @@ defmodule Whittle.TUI.State do
   @doc "What can be picked on the Retro screen."
   def retro_items(%__MODULE__{retro: retro}), do: Data.retro_items(retro)
 
+  @doc "The settings on the Settings screen, once they're read (see `Whittle.TUI.Data.settings/1`)."
+  def settings(%__MODULE__{settings: rows}) when is_list(rows), do: rows
+  def settings(_), do: []
+
   @doc "The row picked on a screen, or nil."
   def picked(%__MODULE__{screen: :models} = s), do: Enum.at(models(s), s.at.models)
   def picked(%__MODULE__{screen: :retro} = s), do: Enum.at(retro_items(s), s.at.retro)
+  def picked(%__MODULE__{screen: :settings} = s), do: Enum.at(settings(s), s.at.settings)
   def picked(_), do: nil
 
   ## Keys
@@ -125,6 +136,23 @@ defmodule Whittle.TUI.State do
     end
   end
 
+  # A setting's value: one of a few, or for a number, digits typed, which Enter takes over the one picked.
+  def key(%__MODULE__{mode: {:choose, c}} = s, k) do
+    last = length(c.options) - 1
+    put = &{%{s | mode: {:choose, &1}}, []}
+
+    case k do
+      k when k in ["ArrowDown", "j"] -> put.(%{c | at: min(c.at + 1, last), typed: ""})
+      k when k in ["ArrowUp", "k"] -> put.(%{c | at: max(c.at - 1, 0), typed: ""})
+      "Backspace" -> put.(%{c | typed: String.slice(c.typed, 0..-2//1)})
+      <<d>> when d in ?0..?9 and is_binary(c.number) -> put.(%{c | typed: String.slice(c.typed <> <<d>>, 0, 5)})
+      "Enter" when c.typed != "" -> change(s, c.setting, c.typed)
+      "Enter" -> choose(s, c, Enum.at(c.options, c.at))
+      k when k in ["Escape", "q"] -> {%{s | mode: :list, flash: "Nothing changed."}, []}
+      _ -> {s, []}
+    end
+  end
+
   def key(%__MODULE__{mode: {:input, i}} = s, k) do
     field = Enum.at(i.fields, i.at)
 
@@ -139,6 +167,7 @@ defmodule Whittle.TUI.State do
         cond do
           String.trim(field.value) == "" -> {%{s | mode: {:input, Map.put(i, :error, "Say #{field.label}.")}}, []}
           i.at < length(i.fields) - 1 -> {%{s | mode: {:input, %{i | at: i.at + 1} |> Map.delete(:error)}}, []}
+          i[:setting] -> change(%{s | mode: :list}, i.setting, address(i[:as], String.trim(field.value)))
           true -> new_confirm(s, i)
         end
 
@@ -155,7 +184,8 @@ defmodule Whittle.TUI.State do
 
   # On Retro, Enter asks to teach, forget or ask the large model, so it waits too.
   def key(%__MODULE__{mode: :list, job: %{doing: doing}} = s, k)
-      when k in ["q", "p"] or k in @changes or (k == "Enter" and s.screen == :retro) do
+      when k in ["q", "p"] or k in @changes or (k == "Enter" and s.screen in [:retro, :settings]) or
+             (k == " " and s.screen == :settings) do
     case k do
       "p" ->
         {%{s | mode: :job}, []}
@@ -187,7 +217,7 @@ defmodule Whittle.TUI.State do
     case k do
       "q" -> {s, [:quit]}
       "?" -> {%{s | mode: :help}, []}
-      n when n in ["1", "2", "3"] -> go(s, Enum.at(@screens, String.to_integer(n) - 1))
+      n when n in ["1", "2", "3", "4"] -> go(s, Enum.at(@screens, String.to_integer(n) - 1))
       t when t in ["\t", "Tab", "ArrowRight", "l"] -> go(s, next(s.screen, 1))
       t when t in ["ShiftTab", "ArrowLeft", "h"] -> go(s, next(s.screen, -1))
       "r" -> {%{s | flash: "Reading again..."}, reload(s.screen)}
@@ -229,7 +259,9 @@ defmodule Whittle.TUI.State do
     {s, [:teach_offers | effects]}
   end
 
-  defp go(s, screen), do: {%{s | screen: screen, flash: nil}, if(screen == :stats, do: [{:load, :stats}], else: [])}
+  # Stats and Settings are read again each time they're shown.
+  defp go(s, screen),
+    do: {%{s | screen: screen, flash: nil}, if(screen in [:stats, :settings], do: [{:load, screen}], else: [])}
 
   defp next(screen, by) do
     i = Enum.find_index(@screens, &(&1 == screen))
@@ -239,8 +271,8 @@ defmodule Whittle.TUI.State do
   defp reload(:models), do: [{:load, :installed}, {:load, :index}]
   defp reload(screen), do: [{:load, screen}]
 
-  defp move(%{screen: screen} = s, by) when screen in [:models, :retro] do
-    count = length(if screen == :models, do: models(s), else: retro_items(s))
+  defp move(%{screen: screen} = s, by) when screen in [:models, :retro, :settings] do
+    count = length(%{models: &models/1, retro: &retro_items/1, settings: &settings/1}[screen].(s))
     at = (s.at[screen] + by) |> min(count - 1) |> max(0)
     %{s | at: Map.put(s.at, screen, at), flash: nil}
   end
@@ -400,7 +432,84 @@ defmodule Whittle.TUI.State do
      }, []}
   end
 
+  # A switch changes at once with Enter or space, as it's put back the same way. A value is chosen
+  # in a dialog; what's only changed in a terminal says the command.
+  defp act(%{screen: :settings} = s, k) do
+    case {k, picked(s)} do
+      {k, %{kind: :toggle} = row} when k in ["Enter", " "] ->
+        change(s, row.key, not row.on)
+
+      {"Enter", %{kind: :choose} = row} ->
+        {%{s | mode: {:choose, chooser(row)}}, []}
+
+      {"Enter", %{kind: :fixed} = row} ->
+        {%{s | mode: {:message, %{title: "Changing #{row.name}", lines: [row.about, "", "In a terminal: #{row.command}"]}}}, []}
+
+      {" ", %{kind: :choose}} ->
+        {%{s | flash: "Enter picks another."}, []}
+
+      _ ->
+        {s, []}
+    end
+  end
+
   defp act(s, _), do: {s, []}
+
+  # The dialog to choose a setting's value in, starting at the one it has.
+  defp chooser(row) do
+    %{
+      title: "#{String.capitalize(row.name)}: #{row.value}",
+      setting: row.key,
+      options: row.options,
+      current: row.current,
+      at: Enum.find_index(row.options, &current?(row.current, elem(&1, 1))) || 0,
+      typed: "",
+      number: row[:typed],
+      address: if(row.key == :websearch and row.current == :url, do: row.value, else: "")
+    }
+  end
+
+  @doc "Whether `value`, one of a setting's options, is what it is now, `current`."
+  def current?(:url, {:url, _}), do: true
+  def current?(current, value), do: current == value
+
+  # An address is typed for some values: for the decider, it's a SystemOne server's.
+  defp choose(s, c, {_, {:url, label}}) do
+    {%{
+       s
+       | mode:
+           {:input,
+            %{
+              title: c.title,
+              fields: [%{label: label, value: c.address}],
+              at: 0,
+              setting: c.setting,
+              as: if(c.setting == :decider, do: :systemone)
+            }}
+     }, []}
+  end
+
+  defp choose(s, c, {label, value}) do
+    if current?(c.current, value),
+      do: {%{s | mode: :list, flash: "It's #{label} already."}, []},
+      else: change(s, c.setting, value)
+  end
+
+  defp address(nil, url), do: url
+  defp address(as, url), do: {as, url}
+
+  # A setting changed as its command changes it, which says how it went.
+  defp change(s, key, value) do
+    name = with(%{name: name} <- Enum.find(settings(s), &(&1.key == key)), do: name, else: (_ -> "the setting"))
+
+    doing =
+      case value do
+        on when is_boolean(on) -> "Turning #{name} #{if on, do: "on", else: "off"}…"
+        _ -> "Changing #{name}…"
+      end
+
+    {%{s | mode: {:busy, doing}}, [{:setting, key, value}]}
+  end
 
   # Those marked, or else the one picked.
   defp chosen(s, picked), do: marked_or(s, [picked])
@@ -584,6 +693,29 @@ defmodule Whittle.TUI.State do
   def got(s, {:installed, rows}), do: {kept(s, &%{&1 | installed: rows}), []}
   def got(s, {:index, result}), do: {kept(s, &%{&1 | index: result}), []}
   def got(s, {:stats, result, at}), do: {%{s | stats: result, updated: at}, []}
+  def got(s, {:settings, result}), do: {clamp(%{s | settings: result}), []}
+
+  # A setting changed, or not, said so; read again either way, and Stats with what it notes.
+  # A switch says which way it went; anything else, the first of what its command says.
+  def got(s, {:set, key, value, result}) do
+    s = if match?({:busy, _}, s.mode), do: %{s | mode: :list}, else: s
+    name = with(%{name: name} <- Enum.find(settings(s), &(&1.key == key)), do: name, else: (_ -> "the setting"))
+    reload = [{:load, :settings} | if(key in [:stats, :stats_keep], do: [{:load, :stats}], else: [])]
+
+    case result do
+      {:error, _} ->
+        {%{s | mode: {:message, %{title: "#{String.capitalize(name)} didn't change", lines: lines(result)}}}, reload}
+
+      _ when is_boolean(value) ->
+        {%{s | flash: "#{String.capitalize(name)} is #{if value, do: "on", else: "off"}."}, reload}
+
+      {:ok, said} when is_binary(said) ->
+        {%{s | flash: said |> String.split(~r/(?<=\.)\s/, parts: 2) |> hd()}, reload}
+
+      _ ->
+        {%{s | flash: "Done."}, reload}
+    end
+  end
 
   def got(s, {:retro, result}) do
     s = clamp(%{s | retro: result, marked: MapSet.new()})
@@ -674,7 +806,8 @@ defmodule Whittle.TUI.State do
   defp clamp(s) do
     at = %{
       models: s.at.models |> min(length(models(s)) - 1) |> max(0),
-      retro: s.at.retro |> min(length(retro_items(s)) - 1) |> max(0)
+      retro: s.at.retro |> min(length(retro_items(s)) - 1) |> max(0),
+      settings: Map.get(s.at, :settings, 0) |> min(length(settings(s)) - 1) |> max(0)
     }
 
     %{s | at: at}
