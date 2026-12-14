@@ -194,6 +194,76 @@ defmodule Whittle.SetupTest do
     assert tries =~ "whittle setup --models"
   end
 
+  test "at a terminal, the starter set is the answer Enter gives, and it can be changed by typing names" do
+    choose = fn answers ->
+      me = self()
+      left = :counters.new(1, [])
+
+      fn question ->
+        send(me, {:chose, question})
+        :counters.add(left, 1, 1)
+        Enum.at(answers, :counters.get(left, 1) - 1)
+      end
+    end
+
+    # Only the starter set is chosen; the rest is still yes or no.
+    no = fn q -> if q =~ "Add the starter set", do: flunk("asked: #{q}"), else: false end
+    start = &Setup.start(run: uv(home()), find: fn _ -> "/x/uv" end, ask: no, say: said(self()), choose: &1)
+
+    assert {:ok, _} = start.(choose.(["timezone jq, nope!\n", "timezone, jq\n"]))
+    assert_received {:chose, q}
+    assert q =~ "The starter set it recommends, from the shared index:\n  bluetooth, curl, docker" and q =~ "[Y/n/names]"
+    assert_received {:said, "nope! isn't a model's name." <> _}
+    assert_received {:said, "Added 2 of the 2 chosen."}
+    assert Enum.sort(Enum.map(Models.all(), & &1["name"])) == ["jq", "timezone"]
+
+    # Enter takes what's left of it.
+    assert {:ok, _} = start.(choose.(["\n"]))
+    assert_received {:said, "Added 15 of the starter set."}
+    assert Setup.missing() == []
+  end
+
+  test "n, or nobody there to answer, adds none, and says how to later" do
+    for answer <- ["n\n", :eof, nil] do
+      assert {:ok, tries} =
+               Setup.start(run: uv(home()), find: fn _ -> "/x/uv" end, say: said(self()), choose: fn _ -> answer end)
+
+      assert tries =~ "whittle setup --models"
+      assert Models.all() == []
+    end
+  end
+
+  test "what's typed is the starter set, nothing, or names" do
+    names = ~w(jq timezone)
+    assert Setup.chosen("\n", names) == {:ok, names}
+    assert Setup.chosen("Y\n", names) == {:ok, names}
+    assert Setup.chosen("no\n", names) == {:ok, []}
+    assert Setup.chosen("plain,  triage plain\n", names) == {:ok, ["plain", "triage"]}
+    assert Setup.chosen("Plain\n", names) == {:ok, ["plain"]}
+    assert {:error, "jq! isn't a model's name. Type names such as jq timezone."} = Setup.chosen("jq!\n", names)
+    assert Setup.chosen(:eof, names) == {:ok, []}
+  end
+
+  test "the starter set recommended is the index's, if it names one, of those it lists" do
+    index = fn starter ->
+      list = JSON.encode!(%{"format" => 1, "models" => [], "starter" => starter})
+      fn _ -> {:ok, list} end
+    end
+
+    assert Setup.recommended() == Setup.starter()
+    assert Setup.recommended(fn _ -> {:error, "offline"} end) == Setup.starter()
+    # It lists none of them, so it's Whittle's own.
+    assert Setup.recommended(index.(["jq"])) == Setup.starter()
+
+    get = Whittle.TestEnv.index()
+    {:ok, text} = get.(Whittle.Index.url())
+    named = text |> JSON.decode!() |> Map.put("starter", ["jq", "timezone", "not-listed"]) |> JSON.encode!()
+    assert Setup.recommended(fn url -> if url == Whittle.Index.url(), do: {:ok, named}, else: get.(url) end) == ["jq", "timezone"]
+    assert Whittle.Index.starter(named) == ["jq", "timezone", "not-listed"]
+    assert Whittle.Index.starter(JSON.encode!(%{"starter" => ["Bad Name"]})) == nil
+    assert Whittle.Index.starter(text) == nil
+  end
+
   # A lab runs code on this Mac, so --yes never agrees to one: only someone who's there can.
   test "a starter model with a lab is asked about on its own, and --yes never adds it" do
     lab = fn

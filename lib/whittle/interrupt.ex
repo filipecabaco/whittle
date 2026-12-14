@@ -29,8 +29,19 @@ defmodule Whittle.Interrupt do
   @impl true
   def init(_), do: {:ok, nil}
 
+  @doc """
+  Has `fun` run when Ctrl+C ends Whittle, before it does, for at most a
+  second: `whittle tui` puts the screen back with it. `nil` forgets it.
+  """
+  def on_stop(fun) when is_function(fun, 0) or is_nil(fun), do: :persistent_term.put({__MODULE__, :on_stop}, fun)
+
   @impl true
   def handle_event(:sigterm, state) do
+    if fun = :persistent_term.get({__MODULE__, :on_stop}, nil) do
+      task = Task.async(fn -> fun.() end)
+      Task.yield(task, 1_000) || Task.shutdown(task, :brutal_kill)
+    end
+
     IO.write(:stderr, "\n")
     System.halt(130)
     {:ok, state}

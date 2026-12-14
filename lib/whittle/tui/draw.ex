@@ -1,0 +1,728 @@
+defmodule Whittle.TUI.Draw do
+  @moduledoc """
+  What `whittle tui` puts on the screen, worked out from `Whittle.TUI.State`
+  and the window's size, as plain data, so `Whittle.TUI.View` only hands it to
+  Breeze and it's tested without a terminal.
+
+  `frame/2` gives the whole screen: the screens along the top, the panels of
+  the screen shown, each with a title, a size and its lines, a dialog over
+  them when one is open, and the keys along the bottom. A line is a list of
+  `{text, tone}` pieces, exactly as wide as the room for it. Tones are
+  `:plain`, `:bold`, `:muted` for what's secondary, `:accent`, the one colour,
+  for the screen shown, what's picked and keys, `:picked` for the row picked,
+  `:key`, `:chip` for the answer a question asks for, and `:success`,
+  `:warning` and `:error` for how things are. `class/1` gives the Breeze
+  classes for each, from the terminal's own palette.
+  """
+  alias Whittle.TUI.{Data, State}
+
+  @tabs [models: "Models", stats: "Stats", retro: "Retro"]
+
+  # A window narrower than this has the panels one above the other.
+  @split 96
+
+  @doc "The Breeze classes for a tone: the terminal's own colours, never fixed ones."
+  def class(:bold), do: "bold"
+  def class(:muted), do: "text-8"
+  def class(:accent), do: "text-accent"
+  def class(:picked), do: "text-accent bold"
+  def class(:key), do: "text-accent bold"
+  def class(:success), do: "text-success"
+  def class(:warning), do: "text-warning"
+  def class(:error), do: "text-error"
+  def class(:chip), do: "bg-accent text-15 bold"
+  def class(_), do: ""
+
+  ## The frame
+
+  @doc """
+  The whole screen for a window `w` wide and `h` high: `tabs`, the top line,
+  `rule` under it, `rows` of panels, each row's side by side, `dialog`, or
+  nil, `keys` for the bottom line, `busy`, what's being done, or nil, and
+  `flash`, what just happened, or nil.
+  """
+  def frame(%State{} = s, %{width: w, height: h}), do: frame(s, {w, h})
+
+  def frame(%State{} = s, {w, h}) do
+    w = max(w, 40)
+    h = max(h, 10)
+
+    %{
+      width: w,
+      height: h,
+      tabs: tabs(s, w),
+      rule: rule(s, w),
+      rows: screen(s, w, h - 3),
+      dialog: dialog(s, w, h),
+      keys: keys(s),
+      busy: busy(s),
+      flash: if(is_binary(s.flash) and busy(s) == nil, do: s.flash)
+    }
+  end
+
+  @lead "  whittle   "
+
+  # The top line: whittle, the screens, and on the right how many models there are.
+  defp tabs(s, w) do
+    left =
+      [{"  whittle", :bold}, {"   ", :plain}] ++
+        Enum.flat_map(Enum.with_index(@tabs, 1), fn {{screen, label}, n} ->
+          if screen == s.screen,
+            do: [{" #{n} ", :accent}, {label, :picked}, {"  ", :plain}],
+            else: [{" #{n} ", :muted}, {label, :muted}, {"  ", :plain}]
+        end)
+
+    right = status(s)
+    # Where there's no room for how many are shared, only how many are added.
+    right = if pieces_width(left) + pieces_width(right) + 3 > w, do: Enum.take(right, 2), else: right
+    room = w - pieces_width(left) - pieces_width(right) - 2
+    line(left ++ [{String.duplicate(" ", max(room, 1)), :plain}] ++ right, w)
+  end
+
+  # Under the top line, a rule, heavier and in colour under the screen shown.
+  defp rule(s, w) do
+    {at, wide} =
+      Enum.reduce_while(Enum.with_index(@tabs, 1), String.length(@lead), fn {{screen, label}, n}, at ->
+        wide = String.length(" #{n} #{label}")
+        if screen == s.screen, do: {:halt, {at, wide}}, else: {:cont, at + wide + 2}
+      end)
+
+    line(
+      [
+        {String.duplicate("─", at), :muted},
+        {String.duplicate("━", wide), :accent},
+        {String.duplicate("─", max(w - at - wide, 0)), :muted}
+      ],
+      w
+    )
+  end
+
+  defp status(s) do
+    case s.installed do
+      rows when is_list(rows) ->
+        {added, shared} = Data.counts(State.models(%{s | filter: :all}))
+        more = if match?({:ok, _}, s.index), do: [{",  ", :muted}, {"#{shared}", :plain}, {" more shared", :muted}], else: []
+        [{"#{added}", :plain}, {" added", :muted}] ++ more
+
+      _ ->
+        []
+    end
+  end
+
+  defp busy(%{mode: {:busy, doing}}), do: doing
+  defp busy(%{screen: :models, installed: :loading}), do: "Reading your models…"
+  defp busy(%{screen: :stats, stats: :loading}), do: "Reading Whittle's stats…"
+  defp busy(%{screen: :retro, retro: :loading}), do: "Reading what was missed…"
+  defp busy(_), do: nil
+
+  ## Keys
+
+  @doc "The keys the bottom line names, for what's on the screen, as `{key, what it does}`."
+  def keys(%{mode: {:busy, _}}), do: []
+  def keys(%{mode: :help}), do: [{"any key", "back"}]
+  def keys(%{mode: {:message, _}}), do: [{"any key", "back"}]
+  def keys(%{mode: {:confirm, c}}), do: [{"y", c.yes}, {"n", "no, change nothing"}]
+  def keys(%{mode: {:details, _}}), do: [{"▴▾", "scroll"}, {"a", "add"}, {"d", "remove"}, {"esc", "back"}]
+  def keys(%{mode: {:pick, _}}), do: [{"▴▾", "pick"}, {"enter", "choose"}, {"esc", "back"}]
+  def keys(%{mode: {:input, _}}), do: [{"enter", "next"}, {"esc", "back"}]
+
+  def keys(%{screen: :models}),
+    do: [
+      {"▴▾", "move"},
+      {"enter", "details"},
+      {"a", "add"},
+      {"d", "remove"},
+      {"f", "filter"},
+      {"r", "reload"},
+      {"?", "keys"},
+      {"q", "quit"}
+    ]
+
+  def keys(%{screen: :stats}), do: [{"r", "reload"}, {"?", "keys"}, {"q", "quit"}]
+
+  def keys(%{screen: :retro}),
+    do: [{"▴▾", "move"}, {"space", "mark"}, {"t", "teach"}, {"n", "new model"}, {"f", "forget"}, {"?", "keys"}, {"q", "quit"}]
+
+  ## Screens
+
+  # A panel: its title, what's on the right of the title, its size with the border, and its lines.
+  defp panel(title, w, h, lines, opts \\ []) do
+    inner = w - 4
+    rows = max(h - 2, 0)
+
+    %{
+      title: title,
+      aside: opts[:aside],
+      width: w,
+      height: h,
+      lines: lines |> Enum.take(rows) |> Enum.map(&line(&1, inner)) |> fill(rows, inner)
+    }
+  end
+
+  defp screen(%{screen: :models} = s, w, h), do: models(s, w, h)
+  defp screen(%{screen: :stats} = s, w, h), do: stats(s, w, h)
+  defp screen(%{screen: :retro} = s, w, h), do: retro(s, w, h)
+
+  ## Models
+
+  @filters %{all: nil, added: "added here", shared: "not added"}
+
+  defp models(%{installed: :loading}, w, h), do: [[panel("Models", w, h, [[{"Reading your models…", :muted}]])]]
+
+  defp models(s, w, h) do
+    rows = State.models(s)
+    picked = Enum.at(rows, s.at.models)
+    aside = @filters[s.filter] && "only #{@filters[s.filter]}"
+
+    if w >= @split do
+      left = w - max(div(w * 2, 5), 36)
+      list = panel("Models", left, h, model_list(s, rows, left - 4, h - 2), aside: aside)
+      [[list, panel(if(picked, do: picked.name, else: "Model"), w - left, h, model_card(picked, w - left - 4))]]
+    else
+      card = if h >= 18 and picked, do: min(10, div(h, 3)), else: 0
+      list = panel("Models", w, h - card, model_list(s, rows, w - 4, h - card - 2), aside: aside)
+      if card > 0, do: [[list], [panel(picked.name, w, card, model_card(picked, w - 4))]], else: [[list]]
+    end
+  end
+
+  # The list of models, under a heading for those here and those shared, around the one picked.
+  defp model_list(s, rows, w, h) do
+    note =
+      case s.index do
+        :loading -> [[], [{"Reading the shared index for models you could add…", :muted}]]
+        {:error, why} -> [[], [{"Couldn't read the shared index, so only models here are shown. ", :warning}, {why, :muted}]]
+        _ -> []
+      end
+
+    if rows == [] do
+      [[{"No models here. To add the starter set: ", :muted}, {"whittle setup", :plain}]] ++ note
+    else
+      cols = model_cols(w)
+
+      body =
+        rows
+        |> Enum.with_index()
+        |> Enum.chunk_by(fn {row, _} -> row.state == :shared end)
+        |> Enum.flat_map(fn [{first, _} | _] = group ->
+          heading = if first.state == :shared, do: "Shared, not added", else: "On this Mac"
+
+          [
+            {:head, [{"  " <> heading, :bold}, {"  #{length(group)}", :muted}]}
+            | Enum.map(group, fn {row, i} -> {:row, i, row} end)
+          ]
+        end)
+
+      at = Enum.find_index(body, &match?({:row, i, _} when i == s.at.models, &1)) || 0
+
+      lines =
+        Enum.map(body, fn
+          {:head, pieces} -> pieces
+          {:row, i, row} -> model_line(row, cols, i == s.at.models)
+        end)
+
+      window(lines, at, h - length(note)) ++ note
+    end
+  end
+
+  defp model_cols(w) do
+    cond do
+      w >= 2 + 16 + 9 + 10 + 14 + 12 -> [name: 16, kind: 9, needs: 10, state: 14, about: w - 51]
+      w >= 2 + 16 + 9 + 14 -> [name: 16, kind: 9, state: 14]
+      true -> [name: 16, state: 14]
+    end
+  end
+
+  @doc "A model's row on the Models list, its columns `cols`, as `[name: 16, ...]`."
+  def model_line(row, cols, picked? \\ false) do
+    mark = if picked?, do: {"▍ ", :accent}, else: {"  ", :plain}
+
+    cells =
+      for {key, n} <- cols do
+        {text, tone} = cell(key, row)
+        tone = if key == :name and picked?, do: :picked, else: tone
+        {text |> cut(n - 1) |> pad(n), tone}
+      end
+
+    [mark | cells]
+  end
+
+  defp cell(:name, row), do: {row.name, :plain}
+  defp cell(:kind, row), do: {row.kind, :muted}
+  defp cell(:needs, row), do: {Data.needs(row.needs), :muted}
+  defp cell(:about, row), do: {one_line(row.about), :muted}
+  defp cell(:state, row), do: state(row)
+
+  @doc "What state a model is in, with a mark, and the tone for it."
+  def state(%{state: :added}), do: {"● added", :success}
+  def state(%{state: :building}), do: {"◐ building", :warning}
+  def state(%{state: :shared, newer: true}), do: {"◇ needs newer", :warning}
+  def state(%{state: :shared}), do: {"○ not added", :muted}
+
+  # The model picked, in full.
+  defp model_card(nil, _), do: [[{"Nothing picked.", :muted}]]
+
+  defp model_card(row, w) do
+    about = if row.about == "", do: [], else: Enum.map(wrap(one_line(row.about), w), &[{&1, :plain}])
+    {state, tone} = state(row)
+
+    facts =
+      [
+        {"State", [{state, tone}]},
+        row.kind != "" && {"Kind", [{row.kind, :plain}]},
+        row.needs && {"Needs", [{needs_said(row.needs), :plain}]},
+        row.score && {"Score", [{row.score, score_tone(row.score)}]},
+        row.adapter && {"Adapter", adapter(row.adapter)}
+      ]
+      |> Enum.filter(& &1)
+      |> Enum.map(fn {label, value} -> [{pad(label, 10), :muted} | value] end)
+
+    next =
+      case row.state do
+        :shared -> [{"enter", :key}, {" read what it does   ", :muted}, {"a", :key}, {" add", :muted}]
+        _ -> [{"enter", :key}, {" more   ", :muted}, {"d", :key}, {" remove", :muted}]
+      end
+
+    about ++ [[]] ++ facts ++ [[], next]
+  end
+
+  defp needs_said("none"), do: "no model"
+  defp needs_said(size), do: "a #{size} model"
+
+  @doc "The tone for a score: every test passed, or not."
+  def score_tone(score) do
+    case Regex.run(~r/^(\d+) of (\d+)/, score) do
+      [_, same, same] -> :success
+      [_, _, _] -> :warning
+      _ -> :plain
+    end
+  end
+
+  defp adapter("none"), do: [{"none yet", :warning}, {", needs teaching", :muted}]
+  defp adapter("taught here"), do: [{"taught here", :success}]
+  defp adapter(other), do: [{other, :plain}]
+
+  ## Stats
+
+  defp stats(%{stats: :loading}, w, h), do: [[panel("Stats", w, h, [[{"Reading Whittle's stats…", :muted}]])]]
+  defp stats(%{stats: {:error, why}}, w, h), do: [[panel("Stats", w, h, Enum.map(wrap(why, w - 4), &[{&1, :warning}]))]]
+
+  defp stats(%{stats: {:ok, st}, updated: at}, w, h) do
+    title = "The last #{Data.plural(st.days, "day")}"
+
+    noted =
+      [{if(st.recording, do: "noting", else: "not noting: whittle stats on"), if(st.recording, do: :muted, else: :warning)}] ++
+        [{", kept #{st.kept_days} days", :muted}] ++
+        if(at, do: [{", read at #{Data.clock(at, seconds: true)}", :muted}], else: [])
+
+    if st.total == 0 do
+      [[panel(title, w, h, [noted, [], [{"Nothing yet. Each request Whittle answers, or hands on, is noted here.", :muted}]])]]
+    else
+      top = summary(st, noted, w - 4)
+      rest = h - length(top) - 2
+      models_h = min(rest, max(length(st.models) + 3, 7))
+      summary = panel(title, w, if(rest < 5, do: h, else: length(top) + 2), top)
+
+      cond do
+        # Too low a window for more than the totals.
+        rest < 5 ->
+          [[summary]]
+
+        w >= @split ->
+          # What's left under the models, if too little for what came lately, goes to them.
+          models_h = if lately(st.recent, w, rest - models_h) == [], do: rest, else: models_h
+          hours_w = max(div(w * 2, 5), 34)
+          by_model = panel("By model", w - hours_w, models_h, by_model(st.models, w - hours_w - 4))
+          hours = panel("Busiest hours", hours_w, models_h, hours(st.hours, hours_w - 4))
+          [[summary], [by_model, hours]] ++ lately(st.recent, w, rest - models_h)
+
+        true ->
+          hours_h = if rest - models_h >= 6, do: 6, else: 0
+          after_hours = rest - models_h - hours_h
+          models_h = if hours_h == 0 or lately(st.recent, w, after_hours) == [], do: rest - hours_h, else: models_h
+          by_model = panel("By model", w, models_h, by_model(st.models, w - 4))
+          hours = if hours_h > 0, do: [[panel("Busiest hours", w, hours_h, hours(st.hours, w - 4))]], else: []
+          [[summary], [by_model]] ++ hours ++ lately(st.recent, w, rest - models_h - hours_h)
+      end
+    end
+  end
+
+  defp lately(recent, w, h) when h >= 4 and recent != [], do: [[panel("Lately", w, h, recent(recent, w - 4))]]
+  defp lately(_, _, _), do: []
+
+  defp summary(st, noted, w) do
+    o = st.outcomes
+
+    outcomes =
+      [
+        {"answered", "answered", :success},
+        {"composed", "composed", :success},
+        {"handed", "handed on", :accent},
+        {"missed", "missed", :warning},
+        {"failed", "failed", :error}
+      ]
+      |> Enum.flat_map(fn {key, label, tone} ->
+        [{"● ", tone}, {"#{label} ", :muted}, {"#{o[key] || 0}", :plain}, {"   ", :plain}]
+      end)
+
+    share =
+      case st.sizes.small_share do
+        nil ->
+          []
+
+        r ->
+          n = max(min(w - 34, 40), 10)
+          small = round(r * n)
+
+          [
+            [
+              {"small models ", :muted},
+              {pad(Data.pct(r), 6), :plain},
+              {String.duplicate("█", small), :accent},
+              {String.duplicate("░", n - small), :muted},
+              {"  #{Data.pct(1 - r)}", :plain},
+              {" large", :muted}
+            ]
+          ]
+      end
+
+    [
+      [{Data.plural(st.total, "request"), :bold}, {"   ", :plain} | noted],
+      outcomes,
+      [{"median ", :muted}, {pad(Data.time(st.median_ms), 10), :plain}, {"p90 ", :muted}, {Data.time(st.p90_ms), :plain}]
+    ] ++ share
+  end
+
+  @doc "A row for each model: a bar as long as its share of the busiest's requests, then its numbers, aligned."
+  def by_model(models, w) do
+    nums = [{"ASKED", 6}, {"OK", 6}, {"P50", 9}, {"P90", 9}]
+    nums = if w < 56, do: Enum.take(nums, 2), else: nums
+    name_w = 14
+    bar_w = max(w - name_w - Enum.sum_by(nums, &elem(&1, 1)) - 1, 4)
+    most = models |> Enum.map(& &1.requests) |> Enum.max(fn -> 1 end) |> max(1)
+
+    head = [{pad("MODEL", name_w + bar_w + 1) <> Enum.map_join(nums, "", fn {l, n} -> String.pad_leading(l, n) end), :muted}]
+
+    rows =
+      for m <- models do
+        values = [
+          {"#{m.requests}", :plain},
+          {Data.pct(m.success_rate), ok_tone(m.success_rate)},
+          {Data.time(m.median_ms), :plain},
+          {Data.time(m.p90_ms), :muted}
+        ]
+
+        [{pad(cut(m.model || "none", name_w - 1), name_w), :plain}, {bar(m.requests / most, bar_w), :accent}, {" ", :plain}] ++
+          for {{text, tone}, {_, n}} <- Enum.zip(values, nums), do: {String.pad_leading(text, n), tone}
+      end
+
+    [head | rows]
+  end
+
+  defp ok_tone(nil), do: :muted
+  defp ok_tone(r) when r >= 0.9, do: :success
+  defp ok_tone(r) when r >= 0.6, do: :warning
+  defp ok_tone(_), do: :error
+
+  @doc "A bar `w` wide with `share` of it filled, to an eighth of a column."
+  def bar(share, w) do
+    eighths = round(min(max(share, 0), 1) * w * 8)
+    part = Enum.at(["", "▏", "▎", "▍", "▌", "▋", "▊", "▉"], rem(eighths, 8))
+    pad(String.duplicate("█", div(eighths, 8)) <> part, w)
+  end
+
+  @doc "A bar for each hour of the day, 0 to 23, as high as it was busy, under it the hours, and the busiest three."
+  def hours([], _), do: [[{"Nothing noted yet.", :muted}]]
+
+  def hours(list, w) do
+    most = list |> Enum.map(& &1.requests) |> Enum.max() |> max(1)
+    by = Map.new(list, &{&1.hour, &1.requests})
+    cell = if w >= 48, do: 2, else: 1
+    {upper, lower} = for hour <- 0..23, reduce: {"", ""}, do: ({u, l} -> spark(by[hour], most, cell, u, l))
+
+    axis =
+      [0, 6, 12, 18]
+      |> Enum.map_join(fn hour -> String.pad_trailing("#{hour}", 6 * cell) end)
+      |> String.slice(0, 23 * cell)
+      |> Kernel.<>("23")
+
+    top = list |> Enum.take(3) |> Enum.map_intersperse({"   ", :plain}, &{"#{Data.pad2(&1.hour)}:00", :plain})
+
+    [[{upper, :accent}], [{lower, :accent}], [{axis, :muted}], [{"busiest  ", :muted} | top]]
+  end
+
+  # An hour's bar, two lines high, in sixteenths of the busiest.
+  @blocks [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"]
+  defp spark(n, most, cell, upper, lower) do
+    level = if n in [nil, 0], do: 0, else: max(div(n * 16 + most - 1, most), 1)
+    top = Enum.at(@blocks, max(level - 8, 0))
+    bottom = Enum.at(@blocks, min(level, 8))
+    {upper <> String.duplicate(top, cell), lower <> String.duplicate(bottom, cell)}
+  end
+
+  defp recent(list, w) do
+    for r <- list do
+      [
+        {Data.clock(r.at) <> "  ", :muted},
+        {pad(cut(r.model || "none", 13), 14), :plain},
+        {pad(r.outcome || "", 10), outcome_tone(r.outcome)},
+        {String.pad_leading(Data.time(r.ms), 8) <> "  ", :muted},
+        {cut(one_line(r.text), max(w - 41, 8)), :plain}
+      ]
+    end
+  end
+
+  defp outcome_tone(o) when o in ["answered", "composed"], do: :success
+  defp outcome_tone("missed"), do: :warning
+  defp outcome_tone("failed"), do: :error
+  defp outcome_tone(_), do: :muted
+
+  ## Retro
+
+  defp retro(%{retro: :loading}, w, h), do: [[panel("Retro", w, h, [[{"Reading what was missed…", :muted}]])]]
+
+  defp retro(%{retro: {:error, why}}, w, h),
+    do: [[panel("Retro", w, h, [[{"Couldn't read what was missed: ", :warning}, {why, :muted}]])]]
+
+  defp retro(%{retro: %{groups: [], failed: []}}, w, h),
+    do: [[panel("Retro", w, h, [[{"Nothing was missed, and nothing failed its checks lately.", :muted}]])]]
+
+  defp retro(s, w, h) do
+    %{groups: groups, failed: failed} = s.retro
+    picked = State.picked(%{s | screen: :retro})
+    marked = MapSet.size(s.marked)
+
+    fails_h = if failed == [], do: 0, else: min(length(failed) + 2, max(div(h, 3), 3))
+    missed_h = h - fails_h
+
+    missed =
+      if groups == [] do
+        [[{"Nothing was missed lately.", :muted}]]
+      else
+        lines =
+          groups
+          |> Enum.flat_map(fn g ->
+            heading = if g.model, do: [{"Might be for ", :muted}, {g.model, :bold}], else: [{"No model looks right", :muted}]
+            [[], heading | Enum.map(g.items, &{:item, {:missed, &1}})]
+          end)
+          |> tl()
+
+        at = Enum.find_index(lines, &(&1 == {:item, picked})) || 0
+        lines |> Enum.map(&retro_line(&1, picked, s.marked, w - 4)) |> window(at, missed_h - 2)
+      end
+
+    fails =
+      failed
+      |> Enum.map(&retro_row({:failed, &1}, s.marked, {:failed, &1} == picked, w - 4))
+      |> window(Enum.find_index(failed, &({:failed, &1} == picked)) || 0, fails_h - 2)
+
+    [[panel("Missed requests", w, missed_h, missed, aside: if(marked > 0, do: "#{marked} marked"))]] ++
+      if(fails_h > 0, do: [[panel("Failed their checks, the last 7 days", w, fails_h, fails)]], else: [])
+  end
+
+  defp retro_line({:item, item}, picked, marked, w), do: retro_row(item, marked, item == picked, w)
+  defp retro_line(pieces, _, _, _), do: pieces
+
+  @doc "A row of the Retro screen, `w` wide: a request no model took, or a model that failed its checks."
+  def retro_row(item, marked, picked? \\ false, w \\ 100)
+
+  def retro_row({:missed, i}, marked, picked?, w) do
+    on = MapSet.member?(marked, i.id)
+    times = if i.count > 1, do: [{"  #{i.count} times", :muted}], else: []
+    mark = if picked?, do: {"▍ ", :accent}, else: {"  ", :plain}
+    box = if on, do: {"◉ ", :accent}, else: {"○ ", :muted}
+    text = cut(one_line(i.request), max(w - 10 - pieces_width(times), 8))
+    tone = if picked?, do: :picked, else: if(on, do: :bold, else: :plain)
+    [mark, box, {String.pad_leading("#{i.id}", 3) <> "  ", :muted}, {text, tone} | times]
+  end
+
+  def retro_row({:failed, f}, _, picked?, w) do
+    example = if f.examples != [], do: f.examples |> hd() |> one_line() |> cut(max(w - 40, 10))
+    such = if example, do: [{"such as ", :muted}, {~s("#{example}"), :plain}], else: []
+    mark = if picked?, do: {"▍ ", :accent}, else: {"  ", :plain}
+    [mark, {pad(f.model, 16), if(picked?, do: :picked, else: :plain)}, {pad(Data.plural(f.failed, "time"), 12), :error} | such]
+  end
+
+  ## Dialogs, over the screen
+
+  defp dialog(%{mode: :help}, w, h), do: box("Keys", help(), w, h, 66)
+  defp dialog(%{mode: {:message, m}}, w, h), do: box(m.title, text(m.lines, min(w - 10, 76)), w, h, 76)
+
+  defp dialog(%{mode: {:confirm, c}}, w, h) do
+    buttons = [{" y ", :chip}, {"  " <> c.yes <> "      ", :plain}, {"n", :key}, {"  no, change nothing", :muted}]
+    text = text(c.lines, min(w - 10, 76))
+    # The answers always show: what's read above them scrolls, as a model with a lab has a lot to read.
+    room = min(max(h - 8, 1), length(text))
+    scroll = (c[:scroll] || 0) |> min(max(length(text) - room, 0))
+    title = if length(text) > room, do: "#{c.title}   #{scroll + 1}-#{scroll + room} of #{length(text)}", else: c.title
+    more = if length(text) > room, do: [{"   ▴▾ read the rest", :muted}], else: []
+    box(title, Enum.slice(text, scroll, room) ++ [[], buttons ++ more], w, h, 76)
+  end
+
+  defp dialog(%{mode: {:details, d}}, w, h) do
+    text = text(d.lines, min(w - 10, 92))
+    room = min(max(h - 10, 1), length(text))
+    scroll = d.scroll |> min(max(length(text) - room, 0))
+    title = if length(text) > room, do: "#{d.title}   #{scroll + 1}-#{scroll + room} of #{length(text)}", else: d.title
+    box(title, text |> Enum.drop(scroll) |> Enum.take(room), w, h, 92, 92)
+  end
+
+  defp dialog(%{mode: {:pick, p}}, w, h) do
+    rows =
+      for {name, i} <- Enum.with_index(p.options) do
+        if i == p.at, do: [{"▍ ", :accent}, {name, :picked}], else: [{"  ", :plain}, {name, :plain}]
+      end
+
+    box(p.title, window(rows, p.at, max(h - 10, 1)), w, h, 60)
+  end
+
+  defp dialog(%{mode: {:input, i}}, w, h) do
+    fields =
+      for {f, n} <- Enum.with_index(i.fields) do
+        on = n == i.at
+        cursor = if on, do: [{"▏", :accent}], else: []
+
+        [
+          [{String.capitalize(f.label), :muted}],
+          [{if(on, do: "▸ ", else: "  "), :accent}, {f.value, if(on, do: :bold, else: :plain)} | cursor],
+          []
+        ]
+      end
+
+    error = if i[:error], do: [[{i.error, :error}]], else: []
+    box(i.title, Enum.concat(fields) ++ error, w, h, 64)
+  end
+
+  defp dialog(_, _, _), do: nil
+
+  # A dialog as wide as its lines need, at least `least` and at most `most`, and as high, within
+  # the window, with a column of space each side and a line above and below.
+  defp box(title, lines, w, h, most, least \\ 36) do
+    widest = lines |> Enum.map(&pieces_width/1) |> Enum.max(fn -> 0 end)
+    inner = widest |> max(width(title) + 4) |> max(least) |> min(most) |> min(w - 10)
+    rows = min(length(lines), h - 6)
+
+    %{
+      title: title,
+      width: inner + 6,
+      height: rows + 4,
+      lines: lines |> Enum.take(rows) |> Enum.map(&line(&1, inner)) |> fill(rows, inner)
+    }
+  end
+
+  defp text(lines, w), do: lines |> Enum.flat_map(&wrap(&1, w)) |> Enum.map(&[{&1, :plain}])
+
+  defp help do
+    section = fn title, rows -> [[{title, :bold}] | Enum.map(rows, fn {k, what} -> [{pad(k, 12), :key}, {what, :plain}] end)] end
+
+    section.("Everywhere", [
+      {"1 2 3", "Models, Stats, Retro"},
+      {"▴▾  j k", "move; PgUp PgDn, g G: a page, the top, the end"},
+      {"r", "read again"},
+      {"q  ctrl+c", "quit"}
+    ]) ++
+      [[]] ++
+      section.("Models", [
+        {"enter", "what it's for, examples, its checks and score"},
+        {"a", "add a shared model, once you've read what it does"},
+        {"d", "remove one you added"},
+        {"f", "every model, only those added, or those you could add"}
+      ]) ++
+      [[]] ++
+      section.("Retro", [
+        {"space", "mark a request, to act on several"},
+        {"t", "have a model take it from now on"},
+        {"n", "start a new model from it"},
+        {"f", "forget it"}
+      ]) ++ [[{"Each of those asks first. Nothing here trains a model.", :muted}]]
+  end
+
+  ## Pieces
+
+  # The rows around the one picked, as many as fit.
+  defp window(rows, _, h) when length(rows) <= h or h <= 0, do: Enum.take(rows, max(h, 0))
+
+  defp window(rows, at, h) do
+    top = (at - div(h, 2)) |> min(length(rows) - h) |> max(0)
+    Enum.slice(rows, top, h)
+  end
+
+  defp fill(lines, h, w), do: lines ++ List.duplicate([{String.duplicate(" ", w), :plain}], max(h - length(lines), 0))
+
+  @doc "A line's pieces, cut or filled to exactly `w` columns, without empty ones."
+  def line(pieces, w) do
+    {kept, used} =
+      Enum.reduce(pieces, {[], 0}, fn {text, tone}, {kept, used} ->
+        text = cut(text, w - used, "")
+        if text == "", do: {kept, used}, else: {[{text, tone} | kept], used + width(text)}
+      end)
+
+    if(used < w, do: [{String.duplicate(" ", w - used), :plain} | kept], else: kept)
+    |> Enum.reduce([], fn
+      # Pieces side by side in one tone are one piece, so there's less to lay out.
+      {text, tone}, [{next, tone} | rest] -> [{text <> next, tone} | rest]
+      piece, acc -> [piece | acc]
+    end)
+  end
+
+  @doc "How many columns text takes on the screen."
+  def width(text), do: BackBreeze.Utils.string_length(text)
+
+  defp pieces_width(pieces), do: Enum.sum_by(pieces, fn {text, _} -> width(text) end)
+
+  defp pad(text, n), do: text <> String.duplicate(" ", max(n - width(text), 0))
+
+  @doc "Text cut to `n` columns, ending in `more` (…) if it was longer."
+  def cut(text, n, more \\ "…")
+  def cut(_, n, _) when n <= 0, do: ""
+
+  def cut(text, n, more) do
+    if width(text) <= n do
+      text
+    else
+      room = n - width(more)
+
+      text
+      |> String.graphemes()
+      |> Enum.reduce_while({"", 0}, fn g, {acc, used} ->
+        if used + width(g) > room, do: {:halt, {acc, used}}, else: {:cont, {acc <> g, used + width(g)}}
+      end)
+      |> elem(0)
+      |> Kernel.<>(more)
+    end
+  end
+
+  defp one_line(nil), do: ""
+  defp one_line(text), do: text |> String.split() |> Enum.join(" ")
+
+  @doc "Text in lines at most `w` wide, broken between words where it can be."
+  def wrap("", _), do: [""]
+
+  def wrap(text, w) when w < 4, do: [cut(text, max(w, 1))]
+
+  def wrap(text, w) do
+    indent = text |> String.length() |> Kernel.-(String.length(String.trim_leading(text))) |> min(div(w, 2))
+    pad = String.duplicate(" ", indent)
+
+    text
+    |> String.trim_leading()
+    |> String.split(" ")
+    |> Enum.reduce([], fn word, acc ->
+      case acc do
+        [] ->
+          [pad <> word]
+
+        [last | rest] ->
+          if width(last) + 1 + width(word) <= w,
+            do: [last <> " " <> word | rest],
+            else: [pad <> word, last | rest]
+      end
+    end)
+    |> Enum.reverse()
+    |> Enum.flat_map(&hard(&1, w))
+  end
+
+  # A word longer than a line is cut into pieces.
+  defp hard(line, w) do
+    if width(line) <= w, do: [line], else: [String.slice(line, 0, w) | hard(String.slice(line, w..-1//1), w)]
+  end
+end

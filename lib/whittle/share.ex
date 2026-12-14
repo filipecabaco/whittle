@@ -641,6 +641,27 @@ defmodule Whittle.Share do
   defp quoted(word), do: if(word =~ ~r/\s|["'|]/, do: "'#{word}'", else: word)
 
   @doc """
+  What someone reads before a model is added, and what they're asked, as
+  `{about, question}`: the same for `whittle add` and `whittle tui`.
+  """
+  def asking(model) do
+    about = Enum.join([summary(model) | Harness.news(model)], "\n")
+    name = model["name"]
+
+    {about,
+     "Only add models from people you trust. " <> if(model["lab"], do: "Add #{name}, and let its lab run?", else: "Add #{name}?")}
+  end
+
+  @doc """
+  Once models are added: the adapters shared with those that have a tiny
+  model reading requests, weights only, checked against the index, so their
+  readers work from the first request. A line for each thing that happened.
+  """
+  def after_adding(names) do
+    if Enum.any?(names, &match?({:ok, %{"reads" => _}}, Models.find(&1))), do: Whittle.Shared.sync(names), else: []
+  end
+
+  @doc """
   Keeps a model that someone has agreed to, with what's in its folder. One with
   a lab is only kept with `lab: :agreed`, given once someone's read what it runs
   and said yes; what its lab uses is then installed. `:run` is for tests.

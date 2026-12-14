@@ -8,7 +8,7 @@ defmodule Whittle.MixProject do
       version: System.get_env("WHITTLE_BUILD_VERSION", "0.1.0"),
       elixir: "~> 1.20",
       start_permanent: Mix.env() == :prod,
-      deps: [{:bandit, "~> 1.5"}, {:req, "~> 0.7"}, {:exqlite, "~> 0.44"}],
+      deps: [{:bandit, "~> 1.5"}, {:req, "~> 0.7"}, {:exqlite, "~> 0.44"}, {:breeze, "~> 0.6"}],
       releases: [whittle: [include_executables_for: [:unix]]],
       # The models the tests use, a copy of some of whittle-models, have .exs labs that aren't tests.
       test_ignore_filters: [&String.starts_with?(&1, "test/fixtures/")]

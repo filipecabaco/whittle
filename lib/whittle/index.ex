@@ -77,12 +77,27 @@ defmodule Whittle.Index do
   end
 
   @doc """
-  Every model listed, and the orchestrator's shared adapter, if the list pins
-  one: `{:ok, %{models: list, orchestrator: pin_or_nil}}`.
+  Every model listed, the orchestrator's shared adapter, if the list pins
+  one, and the starter set, if it names one: `{:ok, %{models: list,
+  orchestrator: pin_or_nil, starter: names_or_nil}}`.
   """
   def everything(get \\ getter()) do
     with {:ok, text} <- list_text(get), {:ok, list} <- parse(text) do
-      {:ok, %{models: list, orchestrator: orchestrator(text)}}
+      {:ok, %{models: list, orchestrator: orchestrator(text), starter: starter(text)}}
+    end
+  end
+
+  @doc """
+  The starter set a list's text names, in `"starter"`, a list of names, which
+  `whittle setup` recommends. Nil if it names none, or what it has isn't that.
+  """
+  def starter(text) do
+    case JSON.decode(text) do
+      {:ok, %{"starter" => [_ | _] = names}} ->
+        if Enum.all?(names, &(is_binary(&1) and &1 =~ ~r/\A[a-z][a-z0-9-]{0,39}\z/)), do: names
+
+      _ ->
+        nil
     end
   end
 

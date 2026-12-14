@@ -21,7 +21,7 @@ For macOS on Apple silicon:
 
 The [script](docs/install.sh) downloads the latest release, checks its SHA-256, and puts `whittle` in `~/.local/bin`. It uses no `sudo` and edits no shell files: if that folder isn't on your PATH, it prints the line to add. `WHITTLE_VERSION=v0.1.0` picks a release, and `WHITTLE_PREFIX=DIR` installs to `DIR/bin`.
 
-It then runs `whittle setup`, which lists what's missing and how big each part is (uv 20 MB, MLX 400 MB, the tiny model 1.7 GB, the medium one 3 GB, and memory's embedding model 350 MB) and asks before each download. Whittle has no models of its own, so setup also offers the [starter set](#models), added from the shared index as `whittle add` adds any. `whittle setup --yes` agrees to all of it, for scripts, but never to a model's lab: one with a lab runs code on this Mac, so it's only added once someone in a terminal says yes. `whittle check` says what's ready, how many models you've added, and what to run next. Once the starter set is added, a few things work with nothing downloaded:
+It then runs `whittle setup`, which lists what's missing and how big each part is (uv 20 MB, MLX 400 MB, the tiny model 1.7 GB, the medium one 3 GB, and memory's embedding model 350 MB) and asks before each download. Whittle has no models of its own, so setup also recommends the [starter set](#models), added from the shared index as `whittle add` adds any: Enter adds it, `n` adds none, or type the names you want instead. It's the set the index names in its `"starter"`, if it has one, or else Whittle's own, the one below. `whittle setup --yes` agrees to all of it, for scripts, but never to a model's lab: one with a lab runs code on this Mac, so it's only added once someone in a terminal says yes. `whittle check` says what's ready, how many models you've added, and what to run next. Once the starter set is added, a few things work with nothing downloaded:
 
     whittle run "what time is it in tokyo"
     echo '{"users": [{"name": "Ada"}, {"name": "Lin"}]}' | whittle run "how many users" --file -
@@ -37,6 +37,7 @@ Then:
     whittle run "which docker containers are running"         # runs a command with a model that has one, such as docker
     whittle list                                              # every model, by what it's for
     whittle show to-json                                      # one model: examples, checks and score
+    whittle tui                                               # models, stats and retro, a screen each
 
 ## How it picks
 
@@ -168,6 +169,16 @@ Each time a text model or writer answers, Whittle notes on this Mac which size a
 - `whittle retro NAME` has the large model suggest a sentence or a few examples, from half of what went wrong. It's only offered if it does better on the other half, which the large model never saw, and no worse on requests that were right.
 
 Only words change, kept in `~/.whittle/tuned`, never a model's checks. Nothing is trained, and nothing changes unless you say yes. `whittle retro undo NAME` puts one back, and `whittle retro clear` forgets what was noted.
+
+### In the terminal
+
+`whittle tui` shows three screens, switched with 1, 2 and 3 or Tab; `?` lists the keys, and q or Ctrl+C quits and puts the terminal back as it was.
+
+- Models: every model added here and every one in the shared index, each with what it's for, its kind, the size it needs, its score and its reader's adapter (shared, taught here, or none). Enter shows what `whittle show` does, and what it can run. `a` adds a shared one, `d` removes one, each the way `whittle add` and `whittle remove` do, after you've read what it does and said yes. One with a lab shows all `whittle add` shows about what its lab runs, to scroll through with the arrows before saying yes, and a chain whose steps aren't added shows and asks about them with it.
+- Stats: what `whittle stats` shows for the last 7 days, read again every 5 seconds. It only reads.
+- Retro: the requests no model was right for, by the model that might take them, and the models whose answers failed their checks. `t` has a model take one, `n` starts a new model from it, and `f` forgets it, as `whittle retro teach`, `new` and `forget` do, each after a yes. Nothing there trains a model: when the decider needs teaching again, it says so, whether the Mac is fit for it now, and the command, `whittle decider teach`.
+
+It needs a terminal: run from a script or an editor, or with TERM unset or `dumb`, it says so and stops.
 
 ### Stats
 

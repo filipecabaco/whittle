@@ -67,6 +67,8 @@ defmodule Whittle.CLI do
                                   whittle run "get URL" --raw | whittle run "the stars" --file -
     whittle list                  show your models, by what they're for and what they need
     whittle show NAME             what a model is for, some examples, how its answers are checked, and its score
+    whittle tui                   your models, what Whittle did and what it missed, a screen each, in the terminal.
+                                  Add, remove and teach from there, each asked first (? for the keys, q to quit)
     whittle widget "REQUEST"      fill one of four widgets apps show, with anything Whittle can look up (--slot 1 to 4)
     whittle clean < FILE          hide private things in text
     whittle serve                 let agents and apps on this Mac use your models
@@ -170,7 +172,7 @@ defmodule Whittle.CLI do
 
   Set up
     whittle setup                 start here: says what's missing and sets it up, asking before each download,
-                                  and offers the starter models, from the shared index
+                                  and recommends a starter set of models, from the shared index, which you can change
         --yes                     agree to everything but a lab, for scripts and editors
                                   (or --uv, --tiny, --medium, --memory, --models, --decider, --no-medium)
     whittle setup medium          download what medium models are made from (also: tiny)
@@ -204,6 +206,8 @@ defmodule Whittle.CLI do
   defp run([]), do: run(["help"])
   defp run([help]) when help in ["help", "--help", "-h"], do: IO.puts(@help)
   defp run([version]) when version in ["version", "--version"], do: IO.puts(Application.spec(:whittle, :vsn))
+
+  defp run(["tui"]), do: Whittle.TUI.run()
 
   defp run(["list"]) do
     drafts =
@@ -594,8 +598,12 @@ defmodule Whittle.CLI do
            ]
          ) do
       # Someone who isn't there can't be asked, so it's no.
-      {opts, [], []} -> Setup.start([ask: if(terminal?(), do: &yes?/1, else: fn _ -> false end)] ++ opts)
-      _ -> {:error, "Try: whittle setup --yes"}
+      # The starter set is the one choice with an answer that isn't no: Enter takes it, or the names typed.
+      {opts, [], []} ->
+        Setup.start([ask: if(terminal?(), do: &yes?/1, else: fn _ -> false end), choose: if(terminal?(), do: &IO.gets/1)] ++ opts)
+
+      _ ->
+        {:error, "Try: whittle setup --yes"}
     end
   end
 
@@ -841,7 +849,7 @@ defmodule Whittle.CLI do
     with {:ok, models} <- Share.fetch(source) do
       added =
         Enum.flat_map(models, fn model ->
-          about = Enum.join([Share.summary(model) | Harness.news(model)], "\n")
+          {about, question} = Share.asking(model)
 
           cond do
             # Its lab would run on this Mac, so only someone who's here and has read it can say yes.
@@ -849,10 +857,7 @@ defmodule Whittle.CLI do
               IO.puts("#{about}\n\nNot added: #{model["name"]} has a lab, which runs code on this Mac. Add it in a terminal.")
               []
 
-            agree?(
-              "#{about}\n\nOnly add models from people you trust. " <>
-                  if(model["lab"], do: "Add #{model["name"]}, and let its lab run? [y/N] ", else: "Add #{model["name"]}? [y/N] ")
-            ) ->
+            agree?("#{about}\n\n#{question} [y/N] ") ->
               {ok, message} = Share.add(model, lab: :agreed)
               IO.puts(message)
               if ok == :ok, do: [model["name"]], else: []
@@ -864,7 +869,7 @@ defmodule Whittle.CLI do
         end)
 
       # Weights only, checked against the index: a reader taught once, so it works from the first request.
-      if Enum.any?(added, &shared_reader?/1), do: Enum.each(Whittle.Shared.sync(added), &IO.puts/1)
+      Enum.each(Share.after_adding(added), &IO.puts/1)
       offer_steps(models)
       for said <- changed(), do: IO.puts(said)
       :ok
@@ -980,9 +985,6 @@ defmodule Whittle.CLI do
 
   ## Helpers
 
-  # One with a tiny model that reads requests, which may have an adapter shared with it.
-  defp shared_reader?(name), do: match?({:ok, %{"reads" => _}}, Models.find(name))
-
   # A chain needs the models it names. Those missing are offered, each asked about as it's added.
   defp offer_steps(models) do
     missing =
@@ -1006,7 +1008,8 @@ defmodule Whittle.CLI do
   # Once what the decider, or the orchestrator, chooses between has changed, a line each says so. Only said, never asked.
   defp decider_note(said), do: Enum.join([said | changed()], "\n")
 
-  defp changed, do: Enum.reject([Decider.changed(), Orchestrator.Teach.changed()], &is_nil/1)
+  @doc "A line each for the decider and the orchestrator, if what they choose between has changed. `whittle tui` says them too."
+  def changed, do: Enum.reject([Decider.changed(), Orchestrator.Teach.changed()], &is_nil/1)
 
   # Retro offers to teach it again, to whoever's at a terminal.
   defp reteach do
@@ -1370,7 +1373,7 @@ defmodule Whittle.CLI do
   end
 
   @doc false
-  # What a command returns, without printing it or stopping, for tests.
+  # What a command returns, without printing it or stopping, for tests and whittle tui.
   def command(argv), do: run(argv)
 
   @doc false
@@ -1443,8 +1446,8 @@ defmodule Whittle.CLI do
   defp harness(%{"kind" => "tool"} = m), do: "It's checked by its own rules. Use it with: #{m["use"]}"
   defp harness(m), do: Enum.join([Harness.said(Harness.of(m), m) | Harness.news(m)], "\n")
 
-  # What `whittle show` says of one.
-  defp shown(m) do
+  @doc "What `whittle show` says of a model, added or not. `whittle tui` shows it too."
+  def shown(m) do
     line = fn text -> text |> String.replace(~r/\s+/, " ") |> String.slice(0, 120) end
     pairs = for [asked, said] when is_binary(asked) and is_binary(said) <- m["examples"] || [], do: {asked, said}
 

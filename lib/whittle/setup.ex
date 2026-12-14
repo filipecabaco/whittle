@@ -24,8 +24,51 @@ defmodule Whittle.Setup do
   @doc "The starter set: the models setup offers to add."
   def starter, do: @starter
 
-  @doc "Those of the starter set that haven't been added."
-  def missing, do: @starter -- Enum.map(Models.all() ++ Models.drafts(), & &1["name"])
+  @doc "Those of the starter set that haven't been added, or of `names`."
+  def missing(names \\ @starter), do: names -- Enum.map(Models.all() ++ Models.drafts(), & &1["name"])
+
+  @doc """
+  The starter set setup recommends: the one the index of shared models names in
+  its `"starter"`, those of it that are listed, or, if it names none or can't be
+  read, Whittle's own, `starter/0`. `get` is as `Whittle.Index.all/1` takes it.
+  """
+  def recommended(get \\ Whittle.Index.getter()) do
+    with {:ok, %{starter: [_ | _] = names, models: list}} <- Whittle.Index.everything(get),
+         [_ | _] = listed <- Enum.filter(names, fn name -> Enum.any?(list, &(&1["name"] == name)) end) do
+      listed
+    else
+      _ -> @starter
+    end
+  end
+
+  @doc """
+  The models someone chose, from what they typed when offered `names`: all of
+  them for Enter or yes, none for no, or else the names they typed, which can
+  be any shared model's. `{:ok, names}`, or `{:error, why}` to ask again.
+  """
+  def chosen(answer, names) when is_binary(answer) do
+    case answer |> String.trim() |> String.downcase() do
+      yes when yes in ["", "y", "yes"] ->
+        {:ok, names}
+
+      no when no in ["n", "no"] ->
+        {:ok, []}
+
+      typed ->
+        words = typed |> String.split(~r/[\s,]+/, trim: true) |> Enum.uniq()
+
+        case Enum.reject(words, &(&1 =~ ~r/\A[a-z][a-z0-9-]{0,39}\z/)) do
+          [] ->
+            {:ok, words}
+
+          wrong ->
+            {:error, "#{Enum.join(wrong, ", ")} isn't a model's name. Type names such as #{Enum.join(Enum.take(names, 2), " ")}."}
+        end
+    end
+  end
+
+  # Nobody's there to answer.
+  def chosen(_, _), do: {:ok, []}
 
   # Why a size is worth the download.
   @for %{
@@ -152,7 +195,7 @@ defmodule Whittle.Setup do
       {:medium, question(:medium), fn -> said(say, "Downloading the medium model…", fn -> download("medium", run) end) end},
       {:memory, memory_question(),
        fn -> said(say, "Downloading the embedding model, #{size(:memory)}…", fn -> download("memory", run) end) end},
-      {:models, models_question(), fn -> add_starter(opts, say) end},
+      {:models, nil, nil},
       {:decider, decider_question(), fn -> said(say, "Setting up the decider…", fn -> decider(run) end) end},
       {:large, large_question(), fn -> Teacher.add("qwen", "mlx", model: @large) end}
     ]
@@ -162,10 +205,10 @@ defmodule Whittle.Setup do
     steps
     |> Enum.reduce_while([], fn {id, question, fun}, skipped ->
       cond do
-        id == :models and missing() == [] -> {:cont, skipped}
         id in ready -> {:cont, skipped}
         # Nothing else can be set up without uv.
         :uv in skipped -> {:cont, skipped}
+        id == :models -> models(opts, say, skipped)
         id == :large and not (Teacher.all() == %{} and mlx?() and cached?(@large)) -> {:cont, skipped}
         id == :decider and Decider.set_up?() -> {:cont, skipped}
         # It's optional, so it isn't in what was shown as ready.
@@ -207,18 +250,63 @@ defmodule Whittle.Setup do
     end
   end
 
-  defp models_question do
-    "Whittle has no small models of its own. Add the starter set from the shared index? #{Enum.join(missing(), ", ")}. " <>
+  # The starter set, as it's recommended, less what's added. Enter takes it, or the names typed instead.
+  defp models(opts, say, skipped) do
+    case recommended(opts[:get] || Whittle.Index.getter()) |> missing() do
+      [] ->
+        {:cont, skipped}
+
+      offered ->
+        case choose(opts, offered, 3) do
+          [] ->
+            {:cont, [:models | skipped]}
+
+          names ->
+            of = if names == offered, do: "the starter set", else: "the #{length(names)} chosen"
+            with({:ok, done} <- add_starter(names, of, opts, say), do: say.(done)) |> next(skipped)
+        end
+    end
+  end
+
+  defp choose(opts, offered, tries) do
+    cond do
+      is_boolean(opts[:models]) -> if(opts[:models], do: offered, else: [])
+      opts[:yes] -> offered
+      opts[:choose] && tries > 0 -> chosen_or_again(opts, offered, tries)
+      (opts[:ask] || fn _ -> false end).(models_question(offered)) == true -> offered
+      true -> []
+    end
+  end
+
+  defp chosen_or_again(opts, offered, tries) do
+    case chosen(opts[:choose].(choose_question(offered)), offered) do
+      {:ok, names} ->
+        names
+
+      {:error, why} ->
+        (opts[:say] || (&IO.puts/1)).(why)
+        choose(Keyword.delete(opts, :ask), offered, tries - 1)
+    end
+  end
+
+  defp models_question(offered) do
+    "Whittle has no small models of its own. Add the starter set from the shared index? #{Enum.join(offered, ", ")}. " <>
       "Each is shown as it's added, and one with a lab is asked about on its own. [y/N] "
   end
 
+  defp choose_question(offered) do
+    "Whittle has no small models of its own. The starter set it recommends, from the shared index:\n  #{Enum.join(offered, ", ")}\n" <>
+      "Press Enter to add them, n for none, or type the names you want instead (whittle search lists them all). " <>
+      "Each is shown as it's added, and one with a lab is asked about on its own. [Y/n/names] "
+  end
+
   # Added as whittle add adds any, but for a lab, which is only ever agreed to by someone who's here.
-  defp add_starter(opts, say) do
+  defp add_starter(names, of, opts, say) do
     fetch = opts[:fetch] || (&Share.fetch/1)
     ask = opts[:ask] || fn _ -> false end
 
     added =
-      for name <- missing() do
+      for name <- names do
         with {:ok, [model]} <- fetch.(name) || {:error, "Couldn't get #{name}."},
              summary = Share.summary(model),
              true <-
@@ -237,12 +325,12 @@ defmodule Whittle.Setup do
         end
       end
 
-    names = Enum.filter(added, &is_binary/1)
+    done = Enum.filter(added, &is_binary/1)
 
     # The adapters shared with them, so their readers work from the first request. One that can't be had is said.
-    if names != [], do: Enum.each((opts[:shared] || (&Whittle.Shared.sync/1)).(names), say)
+    if done != [], do: Enum.each((opts[:shared] || (&Whittle.Shared.sync/1)).(done), say)
 
-    {:ok, "Added #{length(names)} of the starter set."}
+    {:ok, "Added #{length(done)} of #{of}."}
   end
 
   defp decider_question,
