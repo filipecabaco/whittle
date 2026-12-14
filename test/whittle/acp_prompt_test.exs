@@ -143,6 +143,8 @@ defmodule Whittle.ACP.PromptTest do
     end
   end
 
+  # The clock reads macOS's date -r.
+  @tag :macos
   test "after a hand-off, timezone answers what was asked: the time in SF" do
     {s, id} = session(start(&Answer.give/2))
     s |> prompt(id, switched(), 2) |> settle()
