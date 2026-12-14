@@ -19,6 +19,36 @@ defmodule Whittle.Attach do
   @harnesses ["opencode", "pi"]
   def harnesses, do: @harnesses
 
+  @assistant_site "https://filipecabaco.github.io/whittle-assistant/"
+  @assistant_repo "https://github.com/filipecabaco/whittle-assistant"
+
+  @doc """
+  What `whittle attach raycast` says: Raycast gets Whittle through Whittle
+  Assistant, a separate app with its own installer, which Whittle doesn't run.
+  `find` looks a program up, as `System.find_executable/1` does.
+  """
+  def raycast(find \\ &System.find_executable/1) do
+    if find.("whittle-assistant") do
+      """
+      Raycast gets Whittle through Whittle Assistant, which is installed.
+      To have Raycast import its extension again (Raycast asks first): whittle-assistant raycast
+      To update it, and the extension: curl -fsSL #{@assistant_site}install.sh | sh
+      """
+    else
+      """
+      Raycast gets Whittle through Whittle Assistant, a separate app on top of Whittle: a panel of
+      widgets, a chat, a Mac app and a Raycast extension. Its installer checks each file, and with
+      Raycast on this Mac has it import the extension (Raycast asks first):
+
+        curl -fsSL #{@assistant_site}install.sh | sh
+
+      Then: whittle-assistant open
+      More: #{@assistant_site} (#{@assistant_repo})
+      """
+    end
+    |> String.trim_trailing()
+  end
+
   @doc """
   Shows what would change, asks with `ask` (a function given the question, nil
   when nobody's there to), and writes it if agreed. Options: `:remove`, `:yes`

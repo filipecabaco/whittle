@@ -15,6 +15,22 @@ defmodule Whittle.AttachTest do
   defp opencode, do: Path.join([System.get_env("XDG_CONFIG_HOME"), "opencode", "opencode.json"])
   defp pi(file), do: Path.join(System.get_env("PI_CODING_AGENT_DIR"), file)
 
+  test "raycast points to Whittle Assistant's installer, or its own command once it's installed" do
+    said = Attach.raycast(fn _ -> nil end)
+    assert said =~ "curl -fsSL https://filipecabaco.github.io/whittle-assistant/install.sh | sh"
+    assert said =~ "https://github.com/filipecabaco/whittle-assistant"
+    refute said =~ "whittle-apps"
+    refute said =~ "Documents"
+
+    assert Attach.raycast(fn "whittle-assistant" -> "/usr/local/bin/whittle-assistant" end) =~ "whittle-assistant raycast"
+    assert {:ok, ^said} = with_no_assistant(fn -> Whittle.CLI.command(["attach", "raycast"]) end)
+  end
+
+  defp with_no_assistant(fun) do
+    TestEnv.put(%{"PATH" => "/usr/bin:/bin"})
+    fun.()
+  end
+
   test "needs a large model" do
     Whittle.Teacher.remove("qwen")
     assert {:error, "Whittle has no large model" <> _} = Attach.run("opencode", ask: &yes/1)

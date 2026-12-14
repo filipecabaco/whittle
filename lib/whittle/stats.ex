@@ -166,7 +166,8 @@ defmodule Whittle.Stats do
   `:acp`, `:mcp`, `:v1`, `:serve`, `:local_agent`…), and notes it as one
   request once it's done, after the answer's on its way. Returns what `fun` does.
 
-  `opts`: `:client`, who asked; `:model`, a model named; `:outcome`, given
+  `opts`: `:client`, who asked; `:model`, a model named, or picked before
+  it's decided, with `:source` saying how (else it's `:named`); `:outcome`, given
   what `fun` returned, gives what came of it as a map (`outcome`, `model`,
   `size`, `source`, `verified`, `why`, `steps`), or nil when it can't tell;
   and `:only_seen`, to note it only if something was decided or answered,
@@ -201,7 +202,7 @@ defmodule Whittle.Stats do
       at: System.os_time(:second),
       model: opts[:model],
       size: nil,
-      source: if(opts[:model], do: :named),
+      source: opts[:source] || if(opts[:model], do: :named),
       decided: opts[:model] != nil,
       outcome: nil,
       verified: nil,

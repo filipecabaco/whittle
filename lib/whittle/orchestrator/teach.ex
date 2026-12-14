@@ -50,7 +50,9 @@ defmodule Whittle.Orchestrator.Teach do
   it's shown, the system prompt, and the requests each model is taught from.
   Teaching is out of date once it differs from the one it was taught with.
   """
-  def fingerprint(specialists \\ Tools.specialists()) do
+  def fingerprint, do: Models.remember(:orchestrator_fingerprint, stamp(), fn -> fingerprint(Tools.specialists()) end)
+
+  def fingerprint(specialists) do
     own =
       for %{model: model} <- specialists do
         m = with({:ok, m} <- Models.find(model), do: m, else: (_ -> %{}))
@@ -63,6 +65,28 @@ defmodule Whittle.Orchestrator.Teach do
     |> Base.encode16(case: :lower)
     |> binary_part(0, 16)
   end
+
+  # What the fingerprint of the installed specialists is worked out from, cheaply,
+  # so it's only worked out again once that changes: a model added, removed,
+  # agreed to or taught more. Each model folder's files as they are at the top
+  # (model.json and requests.txt by what's in them, the rest by size and time),
+  # what was agreed to, and what retro taught.
+  defp stamp do
+    home = Models.home()
+    models = Path.join(home, "models")
+
+    {home, File.read(Path.join(home, "added.json")), entries(Path.join(home, "tuned"), :all),
+     for(name <- ls(models), do: {name, entries(Path.join(models, name), ~w(model.json requests.txt))})}
+  end
+
+  defp entries(dir, read) do
+    for name <- ls(dir), {:ok, s} <- [File.stat(Path.join(dir, name), time: :posix)] do
+      read? = s.type == :regular and (read == :all or name in read)
+      {name, s.type, s.size, s.mtime, if(read?, do: File.read(Path.join(dir, name)))}
+    end
+  end
+
+  defp ls(dir), do: with({:ok, names} <- File.ls(dir), do: Enum.sort(names), else: (_ -> []))
 
   @doc "What the adapter in use was taught on and scored, or nil."
   def taught, do: if(dir = in_use(), do: meta(dir) |> nil_if_empty())

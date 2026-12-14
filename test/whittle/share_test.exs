@@ -35,6 +35,26 @@ defmodule Whittle.ShareTest do
     assert {:error, _} = Kit.plan("git status", model: "git", command: "status")
   end
 
+  test "removing a model takes its shared adapter with it, and keeps one taught here" do
+    {:ok, [model]} = Share.fetch(model_file("git"))
+    Share.add(model)
+    shared = Path.join(Whittle.Reads.Adapter.shared_dir("git"), "somekey")
+    taught = Path.join(Whittle.Reads.Adapter.dir("git"), "somekey")
+
+    for dir <- [shared, taught] do
+      File.mkdir_p!(dir)
+      File.write!(Path.join(dir, "adapters.safetensors"), "x")
+    end
+
+    other = Path.join(Whittle.Reads.Adapter.shared_dir("github"), "k")
+    File.mkdir_p!(other)
+
+    assert {:ok, _} = Share.remove("git")
+    refute File.exists?(Whittle.Reads.Adapter.shared_dir("git"))
+    assert File.exists?(Path.join(taught, "adapters.safetensors"))
+    assert File.dir?(other)
+  end
+
   test "what a model says about itself isn't believed" do
     argv = ["git", "-C", "{repo}", "push"]
     {:ok, m} = Share.check(model(argv, %{base: "evil/model", commands: [%{name: "go", about: "x", run: argv, change: false}]}))

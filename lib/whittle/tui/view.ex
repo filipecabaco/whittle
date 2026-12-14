@@ -1,9 +1,11 @@
 defmodule Whittle.TUI.View do
   @moduledoc """
   `whittle tui`'s Breeze view. It lays out what `Whittle.TUI.Draw` works out
-  with Breeze's blocks: rounded `panel`s, a `modal` for each question, a
-  `keybinding_bar`, a `spinner` while something's read or done, and a
-  `flash_group` toast for what just happened. It hands keys to
+  with Breeze's blocks: a square-cornered `modal` for each question, a
+  `spinner` while something's read or done, and a `flash_group` toast for
+  what just happened, with the keys along the bottom. Each line is one box of
+  styled runs (see `Whittle.TUI.Draw.style/1`): the chalk only marks the
+  screen shown, the row picked, the answer asked for and how far it's got. It hands keys to
   `Whittle.TUI.State`, and carries out effects with `Whittle.TUI.Effects`,
   each in a process of its own whose output goes to a `Whittle.TUI.Output`,
   not the terminal, so nothing is written over the screen. What it prints,
@@ -37,7 +39,7 @@ defmodule Whittle.TUI.View do
         <.line :for={l <- Draw.screen_lines(@frame.rows)} pieces={l} width={@frame.width} />
       </box>
       <.footer frame={@frame} />
-      <.modal :if={@frame.dialog} id="dialog" br-change="closed" width={@frame.dialog.width} height={@frame.dialog.height} dim class="border-rounded border-accent bg-none">
+      <.modal :if={@frame.dialog} id="dialog" br-change="closed" width={@frame.dialog.width} height={@frame.dialog.height} dim class="border-line bg-none">
         <:title> {@frame.dialog.title} </:title>
         <box class="pt-1 pl-2">
           <.line :for={l <- @frame.dialog.lines} pieces={l} width={@frame.dialog.width - 6} />
@@ -46,10 +48,10 @@ defmodule Whittle.TUI.View do
       <.flash_group
         :if={@frame.flash && !@frame.dialog}
         id="flash"
-        flash={[%{kind: :info, message: @frame.flash, highlight: "accent"}]}
+        flash={[%{kind: :info, message: @frame.flash, highlight: 8}]}
         width={min(Draw.width(@frame.flash) + 6, 60)}
         offset={2}
-        variant="rounded"
+        variant="default"
         class="bg-none"
       />
     </box>
@@ -81,16 +83,20 @@ defmodule Whittle.TUI.View do
       assign(assigns,
         right: right,
         left: assigns.frame.width - right,
-        keys: Enum.map(assigns.frame.keys, fn {key, label} -> %{key: key, label: label} end)
+        keys: [
+          {"  ", :plain}
+          | Enum.intersperse(Enum.map(assigns.frame.keys, fn {key, label} -> [{key, :key}, {" " <> label, :plain}] end), [
+              {"  ", :plain}
+            ])
+            |> List.flatten()
+        ]
       )
 
     ~H"""
     <box class={"inline h-1 w-#{@frame.width}"}>
-      <box class={"h-1 w-#{@left} overflow-hidden"}>
-        <.keybinding_bar keybindings={@keys} class={"inline h-1 w-#{@left} overflow-hidden pl-2"} />
-      </box>
+      <box class={"h-1 w-#{@left} overflow-hidden"}>{spans(Draw.line(@keys, @left))}</box>
       <box :if={@frame.busy} class={"inline h-1 w-#{@right} overflow-hidden"}>
-        <.spinner id="busy" active class="w-1 h-1 text-accent bg-none" />
+        <.spinner id="busy" active class="w-1 h-1 bg-none" style={Draw.style(:accent)} />
         <box class={"h-1 w-#{@right - 1} overflow-hidden"}>{spans(Draw.line([{" ", :plain} | @frame.busy_pieces], @right - 2))}</box>
       </box>
     </box>

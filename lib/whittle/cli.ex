@@ -63,7 +63,7 @@ defmodule Whittle.CLI do
     whittle check                 what's ready, and what to do next
     whittle add NAME              add a model (search WORDS finds one, remove NAME drops it)
     whittle connect SITE          sign in to a site (disconnect SITE signs out)
-    whittle attach APP            use Whittle from opencode, pi or an MCP app
+    whittle attach APP            use Whittle from opencode, pi, Raycast or an MCP app
     whittle make "WHAT IT'S FOR"  have the large model build a small one
     whittle settings              every setting, what it is now and how to change it
     whittle help all              everything else (whittle help COMMAND for one)
@@ -101,6 +101,7 @@ defmodule Whittle.CLI do
     whittle attach opencode       have opencode use Whittle's large models and tools, through whittle serve
                                   (also: pi). Shows what changes and asks first. --remove undoes it
     whittle attach mcp            what to add to an MCP app's settings so it uses whittle mcp
+    whittle attach raycast        how to get Whittle in Raycast, through Whittle Assistant
     whittle help COMMAND          just that command (whittle help build, whittle help settings)
 
   In the TUI too, kept as commands for scripts and --json
@@ -298,7 +299,8 @@ defmodule Whittle.CLI do
         with {:ok, text} <- given(opts[:file]) do
           # Noted as one request, whatever answers it (see `Whittle.Stats`). --why only looks.
           picks = if json?(text), do: Capabilities.name("jq")
-          noted = [model: opts[:model] || picks, stats: opts[:why] != true]
+          # Only a model named with --model is "named": JSON going to the one that picks from it is a rule.
+          noted = [model: opts[:model] || picks, source: if(!opts[:model] and picks, do: :rule), stats: opts[:why] != true]
 
           Stats.request(:run, request, noted, fn ->
             cond do
@@ -416,7 +418,10 @@ defmodule Whittle.CLI do
     end
   end
 
-  defp run(["attach" | _]), do: {:error, "Try: whittle attach opencode, whittle attach pi, or whittle attach mcp"}
+  defp run(["attach", app]) when app in ["raycast", "assistant", "whittle-assistant"], do: {:ok, Whittle.Attach.raycast()}
+
+  defp run(["attach" | _]),
+    do: {:error, "Try: whittle attach opencode, whittle attach pi, whittle attach mcp, or whittle attach raycast"}
 
   defp run(["engine"]), do: {:ok, Whittle.Engine.said()}
 

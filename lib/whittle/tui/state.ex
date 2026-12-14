@@ -401,8 +401,8 @@ defmodule Whittle.TUI.State do
   ## What effects found
 
   @doc "What an effect found."
-  def got(s, {:installed, rows}), do: {clamp(%{s | installed: rows}), []}
-  def got(s, {:index, result}), do: {clamp(%{s | index: result}), []}
+  def got(s, {:installed, rows}), do: {kept(s, &%{&1 | installed: rows}), []}
+  def got(s, {:index, result}), do: {kept(s, &%{&1 | index: result}), []}
   def got(s, {:stats, result, at}), do: {%{s | stats: result, updated: at}, []}
   def got(s, {:retro, result}), do: {clamp(%{s | retro: result, marked: MapSet.new()}), []}
 
@@ -451,6 +451,18 @@ defmodule Whittle.TUI.State do
   defp lines({:error, why}) when is_binary(why), do: String.split(why, "\n")
   defp lines(:ok), do: ["Done."]
   defp lines(other), do: [inspect(other)]
+
+  # Read again, the Models list keeps the model picked on it, wherever it is now;
+  # one that's gone leaves the pick on the row nearest where it was.
+  defp kept(s, change) do
+    name = with %{name: name} <- Enum.at(models(s), s.at.models), do: name
+    s = change.(s)
+
+    case name && Enum.find_index(models(s), &(&1.name == name)) do
+      nil -> clamp(s)
+      i -> clamp(%{s | at: %{s.at | models: i}})
+    end
+  end
 
   # A list that got shorter keeps what's picked on it.
   defp clamp(s) do

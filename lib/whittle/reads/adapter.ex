@@ -45,9 +45,12 @@ defmodule Whittle.Reads.Adapter do
 
   @doc "Where a model's shared adapter is, or would be."
   def shared_path(%{"name" => name} = model) when is_binary(name),
-    do: if(k = key(model), do: Path.join([root(), ".shared", name, k]))
+    do: if(k = key(model), do: Path.join(shared_dir(name), k))
 
   def shared_path(_), do: nil
+
+  @doc "Where a model's shared adapters are kept, whatever its reader: `whittle remove` takes them with it."
+  def shared_dir(name), do: Path.join([root(), ".shared", name])
 
   @doc """
   The adapter in use: the one taught here if it's on and did at least as well

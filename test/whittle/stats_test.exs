@@ -188,6 +188,27 @@ defmodule Whittle.StatsTest do
            ]
   end
 
+  test "whittle run notes how the model was chosen: named only with --model", %{db: file} do
+    TestEnv.models(["jq"])
+    data = Path.join(System.tmp_dir!(), "stats source #{System.unique_integer([:positive])}.json")
+    File.write!(data, ~s([{"name": "Ana", "age": 30}]))
+    on_exit(fn -> File.rm(data) end)
+
+    capture_io(:stderr, fn ->
+      assert {:ok, _} = CLI.command(["run", "what time is it in Helsinki"])
+      assert {:ok, _} = CLI.command(["run", "--model", "timezone", "what time is it in Lisbon"])
+      CLI.command(["run", "how many", "--file", data])
+    end)
+
+    Stats.flush()
+
+    assert rows(file, "select model, source from requests order by id") == [
+             ["timezone", "rule"],
+             ["timezone", "named"],
+             ["jq", "rule"]
+           ]
+  end
+
   test "a failing file never breaks whittle run, and what couldn't be written is counted", %{db: file} do
     # A folder where the file should be: it can't be opened.
     File.mkdir_p!(Path.join(file, "in the way"))

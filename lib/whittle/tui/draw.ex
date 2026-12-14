@@ -8,11 +8,12 @@ defmodule Whittle.TUI.Draw do
   the screen shown, each with a title, a size and its lines, a dialog over
   them when one is open, and the keys along the bottom. A line is a list of
   `{text, tone}` pieces, exactly as wide as the room for it. Tones are
-  `:plain`, `:bold`, `:muted` for what's secondary, `:accent`, the one colour,
-  for the screen shown, what's picked and keys, `:picked` for the row picked,
-  `:key`, `:chip` for the answer a question asks for, and `:success`,
-  `:warning` and `:error` for how things are. `class/1` gives the Breeze
-  classes for each, from the terminal's own palette.
+  `:plain`, `:bold`, `:muted` for what's secondary, `:accent`, Whittle's
+  chalk, only for the mark on the screen shown, the row picked and how far
+  something's got, `:picked` for the name picked, `:key`, `:chip` for the
+  answer a question asks for, the one thing in chalk in it, and `:success`,
+  `:warning` and `:error` for how things are. `style/1` gives the colours of
+  each (see DESIGN.md: one chalk line, square corners).
   """
   alias Whittle.Progress
   alias Whittle.TUI.{Data, State}
@@ -22,28 +23,42 @@ defmodule Whittle.TUI.Draw do
   # A window narrower than this has the panels one above the other.
   @split 96
 
-  @doc "The Breeze classes for a tone: the terminal's own colours, never fixed ones."
-  def class(:bold), do: "bold"
-  def class(tone) when tone in [:muted, :border], do: "text-8"
-  def class(:accent), do: "text-accent"
-  def class(:picked), do: "text-accent bold"
-  def class(:key), do: "text-accent bold"
-  def class(:success), do: "text-success"
-  def class(:warning), do: "text-warning"
-  def class(:error), do: "text-error"
-  def class(:chip), do: "bg-accent text-15 bold"
-  def class(_), do: ""
+  # Whittle's one colour, the chalk line: walnut-chalk, as it reads on a dark
+  # terminal and still on a light one. As RGB where the terminal says it shows
+  # it, else the nearest of 256. The answer on it is in walnut ink.
+  @chalk {125, 151, 255}
+  @chalk_256 69
+  @on_chalk {23, 19, 15}
+  @on_chalk_256 16
 
-  @doc "A style's colours, as a run of text in a line takes them: the theme's, which Breeze only looks up for classes."
-  def style(:bold), do: %{bold: true}
-  def style(tone) when tone in [:muted, :border], do: %{foreground_color: 8}
-  def style(:accent), do: %{foreground_color: tone(:accent)}
-  def style(tone) when tone in [:picked, :key], do: %{foreground_color: tone(:accent), bold: true}
-  def style(tone) when tone in [:success, :warning, :error], do: %{foreground_color: tone(tone)}
-  def style(:chip), do: %{background_color: tone(:accent), foreground_color: 15, bold: true}
-  def style(_), do: %{}
+  @doc """
+  The chalk, for a terminal whose `COLORTERM` is `colorterm`: RGB with
+  truecolor or 24bit, else the nearest of 256 colours.
+  """
+  def chalk(colorterm \\ System.get_env("COLORTERM")), do: if(truecolor?(colorterm), do: @chalk, else: @chalk_256)
 
-  defp tone(name), do: Breeze.Theme.resolve_color(Breeze.Theme.default(), name)
+  defp on_chalk(colorterm), do: if(truecolor?(colorterm), do: @on_chalk, else: @on_chalk_256)
+
+  defp truecolor?(colorterm), do: colorterm in ["truecolor", "24bit"]
+
+  @doc """
+  A tone's colours, as a run of text in a line takes them. Chalk is only for
+  the screen shown, the row picked, the answer a question asks for and how
+  far something's got; keys and names picked are bold, in the terminal's own
+  colour. Nothing has a background but the chip.
+  """
+  def style(tone, colorterm \\ System.get_env("COLORTERM"))
+  def style(tone, _) when tone in [:bold, :picked, :key], do: %{bold: true}
+  def style(tone, _) when tone in [:muted, :border], do: %{foreground_color: 8}
+  def style(:accent, colorterm), do: %{foreground_color: chalk(colorterm)}
+  def style(tone, _) when tone in [:success, :warning, :error], do: %{foreground_color: tone(tone)}
+  def style(:chip, colorterm), do: %{background_color: chalk(colorterm), foreground_color: on_chalk(colorterm), bold: true}
+  def style(_, _), do: %{}
+
+  # The terminal's own green, yellow and red, as they are.
+  defp tone(:success), do: 2
+  defp tone(:warning), do: 3
+  defp tone(:error), do: 1
 
   ## The frame
 
@@ -85,7 +100,7 @@ defmodule Whittle.TUI.Draw do
       [{"  whittle", :bold}, {"   ", :plain}] ++
         Enum.flat_map(Enum.with_index(@tabs, 1), fn {{screen, label}, n} ->
           if screen == s.screen,
-            do: [{" #{n} ", :accent}, {label, :picked}, {"  ", :plain}],
+            do: [{" #{n} ", :bold}, {label, :picked}, {"  ", :plain}],
             else: [{" #{n} ", :muted}, {label, :muted}, {"  ", :plain}]
         end)
 
@@ -96,7 +111,7 @@ defmodule Whittle.TUI.Draw do
     line(left ++ [{String.duplicate(" ", max(room, 1)), :plain}] ++ right, w)
   end
 
-  # Under the top line, a rule, heavier and in colour under the screen shown.
+  # Under the top line, a rule, heavier and in chalk under the screen shown: its mark.
   defp rule(s, w) do
     {at, wide} =
       Enum.reduce_while(Enum.with_index(@tabs, 1), String.length(@lead), fn {{screen, label}, n}, at ->
@@ -214,12 +229,12 @@ defmodule Whittle.TUI.Draw do
   end
 
   defp bordered(p) do
-    aside = if p.aside, do: [{" ", :plain}, {cut(p.aside, 24), :accent}, {" ─╮", :border}], else: [{"╮", :border}]
-    title = [{"╭─ ", :border}, {cut(p.title, max(p.width - pieces_width(aside) - 6, 1)), :bold}, {" ", :plain}]
+    aside = if p.aside, do: [{" ", :plain}, {cut(p.aside, 24), :bold}, {" ─┐", :border}], else: [{"┐", :border}]
+    title = [{"┌─ ", :border}, {cut(p.title, max(p.width - pieces_width(aside) - 6, 1)), :bold}, {" ", :plain}]
     fill = p.width - pieces_width(title) - pieces_width(aside)
     top = title ++ [{String.duplicate("─", max(fill, 0)), :border}] ++ aside
     body = Enum.map(p.lines, &([{"│ ", :border} | &1] ++ [{" │", :border}]))
-    [top | body] ++ [[{"╰" <> String.duplicate("─", max(p.width - 2, 0)) <> "╯", :border}]]
+    [top | body] ++ [[{"└" <> String.duplicate("─", max(p.width - 2, 0)) <> "┘", :border}]]
   end
 
   defp screen(%{screen: :models} = s, w, h), do: models(s, w, h)
@@ -419,7 +434,7 @@ defmodule Whittle.TUI.Draw do
       [
         {"answered", "answered", :success},
         {"composed", "composed", :success},
-        {"handed", "handed on", :accent},
+        {"handed", "handed on", :muted},
         {"missed", "missed", :warning},
         {"failed", "failed", :error}
       ]
@@ -474,7 +489,7 @@ defmodule Whittle.TUI.Draw do
           {Data.time(m.p90_ms), :muted}
         ]
 
-        [{pad(cut(m.model || "none", name_w - 1), name_w), :plain}, {bar(m.requests / most, bar_w), :accent}, {" ", :plain}] ++
+        [{pad(cut(m.model || "none", name_w - 1), name_w), :plain}, {bar(m.requests / most, bar_w), :plain}, {" ", :plain}] ++
           for {{text, tone}, {_, n}} <- Enum.zip(values, nums), do: {String.pad_leading(text, n), tone}
       end
 
@@ -509,7 +524,7 @@ defmodule Whittle.TUI.Draw do
 
     top = list |> Enum.take(3) |> Enum.map_intersperse({"   ", :plain}, &{"#{Data.pad2(&1.hour)}:00", :plain})
 
-    [[{upper, :accent}], [{lower, :accent}], [{axis, :muted}], [{"busiest  ", :muted} | top]]
+    [[{upper, :plain}], [{lower, :plain}], [{axis, :muted}], [{"busiest  ", :muted} | top]]
   end
 
   # An hour's bar, two lines high, in sixteenths of the busiest.
@@ -591,7 +606,7 @@ defmodule Whittle.TUI.Draw do
     on = MapSet.member?(marked, i.id)
     times = if i.count > 1, do: [{"  #{i.count} times", :muted}], else: []
     mark = if picked?, do: {"▍ ", :accent}, else: {"  ", :plain}
-    box = if on, do: {"◉ ", :accent}, else: {"○ ", :muted}
+    box = if on, do: {"◉ ", :bold}, else: {"○ ", :muted}
     text = cut(one_line(i.request), max(w - 10 - pieces_width(times), 8))
     tone = if picked?, do: :picked, else: if(on, do: :bold, else: :plain)
     [mark, box, {String.pad_leading("#{i.id}", 3) <> "  ", :muted}, {text, tone} | times]
@@ -668,7 +683,7 @@ defmodule Whittle.TUI.Draw do
     fields =
       for {f, n} <- Enum.with_index(i.fields) do
         on = n == i.at
-        cursor = if on, do: [{"▏", :accent}], else: []
+        cursor = if on, do: [{"▏", :bold}], else: []
 
         [
           [{String.capitalize(f.label), :muted}],

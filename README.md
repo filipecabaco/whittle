@@ -47,7 +47,7 @@ Then:
     whittle check                 what's ready, and what to do next
     whittle add NAME              add a model (search WORDS finds one, remove NAME drops it)
     whittle connect SITE          sign in to a site (disconnect SITE signs out)
-    whittle attach APP            use Whittle from opencode, pi or an MCP app
+    whittle attach APP            use Whittle from opencode, pi, Raycast or an MCP app
     whittle make "WHAT IT'S FOR"  have the large model build a small one
     whittle settings              every setting, what it is now and how to change it
     whittle help all              everything else (whittle help COMMAND for one)

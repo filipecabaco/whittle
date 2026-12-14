@@ -134,6 +134,32 @@ defmodule Whittle.TUITest do
       assert {%{at: %{models: 0}}, []} = State.key(%{s | at: %{s.at | models: 5}}, "Home")
     end
 
+    test "reading the models again keeps the same model picked, or the nearest row once it's gone" do
+      # jq, timezone, wombat, then curl, elixir, future: wombat's picked.
+      s = loaded(at: %{models: 2, retro: 0})
+      assert State.picked(s).name == "wombat"
+
+      # A model added before it moves it down a row, and it stays picked.
+      added = [%{hd(@installed) | name: "git", about: "git"} | @installed]
+      {s, []} = State.got(s, {:installed, added})
+      assert s.at.models == 3 and State.picked(s).name == "wombat"
+
+      # The index read again, with another shared model, leaves it where it is.
+      {:ok, list} = @index
+      {s, []} = State.got(s, {:index, {:ok, [%{"name" => "aardvark", "about" => "a", "kind" => "text"} | list]}})
+      assert State.picked(s).name == "wombat"
+
+      # Once it's removed, the pick stays on its row, now the next model.
+      {s, []} = State.got(s, {:installed, Enum.reject(added, &(&1.name == "wombat"))})
+      assert s.at.models == 3 and State.picked(s).name == "aardvark"
+
+      # Past the end of a list that got shorter, it's the last row.
+      s = %{s | at: %{s.at | models: 6}}
+      assert State.picked(s).name == "future"
+      {s, []} = State.got(s, {:index, {:ok, []}})
+      assert s.at.models == length(State.models(s)) - 1 and State.picked(s).name == "timezone"
+    end
+
     test "f shows every model, only those added, or only those not" do
       {s, _} = keys(loaded(), ["f"])
       assert s.filter == :added and s.flash =~ "only models added"
@@ -351,6 +377,28 @@ defmodule Whittle.TUITest do
       assert [[_, %{title: "timezone"}]] = down.rows
     end
 
+    test "the one colour is Whittle's chalk, in RGB where the terminal shows it, and only marks" do
+      assert Draw.style(:accent, "truecolor") == %{foreground_color: {125, 151, 255}}
+      assert Draw.style(:accent, "24bit") == %{foreground_color: {125, 151, 255}}
+      assert Draw.style(:accent, nil) == %{foreground_color: 69}
+      assert %{background_color: {125, 151, 255}, bold: true} = Draw.style(:chip, "truecolor")
+      assert %{background_color: 69} = Draw.style(:chip, nil)
+      # Keys and what's picked are bold, in the terminal's own colour.
+      for tone <- [:key, :picked, :bold], do: assert(Draw.style(tone, "truecolor") == %{bold: true})
+
+      for tone <- [:plain, :muted, :border, :success, :warning, :error],
+          do: refute(Map.has_key?(Draw.style(tone, nil), :background_color))
+
+      # On the Models screen: the mark under the screen shown, and the one by the row picked.
+      frame = Draw.frame(loaded(), {100, 20})
+      chalk = for l <- [frame.tabs, frame.rule | Draw.screen_lines(frame.rows)], {t, :accent} <- l, do: String.trim(t)
+      assert [rule, "▍"] = chalk
+      assert rule =~ ~r/^━+$/u
+      drawn = Enum.map_join(Draw.screen_lines(frame.rows), "\n", fn l -> Enum.map_join(l, &elem(&1, 0)) end)
+      assert drawn =~ "┌─ Models" and drawn =~ "┘"
+      refute drawn =~ ~r/[╭╮╰╯]/u
+    end
+
     test "on a narrow window the model picked is under the list" do
       assert [[%{title: "Models", width: 80}], [%{title: "jq", width: 80}]] = Draw.frame(loaded(), {80, 24}).rows
       assert [[%{title: "Models"}]] = Draw.frame(loaded(), {80, 12}).rows
@@ -468,7 +516,7 @@ defmodule Whittle.TUITest do
       session = Breeze.Test.start!(View, size: {100, 24}, start_opts: [async: false, run: &ran(me, &1)])
       on_exit(fn -> Breeze.Test.stop(session) end)
 
-      assert text(session) =~ ~r/╭─ Models ─+╮╭─ jq ─+╮/u
+      assert text(session) =~ ~r/┌─ Models ─+┐┌─ jq ─+┐/u
       assert text(session) =~ ~r/▍ jq\s+tool\s+● added/u
       assert text(session) =~ ~r/Needs\s+no model/
       assert text(session) =~ "2 added,  3 more shared"
@@ -481,7 +529,7 @@ defmodule Whittle.TUITest do
 
       Breeze.Test.input(session, "1")
       Breeze.Test.input(session, "d")
-      assert text(session) =~ ~r/╭─ Remove jq\? ─+╮/u
+      assert text(session) =~ ~r/┌─ Remove jq\? ─+┐/u
       refute_received {:ran, {:remove, _}}
       Breeze.Test.input(session, "y")
       assert_received {:ran, {:remove, "jq"}}
@@ -506,13 +554,13 @@ defmodule Whittle.TUITest do
     test "it reflows when the window is resized" do
       session = Breeze.Test.start!(View, size: {100, 24}, start_opts: [async: false, run: &found/1])
       on_exit(fn -> Breeze.Test.stop(session) end)
-      assert text(session) =~ ~r/╮╭─ jq/u
+      assert text(session) =~ ~r/┐┌─ jq/u
 
       session = Breeze.Test.resize(session, {80, 24})
       [first | _] = String.split(text(session), "\n")
       assert Draw.width(first) == 80
-      refute text(session) =~ ~r/╮╭─ jq/u
-      assert text(session) =~ ~r/╭─ jq ─+╮/u
+      refute text(session) =~ ~r/┐┌─ jq/u
+      assert text(session) =~ ~r/┌─ jq ─+┐/u
     end
 
     test "q stops it, and so does Ctrl+C, which Whittle.TUI binds for every screen" do

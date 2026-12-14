@@ -768,6 +768,8 @@ defmodule Whittle.Share do
       File.rm(Models.work(name, "model.json"))
       Folder.write(Path.dirname(Models.work(name, "model.json")), %{})
       save(Map.delete(agreed(), name))
+      # The shared adapter it was downloaded with goes with it. One taught here is kept.
+      if Path.basename(name) == name, do: File.rm_rf(Whittle.Reads.Adapter.shared_dir(name))
       {:ok, "Removed #{name}."}
     else
       {:error, "#{name} isn't a model you added."}
