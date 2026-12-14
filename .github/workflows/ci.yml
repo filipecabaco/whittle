@@ -2,6 +2,12 @@
 # website on GitHub Pages, packs Whittle into one file and releases it with its
 # SHA-256, as 0.1.N where N is the run number. Every push to main that passes is
 # a release: nothing is tagged by hand.
+#
+# Most of it runs on Linux, which is rarely queued: the tests that don't need
+# macOS, the site, and packing, which Ampoule does for the Mac from Linux and
+# signs ad hoc itself. On a Mac: the tests tagged :macos (the sandbox, the
+# terminal, what reads the Mac) and a check that the binary released runs.
+# Neither holds a release back, so a queue for a Mac only delays them.
 name: CI
 
 on:
@@ -16,18 +22,22 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  OTP_VERSION: "29.2"
+  ELIXIR_VERSION: "1.20.5"
+
 jobs:
   test:
-    # Apple silicon, as that's all Whittle runs on, and the tests use its sandbox.
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     steps:
       # node24, checked for v7.0.1 on 2026-12-11.
       - uses: actions/checkout@v7
 
-      # node24, checked for v5.6.0 on 2026-12-11. Only Erlang and Elixir: Ampoule is for releases.
-      - uses: jdx/mise-action@v5
+      # node24, checked for v1.24.1 on 2026-12-14. The same Erlang and Elixir as mise.toml.
+      - uses: erlef/setup-beam@v1.24.1
         with:
-          install_args: erlang elixir
+          otp-version: ${{ env.OTP_VERSION }}
+          elixir-version: ${{ env.ELIXIR_VERSION }}
 
       - name: Get what it depends on
         run: |
@@ -41,14 +51,36 @@ jobs:
           mix compile --force --warnings-as-errors
 
       - name: Test
-        run: mix test
+        run: mix test --exclude macos
+        env:
+          MIX_ENV: test
+
+  # What only a Mac can test. It doesn't hold back a release.
+  test-macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+
+      # node24, checked for v5.6.0 on 2026-12-11. Only Erlang and Elixir: Ampoule is for releases.
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: erlang elixir
+
+      - name: Get what it depends on
+        run: |
+          mix local.hex --force
+          mix local.rebar --force
+          mix deps.get
+
+      - name: Test
+        run: mix test --only macos
         env:
           MIX_ENV: test
 
   # The site goes out on its own: a failing test holds back a release, not the docs.
   site:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       pages: write
@@ -59,9 +91,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: jdx/mise-action@v5
+      - uses: erlef/setup-beam@v1.24.1
         with:
-          install_args: erlang elixir
+          otp-version: ${{ env.OTP_VERSION }}
+          elixir-version: ${{ env.ELIXIR_VERSION }}
 
       # It goes online for the index of shared models, from whittle-models.
       - name: Build the website into docs/
@@ -83,9 +116,12 @@ jobs:
   release:
     needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     permissions:
       contents: write
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      new: ${{ steps.version.outputs.new }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -100,23 +136,34 @@ jobs:
           # A rerun of a run that already released has nothing new to release.
           if gh release view "v$version" >/dev/null 2>&1; then echo "new=false"; else echo "new=true"; fi >> "$GITHUB_OUTPUT"
 
-      # Erlang, Elixir and Ampoule, from mise.toml.
+      - if: steps.version.outputs.new == 'true'
+        uses: erlef/setup-beam@v1.24.1
+        with:
+          otp-version: ${{ env.OTP_VERSION }}
+          elixir-version: ${{ env.ELIXIR_VERSION }}
+
+      # Only Ampoule, from mise.toml: Erlang and Elixir come from setup-beam.
       - if: steps.version.outputs.new == 'true'
         uses: jdx/mise-action@v5
+        with:
+          install_args: "github:filipecabaco/ampoule"
+        env:
+          MISE_DISABLE_TOOLS: erlang,elixir
 
+      # Packed for the Mac from Linux: Ampoule signs the arm64 binary ad hoc itself.
       - name: Build
         if: steps.version.outputs.new == 'true'
         env:
           MIX_ENV: prod
+          MISE_DISABLE_TOOLS: erlang,elixir
           WHITTLE_BUILD_VERSION: ${{ steps.version.outputs.version }}
         run: |
           mix local.hex --force
           mix local.rebar --force
           mix deps.get --only prod
           mix compile --warnings-as-errors
-          ampoule release
-          _build/prod/ampoule/whittle-aarch64-darwin version
-          cd _build/prod/ampoule && shasum -a 256 whittle-aarch64-darwin | tee whittle-aarch64-darwin.sha256
+          ampoule release --target aarch64-darwin
+          cd _build/prod/ampoule && sha256sum whittle-aarch64-darwin | tee whittle-aarch64-darwin.sha256
 
       - name: Release it
         if: steps.version.outputs.new == 'true'
@@ -125,3 +172,25 @@ jobs:
             _build/prod/ampoule/whittle-aarch64-darwin \
             _build/prod/ampoule/whittle-aarch64-darwin.sha256 \
             --target "$GITHUB_SHA" --generate-notes --title "Whittle ${{ steps.version.outputs.tag }}"
+
+  # On a Mac, the binary just released: its SHA-256 matches, and it runs.
+  check-release:
+    needs: release
+    if: needs.release.outputs.new == 'true'
+    runs-on: macos-15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Download it
+        run: gh release download "${{ needs.release.outputs.tag }}" -R "$GITHUB_REPOSITORY" -D release
+
+      - name: Its SHA-256
+        working-directory: release
+        run: shasum -a 256 -c whittle-aarch64-darwin.sha256
+
+      - name: It runs
+        working-directory: release
+        run: |
+          chmod +x whittle-aarch64-darwin
+          ./whittle-aarch64-darwin version
+          ./whittle-aarch64-darwin help | head -5
