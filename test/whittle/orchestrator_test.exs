@@ -738,6 +738,7 @@ defmodule Whittle.OrchestratorTest do
   # Each specialist as it is: whether a program checks its answer, and its kind.
   @real %{
     "timezone" => {true, "cli"},
+    "maths" => {true, "cli"},
     "schedule" => {true, "cli"},
     "mac" => {false, "cli"},
     "bluetooth" => {false, "cli"},
@@ -750,6 +751,9 @@ defmodule Whittle.OrchestratorTest do
   }
 
   test "a medium model that calls what each compound case needs ends as the case says, by Whittle's own rules" do
+    # Whittle knows its calculator's answer by the model that's added for it.
+    TestEnv.models("maths")
+
     specialists =
       for {name, {_, kind}} <- @real,
           do: %{tool: name, model: name, kind: kind, spec: %{name: name, description: name, inputSchema: %{type: "object"}}}

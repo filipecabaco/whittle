@@ -72,14 +72,14 @@ defmodule Whittle.CollectionTest do
     commit(dir, "A model for an iPhone, and emoji on both")
 
     assert {:ok, lists, said} = Collection.pin_all(dir, repo: "someone/whittle-models")
-    assert said =~ "27 models pinned, 2 of them for an iPhone, 0 listed from elsewhere"
+    assert said =~ "28 models pinned, 2 of them for an iPhone, 0 listed from elsewhere"
     assert {:ok, mac} = Index.parse(lists["mac"])
     assert {:ok, iphone} = Index.parse(lists["iphone"])
 
     assert Enum.map(iphone, & &1["name"]) == ["emoji", "iphone"]
     assert Enum.find(iphone, &(&1["name"] == "iphone"))["format"] == 2
     refute Enum.any?(mac, &(&1["name"] == "iphone"))
-    assert Enum.any?(mac, &(&1["name"] == "emoji")) and length(mac) == 26
+    assert Enum.any?(mac, &(&1["name"] == "emoji")) and length(mac) == 27
 
     # A Mac's list is as it was, so every Whittle already out there reads it.
     assert {:ok, text, _} = Collection.pin(dir, repo: "someone/whittle-models")
@@ -97,10 +97,10 @@ defmodule Whittle.CollectionTest do
     second = commit(dir, "curl, capitalised")
 
     assert {:ok, text, said} = Collection.pin(dir, repo: "someone/whittle-models")
-    assert said =~ "26 models pinned, 0 listed from elsewhere"
+    assert said =~ "27 models pinned, 0 listed from elsewhere"
     assert {:ok, list} = Index.parse(text)
     assert JSON.decode!(text)["format"] == Index.version()
-    assert length(list) == 26
+    assert length(list) == 27
 
     by = Map.new(list, &{&1["name"], &1})
     assert by["curl"]["commit"] == second
@@ -141,7 +141,7 @@ defmodule Whittle.CollectionTest do
     commit(dir, "List theirs")
 
     assert {:ok, text_out, said} = Collection.pin(dir)
-    assert said =~ "26 models pinned, 1 listed from elsewhere."
+    assert said =~ "27 models pinned, 1 listed from elsewhere."
     assert {:ok, list} = Index.parse(text_out)
     assert Enum.find(list, &(&1["name"] == "their-linear")) == theirs
 

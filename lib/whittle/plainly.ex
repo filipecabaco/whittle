@@ -13,15 +13,17 @@ defmodule Whittle.Plainly do
 
   It's never a pattern, as a shared model isn't trusted. What words can't say is
   one of a few things Whittle finds itself, named in braces: `{place}`, a place
-  Whittle's clock knows, `{time}`, a time of day such as 3pm, and `{address}`, a
-  web address. Its words don't count, so they can't be what's said.
+  Whittle's clock knows, `{time}`, a time of day such as 3pm, `{address}`, a
+  web address, and `{sum}`, a sum or unit conversion that Whittle's calculator
+  reads whole, such as 17*23, 15% of 80 or 5 miles to km (see
+  `Whittle.Calc.read/1`). Its words don't count, so they can't be what's said.
 
   Work on code or text is never plain, so whatever else is said that sounds like
   it settles nothing.
   """
-  alias Whittle.{Capabilities, Clock, Curl, Models, Share}
+  alias Whittle.{Calc, Capabilities, Clock, Curl, Models, Share}
 
-  @placeholders ~w({place} {time} {address})
+  @placeholders ~w({place} {time} {address} {sum})
   @most_rules 8
   @most_groups 4
   @most_said 24
@@ -180,6 +182,7 @@ defmodule Whittle.Plainly do
   defp at("{place}", said), do: if(Clock.places(said.request) != [], do: MapSet.new())
   defp at("{time}", said), do: if(Clock.time?(said.request), do: MapSet.new())
   defp at("{address}", said), do: if(said.address, do: MapSet.new())
+  defp at("{sum}", said), do: if(Calc.sum?(said.request), do: MapSet.new())
 
   defp at(phrase, said) do
     case find_phrase(words(phrase), said.words) do
@@ -280,6 +283,7 @@ defmodule Whittle.Plainly do
   defp shown("{place}"), do: "a place"
   defp shown("{time}"), do: "a time"
   defp shown("{address}"), do: "a web address"
+  defp shown("{sum}"), do: "a sum or a conversion"
   defp shown(said), do: inspect(said)
 
   defp more(group) when length(group) > 3, do: " (or #{length(group) - 3} more)"

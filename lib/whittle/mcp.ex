@@ -21,7 +21,7 @@ defmodule Whittle.MCP do
   checks (see `Whittle.ACP.Web`). It's off, and not listed, until the person
   runs `whittle mcp web on`.
   """
-  alias Whittle.{ACP, Capabilities, Coordinator, Decide, Desk, MCP.Agent, MCP.Memory, Models, Orchestrator, Runner, Teacher}
+  alias Whittle.{ACP, Calc, Capabilities, Coordinator, Decide, Desk, MCP.Agent, MCP.Memory, Models, Orchestrator, Runner, Teacher}
   alias Whittle.ACP.Web
 
   @versions ~w(2025-11-25 2025-06-18 2025-03-26 2024-11-05)
@@ -158,6 +158,7 @@ defmodule Whittle.MCP do
 
     "Small models on this Mac, which cost nothing to ask and send nothing anywhere. They only look: they change nothing and don't go online.\n\n" <>
       listed <>
+      "For any arithmetic, #{prefix}calculate works the sum out exactly with a program: use it rather than working it out yourself. " <>
       "For anything else a small model might do, #{prefix}small_model picks one. If none can, do it yourself. For a whole self-contained task (draft a doc, explain some code you paste, answer a question), #{prefix}local_agent hands it to a small model or Whittle's large model on this Mac, so it costs you only the answer." <>
       String.trim_trailing("\n\n" <> web)
   end
@@ -215,6 +216,18 @@ defmodule Whittle.MCP do
         annotations: %{readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false}
       },
       %{
+        name: "calculate",
+        title: "Work out a sum",
+        description:
+          "Works out a sum exactly with this Mac's bc, a program, not a model, and gives the exact result. Use it for any arithmetic rather than working it out yourself: numbers, + - * / ^, brackets, % (15% of 80, 80 + 15%, 80 - 20%), sqrt, sin, cos, atan, ln, log, exp and pi.",
+        inputSchema: %{
+          type: "object",
+          properties: %{expression: %{type: "string", description: "The sum, such as 84.50 * 1.15 / 3"}},
+          required: ["expression"]
+        },
+        annotations: safe
+      },
+      %{
         name: "pick_model",
         title: "Which model would do",
         description:
@@ -232,7 +245,7 @@ defmodule Whittle.MCP do
     ]
   end
 
-  @fixed ~w(small_model local_agent pick_model list_models web_fetch)
+  @fixed ~w(small_model local_agent calculate pick_model list_models web_fetch)
 
   @doc """
   The small models with a tool of their own: each that could ever answer here
@@ -486,6 +499,15 @@ defmodule Whittle.MCP do
   end
 
   defp call("list_models", _, _), do: right(Decide.said(), %{groups: Decide.all()})
+
+  defp call("calculate", %{"expression" => e}, _) when is_binary(e) do
+    case Calc.evaluate(e) do
+      {:ok, r} -> right(Calc.calculated(r), %{expression: r.shown, exact: r.exact, rounded: r.value})
+      {:error, why} -> wrong(why)
+    end
+  end
+
+  defp call("calculate", _, _), do: wrong("Say the sum, in expression.")
 
   defp call("pick_model", %{"request" => request}, {_, ctx}) when is_binary(request) do
     d = pick(request, ctx)

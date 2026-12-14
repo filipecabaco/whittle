@@ -430,6 +430,7 @@ defmodule Whittle.ACPToolsTest do
              "read_file",
              "update_plan",
              "specialist",
+             "calculate",
              "task",
              "question",
              "memory_search",
@@ -605,6 +606,23 @@ defmodule Whittle.ACPToolsTest do
 
     assert updates(seen, "tool_call") == [] and asked(seen, "session/request_permission") == []
     assert ["The plan is shown."] = tool_said(last_large())
+  end
+
+  @tag :macos
+  test "a sum is worked out by bc, asking nothing, and the model's told to use it", %{dir: dir} do
+    Model.start([
+      {:calls, [{"calculate", %{expression: "84.50 * 1.15 / 3"}}, {"calculate", %{expression: "read()"}}]},
+      {:text, "ok"}
+    ])
+
+    {s, id} = session(@all, dir)
+    {_, seen, "end_turn"} = prompt(s, id, "split it", &files/2)
+    assert asked(seen, "session/request_permission") == []
+    body = last_large()
+    assert [worked, refused] = tool_said(body)
+    assert worked == "84.50 * 1.15 / 3 = 32.39166666666666666666 (worked out by bc to 20 places; rounded, 32.39)"
+    assert refused =~ "doesn't know"
+    assert hd(body["messages"])["content"] =~ "Never do arithmetic in your head"
   end
 
   test "a specialist that would go online asks first, and a no runs nothing", %{dir: dir} do

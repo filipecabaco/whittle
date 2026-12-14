@@ -30,6 +30,18 @@ defmodule Whittle.MCPTest do
     assert call("list_models", %{}) |> JSON.encode!() |> JSON.decode!() |> get_in(["structuredContent", "groups"]) != []
   end
 
+  test "calculate works a sum out with bc, and turns down anything else before it runs" do
+    assert %{isError: true, content: [%{text: "Whittle doesn't know" <> _}]} = call("calculate", %{expression: "read()"})
+    assert %{isError: true} = call("calculate", %{})
+    assert send_to("tools/list").result.tools |> Enum.any?(&(&1.name == "calculate" and &1.annotations.readOnlyHint))
+    assert MCP.instructions() =~ "calculate works the sum out exactly"
+  end
+
+  @tag :macos
+  test "calculate gives the exact answer" do
+    assert %{isError: false, structuredContent: %{exact: "391", rounded: "391"}} = call("calculate", %{expression: "17*23"})
+  end
+
   test "the model that takes the least work answers" do
     ask = fn {"what time is 12pm in san francisco in UTC", "timezone", nil} -> {:ok, "UTC 20:00"} end
 

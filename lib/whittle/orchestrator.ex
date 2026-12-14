@@ -32,7 +32,7 @@ defmodule Whittle.Orchestrator do
   The model, its tools and what it's told are in `Whittle.Orchestrator.Tools`,
   and its server in `Whittle.Orchestrator.Server`.
   """
-  alias Whittle.{Asks, Coordinator, MCP, Models, Stats}
+  alias Whittle.{Asks, Capabilities, Coordinator, MCP, Models, Stats}
   alias Whittle.Coordinator.{Result, Trail}
   alias Whittle.Orchestrator.{Schema, Server, Tools}
 
@@ -410,7 +410,8 @@ defmodule Whittle.Orchestrator do
   `Whittle.Asks.parts/2`), a fact isn't a specialist's answer (memory, or a
   change not run), an unchecked one is a model's own words rather than what
   a command found (`looked`), or the request asks for more than facts
-  (`Whittle.Asks.judgement?/1`). Each part is said as it was asked, in
+  (`Whittle.Asks.judgement?/1`), or a number worked out (`Whittle.Asks.sum?/1`)
+  that the calculator hasn't. Each part is said as it was asked, in
   order, with each answer under it, labelled with who said it, whether it
   was checked, and what it was asked.
   """
@@ -421,11 +422,15 @@ defmodule Whittle.Orchestrator do
 
     cond do
       Asks.judgement?(request) -> nil
+      # A sum that's asked for is only answered once it's worked out, by the calculator.
+      Asks.sum?(request) and not Enum.any?(facts, &calculated?/1) -> nil
       not Enum.all?(facts, &(&1[:kind] == :specialist and (&1.verified or &1[:looked] == true))) -> nil
       Enum.any?(parts, &match?({_, []}, &1)) -> nil
       true -> sections(parts, facts)
     end
   end
+
+  defp calculated?(%{model: model}), do: model != nil and model == Capabilities.name("calc")
 
   # Parts answered by what's already shown are put with the part that showed it.
   defp sections(parts, facts) do
@@ -534,6 +539,7 @@ defmodule Whittle.Orchestrator do
         left,
         "These facts come from Whittle's specialists on this Mac, not from the user: never say the user provided, sent or told you them. " <>
           "\"checked\" means a program checked it; use anything unchecked with care. " <>
+          "Don't work out sums or time differences in your head: use the numbers the specialists gave, and say a sum is needed rather than guess one. " <>
           "Answer the parts no specialist answered yourself, or say plainly what you can't know."
       ],
       "\n"

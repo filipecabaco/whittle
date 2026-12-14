@@ -9,6 +9,7 @@ defmodule Whittle.Kit do
   """
   alias Whittle.{
     Actions,
+    Calc,
     Capabilities,
     Clock,
     Curl,
@@ -326,7 +327,7 @@ defmodule Whittle.Kit do
   end
 
   # Some words leave no doubt, for what Whittle works out itself.
-  @hints %{"curl" => Curl, "clock" => Clock, "jobs" => Jobs}
+  @hints %{"curl" => Curl, "clock" => Clock, "jobs" => Jobs, "calc" => Calc}
   defp hint(%{"commands" => commands} = kit, request) when is_list(commands) do
     case Enum.find(Capabilities.of(kit), &is_map_key(@hints, &1)) do
       nil ->

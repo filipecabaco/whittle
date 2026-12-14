@@ -18,6 +18,9 @@ defmodule Whittle.ACP.Tools do
       `Whittle.Coordinator.answer/2` does, under the turn's task. What only
       looks runs; a command that changes something, or goes online, asks
       first. `small_model` is another name for it.
+    * `calculate` works out a sum exactly, with the Mac's bc, through
+      `Whittle.Calc`, so the model never does arithmetic itself. It only
+      looks, so it goes ahead.
     * `task` hands a job to a sub-agent with the same tools but `task`.
     * `question` asks the person, in a form, as choices, or in the chat.
     * `memory_search` and `memory_recent` read the memory every agent on this
@@ -33,7 +36,7 @@ defmodule Whittle.ACP.Tools do
   listing, searching and the web need its terminal. With neither, and no MCP
   servers, the model has no tools.
   """
-  alias Whittle.{ACP.Answer, ACP.Files, ACP.MCPClient, ACP.Tools.Told, ACP.Web, Coordinator, Kit, MCP, Screen}
+  alias Whittle.{ACP.Answer, ACP.Files, ACP.MCPClient, ACP.Tools.Told, ACP.Web, Calc, Coordinator, Kit, MCP, Screen}
   alias Whittle.Coordinator.Trail
 
   # What the model's given of each result, and what the terminal keeps.
@@ -77,6 +80,7 @@ defmodule Whittle.ACP.Tools do
               {"web_search", terminal?},
               {"update_plan", true},
               {"specialist", true},
+              {"calculate", true},
               {"task", true},
               {"question", true},
               {"memory_search", true},
@@ -280,6 +284,10 @@ defmodule Whittle.ACP.Tools do
     end
   end
 
+  defp builtin("calculate", %{"expression" => e}, _) when is_binary(e) and e != "" do
+    {:ok, %{do: {:calculate, e}, title: "Work out #{String.slice(e, 0, 100)}", kind: "think", locations: [], ask: false}}
+  end
+
   defp builtin("task", %{"prompt" => prompt} = args, t) when is_binary(prompt) and prompt != "" do
     model = if is_binary(args["model"]) and args["model"] != "", do: args["model"], else: t.model
     {:ok, %{do: {:task, prompt, model}, title: "Task: #{String.slice(prompt, 0, 100)}", kind: "think", locations: [], ask: false}}
@@ -472,6 +480,13 @@ defmodule Whittle.ACP.Tools do
 
       other ->
         failed("Couldn't run it", other, t)
+    end
+  end
+
+  defp go(%{do: {:calculate, e}}, t, _) do
+    case Calc.evaluate(e) do
+      {:ok, r} -> {"completed", words(Calc.said(r)), Calc.calculated(r), t}
+      {:error, why} -> {"failed", words(why), why, t}
     end
   end
 

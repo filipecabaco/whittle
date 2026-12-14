@@ -17,7 +17,7 @@ defmodule Whittle.Reads.Data do
   made or written that's the same as a test, once addresses, numbers and times
   are taken out, or shares most of its words with one, is dropped.
   """
-  alias Whittle.{Clock, Curl, Jobs, Reads}
+  alias Whittle.{Calc, Clock, Curl, Jobs, Reads}
   alias Whittle.Decider.Generate
   alias Whittle.Reads.Score
 
@@ -199,6 +199,8 @@ defmodule Whittle.Reads.Data do
     ok and (command == "now" or Clock.said_time(request) in [nil, said["at"]])
   end
 
+  defp takes?("calc", said, request), do: match?({:ok, _}, Calc.planned("calculate", said, request, nil))
+
   defp takes?("jobs", said, request), do: match?({:ask, _, _}, Jobs.planned("remind", said, request, &Score.run_fixed/2, @at))
 
   defp takes?("curl", said, request) do
@@ -298,6 +300,7 @@ defmodule Whittle.Reads.Data do
 
   defp made("jobs", _, _, _), do: schedule()
   defp made("curl", _, _, _), do: curl()
+  defp made("calc", _, _, _), do: calc()
 
   defp cased(name) do
     case :rand.uniform(4) do
@@ -888,6 +891,67 @@ defmodule Whittle.Reads.Data do
     simple ++ sends ++ saves ++ headers ++ nothing
   end
 
+  ## Sums
+
+  # Each with the sum it is, in the request's own numbers: the reader never works one out.
+  @calc_said [
+    {"split a {m} bill between {n} people", "{m} / {n}"},
+    {"split {m} {n} ways", "{m} / {n}"},
+    {"we owe {m} and there are {n} of us, how much each", "{m} / {n}"},
+    {"split {m} between {n} people with a {p}% tip", "({m} + {p}%) / {n}"},
+    {"{n} of us, bill is {m}, adding {p}% tip, what does each pay", "({m} + {p}%) / {n}"},
+    {"whats a {p}% tip on {m}", "{p}% of {m}"},
+    {"how much is a {p} percent tip on a {m} bill", "{p}% of {m}"},
+    {"{m} with {p}% off, what do i pay", "{m} - {p}%"},
+    {"price is {m} but theres a {p}% discount", "{m} - {p}%"},
+    {"{m} plus {p}% vat", "{m} + {p}%"},
+    {"add {p}% tax to {m}", "{m} + {p}%"},
+    {"i earn {m} an hour, how much for {n} hours", "{m} * {n}"},
+    {"{n} tickets at {m} each, what's the total", "{n} * {m}"},
+    {"if one costs {m} how much do {n} cost", "{m} * {n}"},
+    {"my battery is at {p}%, how long will it last at {q}% an hour", "{p} / {q}"},
+    {"i had {a} and spent {b}, how much is left", "{a} - {b}"},
+    {"i drove {a} km today and {b} km yesterday, how far in all", "{a} + {b}"},
+    {"the rent went from {a} to {b}, how much more is that", "{b} - {a}"},
+    {"{a} people in {n} teams, how many in each", "{a} / {n}"}
+  ]
+  @calc_none [
+    "what's the capital of france",
+    "is 7 a lucky number",
+    "how many people live in tokyo",
+    "what's the best way to learn maths",
+    "how old is the universe",
+    "who invented the calculator",
+    "what's my bank balance",
+    "how much does a tesla cost",
+    "what's the exchange rate for euros",
+    "explain how compound interest works"
+  ]
+
+  defp calc do
+    money = fn -> Enum.random(["#{Enum.random(12..240)}.#{Enum.random(10..99)}", "#{Enum.random(10..500)}"]) end
+
+    sums =
+      for _ <- 1..240 do
+        {said, sum} = Enum.random(@calc_said)
+        [a, b] = Enum.take_random(20..400, 2) |> Enum.sort()
+
+        values = [
+          m: money.(),
+          n: to_string(Enum.random(2..9)),
+          p: to_string(Enum.random([5, 8, 10, 12, 15, 18, 20, 25, 30])),
+          q: to_string(Enum.random([5, 8, 10, 12])),
+          a: to_string(a),
+          b: to_string(b)
+        ]
+
+        row(fill(said, values), [{"sum", fill(sum, values)}])
+      end
+
+    nothing = for text <- @calc_none, do: row(text, [{"unknown", true}])
+    sums ++ nothing
+  end
+
   ## Written by the large model, and read again by it blind
 
   @styles [
@@ -896,6 +960,12 @@ defmodule Whittle.Reads.Data do
     "polite, or as commands, with the words in different orders"
   ]
   @focus %{
+    "calc" => [
+      "splitting a bill or a cost between people, with or without a tip",
+      "a percentage of something, or something with a percentage added or taken off",
+      "how many or how long, from numbers said in the request",
+      "about numbers, that no sum can answer"
+    ],
     "jobs" => [
       "once, after a while",
       "once, on a day, a date or at a time",

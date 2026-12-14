@@ -19,7 +19,7 @@ defmodule Whittle.Setup do
   @large "mlx-community/Qwen3.5-9B-MLX-4bit"
 
   # What setup offers to add, from the index. Each is a shared model like any other.
-  @starter ~w(bluetooth curl docker emoji jq k8s leak-guard mac namer plain schedule screen-maker shell-helper timezone to-json triage widget-maker)
+  @starter ~w(bluetooth curl docker emoji jq k8s leak-guard mac maths namer plain schedule screen-maker shell-helper timezone to-json triage widget-maker)
 
   @doc "The starter set: the models setup offers to add."
   def starter, do: @starter

@@ -65,6 +65,41 @@ defmodule Whittle.OrchestratorTeachTest do
   defp owns, do: MapSet.new(Map.values(own()))
 
   describe "what it's taught from" do
+    test "a sum that needs what a specialist found asks that specialist, then maths, and never works it out" do
+      TestEnv.models("maths")
+
+      maths = %{
+        tool: "maths",
+        model: "maths",
+        kind: "cli",
+        spec: %{name: "maths", description: "maths", inputSchema: hd(@specialists).spec.inputSchema}
+      }
+
+      test = self()
+
+      answer = fn request, ctx ->
+        send(test, {:asked, ctx[:model], request, ctx[:entry]})
+
+        case ctx[:model] do
+          "mac" -> {:ok, %Result{text: "Battery: 82%", by: "mac", verified: true}}
+          "maths" -> {:ok, %Result{text: "#{request} = 8.2", by: "maths", verified: true}}
+          other -> answer().(request, Keyword.put(ctx, :model, other))
+        end
+      end
+
+      chained = [{"how long will my battery last at 10% an hour", "mac", "how much battery is left", "10"}]
+
+      %{rows: rows, counts: counts} =
+        build(specialists: @specialists ++ [maths], answer: answer, chained: chained)
+
+      assert [%{row: row}] = Enum.filter(rows, &(&1.kind == :chained))
+      assert counts["chained"] == 1
+      assert [{"mac", %{"request" => "how much battery is left"}}] = calls(Enum.at(row["messages"], 2))
+      assert Enum.any?(row["messages"], &(calls(&1) == [{"maths", %{"request" => "82 / 10"}}]))
+      # Whittle puts the answer together once maths has answered, so it ends at that call.
+      assert calls(last(row)) == [{"maths", %{"request" => "82 / 10"}}]
+    end
+
     test "each row is what the orchestrator is sent and says, exactly, and ends as its rules say" do
       %{rows: rows} = build()
       assert length(rows) > 50

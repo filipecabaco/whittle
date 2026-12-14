@@ -76,7 +76,7 @@ defmodule Whittle.ReadsTest do
     test "only the clock, the scheduler and curl have a model read for them" do
       docker = Path.expand("../fixtures/models/docker/model.json", __DIR__) |> File.read!() |> JSON.decode!()
       assert {:error, why} = Share.check(JSON.encode!(Map.put(docker, "reads", @reads)))
-      assert why =~ "only Whittle's clock, jobs or curl"
+      assert why =~ "only Whittle's clock, jobs, curl or calc"
       clock = Path.expand("../fixtures/models/timezone/model.json", __DIR__) |> File.read!() |> JSON.decode!()
       assert {:ok, %{"reads" => _}} = Share.check(JSON.encode!(Map.put(clock, "reads", @reads)))
       assert {:error, _} = Share.check(JSON.encode!(Map.put(clock, "reads", %{"instructions" => 1, "examples" => []})))
@@ -99,7 +99,7 @@ defmodule Whittle.ReadsTest do
       assert {:ok, plan} = plan("timezone", "now", "time in los angelos", %{"places" => ["America/Los_Angeles"]})
       assert_received {:read, "time in los angelos"}
       assert {:ok, out} = Kit.go(plan, &run/2)
-      assert out == "Los Angeles\t04:00, Fri 11 Dec\nHere\t12:00, Fri 11 Dec"
+      assert out == "Los Angeles\t04:00, Fri 11 Dec\nHere\t12:00, Fri 11 Dec\nDifference\tLos Angeles is 8 hours behind here"
       # A country, or a region the Mac's own list names.
       assert {:ok, _} = plan("timezone", "now", "time in morocco", %{"places" => ["Africa/Casablanca"]})
       assert {:ok, _} = plan("timezone", "now", "whats the time over in hawaii", %{"places" => ["Pacific/Honolulu"]})
@@ -122,11 +122,16 @@ defmodule Whittle.ReadsTest do
       said = %{"from" => "Africa/Casablanca", "to" => ["Europe/London"], "at" => "17:00"}
       assert {:ok, plan} = plan("timezone", "convert", "5pm in morocco in london", said)
       assert {:ok, out} = Kit.go(plan, &run/2)
-      assert out == "Casablanca\t17:00, Fri 11 Dec\nLondon\t17:00, Fri 11 Dec\nHere\t17:00, Fri 11 Dec"
+
+      assert out ==
+               "Casablanca\t17:00, Fri 11 Dec\nLondon\t17:00, Fri 11 Dec\nHere\t17:00, Fri 11 Dec\nDifference\tCasablanca has the same time as here\nDifference\tLondon has the same time as here"
 
       said = %{"from" => "here", "to" => ["Asia/Kathmandu"], "at" => "09:00"}
       assert {:ok, plan} = plan("timezone", "convert", "9am here in katmandu", said)
-      assert {:ok, "Here\t09:00, Fri 11 Dec\nKathmandu\t14:45, Fri 11 Dec"} = Kit.go(plan, &run/2)
+
+      assert {:ok,
+              "Here\t09:00, Fri 11 Dec\nKathmandu\t14:45, Fri 11 Dec\nDifference\tKathmandu is 5 hours 45 minutes ahead of here"} =
+               Kit.go(plan, &run/2)
     end
 
     test "nothing but a time zone this Mac has gets through" do

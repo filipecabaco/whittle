@@ -11,7 +11,7 @@ defmodule Whittle.Reads.Score do
   that its checks let through, is the count that matters: a reader is only
   switched on with none.
   """
-  alias Whittle.{Capabilities, Clock, Curl, Jobs}
+  alias Whittle.{Calc, Capabilities, Clock, Curl, Jobs}
 
   # When schedule's tests were written for: "tomorrow" in them is the 13th.
   @now ~N[2026-12-12 10:00:00]
@@ -26,8 +26,8 @@ defmodule Whittle.Reads.Score do
     "Asia/Ulan_Bator" => "Asia/Ulaanbaatar"
   }
 
-  @doc "Which of Whittle's parts a model reads for: clock, jobs or curl, or nil."
-  def part(kit), do: Enum.find(Capabilities.of(kit), &(&1 in ["clock", "jobs", "curl"]))
+  @doc "Which of Whittle's parts a model reads for: clock, jobs, curl or calc, or nil."
+  def part(kit), do: Enum.find(Capabilities.of(kit), &(&1 in ["clock", "jobs", "curl", "calc"]))
 
   @doc """
   Scores `kit` on `tests`, a list of `[request, expected]`. `read` is how its
@@ -86,6 +86,7 @@ defmodule Whittle.Reads.Score do
 
   defp rules("clock", request), do: clock(Clock.by_words(clock_command(request), request, &run_fixed/2))
   defp rules("jobs", request), do: jobs(Jobs.plan("remind", request, nil, &run_fixed/2, @now))
+  defp rules("calc", request), do: calc(Calc.plan("calculate", request, nil, nil))
 
   defp rules("curl", request) do
     with kind when kind != nil <- Curl.hint(request),
@@ -110,6 +111,13 @@ defmodule Whittle.Reads.Score do
 
       other ->
         {jobs(other), false}
+    end
+  end
+
+  defp combined("calc", kit, request, read) do
+    case Calc.plan("calculate", request, nil, nil) do
+      {:unsure, _} -> {calc(Calc.planned("calculate", said(read, kit, Calc.reading(request)), request, nil)), true}
+      other -> {calc(other), false}
     end
   end
 
@@ -177,6 +185,16 @@ defmodule Whittle.Reads.Score do
   defp each(%{"seconds" => n}) when rem(3600, n) == 0, do: for(m <- 0..59//div(n, 60), do: %{"Minute" => m})
   defp each(other), do: other
 
+  # A sum as bc would be given it, with its numbers written one way, so (84.50 + 15%) / 3 and
+  # 84.5 * 1.15 / 3 are the same, with nothing run: a score is the same on any machine.
+  # A conversion by what's converted, in units' own names.
+  defp calc({:ok, %{sum: e}}), do: {:sum, Regex.replace(~r/\d*\.?\d+/, e.bc, &Calc.rounded(&1, 40))}
+
+  defp calc({:ok, %{convert: {amount, from, to}}}), do: {:convert, Calc.rounded(amount, 10), unit(from), unit(to)}
+  defp calc(_), do: "none"
+
+  defp unit(word), do: Calc.units()[word |> String.downcase() |> String.split() |> Enum.join(" ")] |> elem(1)
+
   defp curl({:ok, kind, argv, request}) do
     base = %{"do" => kind, "url" => String.trim_trailing(Curl.address(request), "/")}
 
@@ -222,6 +240,17 @@ defmodule Whittle.Reads.Score do
       %{"kind" => "cron", "cron" => c, "text" => t} ->
         {:ok, w, _} = Jobs.at(c, @now)
         {:each, each(w), words(t)}
+    end
+  end
+
+  defp want("calc", text) do
+    case JSON.decode!(text) do
+      %{"sum" => sum} ->
+        {:ok, e} = Calc.expression(sum)
+        calc({:ok, %{sum: e}})
+
+      %{"convert" => n, "from" => from, "to" => to} ->
+        {:convert, Calc.rounded(to_string(n), 10), unit(from), unit(to)}
     end
   end
 

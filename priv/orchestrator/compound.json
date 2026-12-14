@@ -21,6 +21,13 @@
     {"request": "suggest a name for my weather project, and sum up launch day in emoji", "calls": ["namer", "emoji"], "large": true},
     {"request": "rewrite 'utilize synergies to leverage outcomes' in plain words, and tell me the time in Oslo", "calls": ["plain", "timezone"], "large": true},
     {"request": "sort 'the app crashes when I log in' into bug or feature, and suggest how to reproduce it", "calls": ["triage"], "large": true},
-    {"request": "how charged are my airpods, and which of my bluetooth devices should I replace first", "calls": ["bluetooth"], "large": true}
+    {"request": "how charged are my airpods, and which of my bluetooth devices should I replace first", "calls": ["bluetooth"], "large": true},
+    {"request": "how many hours until 9am in Tokyo", "calls": ["timezone", "maths"], "large": false},
+    {"request": "if my battery drains 10% an hour, how many hours do I have left", "calls": ["mac", "maths"], "large": false},
+    {"request": "my battery is at 40%, how long at 10% an hour, and what time is it in Oslo", "calls": ["maths", "timezone"], "large": false},
+    {"request": "split 84.50 between 3 of us with a 15% tip, and is the redis container up", "calls": ["maths", "docker"], "large": false},
+    {"request": "convert 5 miles to km, and how much battery is left", "calls": ["maths", "mac"], "large": false},
+    {"request": "my headphones lose 8% an hour, when will they be flat", "calls": ["bluetooth", "maths"], "large": false},
+    {"request": "what's 15% of 80, and write a short note explaining tipping customs", "calls": ["maths"], "large": true}
   ]
 }

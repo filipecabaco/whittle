@@ -97,8 +97,13 @@ defmodule Whittle.ACP.Tools.Told do
 
   defp about("specialist"),
     do:
-      {"Hands a narrow step to one of Whittle's specialists, small models on this Mac: a time in another place, a date, picking out of JSON, a command that looks (this Mac's battery or disk, what Docker is running), a name, or hiding secrets in text. model names one; leave it out to have Whittle pick. data is what it's about, such as JSON to pick from, or what another specialist answered. It says who answered, at which size, and whether the answer is verified (a program checked it) or unverified. A command that would change something or go online isn't run unless the person agrees.",
+      {"Hands a narrow step to one of Whittle's specialists, small models on this Mac: a time in another place, a date, a sum or a unit conversion, picking out of JSON, a command that looks (this Mac's battery or disk, what Docker is running), a name, or hiding secrets in text. model names one; leave it out to have Whittle pick. data is what it's about, such as JSON to pick from, or what another specialist answered. It says who answered, at which size, and whether the answer is verified (a program checked it) or unverified. A command that would change something or go online isn't run unless the person agrees.",
        %{request: @string, model: @string, data: @string}, ["request"]}
+
+  defp about("calculate"),
+    do:
+      {"Works out a sum exactly with this Mac's bc, a program, and gives the exact result. Use it for any arithmetic, however simple: a split, a percentage, a difference between two numbers or times, a total, a unit price. expression has numbers, + - * / ^, brackets, % (15% of 80, 80 + 15%, 80 - 20%), sqrt, sin, cos, atan, ln, log, exp and pi.",
+       %{expression: @string}, ["expression"]}
 
   defp about("task"),
     do:
@@ -170,7 +175,15 @@ defmodule Whittle.ACP.Tools.Told do
       "Look before you answer, and make the changes you're asked for. The app runs each tool, and the person approves every change, " <>
       "command, web access and outside tool first. If they say no, don't try another way: carry on without it, or ask them. " <>
       "Paths are full paths, in these folders only: #{Enum.join(t.folders, ", ")}. Hidden folders such as .git, and ~/Library, are off limits.#{run}" <>
-      web(names) <> " " <> today() <> specialists(t) <> memory(t) <> skills
+      web(names) <> " " <> today() <> calculate(t) <> specialists(t) <> memory(t) <> skills
+  end
+
+  # Models get sums wrong, so a program works them out.
+  defp calculate(t) do
+    if "calculate" in t.builtin,
+      do:
+        " Never do arithmetic in your head, even a small sum or a difference between two times: use calculate, and give its result.",
+      else: ""
   end
 
   # Which specialists are here, as MCP lists them, and when to hand them a step.
@@ -182,7 +195,7 @@ defmodule Whittle.ACP.Tools.Told do
           tools -> " Here: " <> Enum.map_join(tools, ", ", &"#{&1.model} (#{&1.example})") <> "."
         end
 
-      "\n\nHand narrow steps to specialist: times, dates, picking from JSON, commands that look, naming, cleaning secrets out of text." <>
+      "\n\nHand narrow steps to specialist: times, dates, sums and unit conversions, picking from JSON, commands that look, naming, cleaning secrets out of text." <>
         here <>
         " Trust an answer that's verified; double-check one that's unverified. Use what a specialist tells you: " <>
         "put its value in your work, or check your own code's result against it. For live values, such as a clock in a page, " <>

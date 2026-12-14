@@ -156,6 +156,21 @@ defmodule Whittle.Asks do
   """
   def judgement?(request), do: to_string(request) =~ @judgement
 
+  @sum ~r/\b(?:how long|how many (?:hours|days|minutes|weeks|months|years|times|more)|how much (?:each|per|left|more|in all|altogether|in total)|each pay|split|per (?:hour|day|person|week|month)|an hour|a day|altogether|in total)\b/iu
+
+  @doc """
+  Whether `request` asks for a number worked out from others, such as how
+  long a battery lasts at 10% an hour, which only a sum answers: what a
+  specialist found, such as the battery's charge, isn't the answer on its
+  own. It needs a number said, and words that ask for one worked out.
+  """
+  def sum?(request) do
+    text = to_string(request)
+    # A time of day, such as 9am, isn't a number to work with.
+    numbers = Regex.replace(~r/\b\d{1,2}(?::\d\d)?\s*(?:am|pm)\b|\b\d{1,2}:\d\d\b/iu, text, " ")
+    numbers =~ ~r/\d/ and text =~ @sum
+  end
+
   # The words that matter.
   defp said(text) do
     words = Regex.scan(~r/[\p{L}\p{N}]+/u, String.downcase(String.replace(to_string(text), ["'", "’"], ""))) |> List.flatten()

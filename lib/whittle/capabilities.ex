@@ -13,7 +13,7 @@ defmodule Whittle.Capabilities do
   How a request finds a model, such as how a time is asked for, is in the model's
   own `route`, so it only applies once that model is added: see `Whittle.Plainly`.
   """
-  alias Whittle.{Clock, Jobs, Kit, Models, Share}
+  alias Whittle.{Calc, Clock, Jobs, Kit, Models, Share}
 
   # Used by a command. What it can be called, and those that only look.
   @commands %{
@@ -28,6 +28,12 @@ defmodule Whittle.Capabilities do
       about: "scheduler, for reminders and looking things up later",
       names: ~w(remind look list cancel),
       looks: ~w(list)
+    },
+    "calc" => %{
+      module: Calc,
+      about: "calculator, for sums, percentages and unit conversions, worked out by the Mac's bc and units",
+      names: ~w(calculate convert),
+      looks: ~w(calculate convert)
     },
     "actions" => %{
       module: Whittle.Actions,
@@ -123,7 +129,7 @@ defmodule Whittle.Capabilities do
 
   @doc "Whether a model's commands are each worked out by a program, so it needs no model to run."
   def settled?(%{"kind" => "cli", "commands" => [_ | _] = commands}),
-    do: Enum.all?(commands, &(&1["curl"] != nil or &1["own"] in ["clock", "jobs"]))
+    do: Enum.all?(commands, &(&1["curl"] != nil or &1["own"] in ["clock", "jobs", "calc"]))
 
   def settled?(_), do: false
 

@@ -141,7 +141,7 @@ defmodule Whittle.Collection do
     end
   end
 
-  # The tests a program can score with no model at all: what the rules alone do, for the clock, jobs and curl,
+  # The tests a program can score with no model at all: what the rules alone do, for the clock, jobs, curl and calc,
   # as `whittle train` scores them before the tiny model reads what they can't. That's said, not passed or
   # failed: the rest is the tiny model's, which isn't here. Each must run. Other tests need a model to run.
   defp tested(_, nil), do: {:ok, nil}

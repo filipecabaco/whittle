@@ -111,7 +111,7 @@ defmodule Whittle.Reads.Train do
   defp trainable(kit, tests) do
     cond do
       Reads.drafted(kit) == nil -> {:error, "#{kit["name"]} doesn't read requests, so there's nothing to train."}
-      Score.part(kit) == nil -> {:error, "Only a model for Whittle's clock, jobs or curl reads requests."}
+      Score.part(kit) == nil -> {:error, "Only a model for Whittle's clock, jobs, curl or calc reads requests."}
       tests == [] -> {:error, "#{kit["name"]} has no tests.json to score it on, so it isn't trained."}
       true -> :ok
     end

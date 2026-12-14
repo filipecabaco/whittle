@@ -22,6 +22,10 @@ defmodule Whittle.Orchestrator.Data do
       one request, joined as people join them ("and", "also", ", ", "plus",
       "then"), some in casual words (`casual/0`), so every specialist a
       request needs is called before it's answered or handed on
+    * chained: a request whose sum needs what another specialist finds
+      first, such as how long the battery lasts at 10% an hour: that
+      specialist is asked, then maths with the sum in the numbers it gave
+      (`chained/0`), so the orchestrator learns never to work a sum out itself
 
   Each specialist is asked in its own words where Whittle knows them: an
   everyday way to ask it is taught as the same ask in its words, and so is
@@ -99,8 +103,33 @@ defmodule Whittle.Orchestrator.Data do
     "schedule" => [
       {"nudge me in an hour to stretch", "remind me to stretch in an hour"},
       {"ping me tomorrow morning about the invoice", "remind me tomorrow at 9am about the invoice"}
+    ],
+    "maths" => [
+      {"split 84.50 three ways", "84.50 / 3"},
+      {"whats a 15 percent tip on 42", "15% of 42"},
+      {"how much is 60 with 20% knocked off", "60 - 20%"},
+      {"is 98.6 f a fever in celsius", "98.6 fahrenheit in celsius"},
+      {"how far is 10k in miles", "10 km to miles"}
     ]
   }
+
+  # Requests whose sum needs what a specialist finds first: what to ask it, and the number to
+  # divide the percentage it gives by, for maths. Each is `{request, model, ask, n}`.
+  @chained for {request, model, ask} <- [
+                 {"how long will my battery last if it drops {n}% an hour", "mac", "how much battery is left"},
+                 {"my battery goes down {n}% every hour, how many hours have i got", "mac", "how much battery is left"},
+                 {"at {n}% an hour, when does my laptop run out of charge", "mac", "how much battery is left"},
+                 {"my airpods lose {n}% an hour, how long will they last", "bluetooth", "how charged are my airpods"},
+                 {"my mouse drops {n}% a day, how many days until it's flat", "bluetooth", "how charged is my mouse"}
+               ],
+               n <- ["5", "8", "10", "12", "15", "20"],
+               do: {String.replace(request, "{n}", n), model, ask, n}
+
+  @doc """
+  The chained requests, each `{request, model, ask, n}`: `ask` is asked of
+  `model`, and the percentage it gives divided by `n` is asked of maths.
+  """
+  def chained, do: @chained
 
   @doc """
   Everyday ways to ask each specialist, by model, each as `{casual, own}`:
@@ -144,8 +173,18 @@ defmodule Whittle.Orchestrator.Data do
           row != nil,
           do: %{row: row, kind: kind, valid: valid?(request), composed: composed}
 
+    {chains, ran} = chains(specialists, held, ran, opts, say)
+
+    chain_rows =
+      for c <- chains,
+          {row, composed} <- [chain(c, ran, specialists)],
+          row != nil,
+          do: %{row: row, kind: :chained, valid: valid?(c.text), composed: composed}
+
+    rows = rows ++ chain_rows
+
     clean!(rows, held)
-    {:ok, %{rows: rows, counts: counts(rows, convos)}}
+    {:ok, %{rows: rows, counts: Map.put(counts(rows, convos), "chained", length(chain_rows))}}
   end
 
   @doc """
@@ -576,6 +615,67 @@ defmodule Whittle.Orchestrator.Data do
   # Ending with the model's last message: when a change stopped it, the tools it called.
   defp ended(messages) do
     messages |> Enum.reverse() |> Enum.drop_while(&(&1["role"] != "assistant")) |> Enum.reverse()
+  end
+
+  ## Chained: a specialist, then maths with what it found
+
+  # Those whose specialists are both offered, with what each is asked: the first as it's
+  # written, and maths the sum, from the percentage the first gave.
+  defp chains(specialists, held, ran, opts, say) do
+    tools = Map.new(specialists, &{&1.model, &1.tool})
+
+    chains =
+      for {text, model, ask, n} <- Keyword.get(opts, :chained, @chained),
+          tools[model] != nil and tools["maths"] != nil,
+          taught?(text, held),
+          do: %{text: text, first: %{text: ask, model: model, tool: tools[model]}, n: n, maths: tools["maths"]}
+
+    if chains == [] do
+      {[], ran}
+    else
+      say.("Asking the specialists that chained requests need first…")
+      firsts = chains |> Enum.map(& &1.first) |> Enum.uniq() |> Enum.reject(&Map.has_key?(ran, {&1.model, &1.text}))
+      ran = Map.merge(ran, run(firsts, opts, say))
+
+      chains =
+        for c <- chains,
+            {:ok, %Result{proposal: nil, text: said}} <- [ran[{c.first.model, c.first.text}]],
+            [_, pct] <- [Regex.run(~r/(\d+(?:\.\d+)?)\s*%/, said)],
+            do: Map.put(c, :second, %{text: "#{pct} / #{c.n}", model: "maths", tool: c.maths})
+
+      seconds = chains |> Enum.map(& &1.second) |> Enum.uniq() |> Enum.reject(&Map.has_key?(ran, {&1.model, &1.text}))
+      {chains, Map.merge(ran, run(seconds, opts, say))}
+    end
+  end
+
+  # Its row: the first specialist called, then maths, then the answer, when both were checked.
+  defp chain(%{text: request, first: first, second: second}, ran, specialists) do
+    results = [ran[{first.model, first.text}], ran[{second.model, second.text}]]
+
+    if not Enum.all?(results, &checked?/1) do
+      {nil, false}
+    else
+      replies = [
+        fn _ -> said([{first.tool, %{"request" => first.text}}]) end,
+        fn _ -> said([{second.tool, %{"request" => second.text}}]) end,
+        fn messages -> final(request, results, :answer, messages) end
+      ]
+
+      outcome =
+        Orchestrator.run(request,
+          specialists: specialists,
+          chat: scripted(replies),
+          answer: fn text, ctx -> ran[{ctx[:model], text}] end,
+          memory: fn _ -> {:error, "memory isn't taught"} end,
+          budget: 3_600_000
+        )
+
+      # Only one that asked maths: put together from the first alone, it'd teach leaving the sum out.
+      # Put together by Whittle once maths answered, it ends at the medium model's calls.
+      if Enum.any?(outcome.steps, &(&1.tool == second.tool)) and outcome.kind == :answer,
+        do: {Tools.row(ended(outcome.messages), outcome.tools), outcome.composed},
+        else: {nil, false}
+    end
   end
 
   ## The rest

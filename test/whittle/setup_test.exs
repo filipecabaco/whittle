@@ -179,15 +179,15 @@ defmodule Whittle.SetupTest do
              Setup.start(run: uv(home()), find: fn _ -> "/x/uv" end, ask: asked([{"starter set", true}]), say: said(self()))
 
     assert_received {:said, "docker: Docker containers and OrbStack on this Mac\n" <> _}
-    assert_received {:said, "Added 17 of the starter set."}
+    assert_received {:said, "Added 18 of the starter set."}
     assert Setup.missing() == []
     assert "docker" in Enum.map(Whittle.Kit.all(), & &1["name"])
-    assert Preflight.shown(Preflight.parts(find: fn _ -> "/x/uv" end)) =~ "Ready    Models: 17 added"
+    assert Preflight.shown(Preflight.parts(find: fn _ -> "/x/uv" end)) =~ "Ready    Models: 18 added"
   end
 
   test "someone upgrading, who had the models Whittle came with, is offered them again" do
     Whittle.TestEnv.models("git")
-    assert Preflight.shown(Preflight.parts(find: fn _ -> "/x/uv" end)) =~ "Ready    Models: 1 added, 17 of the starter set not"
+    assert Preflight.shown(Preflight.parts(find: fn _ -> "/x/uv" end)) =~ "Ready    Models: 1 added, 18 of the starter set not"
     assert {:ok, tries} = Setup.start(run: uv(home()), find: fn _ -> "/x/uv" end, ask: asked([]), say: said(self()))
     assert [q] = Enum.filter(questions(), &(&1 =~ "Add the starter set"))
     assert q =~ "bluetooth, curl, docker"
@@ -219,7 +219,7 @@ defmodule Whittle.SetupTest do
 
     # Enter takes what's left of it.
     assert {:ok, _} = start.(choose.(["\n"]))
-    assert_received {:said, "Added 15 of the starter set."}
+    assert_received {:said, "Added 16 of the starter set."}
     assert Setup.missing() == []
   end
 

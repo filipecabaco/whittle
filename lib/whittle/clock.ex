@@ -413,7 +413,11 @@ defmodule Whittle.Clock do
     now = now(run)
 
     case command do
-      c when c in ["now", "places"] ->
+      "now" ->
+        places = here_last(data.places, run)
+        {:ok, Enum.join([times(places, now, run) | apart(places, now, run)], "\n")}
+
+      "places" ->
         {:ok, times(here_last(data.places, run), now, run)}
 
       "convert" ->
@@ -485,7 +489,7 @@ defmodule Whittle.Clock do
     to = if to == [], do: saved(), else: to
 
     with [_ | _] <- to, {:ok, at} <- moment(from, day(request, from, now, run), {h, m}, run) do
-      {:ok, times([from | to], at, run)}
+      {:ok, Enum.join([times([from | to], at, run) | apart([from | to], at, run)], "\n")}
     else
       [] -> {:error, "Say where, such as: 3pm here in Tokyo."}
       error -> error
@@ -510,6 +514,40 @@ defmodule Whittle.Clock do
     case run.({@date, [{"TZ", zone}]}, ["-j", "-f", "%Y-%m-%d %H:%M:%S", text, "+%s"]) do
       {out, 0} -> {:ok, out |> String.trim() |> String.to_integer()}
       _ -> {:error, "The Mac couldn't work that out."}
+    end
+  end
+
+  # How far each place named is from here, worked out from their offsets at that moment, so
+  # half-hour zones and summer time are right, and whether it's another day there.
+  defp apart(places, at, run) do
+    case here(run) do
+      {_, nil} ->
+        []
+
+      {_, here} ->
+        mine = offset(here, at, run)
+        today = date(here, at, "+%Y-%m-%d", run)
+
+        for {name, zone} <- Enum.uniq_by(places, &elem(&1, 1)), name != "Here", zone != here do
+          minutes = offset(zone, at, run) - mine
+          day = date(zone, at, "+%Y-%m-%d", run)
+
+          gap =
+            cond do
+              minutes > 0 -> "#{name} is #{long(minutes)} ahead of here"
+              minutes < 0 -> "#{name} is #{long(-minutes)} behind here"
+              true -> "#{name} has the same time as here"
+            end
+
+          other =
+            cond do
+              day > today -> ", and it's #{date(zone, at, "+%A", run)} there already"
+              day < today -> ", and it's still #{date(zone, at, "+%A", run)} there"
+              true -> ""
+            end
+
+          "Difference\t#{gap}#{other}"
+        end
     end
   end
 

@@ -249,15 +249,15 @@ defmodule Whittle.Share do
     end
   end
 
-  # Only a model of Whittle's own clock, scheduler or curl has a small model read requests,
+  # Only a model of Whittle's own clock, scheduler, curl or calculator has a small model read requests,
   # as only they check what it read: see `Whittle.Reads`.
   defp reads_wrong(%{"reads" => reads} = m) do
     cond do
       m["kind"] != "cli" ->
         "reads requests, and only a model that runs commands can"
 
-      not Enum.any?(~w(clock jobs curl), &Capabilities.uses?(m, &1)) ->
-        "reads requests, and only Whittle's clock, jobs or curl check what it read"
+      not Enum.any?(~w(clock jobs curl calc), &Capabilities.uses?(m, &1)) ->
+        "reads requests, and only Whittle's clock, jobs, curl or calc check what it read"
 
       true ->
         Whittle.Reads.wrong(reads)

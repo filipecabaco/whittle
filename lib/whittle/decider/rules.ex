@@ -191,7 +191,7 @@ defmodule Whittle.Decider.Rules do
     Each word or phrase:
     - is lowercase letters and digits, with spaces between words, and up to 4 words. An apostrophe or hyphen only inside a word, as in "what's" or "wi-fi".
     - is never a pattern: no . * ? | ( ) \\ or other symbols.
-    - may instead be one of these, which stand for what's found in the request: #{Enum.join(Plainly.placeholders(), ", ")} (a place, a time of day, a web address). No others.
+    - may instead be one of these, which stand for what's found in the request: #{Enum.join(Plainly.placeholders(), ", ")} (a place, a time of day, a web address, a sum or unit conversion). No others.
 
     A rule of only one group has only phrases of two words or more, and no placeholder. Up to #{@most} rules, up to 4 groups to a rule, and up to 24 words or phrases to a group.
 

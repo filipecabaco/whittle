@@ -1,0 +1,202 @@
+{
+  "about": "sums, percentages and unit conversions, worked out exactly",
+  "commands": [
+    {
+      "about": "work out a sum or a percentage, such as 17*23, 15% of 80, or a bill split three ways with a tip",
+      "name": "calculate",
+      "own": "calc"
+    },
+    {
+      "about": "convert an amount from one unit to another, such as miles to km or fahrenheit to celsius",
+      "name": "convert",
+      "own": "calc"
+    }
+  ],
+  "examples": [
+    [
+      "what's 17*23",
+      "calculate"
+    ],
+    [
+      "15% of 80",
+      "calculate"
+    ],
+    [
+      "split 84.50 between 3 people with a 15% tip",
+      "calculate"
+    ],
+    [
+      "how much is 12 times 7",
+      "calculate"
+    ],
+    [
+      "what's 20% off 45",
+      "calculate"
+    ],
+    [
+      "convert 5 miles to km",
+      "convert"
+    ],
+    [
+      "how many cups in a litre",
+      "convert"
+    ],
+    [
+      "100 fahrenheit in celsius",
+      "convert"
+    ],
+    [
+      "what time is it in tokyo",
+      "none"
+    ],
+    [
+      "explain how percentages work",
+      "none"
+    ]
+  ],
+  "kind": "cli",
+  "access": "none",
+  "name": "maths",
+  "names": [
+    "maths",
+    "math",
+    "calculator"
+  ],
+  "reads": {
+    "examples": [
+      [
+        "split a 60 bill between 4 people",
+        "{\"sum\": \"60 / 4\"}"
+      ],
+      [
+        "split 84.50 three ways with a 15% tip",
+        "{\"sum\": \"(84.50 + 15%) / 3\"}"
+      ],
+      [
+        "what's a 18 percent tip on 42",
+        "{\"sum\": \"18% of 42\"}"
+      ],
+      [
+        "shoes are 70 with 25% off, what do i pay",
+        "{\"sum\": \"70 - 25%\"}"
+      ],
+      [
+        "add 23% vat to 150",
+        "{\"sum\": \"150 + 23%\"}"
+      ],
+      [
+        "my battery is at 80% and drops 20% an hour, how many hours left",
+        "{\"sum\": \"80 / 20\"}"
+      ],
+      [
+        "i earn 18.50 an hour, how much for 6 hours",
+        "{\"sum\": \"18.50 * 6\"}"
+      ],
+      [
+        "had 300 and spent 125, what's left",
+        "{\"sum\": \"300 - 125\"}"
+      ],
+      [
+        "half of 90",
+        "{\"sum\": \"90 / 2\"}"
+      ],
+      [
+        "two boxes of 24 pens, how many pens",
+        "{\"sum\": \"2 * 24\"}"
+      ],
+      [
+        "how many km is a 10 mile run",
+        "{\"convert\": 10, \"from\": \"miles\", \"to\": \"km\"}"
+      ],
+      [
+        "is 30 degrees celsius hot in fahrenheit",
+        "{\"convert\": 30, \"from\": \"celsius\", \"to\": \"fahrenheit\"}"
+      ],
+      [
+        "how many people live in paris",
+        "{\"unknown\": true}"
+      ],
+      [
+        "how much does a coffee cost",
+        "{\"unknown\": true}"
+      ],
+      [
+        "add the tip to the bill",
+        "{\"unknown\": true}"
+      ]
+    ],
+    "instructions": "You read a request for a sum or a unit conversion, and reply with one line of JSON and nothing else. Never work anything out yourself: a program does.\nA sum: {\"sum\": \"...\"}, written with only the numbers the request says, + - * / ^ and brackets. A percentage is written with %: 15% of 80 is \"15% of 80\", 80 with 15% added is \"80 + 15%\", and 80 with 15% off is \"80 - 15%\". A number said in words is written in digits: three is 3, half is / 2.\nA conversion: {\"convert\": NUMBER, \"from\": \"unit\", \"to\": \"unit\"}, with the units as the request names them.\nIf it isn't a sum or a conversion, or a number it needs isn't said, reply {\"unknown\": true}.",
+    "on": true
+  },
+  "route": {
+    "about": "a sum, a percentage, splitting a bill, or converting units, worked out exactly by a program",
+    "examples": [
+      "split a 84.50 bill between 3 people with a 15% tip",
+      "whats 17 times 23",
+      "how many km is 5 miles"
+    ],
+    "group": "look-up",
+    "plainly": [
+      [
+        [
+          "what is",
+          "whats",
+          "calculate",
+          "work out",
+          "how much is",
+          "compute",
+          "solve",
+          "evaluate",
+          "figure out",
+          "equals",
+          "equal"
+        ],
+        [
+          "{sum}"
+        ]
+      ],
+      [
+        [
+          "plus",
+          "minus",
+          "times",
+          "x",
+          "divided by",
+          "multiplied by",
+          "percent",
+          "per cent",
+          "of",
+          "off",
+          "squared",
+          "cubed",
+          "square root",
+          "power"
+        ],
+        [
+          "{sum}"
+        ]
+      ],
+      [
+        [
+          "convert",
+          "in",
+          "to",
+          "into",
+          "how many",
+          "as"
+        ],
+        [
+          "{sum}"
+        ]
+      ]
+    ]
+  },
+  "words": [
+    "maths",
+    "math",
+    "calculator",
+    "calculate",
+    "percent",
+    "percentage"
+  ]
+}
