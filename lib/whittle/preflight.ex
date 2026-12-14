@@ -86,7 +86,15 @@ defmodule Whittle.Preflight do
            "whittle orchestrator off, to stop it"},
         else: {"Off. Whittle picks one model for each request. Turn it on with: whittle orchestrator on", nil}
 
-    %{part(:orchestrator, "Orchestrator", taught?, "#{detail}. Its adapter: #{taught}", teach || next) | optional: true}
+    identify =
+      if Whittle.Identify.on?(),
+        do: ". Each part of a request is identified first, and the specialists that only look are asked before it",
+        else: ""
+
+    %{
+      part(:orchestrator, "Orchestrator", taught?, "#{detail}. Its adapter: #{taught}#{identify}", teach || next)
+      | optional: true
+    }
   end
 
   # The model servers loaded now, by any Whittle of yours, and how long each stays unused.

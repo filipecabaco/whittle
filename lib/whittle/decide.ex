@@ -80,6 +80,22 @@ defmodule Whittle.Decide do
   """
   def too_long?(request), do: long?(request, 40) or String.contains?(request, ["@", "\n", "`"])
 
+  @doc """
+  The model a request is plainly for, from words alone, as `pick/2` settles it
+  first: `{name, :rule}` from each model's own `route` (`asks` and `plainly`),
+  `{name, :learned}` from the rules learned here (see `Whittle.Decider.Rules`),
+  or nil. Options: `:learned`, as `pick/2` takes it, and `:exclude`.
+  """
+  def plainly(request, opts \\ []) do
+    request = String.trim(request)
+
+    cond do
+      name = allowed(asked(request), opts) || allowed(own(request), opts) -> {name, :rule}
+      name = allowed(learned(request, opts), opts) -> {name, :learned}
+      true -> nil
+    end
+  end
+
   # Nil for a model that's not to be used.
   defp allowed(name, opts), do: if(name not in List.wrap(opts[:exclude]), do: name)
 

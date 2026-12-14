@@ -172,8 +172,11 @@ defmodule Whittle.CLI do
     whittle orchestrator          whether the medium model looks into what Whittle isn't sure of, asking several
                                   specialists, then answers or hands the large model what they found
     whittle orchestrator on       turn it on (off to stop). It's off at first
-    whittle orchestrator score    compare it with picking one model, on the decider's requests and compound ones
-        --apply                   and turn it on if it does as well on those and better on compound ones
+    whittle orchestrator score    compare it with picking one model, and with finding every specialist part by part
+                                  first, on the decider's requests and compound ones
+        --apply                   and turn on whichever does as well on those and better on compound ones
+    whittle orchestrator identify find the specialists each part of a request needs (rules, Laya, the medium model)
+                                  and ask those that only look before the orchestrator does (on, off)
     whittle orchestrator teach    teach the medium model an adapter for it, from what your specialists say, at most
                                   90 minutes. It's kept only if it then scores as above (--apply turns it on too;
                                   --write makes what it's taught from again; --score scores the last one again)
@@ -818,6 +821,11 @@ defmodule Whittle.CLI do
   defp run(["orchestrator"]), do: {:ok, Orchestrator.said()}
   defp run(["orchestrator", on_off]) when on_off in ["on", "off"], do: Orchestrator.set(on_off == "on")
 
+  defp run(["orchestrator", "identify"]), do: {:ok, Whittle.Identify.said()}
+
+  defp run(["orchestrator", "identify", on_off]) when on_off in ["on", "off"],
+    do: Whittle.Identify.set(on_off == "on")
+
   defp run(["orchestrator", "score" | rest]) do
     case OptionParser.parse(rest, strict: [apply: :boolean]) do
       {opts, [], []} ->
@@ -844,7 +852,7 @@ defmodule Whittle.CLI do
   defp run(["orchestrator" | _]),
     do:
       {:error,
-       "Try: whittle orchestrator, orchestrator on, orchestrator off, orchestrator score [--apply], or orchestrator teach [--apply]"}
+       "Try: whittle orchestrator, orchestrator on, orchestrator off, orchestrator score [--apply], orchestrator identify [on|off], or orchestrator teach [--apply]"}
 
   defp run(["stats", "off"]), do: Stats.set(false)
   defp run(["stats", "on"]), do: Stats.set(true)

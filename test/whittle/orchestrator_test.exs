@@ -700,7 +700,7 @@ defmodule Whittle.OrchestratorTest do
       %{request: "battery and airpods", calls: ["mac", "bluetooth"], large: false}
     ]
 
-    opts = [decide: decide, run: run, routing: routing, compound: compound]
+    opts = [decide: decide, run: run, routing: routing, compound: compound, parts: [], identify: false]
     assert {:ok, said} = Score.run(opts)
     assert said =~ "routing   decider       2 of 2 right"
     assert said =~ "compound  orchestrator  2 of 2 right"

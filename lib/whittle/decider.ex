@@ -104,10 +104,61 @@ defmodule Whittle.Decider do
   @doc "The last teaching: what it scored, and whether it's in use. Nil if there's been none."
   def last, do: with(%{"date" => _} = last <- Models.read_json(last_file(), %{}), do: last, else: (_ -> nil))
 
-  @doc "The server Whittle starts for the Laya in use, as an engine. Nil when Laya isn't in use."
+  @doc """
+  The server Whittle starts for the Laya in use, as an engine: the one that
+  decides, or else the one that votes on each part of a request (see
+  `voter/0`), when that's on. Nil for neither.
+  """
   def engine do
     s = settings()
-    if s["use"] == "laya" and is_integer(s["port"]), do: laya(model_dir(), s["port"])
+
+    cond do
+      s["use"] == "laya" and is_integer(s["port"]) -> laya(model_dir(), s["port"])
+      Whittle.Identify.on?() -> voter()
+      true -> nil
+    end
+  end
+
+  @doc """
+  The taught Laya, as an engine, to vote on each part of a request for
+  `Whittle.Identify`, or nil when there's none or it isn't set up: the one in
+  use, or else the one kept when it scored lower deciding alone. A vote among
+  rules and the medium model is another use of it, which
+  `whittle orchestrator score` scores on its own. It's at the decider's port.
+  """
+  def voter do
+    port = settings()["port"]
+    dir = Enum.find([model_dir(), kept_dir()], &File.exists?(Path.join(&1, "rl_agent_config.json")))
+    if set_up?() and dir != nil and is_integer(port), do: laya(dir, port)
+  end
+
+  @doc """
+  The decider's port, chosen and kept now if it hasn't been, so the Laya that
+  votes (see `voter/0`) has one of its own.
+  """
+  def port! do
+    case settings()["port"] do
+      port when is_integer(port) ->
+        port
+
+      _ ->
+        port = free_port()
+        save(Map.put(settings(), "port", port))
+        port
+    end
+  end
+
+  @doc """
+  What the Laya that votes says `request` is for, as `answer/1` has it, or
+  nil when there's none, or it couldn't say. Offered `offered`.
+  """
+  def vote(request, offered \\ Decide.offered()) do
+    with %{} = engine <- voter(),
+         %{} = a <- answer(ask({:laya, engine}, request, offered)) do
+      a
+    else
+      _ -> nil
+    end
   end
 
   defp laya(dir, port), do: %{"kind" => "laya", "model" => dir, "port" => port}

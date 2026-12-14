@@ -11,7 +11,7 @@ defmodule Whittle.Coordinator do
   hand the request to (an editor's, or the agent asking), a guess like that
   isn't good enough, so those entries go without it.
   """
-  alias Whittle.{Asks, Capabilities, Cleaner, Decide, Kit, Models, Stats}
+  alias Whittle.{Asks, Capabilities, Cleaner, Decide, Identify, Kit, Models, Stats}
   alias Whittle.Coordinator.{Rungs, Trail}
 
   defmodule Decision do
@@ -32,8 +32,13 @@ defmodule Whittle.Coordinator do
     `also` is what else the request asks, that `model` doesn't take, as
     `Whittle.Asks.also/3` finds it: a decision that leaves something isn't
     sure (see `Whittle.Orchestrator.sure?/1`).
+
+    `identified` is every specialist each part of the request needs, as
+    `Whittle.Identify.of/2` found it, when that's on and there's more than
+    one part; nil otherwise. A part for another specialist, or for a larger
+    model, is in `also` too.
     """
-    defstruct model: nil, needs: "large", why: nil, source: :none, also: []
+    defstruct model: nil, needs: "large", why: nil, source: :none, also: [], identified: nil
   end
 
   defmodule Result do
@@ -66,14 +71,19 @@ defmodule Whittle.Coordinator do
       from it, if there is one
     * `:sort`, `:decider`, `:claim` and `:learned`, as `Whittle.Decide.pick/2`
       takes them, and `:words`, in place of `Whittle.Decide.words/1`, for tests
+    * `:identify`: options for `Whittle.Identify.of/2`, to identify whether
+      it's on or not, or false not to
   """
   def decide(request, ctx \\ []) do
     request = String.trim(request)
 
     d =
       case jq(ctx) do
-        nil -> request |> Decide.pick(ctx) |> guessed(request, ctx) |> asks(request, ctx) |> decision()
-        jq -> decision(%{model: jq, why: "It's about JSON, which #{jq} picks from.", source: :rule})
+        nil ->
+          request |> Decide.pick(ctx) |> guessed(request, ctx) |> asks(request, ctx) |> identified(request, ctx) |> decision()
+
+        jq ->
+          decision(%{model: jq, why: "It's about JSON, which #{jq} picks from.", source: :rule})
       end
 
     # What's decided is noted in the request it's for, if one's open (see `Whittle.Stats`).
@@ -92,6 +102,28 @@ defmodule Whittle.Coordinator do
   end
 
   defp asks(d, _, _), do: d
+
+  # Every specialist each part needs, when that's on and there's more than one
+  # part: a part for another specialist, or for a larger model, leaves the
+  # decision unsure, so the orchestrator takes it, and is handed what was found.
+  defp identified(d, request, ctx) do
+    with opts when is_list(opts) <- identify(ctx),
+         true <- Identify.several?(request) do
+      Identify.settle(d, Identify.of(request, opts ++ Keyword.take(ctx, [:learned]) ++ [sort: ctx[:sort]]))
+    else
+      _ -> d
+    end
+  end
+
+  # How to identify: as `ctx[:identify]` says, for tests and scoring, or else
+  # when it's on, with the orchestrator that it's for. Nil when it isn't.
+  defp identify(ctx) do
+    case ctx[:identify] do
+      false -> nil
+      opts when is_list(opts) -> opts
+      _ -> if Identify.on?() and Whittle.Orchestrator.on?(), do: []
+    end
+  end
 
   # What's attached is JSON, and there's a model to pick from it that may be used.
   defp jq(ctx) do
@@ -119,7 +151,7 @@ defmodule Whittle.Coordinator do
 
   defp router?(ctx), do: Keyword.get_lazy(ctx, :router, fn -> ctx[:entry] not in @sure end)
 
-  defp decision(d), do: struct(Decision, Map.merge(Decide.of(d.model), Map.take(d, [:model, :why, :source, :also])))
+  defp decision(d), do: struct(Decision, Map.merge(Decide.of(d.model), Map.take(d, [:model, :why, :source, :also, :identified])))
 
   @doc """
   Answers `request` with a small model, going up a rung only when the one

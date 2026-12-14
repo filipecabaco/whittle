@@ -29,10 +29,16 @@ defmodule Whittle.Orchestrator do
   ran the right one, which the label "asked: ..." shows; a model's own
   unchecked words aren't.
 
+  When `Whittle.Identify` is on, the specialist each part of a request plainly
+  needs is asked first, all at once, and the medium model is shown what they
+  found as if it had asked them, so it only fills the gaps; when that answers
+  every part, Whittle composes the answer without asking the medium model at
+  all. Those steps are marked `first`.
+
   The model, its tools and what it's told are in `Whittle.Orchestrator.Tools`,
   and its server in `Whittle.Orchestrator.Server`.
   """
-  alias Whittle.{Asks, Capabilities, Coordinator, MCP, Models, Stats}
+  alias Whittle.{Asks, Capabilities, Coordinator, Identify, MCP, Models, Stats}
   alias Whittle.Coordinator.{Result, Trail}
   alias Whittle.Orchestrator.{Schema, Server, Tools}
 
@@ -51,6 +57,8 @@ defmodule Whittle.Orchestrator do
     with the medium model, with the `tools` it was offered, as it's trained on.
     `request` is what the person asked. `composed` is true when Whittle
     composed the answer from what specialists said, with no model.
+    `skipped` is each specialist identified for a part that wasn't asked
+    first, as `{model, part, why}` (see `Whittle.Identify.prefetch/3`).
     """
     defstruct kind: :hand,
               request: nil,
@@ -61,7 +69,8 @@ defmodule Whittle.Orchestrator do
               facts: [],
               steps: [],
               messages: [],
-              tools: []
+              tools: [],
+              skipped: []
   end
 
   ## The setting
@@ -176,10 +185,86 @@ defmodule Whittle.Orchestrator do
       failed: %{},
       facts: [],
       steps: [],
+      skipped: [],
       doubt: nil
     }
 
-    turn(s)
+    s = first(s, specialists)
+
+    cond do
+      s.facts == [] ->
+        turn(s)
+
+      # A change isn't run, so it's handed on saying so, as when the medium model asks for one.
+      p = Enum.find(s.facts, &(&1[:kind] == :proposal)) ->
+        hand(s, nil, "#{p.model} would change something or go online, which isn't run here")
+
+      # Once every part is answered, Whittle answers from what was found, and the medium model isn't asked.
+      true ->
+        called(s, [])
+    end
+  end
+
+  # What the specialists each part plainly needs found, asked before the medium
+  # model is (see `Whittle.Identify.prefetch/3`), shown to it as if it had
+  # called them, so it only fills the gaps. Only when something was
+  # identified: given as `:identified`, or found now when that's on.
+  defp first(s, specialists) do
+    case identified(s.request, s.ctx) do
+      %Identify{models: [_ | _]} = id ->
+        {facts, skipped} = Identify.prefetch(id, specialists, s.ctx)
+        s = %{s | skipped: skipped}
+
+        case facts do
+          [] ->
+            s
+
+          facts ->
+            calls =
+              for {f, i} <- Enum.with_index(facts), do: %{id: "first-#{i}", name: f.tool, arguments: %{"request" => f.request}}
+
+            s = %{s | messages: s.messages ++ [Tools.assistant("", calls)]}
+
+            Enum.zip(facts, calls)
+            |> Enum.reduce(s, fn {f, c}, s ->
+              said = Tools.fact(f)
+
+              step = %{
+                tool: f.tool,
+                args: c.arguments,
+                model: f.model,
+                size: f[:size],
+                outcome:
+                  cond do
+                    f.kind == :proposal -> :proposed
+                    f.verified -> :passed
+                    true -> :unverified
+                  end,
+                said: said,
+                ms: f.ms,
+                first: true
+              }
+
+              s |> found(Map.drop(f, [:tool, :ms])) |> step(step) |> answered(c, said)
+            end)
+        end
+
+      _ ->
+        s
+    end
+  end
+
+  defp identified(request, ctx) do
+    case ctx[:identified] do
+      %Identify{} = id ->
+        id
+
+      false ->
+        nil
+
+      _ ->
+        if Identify.on?() and Identify.several?(request), do: Identify.recent(request) || Identify.of(request, sort: ctx[:sort])
+    end
   end
 
   defp turn(s) do
@@ -460,7 +545,7 @@ defmodule Whittle.Orchestrator do
   defp capitalized(text), do: text
 
   defp done(s, outcome),
-    do: %{outcome | request: s.request, facts: s.facts, steps: s.steps, messages: s.messages, tools: s.tools}
+    do: %{outcome | request: s.request, facts: s.facts, steps: s.steps, messages: s.messages, tools: s.tools, skipped: s.skipped}
 
   # Noted on the trail, and shown as it happens.
   defp step(s, step) do
@@ -494,6 +579,7 @@ defmodule Whittle.Orchestrator do
   def title(%{tool: nil, outcome: :composed}), do: "every part was answered, so Whittle put the answers together itself"
   def title(%{tool: nil, said: said}), do: "handed it on: #{said}"
   def title(%{tool: "hand_to_large", outcome: :handed}), do: "handed it to the large model"
+  def title(%{first: true, tool: tool, args: %{"request" => r}} = s), do: ~s(#{tool} "#{short(r)}", asked first: #{outcome(s)})
   def title(%{tool: tool, args: %{"request" => r}} = s), do: ~s(#{tool} "#{short(r)}": #{outcome(s)})
   def title(%{tool: tool, args: %{"query" => q}} = s), do: ~s(#{tool} "#{short(q)}": #{outcome(s)})
   def title(%{tool: tool} = s), do: "#{tool}: #{outcome(s)}"

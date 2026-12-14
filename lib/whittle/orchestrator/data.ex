@@ -306,7 +306,7 @@ defmodule Whittle.Orchestrator.Data do
   @doc """
   What's never taught, as `Whittle.Decider.Generate.normal/1` compares it:
   every request the routing set is scored on (`Score.routing/0`) and every one
-  in `priv/orchestrator/compound.json`, whichever models are added.
+  in `priv/orchestrator/compound.json` and `parts.json`, whichever models are added.
   """
   def held_out do
     routing = for {text, _} <- Score.routing(), do: text
@@ -314,12 +314,9 @@ defmodule Whittle.Orchestrator.Data do
   end
 
   defp compound_requests do
-    [Models.priv(), "orchestrator", "compound.json"]
-    |> Path.join()
-    |> File.read!()
-    |> JSON.decode!()
-    |> Map.fetch!("requests")
-    |> Enum.map(& &1["request"])
+    for file <- ["compound.json", "parts.json"],
+        row <- [Models.priv(), "orchestrator", file] |> Path.join() |> File.read!() |> JSON.decode!() |> Map.fetch!("requests"),
+        do: row["request"]
   end
 
   # Not one the gate scores on, nor one the decider holds out, which may be scored on later.
