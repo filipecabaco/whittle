@@ -23,7 +23,7 @@ defmodule Whittle.TUI.State do
   @page 10
 
   # The keys that start something that changes something, which wait while a job is going.
-  @changes ["a", "d", "x", "t", "n", "f", "u", "o"]
+  @changes ["a", "d", "x", "t", "n", "f", "u", "o", "T"]
 
   # `taught`: a model was taught on Retro, so whether to teach the decider is
   # asked once, after the last group is taught or on leaving Retro, not after each.
@@ -74,7 +74,7 @@ defmodule Whittle.TUI.State do
   def key(%__MODULE__{mode: {:confirm, c}} = s, k) do
     case k do
       y when y in ["y", "Y"] -> start(s, c)
-      n when n in ["n", "N", "Escape", "q"] -> {next(%{s | mode: :list, flash: "Nothing changed."}), []}
+      n when n in ["n", "N", "Escape", "q"] -> {next(%{s | mode: :list, flash: declined(c.effect)}), []}
       k when k in ["ArrowDown", "j"] -> {%{s | mode: {:confirm, Map.update(c, :scroll, 1, &(&1 + 1))}}, []}
       k when k in ["ArrowUp", "k"] -> {%{s | mode: {:confirm, Map.update(c, :scroll, 0, &max(&1 - 1, 0))}}, []}
       "PageDown" -> {%{s | mode: {:confirm, Map.update(c, :scroll, @page, &(&1 + @page))}}, []}
@@ -191,6 +191,8 @@ defmodule Whittle.TUI.State do
       t when t in ["\t", "Tab", "ArrowRight", "l"] -> go(s, next(s.screen, 1))
       t when t in ["ShiftTab", "ArrowLeft", "h"] -> go(s, next(s.screen, -1))
       "r" -> {%{s | flash: "Reading again..."}, reload(s.screen)}
+      # Teaching again is always there, not only when it's out of date, or after a no.
+      "T" -> {%{s | flash: "Checking the Mac..."}, [:retrain_offers]}
       k when k in ["ArrowDown", "j"] -> {move(s, 1), []}
       k when k in ["ArrowUp", "k"] -> {move(s, -1), []}
       "PageDown" -> {move(s, @page), []}
@@ -200,6 +202,11 @@ defmodule Whittle.TUI.State do
       _ -> act(s, k)
     end
   end
+
+  # No to teaching says how to get it back.
+  defp declined(effect) when effect in [:teach_decider, :teach_orchestrator], do: "Nothing changed. T teaches it later."
+  defp declined({:on_battery, effect}), do: declined(effect)
+  defp declined(_), do: "Nothing changed."
 
   # Yes to a question: quit, a job, which shows how far it's got, or anything else, shown at the bottom.
   defp start(s, %{effect: :quit}), do: {s, [:quit]}

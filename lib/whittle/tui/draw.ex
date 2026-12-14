@@ -881,6 +881,7 @@ defmodule Whittle.TUI.Draw do
       {"1 2 3", "Models, Stats, Retro"},
       {"▴▾  j k", "move; PgUp PgDn, g G: a page, the top, the end"},
       {"r", "read again"},
+      {"T", "teach the decider or the orchestrator again"},
       {"q  ctrl+c", "quit"}
     ]) ++
       [[]] ++

@@ -89,6 +89,7 @@ defmodule Whittle.TUI.Effects do
   end
 
   def run(:teach_offers), do: {:offered, offers([])}
+  def run(:retrain_offers), do: {:offered, retrain_offers()}
 
   # The large model's suggestion for a model, as `whittle retro NAME` asks for it. `:tui_suggest` is for tests.
   def run({:suggest, name}) do
@@ -188,6 +189,11 @@ defmodule Whittle.TUI.Effects do
     end
   end
 
+  @teachable [
+    {"decider", "about 5 to 10 minutes", :teach_decider},
+    {"orchestrator", "up to 90 minutes", :teach_orchestrator}
+  ]
+
   @doc "What the details of a model say: what `whittle show` does, and what it can do, as `whittle add` shows it."
   def details(%{"draft" => true} = m), do: CLI.shown(m)
 
@@ -235,10 +241,7 @@ defmodule Whittle.TUI.Effects do
     changed = if opts[:teach] == false, do: [], else: Keyword.get_lazy(opts, :changed, &CLI.changed/0)
 
     teach =
-      [
-        {"decider", "about 5 to 10 minutes", :teach_decider},
-        {"orchestrator", "up to 90 minutes", :teach_orchestrator}
-      ]
+      @teachable
       |> Enum.filter(fn {what, _, _} -> Enum.any?(changed, &(&1 =~ "whittle #{what} teach")) end)
 
     unfit = if teach == [], do: [], else: Keyword.get_lazy(opts, :unfit, &unfit/0)
@@ -294,6 +297,35 @@ defmodule Whittle.TUI.Effects do
        job: true
      }}
   end
+
+  @doc """
+  Teaching the decider or the orchestrator again, whenever it's asked for: what
+  each would take, whether it's out of date, and whether the Mac is fit now.
+  The same options as `offers/3` for tests.
+  """
+  def retrain_offers(opts \\ []) do
+    changed = Keyword.get_lazy(opts, :changed, &CLI.changed/0)
+    unfit = Keyword.get_lazy(opts, :unfit, &unfit/0)
+
+    for {what, takes, effect} <- @teachable do
+      stale? = Enum.any?(changed, &(&1 =~ "whittle #{what} teach"))
+      offer = teach_offer({what, takes, effect}, unfit)
+      if stale?, do: offer, else: again(offer, what)
+    end
+  end
+
+  # Up to date, it's taught again only because they asked: said so.
+  defp again({:confirm, c}, what) do
+    {:confirm,
+     %{
+       c
+       | title: if(c.title =~ "on battery", do: "Teach the #{what} again, on battery?", else: "Teach the #{what} again?"),
+         lines: ["The #{what} is up to date: teaching it again only helps if what it's taught from changed." | tl(c.lines)]
+     }}
+  end
+
+  defp again({:message, m}, what),
+    do: {:message, %{m | title: "The #{what} can't be taught now", lines: tl(m.lines)}}
 
   defp teach_offer({what, takes, effect}, []) do
     {:confirm,

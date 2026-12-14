@@ -963,6 +963,24 @@ defmodule Whittle.TUITest do
     @out_of_date ["The decider is out of date: whittle decider teach"]
     @unplugged %{name: "Plugged in", ok: false, detail: "Running on battery", next: "Plug the Mac in"}
 
+    test "T offers teaching again whenever it's asked, up to date or not, plugged in or not" do
+      assert {%{flash: "Checking the Mac..."}, [:retrain_offers]} = State.key(%State{}, "T")
+      asked = %State{mode: {:confirm, %{effect: :teach_orchestrator, title: "", lines: [], yes: "", doing: ""}}}
+      assert {%{flash: "Nothing changed. T teaches it later."}, []} = State.key(asked, "n")
+
+      assert [{:confirm, d}, {:confirm, o}] = Effects.retrain_offers(changed: @out_of_date, unfit: [])
+      assert d.title == "Teach the decider now?" and d.effect == :teach_decider
+      assert o.title == "Teach the orchestrator again?" and o.effect == :teach_orchestrator
+      assert hd(o.lines) =~ "up to date"
+
+      assert [{:confirm, d}, {:confirm, _}] = Effects.retrain_offers(changed: [], unfit: [@unplugged])
+      assert d.title == "Teach the decider again, on battery?" and d.effect == {:on_battery, :teach_decider}
+
+      low = %{name: "Battery above 50%", ok: false, detail: "20% charged", next: "Charge it to 50%"}
+      assert [{:message, m}, {:message, _}] = Effects.retrain_offers(changed: [], unfit: [low])
+      assert m.title == "The decider can't be taught now" and Enum.join(m.lines, "\n") =~ "20% charged"
+    end
+
     test "what a lab needs is offered with the command that installs it, and the decider with whether the Mac is fit" do
       installer = fn "elixir" -> %{shown: "mise use -g elixir@latest", takes: "a minute or so"} end
 
