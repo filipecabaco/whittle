@@ -1,0 +1,70 @@
+# What only a Mac can do, apart from CI so a queue for one holds nothing back:
+# the tests tagged :macos (the sandbox, the terminal, what reads the Mac), on
+# every push and pull request, and, once CI on main has finished, a check that
+# the binary it released runs. A newer push cancels an older one's tests.
+name: macOS
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    if: github.event_name != 'workflow_run'
+    runs-on: macos-15
+    steps:
+      # node24, checked for v7.0.1 on 2026-12-11.
+      - uses: actions/checkout@v7
+
+      # node24, checked for v5.6.0 on 2026-12-11. Only Erlang and Elixir: Ampoule is for releases.
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: erlang elixir
+
+      - name: Get what it depends on
+        run: |
+          mix local.hex --force
+          mix local.rebar --force
+          mix deps.get
+
+      - name: Test
+        run: mix test --only macos
+        env:
+          MIX_ENV: test
+
+  # The binary CI released for that commit: its SHA-256 matches, and it runs.
+  check-release:
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'
+    runs-on: macos-15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Download it
+        run: |
+          # CI releases 0.1.N, N its run number.
+          tag="v0.1.${{ github.event.workflow_run.run_number }}"
+          echo "Checking $tag"
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" -D release
+
+      - name: Its SHA-256
+        working-directory: release
+        run: shasum -a 256 -c whittle-aarch64-darwin.sha256
+
+      - name: It runs
+        working-directory: release
+        run: |
+          chmod +x whittle-aarch64-darwin
+          ./whittle-aarch64-darwin version
+          ./whittle-aarch64-darwin help | head -5
