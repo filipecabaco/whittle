@@ -243,6 +243,18 @@ defmodule Whittle.CLI do
     end
   end
 
+  @doc """
+  Runs a command as `main/1` does, for an app that runs Whittle in its own VM
+  (the iPhone's): what it prints goes to the caller's group leader, and it
+  returns `:ok`, `{:ok, message}` or `{:error, why}` instead of halting.
+  """
+  def call(argv) do
+    unless List.first(argv) in @answering, do: Stats.quiet()
+    result = run(argv)
+    Stats.flush(2_000)
+    result
+  end
+
   defp fail(why) do
     IO.puts(:stderr, why)
     Stats.flush(2_000)

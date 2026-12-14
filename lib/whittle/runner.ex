@@ -50,6 +50,11 @@ defmodule Whittle.Runner do
 
   @doc "Which model something's for, by asking a small one. Nil if that can't be done."
   def sort(request) do
+    # An iPhone has no worker to keep: its models are the app's servers (see `Whittle.Worker`).
+    if Whittle.Device.phone?(), do: Worker.with(&Decide.sort(&1, request)), else: kept_sort(request)
+  end
+
+  defp kept_sort(request) do
     started()
 
     # From a job it's running, it would only wait on itself.
@@ -115,6 +120,9 @@ defmodule Whittle.Runner do
   defp input(request, nil), do: "Request: #{request}"
   defp input(request, data), do: "#{data}\n\nRequest: #{request}"
 
+  defp about(request, data) when data in [nil, ""], do: request
+  defp about(request, data), do: "#{request}\n\n#{data}"
+
   # Failing to note it shouldn't hide the answer.
   defp missed(request) do
     Whittle.Stats.saw(:missed, why: "No small model is right for this.")
@@ -136,9 +144,11 @@ defmodule Whittle.Runner do
     do: {:error, "It's a chain of models. Run it with: whittle run \"#{request}\""}
 
   defp answer(_, %{"kind" => "tool"} = model, _, _), do: {:error, "Use #{model["name"]} with: #{model["use"]}"}
-  defp answer(port, %{"kind" => "text"} = model, request, _), do: Talk.say(port, model, request)
+  # What it's about, such as a page a chain's step before fetched, comes after what's asked,
+  # as it would if typed after the colon, so its checks hold the answer to it.
+  defp answer(port, %{"kind" => "text"} = model, request, data), do: Talk.say(port, model, about(request, data))
 
-  defp answer(port, %{"kind" => "writer"} = model, request, _), do: Writer.say(port, model, request)
+  defp answer(port, %{"kind" => "writer"} = model, request, data), do: Writer.say(port, model, about(request, data))
 
   defp answer(port, %{"kind" => "command"} = model, request, data) do
     fields = %{

@@ -49,7 +49,7 @@ defmodule Whittle.Kit do
       filled_in(
         %{
           kit: kit,
-          command: command,
+          command: together(kit, command, request),
           request: request,
           target: opts[:target],
           count: opts[:count],
@@ -61,6 +61,26 @@ defmodule Whittle.Kit do
       )
     end
   end
+
+  # "battery and storage": a model picks one command, but when the request names
+  # more of what this model reads, joined by "and" or a comma, they're read together.
+  defp together(kit, %{"read" => names} = command, request) when is_list(names) do
+    if request =~ ~r/\band\b|[,+&]/i do
+      said = Readings.mentioned(request)
+
+      more =
+        for %{"read" => reads} when is_list(reads) <- kit["commands"] || [],
+            Enum.any?(reads, &(&1 in said)),
+            name <- reads,
+            do: name
+
+      Map.put(command, "read", Enum.uniq(names ++ more))
+    else
+      command
+    end
+  end
+
+  defp together(_, command, _), do: command
 
   # These want something written or explained, not done.
   @wants_text ~r/\b(commands?|scripts?|one-liner|regex|write|explain|how (do|can|would|should) (i|you|we))\b/i
@@ -287,7 +307,13 @@ defmodule Whittle.Kit do
 
   # For a model that changes nothing, these are only ever a misunderstanding.
   @changing ~r/\A\W*(?:please\s+)?(?:(?:can|could) you\s+)?(create|make|add|new|close|assign|mark|move|set|comment|reply|post|rename|edit|update|start|stop|cancel|archive|file|raise|reopen|finish|complete)\b/i
-  defp changing?(kit, request), do: request =~ @changing and Enum.all?(kit["commands"], &(&1["send"] != nil and !&1["change"]))
+  # A model that only reads can't do what's asked of something: it says so, rather than show a reading.
+  @doing ~r/\A\W*(?:please\s+)?(?:(?:can|could|would) you\s+)?(turn|switch|lock|unlock|set|open|close|play|pause|resume|skip|next|previous|delete|remove|send|call|text|message|start|stop|take|log|add|create|make|enable|disable|mute|unmute|dim|brighten|change)\b/i
+
+  defp changing?(kit, request) do
+    (request =~ @changing and Enum.all?(kit["commands"], &(&1["send"] != nil and !&1["change"]))) or
+      (request =~ @doing and Enum.all?(kit["commands"], &(&1["read"] != nil)))
+  end
 
   # One picked earlier, and now agreed to, or else the model's choice.
   defp command(kit, request, opts) do
@@ -297,7 +323,7 @@ defmodule Whittle.Kit do
 
     {name, read} =
       case opts[:command] || if(changing?(kit, request), do: "none") || hint(kit, request) do
-        nil -> guess(kit, request, opts)
+        nil -> guess(kit, request, opts) |> or_named(kit, request)
         name -> {name, nil}
       end
 
@@ -310,6 +336,26 @@ defmodule Whittle.Kit do
 
       command ->
         {:ok, command, read}
+    end
+  end
+
+  # When the model picks no command, as it may for "battery and storage", which is two, what
+  # the request names that one of this model's commands reads settles it. `together/3` adds the rest.
+  defp or_named({name, read}, kit, request) do
+    # Only for no pick at all: a pick the checks removed stays refused.
+    if name in [nil, "none"],
+      do: {named_reading(kit, request) || name, read},
+      else: {name, read}
+  end
+
+  defp named_reading(kit, request) do
+    said = Readings.mentioned(request)
+
+    if said != [] do
+      Enum.find_value(kit["commands"] || [], fn
+        %{"name" => name, "read" => reads} when is_list(reads) -> if Enum.any?(reads, &(&1 in said)), do: name
+        _ -> nil
+      end)
     end
   end
 
@@ -817,18 +863,28 @@ defmodule Whittle.Kit do
 
   defp quoted(word), do: if(word =~ ~r/\A[\w@%+=:,.\/-]+\z/, do: word, else: "'" <> String.replace(word, "'", "'\\''") <> "'")
 
+  # Where there are no programs to start, such as an iPhone, the app answers for the ones it
+  # can (`config :whittle, :programs`, a function of program and args giving {out, status},
+  # or nil for one it can't). Elsewhere it's never set.
+  defp run(program, args) do
+    case Application.get_env(:whittle, :programs) do
+      nil -> start(program, args)
+      programs -> programs.(program, args) || start(program, args)
+    end
+  end
+
   # With something only that program should know.
-  defp run({program, env}, args) do
+  defp start({program, env}, args) do
     System.cmd(program, args, stderr_to_stdout: true, env: env)
   rescue
     _ -> {"#{Path.basename(program)} isn't installed.", 1}
   end
 
   # Git, whatever the repository's own settings say. Repos runs it through here too.
-  defp run(@git, args), do: run({@git, Share.git_env()}, Share.git(args))
+  defp start(@git, args), do: start({@git, Share.git_env()}, Share.git(args))
 
   # Supabase's tool leaves a folder wherever it's run, so that's somewhere of Whittle's own.
-  defp run("supabase" = program, args) do
+  defp start("supabase" = program, args) do
     dir = Path.join(Models.home(), "tmp")
     File.mkdir_p!(dir)
     System.cmd(program, args, stderr_to_stdout: true, cd: dir)
@@ -836,7 +892,7 @@ defmodule Whittle.Kit do
     _ -> {"supabase isn't installed.", 1}
   end
 
-  defp run(program, args) do
+  defp start(program, args) do
     System.cmd(program, args, stderr_to_stdout: true)
   rescue
     _ -> {"#{Path.basename(program)} isn't installed.", 1}

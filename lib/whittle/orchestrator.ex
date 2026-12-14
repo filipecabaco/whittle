@@ -268,8 +268,9 @@ defmodule Whittle.Orchestrator do
   end
 
   defp turn(s) do
-    left = (s.ctx[:budget] || @budget) - (now() - s.started)
-    chat = s.ctx[:chat] || (&Server.chat/3)
+    # An app may give its own model and time (the iPhone's, which has no mlx_lm server).
+    left = (s.ctx[:budget] || Application.get_env(:whittle, :orchestrator_budget, @budget)) - (now() - s.started)
+    chat = s.ctx[:chat] || Application.get_env(:whittle, :orchestrator_chat) || (&Server.chat/3)
     at = now()
 
     if left <= 0 do

@@ -35,7 +35,7 @@ Each has one of these:
   - `["supabase", "--agent", "no", …]`
   - `["curl", "https://…"]`, and nothing more. Add `"send": {"query": "query{…}"}` for GraphQL.
 - `search`: GitHub, with a kind from the list below.
-- `read`: facts about this Mac, with names from the list below. A model for an iPhone (see `"devices"`) reads the phone instead, with these names: battery, disk, memory, uptime, network, thermal, screen, volume, bluetooth, steps, walked, floors, calendar, reminders.
+- `read`: facts about this Mac, with names from the list below. A model for an iPhone (see `"devices"`) reads the phone instead, with these names: battery, disk, memory, uptime, network, thermal, screen, volume, bluetooth, steps, walked, floors, calendar, reminders, sleep, heart, energy, exercise, workouts, photos, taken, screenshots, activity, pressure, lights, indoors, locks, accessories, playing, library, birthdays, focus. Most need the person to allow something on the phone first: Whittle.Readings.Phone.needs/1 says what.
 - `own`: a part of Whittle that works the request out itself: `clock` (now, convert, difference, meet, places, save, forget), `jobs` (remind, look, list, cancel), `actions`, this Mac's controls (volume, louder, quieter, mute, unmute, awake, sleep, screen), or `calc`, sums and unit conversions worked out exactly by the Mac's bc and units (calculate, convert). The command's `name` must be one of those, and it has nothing else, such as `run`.
 - `curl`: Whittle's own curl, for an address in the request: `get`, `up`, `headers`, `redirects`, `certificate`, `send` or `save`.
 

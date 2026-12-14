@@ -128,6 +128,13 @@ defmodule Whittle.KitTest do
     assert taken == []
   end
 
+  test "two readings named together are read together" do
+    assert {:ok, %{command: %{"read" => ["battery", "disk"]}}} = plan("mac", "none", "battery and disk", [])
+    assert {:ok, %{command: %{"read" => ["battery", "disk"]}}} = plan("mac", "battery", "battery and disk", [])
+    assert {:ok, %{command: %{"read" => ["battery"]}}} = plan("mac", "battery", "how much battery is left", [])
+    assert {:error, _} = plan("mac", "screen", "battery and disk", [])
+  end
+
   test "a question changes nothing" do
     for {model, command, request} <- [
           {"mac", "volume", "how loud is my volume"},

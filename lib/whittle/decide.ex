@@ -160,7 +160,7 @@ defmodule Whittle.Decide do
     fields = %{
       model: Models.base(%{"size" => "medium"}),
       instructions:
-        "Someone's said something to a coding assistant. Say which helper it's for, by name. Each helper only looks things up, or says a few words. People type fast, so read past typos. If it isn't plainly for one, say none.\n" <>
+        "Someone's said something to #{if Whittle.Device.phone?(), do: "the assistant on their phone", else: "a coding assistant"}. Say which helper it's for, by name. Each helper only looks things up, or says a few words. People type fast, so read past typos. If it isn't plainly for one, say none.\n" <>
           Enum.map_join(offered, "\n", fn {name, about, _} -> "#{name}: #{about}" end),
       examples: examples,
       most: 12

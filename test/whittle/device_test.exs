@@ -24,6 +24,15 @@ defmodule Whittle.DeviceTest do
     def reading("calendar"), do: {:ok, %{"events" => 3, "next_in_minutes" => 95}}
     def reading("network"), do: {:ok, %{"kind" => "wifi", "metered" => false}}
     def reading("memory"), do: raise("the app broke")
+    def reading("sleep"), do: {:ok, %{"minutes" => 432}}
+    def reading("heart"), do: {:ok, %{"bpm" => 58}}
+    def reading("photos"), do: {:ok, %{"photos" => 1240, "videos" => 31, "favourites" => 12, "limited" => true}}
+    def reading("lights"), do: {:ok, %{"on" => 2, "total" => 5}}
+    def reading("locks"), do: {:ok, %{"locked" => 1, "total" => 2}}
+    def reading("indoors"), do: {:ok, %{"degrees" => [21.5, 19.0]}}
+    def reading("playing"), do: {:ok, %{"playing" => true, "title" => "Song", "artist" => "Band"}}
+    def reading("focus"), do: {:ok, %{"focused" => true}}
+    def reading("activity"), do: {:ok, %{"now" => "flying"}}
     def reading(_), do: {:error, :not_allowed}
   end
 
@@ -80,6 +89,13 @@ defmodule Whittle.DeviceTest do
     refute "iphone" in Enum.map(Models.all(), & &1["name"])
   end
 
+  test "a model that only reads turns down what would change something, rather than show a reading" do
+    kit = phone_model()
+    assert Whittle.Kit.picked(kit, "Turn off low power mode", fn _, _ -> "battery" end) == "none"
+    assert Whittle.Kit.picked(kit, "please lock the door", fn _, _ -> "battery" end) == "none"
+    assert Whittle.Kit.picked(kit, "is low power mode on", fn _, _ -> "battery" end) == "battery"
+  end
+
   test "each device reads its own list" do
     assert Index.url() =~ "/index.json"
     Application.put_env(:whittle, :device, "iphone")
@@ -99,13 +115,24 @@ defmodule Whittle.DeviceTest do
     assert "steps" in Readings.names() and "swap" not in Readings.names()
     assert Readings.mentioned("how many steps have I walked") == ["steps"]
 
-    assert {:numbers, %{title: "Battery", value: "30%, charging", fraction: 0.3}} = Readings.read("battery")
+    assert {:numbers, %{title: "Battery", value: "30%, charging, Low Power Mode off", fraction: 0.3}} = Readings.read("battery")
     assert {:numbers, %{title: "Steps today", value: "6,370"}} = Readings.read("steps")
-    assert {:numbers, %{title: "Storage", value: "88.0 GB free of 255.0 GB"}} = Readings.read("disk")
+    assert {:numbers, %{title: "Storage", value: "88 GB free, of 255 GB"}} = Readings.read("disk")
     assert {:numbers, %{value: "3, the next in 1 h 35 min"}} = Readings.read("calendar")
-    assert {:status, "Network", "Wi-Fi"} = Readings.read("network")
+    assert {:numbers, %{title: "Network", value: "Wi-Fi, not metered"}} = Readings.read("network")
+
+    assert {:numbers, %{value: "7 h 12 min"}} = Readings.read("sleep")
+    assert {:numbers, %{value: "58 bpm"}} = Readings.read("heart")
+    assert {:numbers, %{value: "1,240, 31 videos, 12 favourites, of those you shared with the app"}} = Readings.read("photos")
+    assert {:numbers, %{value: "2 of 5"}} = Readings.read("lights")
+    assert {:numbers, %{title: "Locks", value: "1 of 2 unlocked"}} = Readings.read("locks")
+    assert {:numbers, %{value: "21.5 °C, 19.0 °C"}} = Readings.read("indoors")
+    assert {:numbers, %{title: "Playing", value: "Song, by Band"}} = Readings.read("playing")
+    assert {:numbers, %{title: "Focus", value: "on"}} = Readings.read("focus")
+    assert Whittle.Readings.Phone.needs("lights") == "home" and Whittle.Readings.Phone.needs("battery") == nil
 
     # What the app can't or won't read is unknown, never guessed, and never crashes Whittle.
+    assert {:numbers, %{title: "Doing now", value: "–"}} = Readings.read("activity")
     assert {:numbers, %{title: "Memory", value: "–"}} = Readings.read("memory")
     assert {:numbers, %{title: "Reminders open", value: "–"}} = Readings.read("reminders")
     assert {:numbers, %{value: "–"}} = Readings.read("swap")
