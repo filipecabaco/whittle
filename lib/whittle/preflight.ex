@@ -235,6 +235,25 @@ defmodule Whittle.Preflight do
     ErlangError -> ""
   end
 
+  @doc """
+  Whether training may run on battery, for this run: `--on-battery`, or yes to
+  the TUI's question. It still needs the charge `checks/0` asks, and stops
+  below 30%, as plugged in.
+  """
+  def on_battery?, do: Application.get_env(:whittle, :on_battery, false)
+
+  def on_battery(on?), do: Application.put_env(:whittle, :on_battery, on?)
+
+  @doc "Whether all that keeps heavy work from starting is that the Mac is unplugged."
+  def only_unplugged?(failed), do: failed != [] and Enum.all?(failed, &(&1.name == "Plugged in"))
+
+  @doc "What to say when heavy work doesn't start: what's wrong, and how to go on battery when that's all."
+  def not_started(failed) do
+    "Not started. " <>
+      Enum.map_join(failed, " ", &"#{&1.name}: #{String.downcase(&1.detail)}.") <>
+      if(only_unplugged?(failed), do: " To do it on battery anyway, add --on-battery.", else: "")
+  end
+
   def checks do
     batt = said("pmset", ["-g", "batt"])
     mem = said("memory_pressure", ["-Q"])
@@ -245,7 +264,16 @@ defmodule Whittle.Preflight do
     memory = percent(~r/free percentage: (\d+)%/, mem)
 
     [
-      check("Plugged in", plugged, if(plugged, do: "On mains power", else: "Running on battery"), "Plug the Mac in"),
+      check(
+        "Plugged in",
+        plugged or on_battery?(),
+        cond do
+          plugged -> "On mains power"
+          on_battery?() -> "Running on battery, which you allowed for this"
+          true -> "Running on battery"
+        end,
+        "Plug the Mac in, or add --on-battery"
+      ),
       # No battery reading means a desktop Mac, which is fine.
       check(
         "Battery above #{@min_battery}%",
@@ -274,7 +302,7 @@ defmodule Whittle.Preflight do
     swapped = percent(~r/used = (\d+)/, swap)
 
     cond do
-      not (batt =~ "AC Power") -> "the Mac is unplugged"
+      not (batt =~ "AC Power") and not on_battery?() -> "the Mac is unplugged"
       battery != nil and battery < 30 -> "the battery is at #{battery}%"
       memory == nil or memory < 6 -> "memory is nearly full"
       swapped != nil and swapped > 4000 -> "the Mac is swapping heavily"

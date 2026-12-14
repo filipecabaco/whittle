@@ -92,6 +92,8 @@ defmodule Whittle.CLI do
     whittle setup decider         set up Laya, which says which small model a request is for (about 1.4 GB)
     whittle setup NAME            install what a model's lab uses, from its lockfile
     whittle check                 what's set up, what to run next, and is the Mac ready for heavy work?
+      --on-battery                on any command that teaches or scores: go ahead unplugged (it still
+                                  needs the charge, and stops below 30%)
     whittle add NAME              add a shared model (or a FILE, a FOLDER/, or a GitHub repository of them), with the
                                   adapter shared with it, if any, so its reader works from the first request
     whittle remove NAME           remove one you added
@@ -223,6 +225,8 @@ defmodule Whittle.CLI do
   """
 
   def main(argv) do
+    {argv, battery} = {argv -- ["--on-battery"], "--on-battery" in argv}
+    Whittle.Preflight.on_battery(battery)
     Logger.configure(level: :warning)
     Whittle.Interrupt.install()
     for app <- [:req, :bandit], do: {:ok, _} = Application.ensure_all_started(app)
@@ -1816,7 +1820,7 @@ defmodule Whittle.CLI do
   defp ready do
     case Enum.reject(Preflight.checks(), & &1.ok) do
       [] -> :ok
-      failed -> {:error, "Not started. " <> Enum.map_join(failed, " ", &"#{&1.name}: #{String.downcase(&1.detail)}.")}
+      failed -> {:error, Preflight.not_started(failed)}
     end
   end
 

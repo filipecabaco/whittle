@@ -981,8 +981,14 @@ defmodule Whittle.TUITest do
       assert Enum.join(teach.lines, "\n") =~ "about 5 to 10 minutes" and
                Enum.join(teach.lines, "\n") =~ "The Mac is fit for it now"
 
-      # Unfit, it's only said why it can't start, with nothing to say yes to.
-      assert [{:message, m}] = Effects.offers([], [], changed: @out_of_date, unfit: [@unplugged])
+      # Unplugged alone, it's theirs to say whether to go on battery.
+      assert [{:confirm, b}] = Effects.offers([], [], changed: @out_of_date, unfit: [@unplugged])
+      assert b.title == "Teach the decider on battery?" and b.effect == {:on_battery, :teach_decider} and b.job
+      assert Enum.join(b.lines, "\n") =~ "stops below 30%"
+
+      # Unfit otherwise, it's only said why it can't start, with nothing to say yes to.
+      low = %{name: "Battery above 50%", ok: false, detail: "20% charged", next: "Charge it to 50%"}
+      assert [{:message, m}] = Effects.offers([], [], changed: @out_of_date, unfit: [@unplugged, low])
       assert Enum.join(m.lines, "\n") =~ "Plugged in: Running on battery. Plug the Mac in."
 
       # With neither mise nor Homebrew, what was said, with its link, is all.

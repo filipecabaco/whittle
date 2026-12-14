@@ -159,6 +159,16 @@ defmodule Whittle.TUI.Effects do
   end
 
   # Teaching trains on this Mac, so it's only started if the Mac is fit for it now, whatever was said before.
+  def run({:on_battery, effect}) do
+    Preflight.on_battery(true)
+
+    try do
+      run(effect)
+    after
+      Preflight.on_battery(false)
+    end
+  end
+
   def run(:teach_decider) do
     teach = Application.get_env(:whittle, :tui_teach_decider, &Decider.teach/1)
     {:done, "Teaching the decider", if_fit(fn -> teach.(say: &Progress.line/1) end), [:installed]}
@@ -303,7 +313,30 @@ defmodule Whittle.TUI.Effects do
      }}
   end
 
-  defp teach_offer({what, takes, _}, unfit) do
+  defp teach_offer({what, takes, effect}, unfit) when is_list(unfit) and unfit != [] do
+    if Preflight.only_unplugged?(unfit), do: battery_offer(what, takes, effect), else: unfit_offer(what, takes, unfit)
+  end
+
+  # Unplugged is all that's in the way: it's theirs to say.
+  defp battery_offer(what, takes, effect) do
+    {:confirm,
+     %{
+       title: "Teach the #{what} on battery?",
+       lines: [
+         "The #{what} is out of date: what it chooses between has changed since it was taught.",
+         "",
+         "The Mac is unplugged. Teaching it trains a model on this Mac, for #{takes}, which drains the battery and runs slower than plugged in.",
+         "It still needs enough charge to start, and stops below 30%. What it learns is only used if it scores at least as well.",
+         "Or later, plugged in, or in a terminal: whittle #{what} teach --on-battery"
+       ],
+       yes: "teach on battery",
+       effect: {:on_battery, effect},
+       doing: "Teaching the #{what}",
+       job: true
+     }}
+  end
+
+  defp unfit_offer(what, takes, unfit) do
     {:message,
      %{
        title: "The #{what} is out of date",

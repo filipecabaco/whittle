@@ -506,7 +506,7 @@ defmodule Whittle.Decider do
   defp ready do
     case Enum.reject(Preflight.checks(), & &1.ok) do
       [] -> :ok
-      failed -> {:error, "Not started. " <> Enum.map_join(failed, " ", &"#{&1.name}: #{String.downcase(&1.detail)}.")}
+      failed -> {:error, Preflight.not_started(failed)}
     end
   end
 
