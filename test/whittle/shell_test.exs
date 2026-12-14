@@ -10,12 +10,14 @@ defmodule Whittle.ShellTest do
 
   defp find(text), do: Enum.find(Shell.tests(), &(&1.request =~ text))
 
+  @tag :macos
   test "there are 100 tests, and each one's own answer passes" do
     tests = Shell.tests()
     assert Enum.frequencies_by(tests, & &1.kind) == %{"jq" => 60, "curl" => 25, "both" => 15}
     assert for(t <- tests, Shell.mark(t, t.answer) != :pass, do: t.id) == []
   end
 
+  @tag :macos
   test "a different command with the same result passes" do
     assert Shell.mark(find("How many issues are there"), "jq '[.[]] | length' issues.json") == :pass
     assert Shell.mark(find("sorted by created_at"), "jq -c 'sort_by(.created_at)' issues.json") == :pass
@@ -28,6 +30,7 @@ defmodule Whittle.ShellTest do
     assert Shell.mark(find("Post an empty body"), "curl -s -X POST -d '' http://localhost:4747/users/3/activate") == :pass
   end
 
+  @tag :macos
   test "wrong results fail" do
     assert {:fail, _} = Shell.mark(find("How many issues are there"), "jq '.[0]' issues.json")
 
@@ -60,6 +63,7 @@ defmodule Whittle.ShellTest do
              {:ok, [["curl", "-s", "http://x/?a=1"], ["jq", ~S(.a | "b")]]}
   end
 
+  @tag :macos
   test "the sandbox blocks the internet, private files and writing elsewhere" do
     outside = "/private/tmp/whittle-should-not-exist"
     File.rm(outside)

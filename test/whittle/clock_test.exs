@@ -34,6 +34,7 @@ defmodule Whittle.ClockTest do
         do: assert({request, request |> Clock.places() |> Enum.map(&elem(&1, 0))} == {request, names})
   end
 
+  @tag :macos
   test "tells the time" do
     assert {"now", [{"San Francisco", "04:00, Fri 11 Dec"}, {"Here", "12:00, Fri 11 Dec"}]} =
              ask("what time is it in san francisco")
@@ -44,6 +45,7 @@ defmodule Whittle.ClockTest do
     assert {:ok, "Here\t12:00, Fri 11 Dec"} = Clock.go("now", data, &run/2)
   end
 
+  @tag :macos
   test "converts a time" do
     for {request, want} <- [
           {"3pm in tokyo", [{"Tokyo", "15:00, Fri 11 Dec"}, {"Here", "06:00, Fri 11 Dec"}]},
@@ -74,6 +76,7 @@ defmodule Whittle.ClockTest do
     refute_received {:read, _}
   end
 
+  @tag :macos
   test "tells places apart" do
     assert {"difference", [{"Tokyo", "9 hours ahead of here"}]} = ask("how far ahead is tokyo")
     assert {"difference", [{"India", "5 hours 30 minutes ahead of here"}]} = ask("time difference with india")
@@ -81,6 +84,7 @@ defmodule Whittle.ClockTest do
     assert {"difference", [{"London", "The same time as here"}]} = ask("time difference with london")
   end
 
+  @tag :macos
   test "finds a time to meet" do
     assert {"meet", [{"New York", "9:00 to 13:00"}, {"Here", "14:00 to 18:00"}]} = ask("when can I meet someone in new york")
 

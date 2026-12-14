@@ -184,6 +184,7 @@ defmodule Whittle.WidgetsTest do
           do: assert(clean(text).text == text)
     end
 
+    @tag :macos
     test "hides what the model says is private" do
       judge = fn asked ->
         {:ok, for({_, words} <- asked, do: if(words =~ "Dana", do: {"private", 0.7}, else: {"ordinary", 0.9}))}
@@ -192,6 +193,7 @@ defmodule Whittle.WidgetsTest do
       assert %{text: "Hi [NAME 1], [NAME 2] left", hidden: %{"NAME" => 2}} = clean("Hi Dana Whitfield, Dana left", judge)
     end
 
+    @tag :macos
     test "hides an unusual word when the model is unsure, but not an everyday one" do
       unsure = fn asked -> {:ok, Enum.map(asked, fn _ -> {"ordinary", 0.55} end)} end
       assert clean("The Zyntec build is late. Please wait", unsure).text == "The [NAME 1] build is late. Please wait"

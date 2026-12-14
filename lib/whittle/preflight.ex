@@ -218,10 +218,19 @@ defmodule Whittle.Preflight do
     end)
   end
 
+  # What a command printed, or nothing when it can't be run, so a missing one
+  # is a check that isn't ready rather than a crash.
+  defp said(cmd, args) do
+    {out, _} = System.cmd(cmd, args, stderr_to_stdout: true)
+    out
+  rescue
+    ErlangError -> ""
+  end
+
   def checks do
-    {batt, _} = System.cmd("pmset", ["-g", "batt"])
-    {mem, _} = System.cmd("memory_pressure", ["-Q"])
-    {running, _} = System.cmd("/bin/ps", ["-axo", "rss=,comm="])
+    batt = said("pmset", ["-g", "batt"])
+    mem = said("memory_pressure", ["-Q"])
+    running = said("/bin/ps", ["-axo", "rss=,comm="])
 
     plugged = batt =~ "AC Power"
     battery = percent(~r/(\d+)%/, batt)

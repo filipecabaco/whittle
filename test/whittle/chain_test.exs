@@ -197,6 +197,7 @@ defmodule Whittle.ChainTest do
     assert {:ok, _} = Models.get("repo-stats")
   end
 
+  @tag :macos
   test "--raw gives what jq gave, to pipe on, and --file finds a file through a link" do
     dir = Path.join(System.tmp_dir!(), "whittle-raw-#{System.unique_integer([:positive])}")
     File.mkdir_p!(Path.join(dir, "real"))

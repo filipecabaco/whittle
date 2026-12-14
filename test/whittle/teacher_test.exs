@@ -74,6 +74,7 @@ defmodule Whittle.TeacherTest do
     assert {:error, "Say which size" <> _} = Engine.put("large", "openai", at: "http://localhost:1/v1")
   end
 
+  @tag :macos
   test "Whittle starts mlx_lm.server from its own Python, offline and sandboxed, with no key" do
     {:ok, _} = Teacher.add("qwen", "mlx", model: "mlx-community/Qwen3.5-9B-MLX-4bit")
     engine = Teacher.engine("qwen")
@@ -101,6 +102,7 @@ defmodule Whittle.TeacherTest do
     assert {:error, "The large model isn't ready. The model server stopped" <> _} = Teacher.ready("qwen")
   end
 
+  @tag :macos
   test "an mlx server is only used if Whittle started it, or something it started" do
     # Something else listening at its port: this test's own process.
     server = start_supervised!({Bandit, plug: Server, port: 0, ip: :loopback, startup_log: false}, id: :theirs)
@@ -122,6 +124,7 @@ defmodule Whittle.TeacherTest do
     assert Engine.own(engine, me) == :not_yet
   end
 
+  @tag :macos
   test "only one large model Whittle starts runs at a time, and a server you run is never stopped" do
     fake_mlx()
     [a, b] = ports()
@@ -173,6 +176,7 @@ defmodule Whittle.TeacherTest do
     keeper
   end
 
+  @tag :macos
   test "a server outlives the Whittle that started it, and the next one uses it as it is" do
     fake_mlx()
     [a, _] = ports()
@@ -196,6 +200,7 @@ defmodule Whittle.TeacherTest do
     assert [%{detail: "None. " <> _}] = for(%{id: :loaded} = p <- Preflight.parts(), do: p)
   end
 
+  @tag :macos
   test "a server stops itself once it's been unused for its idle time, whatever Whittle is running" do
     fake_mlx()
     [a, _] = ports()
@@ -215,6 +220,7 @@ defmodule Whittle.TeacherTest do
     assert File.read!(Engine.log(a)) =~ "whittle: unused for 3 seconds, so stopped"
   end
 
+  @tag :macos
   test "another large model isn't started while the one loaded is answering, past a while" do
     fake_mlx()
     [a, b] = ports()
@@ -280,6 +286,7 @@ defmodule Whittle.TeacherTest do
     Lease.give_back(lease)
   end
 
+  @tag :macos
   test "a large model that's held isn't stopped for another: it's waited for, then said, and at once if the asker holds it" do
     fake_mlx()
     [a, b] = ports()
@@ -320,6 +327,7 @@ defmodule Whittle.TeacherTest do
     assert Served.running() == ["http://127.0.0.1:#{b}/v1"]
   end
 
+  @tag :macos
   test "one another Whittle of yours started is used, shown running, and stopped for another, or when removed" do
     fake_mlx()
     [a, b] = ports()
@@ -346,6 +354,7 @@ defmodule Whittle.TeacherTest do
     assert Teacher.default() == nil
   end
 
+  @tag :macos
   test "two asks at once for different large models load one, then the other, and leave one running" do
     fake_mlx()
     [a, b] = ports()
@@ -361,6 +370,7 @@ defmodule Whittle.TeacherTest do
     assert Engine.listening(port) != []
   end
 
+  @tag :macos
   test "a server that fails to start leaves nothing behind, and says why" do
     {:ok, _} = Teacher.add("one", "mlx", model: "m", port: hd(ports()))
     engine = Teacher.engine("one")

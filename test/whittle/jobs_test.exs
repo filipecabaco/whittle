@@ -112,6 +112,7 @@ defmodule Whittle.JobsTest do
     assert Kit.shown(plan) =~ ~r/\ARemind you: check the oven\nOnce, \w+ \d+ \w+ at \d\d:\d\d\.\z/
   end
 
+  @tag :macos
   test "asks first, and then launchd has it", %{agents: agents} do
     assert {:ask, plan} = plan("remind me in 20 minutes to delete <the> \"branch\" & rest")
     assert Kit.shown(plan) =~ ~s(Remind you: delete <the> "branch" & rest\nOnce, )

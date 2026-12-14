@@ -94,6 +94,7 @@ defmodule Whittle.ReadsTest do
       refute_received {:read, _}
     end
 
+    @tag :macos
     test "a place the words don't know is read" do
       assert {:ok, plan} = plan("timezone", "now", "time in los angelos", %{"places" => ["America/Los_Angeles"]})
       assert_received {:read, "time in los angelos"}
@@ -116,6 +117,7 @@ defmodule Whittle.ReadsTest do
       end
     end
 
+    @tag :macos
     test "a time is converted by the clock, not the model" do
       said = %{"from" => "Africa/Casablanca", "to" => ["Europe/London"], "at" => "17:00"}
       assert {:ok, plan} = plan("timezone", "convert", "5pm in morocco in london", said)

@@ -89,6 +89,7 @@ defmodule Whittle.LabRunTest do
 
   @up "defmodule S do\n  def up(x), do: x + 1\nend"
 
+  @tag :macos
   test "what works, and what doesn't", %{model: m} do
     assert Lab.try(m, @up, test: "assert S.up(1) == 2") == :ok
     assert {:error, "A test failed" <> _} = Lab.try(m, @up, test: "assert S.up(1) == 3")
@@ -97,6 +98,7 @@ defmodule Whittle.LabRunTest do
     assert {:ok, _} = Harness.check("lab", "```elixir\n#{@up}\n```", model: m, request: "x")
   end
 
+  @tag :macos
   test "nothing can be reached from it, and it can't say it passed", %{model: m} do
     home = System.user_home!()
     mark = "/private/tmp/whittle-lab-mark-#{System.unique_integer([:positive])}"
@@ -120,11 +122,13 @@ defmodule Whittle.LabRunTest do
     assert Share.agreed?(m)
   end
 
+  @tag :macos
   test "it has a time limit, and a limit on what it prints", %{model: m} do
     assert {:error, "It never finished."} = Lab.try(m, "", test: "Process.sleep(60_000)", timeout: 2_000)
     assert {:error, "It printed too much."} = Lab.try(m, "", test: ~s|IO.write(:stderr, String.duplicate("x", 3_000_000))|)
   end
 
+  @tag :macos
   test "what isn't part of the language is only used if it was asked for", %{model: m} do
     code = "defmodule S do\n  def get(x), do: Req.get!(x)\nend"
     assert {:needs, "Req"} = Lab.try(m, code)
