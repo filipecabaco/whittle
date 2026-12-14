@@ -1,0 +1,118 @@
+defmodule Whittle.ACP.Prompt do
+  @moduledoc """
+  An ACP prompt, read: what the person asked, what came with it for the agent,
+  and the files attached.
+
+  A prompt can have several text blocks, and only one of them is what the
+  person typed. An app that switches a chat from another agent sends what was
+  said so far first, as yaah does ("You're taking over this chat from …"),
+  and one that can't add to the system prompt may send its instructions for
+  agents first, as yaah does with its UI guide ("# You are running inside …").
+  Those are known by how they start, and never routed.
+
+  Of the rest, the last is what was asked, and those before it are what came
+  with it. Text split by a file mentioned in it, as an editor sends "explain
+  @parser.ex please", is one: blocks are only apart when one text block
+  follows another.
+  """
+
+  # What an app says when it hands a chat over: who from, then what was said.
+  @handoff ~r/\AYou're taking over this chat from (.+?)\. The conversation so far:\s*/s
+  # Instructions for agents, not something asked.
+  @instructions [~r/\A#\s*You are running inside\b/]
+  # Of a hand-off, the latest is kept; of instructions, the start.
+  @handoff_most 12_000
+  @instructions_most 8_000
+  @request_most 4_000
+
+  defstruct request: "", before: [], handoff: nil, instructions: [], files: []
+
+  @typedoc """
+  `request`, what was asked; `before`, text that came before it, unmarked;
+  `handoff`, `%{from: name, text: what was said}` or nil; `instructions`, for
+  the agent; `files`, `{uri, text}`, text nil for a link.
+  """
+  @type t :: %__MODULE__{
+          request: String.t(),
+          before: [String.t()],
+          handoff: %{from: String.t(), text: String.t()} | nil,
+          instructions: [String.t()],
+          files: [{String.t(), String.t() | nil}]
+        }
+
+  @doc "Reads ACP prompt blocks."
+  def split(blocks) when is_list(blocks) do
+    files = for b <- blocks, f = file(b), do: f
+
+    {marked, runs} =
+      blocks
+      |> Enum.reduce({[], [], :gap}, &take/2)
+      |> then(fn {marked, runs, _} -> {Enum.reverse(marked), runs |> Enum.reverse() |> Enum.map(&joined/1)} end)
+
+    {request, before} =
+      case runs do
+        [] -> {"", []}
+        _ -> {List.last(runs), Enum.drop(runs, -1)}
+      end
+
+    %__MODULE__{
+      request: request |> String.trim() |> String.slice(0, @request_most),
+      before: for(t <- before, t = String.trim(t), t != "", do: t),
+      handoff: marked |> Enum.filter(&match?({:handoff, _}, &1)) |> List.last() |> handoff(),
+      instructions: for({:instructions, t} <- marked, do: String.slice(String.trim(t), 0, @instructions_most)),
+      files: files
+    }
+  end
+
+  def split(_), do: %__MODULE__{}
+
+  # Text that's marked is put aside. Other text joins the run it's in, unless
+  # text came right before it: then it starts one of its own.
+  defp take(%{"type" => "text", "text" => t}, {marked, runs, last}) when is_binary(t) do
+    cond do
+      Regex.match?(@handoff, t) -> {[{:handoff, t} | marked], runs, :gap}
+      Enum.any?(@instructions, &Regex.match?(&1, t)) -> {[{:instructions, t} | marked], runs, :gap}
+      last == :between -> {marked, [[t | hd(runs)] | tl(runs)], :text}
+      true -> {marked, [[t] | runs], :text}
+    end
+  end
+
+  # A file between two pieces of text keeps them together; anything marked parts them.
+  defp take(_, {marked, runs, :text}), do: {marked, runs, :between}
+  defp take(_, acc), do: acc
+
+  # Pieces of one message, as they were written: a space only where neither has one.
+  defp joined(pieces) do
+    pieces
+    |> Enum.reverse()
+    |> Enum.reduce(fn t, acc ->
+      if acc =~ ~r/\s\z/u or t =~ ~r/\A\s/u or acc == "", do: acc <> t, else: acc <> " " <> t
+    end)
+  end
+
+  defp handoff(nil), do: nil
+
+  defp handoff({:handoff, t}) do
+    [whole, from] = Regex.run(@handoff, t)
+    said = t |> String.replace_prefix(whole, "") |> String.trim()
+    said = if String.length(said) > @handoff_most, do: "…" <> String.slice(said, -@handoff_most, @handoff_most), else: said
+    %{from: String.slice(from, 0, 100), text: said}
+  end
+
+  defp file(%{"type" => "resource", "resource" => %{"text" => t} = r}) when is_binary(t), do: {r["uri"] || "file", t}
+  defp file(%{"type" => "resource_link", "uri" => uri}) when is_binary(uri), do: {uri, nil}
+  defp file(_), do: nil
+
+  @doc """
+  What was said before the agent took over, as the large model is told it, or
+  nil when there's nothing.
+  """
+  def earlier(%{from: from, text: text}) when text not in ["", "(nothing yet)"],
+    do: "Earlier in this chat, with #{from}, before you took it over:\n\n#{text}"
+
+  def earlier(_), do: nil
+
+  @doc "What was asked, with the text that came before it, as the large model is given it."
+  def words(%__MODULE__{before: before, request: request}),
+    do: Enum.join(before ++ [request], "\n\n") |> String.trim()
+end

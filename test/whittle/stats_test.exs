@@ -164,6 +164,19 @@ defmodule Whittle.StatsTest do
            ]
   end
 
+  test "a chat handed over to Whittle notes only what was asked", %{db: file} do
+    handoff =
+      "You're taking over this chat from Claude (personal). The conversation so far:\n\nUser: what's the weather in lisbon?\n\nAgent: Sunny."
+
+    prompt = [%{"type" => "text", "text" => handoff}, %{"type" => "text", "text" => "what time is it in sf?"}]
+    Whittle.ACP.Answer.give(%{prompt: prompt, pending: nil, cwd: "/tmp", task: make_ref()}, self())
+    Stats.flush()
+
+    assert rows(file, "select via, text, model, outcome from requests") == [
+             ["acp", "what time is it in sf?", "timezone", "answered"]
+           ]
+  end
+
   test "the entry says what happened when nothing else did", %{db: file} do
     Stats.request(:acp, "write a poem", [], fn ->
       Stats.saw(:decision, %Coordinator.Decision{model: nil, needs: "large", source: :none})

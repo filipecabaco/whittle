@@ -17,6 +17,10 @@ defmodule Whittle.ACP do
   session's folders, and the app asks the person before anything changes. See
   `Whittle.ACP.Tools`. `/NAME` asks the small model called that.
 
+  Only what the person asked is routed. A chat handed over from another agent
+  comes with what was said so far: the large model is told it, all session
+  long, and no small model ever sees it. See `Whittle.ACP.Prompt`.
+
   Each turn is one task for `Whittle.Coordinator`, kept until the turn ends.
   When the small model a prompt went to can't answer it, the prompt goes to the
   session's large model, if there is one, told what was tried.
@@ -25,6 +29,7 @@ defmodule Whittle.ACP do
     ACP.Answer,
     ACP.Folders,
     ACP.MCPClient,
+    ACP.Prompt,
     ACP.Sessions,
     ACP.SkillFinder,
     Coordinator,
@@ -301,7 +306,13 @@ defmodule Whittle.ACP do
   # A kept session: what was said is sent again, then it carries on.
   defp request("session/load", params, id, s) do
     with {:ok, kept} <- Sessions.load(params["sessionId"]),
-         {:ok, s} <- open(s, kept["id"], params, %{history: kept["turns"], model: kept["model"], title: kept["title"]}) do
+         {:ok, s} <-
+           open(s, kept["id"], params, %{
+             history: kept["turns"],
+             model: kept["model"],
+             title: kept["title"],
+             earlier: if(is_binary(kept["earlier"]), do: kept["earlier"])
+           }) do
       for update <- Sessions.replay(kept["turns"]), do: update(s, kept["id"], update)
       s |> result(id, %{configOptions: options(s, kept["id"])}) |> commands(kept["id"])
     else
@@ -334,10 +345,13 @@ defmodule Whittle.ACP do
       nil ->
         error(s, id, -32602, "There's no session called that.")
 
-      here ->
+      _ ->
         if Enum.any?(s.turns, fn {_, t} -> t.session == session end) do
           error(s, id, -32600, "Whittle is still answering in that session.")
         else
+          s = heard(s, session, params["prompt"])
+          here = s.sessions[session]
+
           case route(params["prompt"], s) do
             {:small, message, decision} ->
               work = %{
@@ -386,6 +400,27 @@ defmodule Whittle.ACP do
 
   defp request(method, _, id, s), do: error(s, id, -32601, "Whittle doesn't do #{String.slice(method, 0, 60)}.")
 
+  # What came with a prompt for the agent is kept in the session, for the
+  # large model, this turn and later ones: what was said before it was handed
+  # over, which a newer hand-off replaces, and instructions, which are added to
+  # what the app adds to the system prompt, as yaah's would have been.
+  defp heard(s, session, blocks) do
+    p = Prompt.split(blocks)
+
+    s =
+      case Prompt.earlier(p.handoff) do
+        nil -> s
+        earlier -> update_in(s.sessions[session], &Map.put(&1, :earlier, earlier))
+      end
+
+    Enum.reduce(p.instructions, s, fn told, s ->
+      update_in(s.sessions[session].system, fn
+        nil -> told
+        system -> if String.contains?(system, told), do: system, else: system <> "\n\n" <> told
+      end)
+    end)
+  end
+
   defp large(s, session, id, here, message, name),
     do: turn(s, session, id, message, s.large, large_work(s, here, message, name))
 
@@ -405,7 +440,15 @@ defmodule Whittle.ACP do
     }
 
     history = here.history |> Enum.take(-@kept) |> List.flatten()
-    %{message: message, system: here.system, history: history, tools: lent, model: name || model(here)}
+
+    %{
+      message: message,
+      system: here.system,
+      earlier: here[:earlier],
+      history: history,
+      tools: lent,
+      model: name || model(here)
+    }
   end
 
   # How the session decides, for the coordinator to decide again the same way.
@@ -614,16 +657,18 @@ defmodule Whittle.ACP do
   was named or nothing was asked.
   """
   def route(prompt, s) do
-    {words, files} = prompt(prompt)
-    words = String.trim(words)
+    p = Prompt.split(prompt)
+    {words, files} = {p.request, p.files}
+    # What was asked is all that's routed. The large model's given what came before it too.
+    message = &message(Enum.join(p.before ++ [&1], "\n\n"), files)
 
     cond do
       m = Regex.run(~r/\A\/large(?::([\w.-]+))?(?=\s|\z)\s*/i, words) ->
-        {:large, message(String.replace_prefix(words, hd(m), ""), files), Enum.at(m, 1)}
+        {:large, message.(String.replace_prefix(words, hd(m), "")), Enum.at(m, 1)}
 
       # Asked of a small model by name, or nothing at all.
       words =~ ~r/\A\/[a-z]/ or words == "" ->
-        {:small, message(words, files), nil}
+        {:small, message.(words), nil}
 
       true ->
         json = Enum.find_value(files, fn {_, text} = f -> json?(f) && text end)
@@ -631,24 +676,22 @@ defmodule Whittle.ACP do
         # A JSON file is picked from, by a small model, whatever's decided. With the
         # orchestrator on, what isn't sure is looked into first (see `Whittle.Orchestrator`).
         if d.model != nil || json || Orchestrator.takes?(d),
-          do: {:small, message(words, files), d},
-          else: {:large, message(words, files), nil}
+          do: {:small, message.(words), d},
+          else: {:large, message.(words), nil}
     end
   end
 
   defp json?({_, text}), do: is_binary(text) and match?({:ok, x} when is_list(x) or is_map(x), JSON.decode(text))
 
-  @doc "What was typed, and the files attached, from an ACP prompt."
-  def prompt(blocks) when is_list(blocks) do
-    words = for %{"type" => "text", "text" => t} when is_binary(t) <- blocks, do: t
-    {Enum.join(words, "\n"), for(b <- blocks, file = file(b), do: file)}
+  @doc """
+  What was asked, and the files attached, from an ACP prompt. Only what was
+  asked: not what was said before a hand-off, nor instructions for the agent.
+  See `Whittle.ACP.Prompt`.
+  """
+  def prompt(blocks) do
+    p = Prompt.split(blocks)
+    {p.request, p.files}
   end
-
-  def prompt(_), do: {"", []}
-
-  defp file(%{"type" => "resource", "resource" => %{"text" => t} = r}) when is_binary(t), do: {r["uri"] || "file", t}
-  defp file(%{"type" => "resource_link", "uri" => uri}) when is_binary(uri), do: {uri, nil}
-  defp file(_), do: nil
 
   @doc "What was typed, then what was attached."
   def message(words, files) do

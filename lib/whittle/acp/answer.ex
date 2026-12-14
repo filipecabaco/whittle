@@ -20,7 +20,7 @@ defmodule Whittle.ACP.Answer do
 
   @most 50
   # Times the large model is asked, in one turn, before it's stopped.
-  @steps 25
+  @steps 100
   # And a sub-agent's.
   @task_steps 15
 
@@ -69,7 +69,8 @@ defmodule Whittle.ACP.Answer do
         tools =
           if Teacher.tools?(model), do: Tools.new(work[:tools] && Map.merge(work.tools, %{model: model, task: work[:task]}), main)
 
-        system = Enum.join([Tools.system(tools) | List.wrap(work[:system])], "\n\n")
+        # What was said before the chat was handed over comes before what the app adds.
+        system = Enum.join([Tools.system(tools)] ++ List.wrap(work[:earlier]) ++ List.wrap(work[:system]), "\n\n")
         messages = [%{role: "system", content: system} | work[:history] || []] ++ [%{role: "user", content: message}]
 
         opts = %{model: model, steps: @steps, said: streamed(main)}
@@ -161,18 +162,13 @@ defmodule Whittle.ACP.Answer do
 
   defp say(main, words), do: send(main, {:update, self(), ACP.text(words)})
 
-  # What they typed, and the files they attached.
-  defp read(blocks) when is_list(blocks) do
-    words = for %{"type" => "text", "text" => t} when is_binary(t) <- blocks, do: t
-
-    files =
-      for %{"type" => "resource", "resource" => %{"text" => t} = r} when is_binary(t) <- blocks,
-          do: {Path.basename(r["uri"] || "file"), t}
-
-    {words |> Enum.join(" ") |> String.trim() |> String.slice(0, 4000), files}
+  # What they asked, and the files they attached: never what came with it for
+  # the agent, such as what was said before a hand-off (see `Whittle.ACP.Prompt`).
+  defp read(blocks) do
+    p = ACP.Prompt.split(blocks)
+    files = for {uri, t} <- p.files, is_binary(t), do: {Path.basename(uri), t}
+    {p.request, files}
   end
-
-  defp read(_), do: {"", []}
 
   # "Which one?" was the last thing said, so this may be which.
   defp chosen(words, files, %{plan: plan, names: names}, work, main) do

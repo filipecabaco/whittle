@@ -450,15 +450,15 @@ defmodule Whittle.ACPToolsTest do
     refute Map.has_key?(last_large(), "tools")
   end
 
-  test "it stops after 25 steps", %{dir: dir} do
+  test "it stops after 100 steps", %{dir: dir} do
     File.write!(Path.join(dir, "a"), "a")
     Model.start([{:calls, [{"read_file", %{path: Path.join(dir, "a")}}]}])
     {s, id} = session(@all, dir)
     {_, seen, "max_turn_requests"} = prompt(s, id, "loop", &files/2)
-    assert length(asked(seen, "fs/read_text_file")) == 24
-    assert Enum.any?(updates(seen, "agent_message_chunk"), &(&1["content"]["text"] =~ "25 steps"))
+    assert length(asked(seen, "fs/read_text_file")) == 99
+    assert Enum.any?(updates(seen, "agent_message_chunk"), &(&1["content"]["text"] =~ "100 steps"))
     count = fn count -> receive(do: ({:large, _} -> 1 + count.(count)), after: (0 -> 0)) end
-    assert count.(count) == 25
+    assert count.(count) == 100
   end
 
   test "stopping it stops the command it's running", %{dir: dir} do
@@ -1277,7 +1277,7 @@ defmodule Whittle.ACPToolsTest do
     assert [_ | asked] = all_large()
     # The sub-agent's 15, then the parent's own, reading, until it's stopped too.
     assert Enum.any?(Enum.flat_map(asked, &tool_said/1), &(&1 =~ "[The task was stopped after 15 steps.]"))
-    assert length(asked(seen, "fs/read_text_file")) == 14 + 23
+    assert length(asked(seen, "fs/read_text_file")) == 14 + 98
   end
 
   test "a sub-agent asks as the session does, and what's always allowed holds both ways", %{dir: dir} do
