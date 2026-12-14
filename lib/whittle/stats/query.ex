@@ -14,7 +14,7 @@ defmodule Whittle.Stats.Query do
     * `trainings/1`: each teaching
     * `summary/1`: all of the above, and the totals
   """
-  alias Whittle.{Models, Router, Stats}
+  alias Whittle.Stats
   alias Whittle.Stats.Store
 
   @days 7
@@ -223,7 +223,7 @@ defmodule Whittle.Stats.Query do
   end
 
   # What `whittle retro` would look at: missed requests by the model the
-  # router says might take them (or one being built), failed ones by the model
+  # Whittle would pick for them now (or one being built), failed ones by the model
   # that failed. `:suggest`, given a request, gives a model's name or nil.
   defp retro_of(rows, opts) do
     wrong = Enum.filter(rows, &(&1.outcome in ["missed", "failed"]))
@@ -248,9 +248,16 @@ defmodule Whittle.Stats.Query do
     _ -> "none"
   end
 
+  # As Whittle would decide now (see `Whittle.Missed.suggester/1`).
   defp suggester do
-    router = Router.build(Router.known(Models.all() ++ Models.drafts()))
-    fn text -> text |> then(&Router.pick(router, &1)) |> elem(0) end
+    suggest = Whittle.Missed.suggester()
+
+    fn text ->
+      case suggest.(text) do
+        {name, _} -> name
+        _ -> nil
+      end
+    end
   rescue
     _ -> fn _ -> nil end
   end

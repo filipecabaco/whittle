@@ -38,13 +38,22 @@ defmodule Whittle.TUITest do
 
   @retro %{
     groups: [
-      %{model: "timezone", items: [%{id: 4, request: "what time is it in lisbon", count: 2, model: "timezone"}]},
+      %{
+        model: "timezone",
+        source: :rule,
+        items: [%{id: 4, request: "what time is it in lisbon", count: 2, model: "timezone", source: :rule}]
+      },
       %{
         model: nil,
-        items: [%{id: 1, request: "headphone battery", count: 1, model: nil}, %{id: 2, request: "airpods", count: 1, model: nil}]
+        source: nil,
+        items: [
+          %{id: 1, request: "write me a haiku", count: 1, model: nil, source: nil},
+          %{id: 2, request: "who hosts example.com", count: 1, model: nil, source: nil}
+        ]
       }
     ],
-    failed: [%{model: "triage", failed: 3, examples: ["restart the computeer"]}]
+    failed: [%{model: "triage", failed: 3, examples: ["restart the computeer"], tunable: true, tuned: false}],
+    large: true
   }
 
   defp loaded(changes \\ []) do
@@ -91,14 +100,30 @@ defmodule Whittle.TUITest do
         %{"id" => 3, "request" => "time in oslo", "count" => 1}
       ]
 
-      suggest = fn r -> if r =~ "time", do: "timezone", else: "none" end
+      suggest = fn r -> if r =~ "time", do: {"timezone", :rule}, else: "none" end
       shaped = Data.shape(missed, suggest, [%{model: "triage", failed: 2, examples: ["x"], missed: 0}])
 
-      assert [%{model: "timezone", items: [%{id: 2}, %{id: 3}]}, %{model: nil, items: [%{id: 1}]}] = shaped.groups
-      assert shaped.failed == [%{model: "triage", failed: 2, examples: ["x"]}]
-      assert [{:missed, %{id: 2}}, {:missed, %{id: 3}}, {:missed, %{id: 1}}, {:failed, _}] = Data.retro_items(shaped)
-      # One that can't be suggested is for none.
+      assert [
+               %{model: "timezone", source: :rule, items: [%{id: 2}, %{id: 3}]},
+               %{model: nil, source: nil, items: [%{id: 1}]}
+             ] = shaped.groups
+
+      assert shaped.failed == [%{model: "triage", failed: 2, examples: ["x"], tunable: false, tuned: false}]
+
+      # Each group comes before its requests, so Enter on it can act on all of them.
+      assert [
+               {:group, %{model: "timezone"}},
+               {:missed, %{id: 2}},
+               {:missed, %{id: 3}},
+               {:group, %{model: nil}},
+               {:missed, %{id: 1}},
+               {:failed, _}
+             ] = Data.retro_items(shaped)
+
+      # One that can't be suggested is for none, and a plain name is taken too.
       assert [%{model: nil}] = Data.shape([hd(missed)], fn _ -> raise "no" end, []).groups
+      assert [%{model: "timezone", source: nil}] = Data.shape([hd(missed)], fn _ -> "timezone" end, []).groups
+      assert Data.why(:rule) == "its words match" and Data.why(:claim) == "it's like what that's for"
     end
 
     test "times and shares read plainly" do
@@ -246,29 +271,62 @@ defmodule Whittle.TUITest do
     end
 
     test "on retro, t has a model take a request, from a list that starts at the one suggested" do
-      {s, []} = keys(loaded(screen: :retro), ["t"])
+      {s, []} = keys(loaded(screen: :retro), ["j", "t"])
       assert {:pick, %{options: ["jq", "timezone", "wombat"], at: 1, items: [%{id: 4}]}} = s.mode
       {s, []} = State.key(s, "ArrowUp")
       {s, []} = State.key(s, "Enter")
-      assert {:confirm, %{title: "Have jq take request 4 from now on?", lines: lines}} = s.mode
-      assert "Nothing is trained." in lines
+      assert {:confirm, %{title: "Teach jq request 4?", lines: lines}} = s.mode
+      assert "Nothing is trained now." in lines
       assert {_, [{:teach, "jq", [4]}]} = State.key(s, "y")
     end
 
-    test "space marks several, and what's done is done to those marked" do
-      {s, []} = keys(loaded(screen: :retro), [" ", " "])
+    test "Enter on a group teaches all of it to the model shown, after one question" do
+      s = loaded(screen: :retro)
+      assert {:group, %{model: "timezone"}} = State.picked(s)
+      assert {"enter", "teach timezone it"} in Draw.keys(s)
+      {s, []} = State.key(s, "Enter")
+      assert {:confirm, %{title: "Teach timezone request 4?", yes: "teach timezone"}} = s.mode
+      assert {%{taught: true, mode: {:busy, _}}, [{:teach, "timezone", [4]}]} = State.key(s, "y")
+      assert {%{mode: :list, taught: false}, []} = State.key(s, "n")
+
+      # Enter on a request in it teaches only that one; on the large model's, it offers to forget them, or keep them.
+      {s, []} = keys(loaded(screen: :retro), ["j", "Enter"])
+      assert {:confirm, %{effect: {:teach, "timezone", [4]}}} = s.mode
+      {s, []} = keys(loaded(screen: :retro), ["j", "j", "Enter"])
+      assert {:confirm, %{title: "Forget these 2 requests?", yes: "forget", no: "keep them", lines: lines}} = s.mode
+      assert Enum.any?(lines, &(&1 =~ "the large model answers them"))
+      assert Draw.keys(s) == [{"y", "forget"}, {"n", "keep them"}]
+      assert {_, [{:forget, [1, 2]}]} = State.key(s, "y")
+      assert {%{mode: :list, flash: "Nothing changed."}, []} = State.key(s, "n")
+    end
+
+    test "space marks several, a group at once, and what's done is done to those marked; c or Esc clears them" do
+      {s, []} = keys(loaded(screen: :retro), ["j", " ", "j", " "])
       assert s.marked == MapSet.new([4, 1])
       assert {:missed, %{id: 2}} = State.picked(s)
-      {s, []} = State.key(s, "f")
-      assert {:confirm, %{title: "Forget requests 4, 1?"}} = s.mode
-      assert {_, [{:forget, [4, 1]}]} = State.key(s, "y")
+      assert {"c", "clear marks"} in Draw.keys(s) and {"t", "teach 2 marked"} in Draw.keys(s)
+      {f, []} = State.key(s, "f")
+      assert {:confirm, %{title: "Forget these 2 requests?"}} = f.mode
+      assert {_, [{:forget, [4, 1]}]} = State.key(f, "y")
+
+      assert {%{marked: marked, flash: "No requests marked."}, []} = State.key(s, "c")
+      assert marked == MapSet.new()
+      assert {%{marked: marked}, []} = State.key(s, "Escape")
+      assert marked == MapSet.new()
+
+      # Space on a group marks all of it, and again, none of it.
+      {g, []} = keys(loaded(screen: :retro), ["j", "j", " "])
+      assert g.marked == MapSet.new([1, 2])
+      {g, []} = State.key(g, " ")
+      assert g.marked == MapSet.new()
+
       # Reading them again clears the marks.
       {s, []} = State.got(s, {:retro, @retro})
       assert s.marked == MapSet.new()
     end
 
     test "n starts a new model, asking its name and what it's for, typed here" do
-      {s, []} = keys(loaded(screen: :retro), ["j", "n"])
+      {s, []} = keys(loaded(screen: :retro), ["j", "j", "j", "n"])
       assert {:input, %{at: 0}} = s.mode
       # Typing q types it, and doesn't quit.
       {s, []} = keys(s, ["Enter"])
@@ -281,10 +339,86 @@ defmodule Whittle.TUITest do
       assert {%{mode: :list}, []} = keys(loaded(screen: :retro), ["n", "Escape"])
     end
 
-    test "a model that failed its checks has its command said, as there's nothing to teach from" do
-      {s, []} = keys(loaded(screen: :retro), ["G", "t"])
-      assert {:message, %{title: "triage failed its checks 3 times", lines: lines}} = s.mode
-      assert "  whittle retro triage" in lines
+    test "the decider is asked about once, after the last group is taught or on leaving Retro" do
+      {s, _} = keys(loaded(screen: :retro), ["Enter", "y"])
+      assert s.taught
+      done = {:done, "Teaching timezone", {:ok, "timezone now takes 1 of 1."}, [:retro, :installed], []}
+      {s, [{:load, :retro}, {:load, :installed}]} = State.got(s, done)
+
+      # Groups with a model are left: not yet.
+      assert {%{taught: true} = left, []} = State.got(s, {:retro, @retro})
+      # Leaving Retro asks.
+      {left, []} = State.key(left, "x")
+      assert {%{taught: false, screen: :models}, [:teach_offers]} = State.key(left, "1")
+
+      # None left: it asks now, and what's offered waits for what's shown to be answered.
+      only_large = %{@retro | groups: tl(@retro.groups)}
+      assert {%{taught: false} = s, [:teach_offers]} = State.got(s, {:retro, only_large})
+
+      offer =
+        {:confirm, %{title: "Teach the decider now?", lines: [], yes: "teach it", effect: :teach_decider, doing: "x", job: true}}
+
+      {s, []} = State.got(s, {:offered, [offer]})
+      assert {:message, %{title: "Teaching timezone"}} = s.mode
+      {s, []} = State.key(s, "x")
+      assert {:confirm, %{title: "Teach the decider now?"}} = s.mode
+      # Nothing to offer, nothing shown; with nothing shown, it's shown at once.
+      assert State.got(left, {:offered, []}) == {left, []}
+      assert {%{mode: {:confirm, _}}, []} = State.got(%{left | mode: :list}, {:offered, [offer]})
+    end
+
+    test "a model that failed its checks: the large model suggests words, kept or dropped each, then saved" do
+      s = loaded(screen: :retro)
+      {s, []} = keys(s, ["G"])
+      assert Draw.keys(s) |> hd() == {"enter", "better words"}
+      {s, []} = State.key(s, "Enter")
+      assert {:confirm, %{title: "Have the large model suggest better words for triage?", effect: {:suggest, "triage"}}} = s.mode
+      {s, [{:suggest, "triage"}]} = State.key(s, "y")
+      assert s.mode == :job
+
+      change = %{"more_instructions" => "Say bug for a crash.", "more_examples" => [["it crashed", "bug"], ["thanks!", "thanks"]]}
+      scores = %{unseen: 5, before: 1, after: 4, passed: 8, kept_before: 8, kept_after: 8}
+      {s, []} = State.got(s, {:suggested, "triage", {:ok, change, scores}})
+      assert {:review, %{items: [%{kind: :instructions}, %{kind: :example}, %{kind: :example}]} = r} = s.mode
+      assert r.on == MapSet.new([0, 1, 2]) and s.job == nil
+      text = dialog_text(s)
+      assert text =~ "1 of 5 right before, 4 after" and text =~ "◉ keep" and text =~ "Say bug for a crash."
+
+      # y keeps and n drops, each going on to the next; space switches; Enter saves those kept.
+      {s, []} = keys(s, ["j", "n"])
+      assert {:review, %{on: on, at: 2}} = s.mode
+      assert on == MapSet.new([0, 2])
+      assert {"enter", "save 2 kept"} in Draw.keys(s)
+      {kept, [{:keep, "triage", saved, ^scores}]} = State.key(s, "Enter")
+      assert saved == %{"more_instructions" => "Say bug for a crash.", "more_examples" => [["thanks!", "thanks"]]}
+      assert {:busy, _} = kept.mode
+
+      # Esc keeps none, and that's noted as `whittle retro NAME` notes a no.
+      assert {%{mode: :list, flash: "Nothing changed."}, [{:not_kept, "triage", ^scores}]} = State.key(s, "Escape")
+      {none, []} = keys(s, ["k", "k", " ", "j", "j", " "])
+      assert {_, [{:not_kept, _, _}]} = State.key(none, "Enter")
+
+      # What went wrong is said plainly.
+      {s, []} = State.got(loaded(screen: :retro, mode: :job), {:suggested, "triage", {:error, "It hasn't been wrong enough."}})
+      assert {:message, %{title: "No better words for triage", lines: ["It hasn't been wrong enough."]}} = s.mode
+    end
+
+    test "with no large model, or nothing to change, it says so and how, and u puts words back" do
+      no_large = %{@retro | large: false}
+      {s, []} = keys(loaded(screen: :retro, retro: no_large), ["G", "Enter"])
+      assert {:message, %{title: "No large model to ask about triage", lines: lines}} = s.mode
+      assert Enum.any?(lines, &(&1 =~ "whittle large add"))
+
+      tool = %{@retro | failed: [%{model: "jq", failed: 2, examples: [], tunable: false, tuned: false}]}
+
+      assert {%{mode: {:message, %{title: "jq has no words to change"}}}, []} =
+               keys(loaded(screen: :retro, retro: tool), ["G", "Enter"])
+
+      assert {%{flash: "triage's words haven't been changed here."}, []} = keys(loaded(screen: :retro), ["G", "u"])
+      tuned = %{@retro | failed: [%{hd(@retro.failed) | tuned: true}]}
+      {s, []} = keys(loaded(screen: :retro, retro: tuned), ["G", "u"])
+      assert {:confirm, %{title: "Put triage's words back as they came?", effect: {:undo, "triage"}}} = s.mode
+      assert {"u", "undo words"} in Draw.keys(%{s | mode: :list})
     end
 
     test "only the Stats screen reads again as time goes by" do
@@ -448,12 +582,16 @@ defmodule Whittle.TUITest do
     end
 
     test "on retro, what's marked and what's picked are plain to see" do
-      s = elem(State.key(loaded(screen: :retro), " "), 0)
+      {s, []} = keys(loaded(screen: :retro), ["j", " ", "j"])
       text = s |> Draw.frame({100, 30}) |> said()
       assert text =~ "1 marked" or Enum.any?(hd(Draw.frame(s, {100, 30}).rows), &(&1.aside == "1 marked"))
       assert text =~ ~r/◉\s+4  what time is it in lisbon  2 times/u
-      assert text =~ ~r/▍ ○\s+1  headphone battery/u
-      assert text =~ "Might be for timezone"
+      # What to do is said at the top; each group says the model it's for, and why.
+      assert text =~ "enter on a group teaches it to the model shown   space marks your own   f forgets"
+      assert text =~ "timezone   1 request · its words match"
+      assert text =~ "  The large model   2 requests · no small model does these"
+      assert text =~ ~r/▍\s+○\s+1  write me a haiku/u
+      assert text =~ ~r/○\s+1  write me a haiku/u
       assert text =~ ~r/triage\s+3 times\s+such as "restart the computeer"/
     end
 
@@ -524,8 +662,9 @@ defmodule Whittle.TUITest do
       Breeze.Test.input(session, "2")
       assert text(session) =~ "No stats here."
       Breeze.Test.input(session, "3")
-      assert text(session) =~ "Might be for timezone"
+      assert text(session) =~ ~r/▍ timezone   1 request/u
       assert text(session) =~ ~r/○\s+4  what time is it in lisbon  2 times/u
+      assert text(session) =~ "enter teach timezone it"
 
       Breeze.Test.input(session, "1")
       Breeze.Test.input(session, "d")
@@ -635,6 +774,74 @@ defmodule Whittle.TUITest do
 
       assert {:done, "Forgetting", {:ok, "Forgotten."}, [:retro]} = Effects.run({:forget, [3]})
       assert Missed.load() == []
+    end
+  end
+
+  describe "retro, on a home of its own" do
+    setup do
+      Whittle.TestEnv.home("tui retro",
+        models: ["bluetooth", "docker", "timezone", "github", "curl", "shell-helper", "triage", "jq"]
+      )
+
+      :ok
+    end
+
+    test "missed requests are put under the model Whittle would pick for them now, and the rest under the large model" do
+      for r <- [
+            "headphone battery",
+            "what is my airpods battery",
+            "what docker containers are running?",
+            "what time is it in san francisco",
+            "how many open PRs do I have where I am the author?",
+            "write me a haiku about rain"
+          ],
+          do: Missed.add(r)
+
+      %{groups: groups, large: large} = Data.retro()
+      by = Map.new(groups, &{&1.model, Enum.map(&1.items, fn i -> i.request end)})
+
+      assert by["bluetooth"] == ["headphone battery", "what is my airpods battery"]
+      assert by["docker"] == ["what docker containers are running?"]
+      assert by["timezone"] == ["what time is it in san francisco"]
+      assert by["github"] == ["how many open PRs do I have where I am the author?"]
+      assert by[nil] == ["write me a haiku about rain"]
+      # The large model's come last, and there's none set up here.
+      assert List.last(groups).model == nil and large == false
+    end
+
+    test "the large model's suggestion is asked for, kept and put back as whittle retro NAME does" do
+      assert {:error, "There's no large model set up" <> _} = Whittle.Retro.suggestion("triage")
+      assert {:error, "Only text models and writers can be tuned."} = Whittle.Retro.suggestion("jq")
+
+      change = %{"more_instructions" => "Say bug for a crash.", "more_examples" => [["it crashed", "bug"]]}
+      scores = %{unseen: 4, before: 1, after: 3, passed: 2, kept_before: 2, kept_after: 2}
+
+      Application.put_env(:whittle, :tui_suggest, fn name, say ->
+        say.("Asking the large model…")
+        {:ok, Map.put(change, "for", name), scores}
+      end)
+
+      on_exit(fn -> Application.delete_env(:whittle, :tui_suggest) end)
+
+      assert {:suggested, "triage", {:ok, %{"for" => "triage"}, ^scores}} = Effects.run({:suggest, "triage"})
+
+      refute Whittle.Retro.changed?("triage")
+      assert {:done, "triage's new words", {:ok, said}, [:retro]} = Effects.run({:keep, "triage", change, scores})
+      assert said =~ "whittle retro undo triage"
+      assert Whittle.Retro.changed?("triage")
+      {:ok, triage} = Models.get("triage")
+      assert Whittle.Retro.tuned(triage)["instructions"] =~ "Say bug for a crash."
+
+      assert {:done, "Putting triage back", {:ok, "triage is back as it came."}, [:retro]} = Effects.run({:undo, "triage"})
+      refute Whittle.Retro.changed?("triage")
+    end
+
+    test "teaching on Retro doesn't offer the decider; asking for it afterwards does, if it's out of date" do
+      Missed.add("headphone battery")
+      assert {:done, "Teaching bluetooth", {:ok, said}, _, []} = Effects.run({:teach, "bluetooth", [1]})
+      assert said =~ "bluetooth now takes 1 of 1."
+      assert {:offered, offers} = Effects.run(:teach_offers)
+      assert is_list(offers)
     end
   end
 

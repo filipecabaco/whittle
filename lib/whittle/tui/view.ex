@@ -186,5 +186,8 @@ defmodule Whittle.TUI.View do
   defp failed({:details, name}, why), do: {:details, name, {:error, why}}
   defp failed({:fetch, name, :details}, why), do: {:details, name, {:error, why}}
   defp failed({:fetch, name, :add}, why), do: {:prepared, name, {:error, why}}
+  defp failed({:suggest, name}, why), do: {:suggested, name, {:error, why}}
+  defp failed(:teach_offers, _why), do: {:offered, []}
+  defp failed({:not_kept, _, _}, _why), do: :noted
   defp failed(_, why), do: {:done, "That didn't work", {:error, why}, []}
 end

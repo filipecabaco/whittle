@@ -52,6 +52,35 @@ defmodule Whittle.Missed do
     end
   end
 
+  @doc """
+  Which model might take a request, by Whittle's own decision (see
+  `Whittle.Decide.pick/2`): `{name, source}`, as it gives them, or
+  `{name, :draft}` for a model being built that it looks like it's for, or nil
+  when it's for the large model. The decider is only asked if its server is
+  running already, so looking doesn't start one; the large model never is.
+  `:decider` is for tests.
+  """
+  def suggester(opts \\ []) do
+    decider = Keyword.get_lazy(opts, :decider, &decider/0)
+
+    fn request ->
+      case Whittle.Decide.pick(request, decider: decider) do
+        %{model: name, source: source} when is_binary(name) -> {name, source}
+        _ -> with name when is_binary(name) <- draft_for(request), do: {name, :draft}
+      end
+    end
+  end
+
+  defp decider do
+    engine = Whittle.Decider.engine()
+
+    if engine && Whittle.Engine.at(engine) in Whittle.Engine.Served.running(),
+      do: &Whittle.Decider.decide/1,
+      else: fn _ -> :off end
+  rescue
+    _ -> fn _ -> :off end
+  end
+
   @doc "Says which model should have taken these. The router learns from them. Returns the requests."
   def teach(name, ids) do
     with {:ok, _} <- Models.find(name), {:ok, misses} <- take(ids) do

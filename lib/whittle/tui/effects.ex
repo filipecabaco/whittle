@@ -82,10 +82,41 @@ defmodule Whittle.TUI.Effects do
 
   def run({:remove, name}), do: {:done, "Removing #{name}", unsaid(CLI.command(["remove", name])), [:installed], offers([])}
 
+  # Whether to teach the decider is asked once teaching's done on Retro (see `Whittle.TUI.State`), not after each.
   def run({:teach, name, ids}) do
     {:done, "Teaching #{name}", unsaid(CLI.command(["retro", "teach", name | Enum.map(ids, &to_string/1)])), [:retro, :installed],
-     offers([])}
+     offers([], [], teach: false)}
   end
+
+  def run(:teach_offers), do: {:offered, offers([])}
+
+  # The large model's suggestion for a model, as `whittle retro NAME` asks for it. `:tui_suggest` is for tests.
+  def run({:suggest, name}) do
+    suggest = Application.get_env(:whittle, :tui_suggest, &Whittle.Retro.suggestion/2)
+    {:suggested, name, suggest.(name, &Progress.line/1)}
+  end
+
+  # What was kept of it, as `whittle retro NAME` keeps it on a yes, and what wasn't, as it notes a no.
+  def run({:keep, name, change, scores}) do
+    Whittle.Stats.training("retro #{name}", scores: scores, kept: true)
+
+    said =
+      with :ok <- Whittle.Retro.keep(name, change),
+           do:
+             {:ok,
+              "Kept. #{name} uses them from its next answer. To put it back: u on #{name} here, or whittle retro undo #{name}"}
+
+    {:done, "#{name}'s new words", said, [:retro]}
+  end
+
+  def run({:not_kept, name, scores}) do
+    Whittle.Stats.training("retro #{name}", scores: scores, kept: false)
+    :noted
+  end
+
+  def run({:undo, name}), do: {:done, "Putting #{name} back", Whittle.Retro.undo(name), [:retro]}
+
+  def run(:stats_on), do: {:done, "Noting what Whittle does", CLI.command(["stats", "on"]), [:stats]}
 
   def run({:new, name, about, ids}),
     do:
@@ -176,7 +207,7 @@ defmodule Whittle.TUI.Effects do
       the Mac is fit for it now, and roughly how long it takes; if it isn't fit,
       only why not
 
-  `:status`, as `Whittle.Lab.status/1`, `:installer`, as `Whittle.Lab.installer/1`,
+  `teach: false` leaves out teaching the decider and the orchestrator. `:status`, as `Whittle.Lab.status/1`, `:installer`, as `Whittle.Lab.installer/1`,
   `:unfit`, the Preflight checks that fail, and `:changed`, what
   `Whittle.CLI.changed/0` says, are for tests.
   """
@@ -191,7 +222,7 @@ defmodule Whittle.TUI.Effects do
     runtimes = for {need, names} <- needs, offer = runtime_offer(need, names, opts), do: offer
     labs = for {m, :uninstalled} <- models, do: lab_offer(m["name"])
     again = if Enum.any?(adapters, &(&1 =~ "whittle update")), do: [update_offer()], else: []
-    changed = Keyword.get_lazy(opts, :changed, &CLI.changed/0)
+    changed = if opts[:teach] == false, do: [], else: Keyword.get_lazy(opts, :changed, &CLI.changed/0)
 
     teach =
       [
@@ -282,7 +313,7 @@ defmodule Whittle.TUI.Effects do
            ""
          ] ++
            Enum.map(unfit, &"  #{&1.name}: #{&1.detail}. #{&1.next}.") ++
-           ["", "Once it can: whittle #{what} teach, in a terminal. Or add or remove a model here, to be asked again."]
+           ["", "Once it can: whittle #{what} teach, in a terminal. Or teach, add or remove a model here, to be asked again."]
      }}
   end
 

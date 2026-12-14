@@ -4,7 +4,7 @@ defmodule Whittle.TUI.Data do
   Mac (`installed/0`, `retro/0`) are kept apart from those that only shape
   what they're given, which are tested without any of it.
   """
-  alias Whittle.{Decide, Missed, Models, Router}
+  alias Whittle.{Decide, Missed, Models}
   alias Whittle.Reads.Adapter
 
   ## Models
@@ -90,56 +90,80 @@ defmodule Whittle.TUI.Data do
   ## Retro
 
   @doc """
-  The requests no model took, with the model the router says might take each,
-  and the models whose answers failed their checks lately, from the stats.
+  The requests no model took, each with the model Whittle would pick for it
+  now (see `Whittle.Missed.suggester/1`), and the models whose answers failed
+  their checks lately, from the stats, each saying whether the large model may
+  suggest better words for it (`tunable`) and whether it has (`tuned`).
+  `large` says whether there's a large model to ask.
   """
   def retro do
     missed = Missed.load()
-    router = if missed != [], do: Router.build(Router.known(Models.all() ++ Models.drafts()))
-    suggest = fn text -> router && text |> then(&Router.pick(router, &1)) |> elem(0) end
+    suggest = if missed != [], do: Missed.suggester(), else: fn _ -> nil end
 
     failed =
       try do
-        Whittle.Stats.Query.retro(suggest: fn _ -> nil end) |> Enum.filter(&(&1.failed > 0))
+        for f <- Whittle.Stats.Query.retro(suggest: fn _ -> nil end), f.failed > 0 do
+          kind = with {:ok, m} <- Models.find(f.model), do: m["kind"], else: (_ -> nil)
+          Map.merge(f, %{tunable: kind in ["text", "writer"], tuned: Whittle.Retro.changed?(f.model)})
+        end
       rescue
         _ -> []
       end
 
-    shape(missed, suggest, failed)
+    missed |> shape(suggest, failed) |> Map.put(:large, Whittle.Teacher.engine() != nil)
   end
 
   @doc """
   Missed requests in groups, one for each model that might take them (nil for
-  none), the biggest first, and the models that failed. `suggest` gives a
-  request's model, or nil.
+  the large model), the biggest first and those for the large model last, and
+  the models that failed. `suggest` gives a request's model, or `{model,
+  source}` as `Whittle.Missed.suggester/1` does, or nil. A group's `source` is
+  how most of its requests were suggested.
   """
   def shape(missed, suggest, failed) do
     groups =
       missed
       |> Enum.map(fn m ->
-        %{id: m["id"], request: m["request"], count: m["count"] || 1, model: safely(suggest, m["request"])}
+        {model, source} = safely(suggest, m["request"])
+        %{id: m["id"], request: m["request"], count: m["count"] || 1, model: model, source: source}
       end)
       |> Enum.group_by(& &1.model)
-      |> Enum.map(fn {model, items} -> %{model: model, items: Enum.sort_by(items, &{-&1.count, &1.id})} end)
+      |> Enum.map(fn {model, items} ->
+        source = items |> Enum.frequencies_by(& &1.source) |> Enum.max_by(&elem(&1, 1)) |> elem(0)
+        %{model: model, source: source, items: Enum.sort_by(items, &{-&1.count, &1.id})}
+      end)
       |> Enum.sort_by(&{&1.model == nil, -Enum.sum_by(&1.items, fn i -> i.count end), &1.model})
 
-    %{groups: groups, failed: Enum.map(failed, &Map.take(&1, [:model, :failed, :examples]))}
+    keep = [:model, :failed, :examples, :tunable, :tuned]
+    %{groups: groups, failed: Enum.map(failed, &Map.merge(%{tunable: false, tuned: false}, Map.take(&1, keep)))}
   end
 
   defp safely(suggest, text) do
     case suggest.(text) do
-      name when is_binary(name) and name != "none" -> name
-      _ -> nil
+      {name, source} when is_binary(name) and name != "none" -> {name, source}
+      name when is_binary(name) and name != "none" -> {name, nil}
+      _ -> {nil, nil}
     end
   rescue
-    _ -> nil
+    _ -> {nil, nil}
   end
 
-  @doc "What can be picked on the retro screen, in order: each missed request, then each model that failed."
+  @doc """
+  What can be picked on the retro screen, in order: each group of missed
+  requests, then the requests in it, then each model that failed.
+  """
   def retro_items(%{groups: groups, failed: failed}),
-    do: for(g <- groups, i <- g.items, do: {:missed, i}) ++ for(f <- failed, do: {:failed, f})
+    do:
+      for(g <- groups, item <- [{:group, g} | Enum.map(g.items, &{:missed, &1})], do: item) ++
+        for(f <- failed, do: {:failed, f})
 
   def retro_items(_), do: []
+
+  @doc "How a group's model was suggested, for someone to read."
+  def why(source) when source in [:rule, :learned], do: "its words match"
+  def why(:draft), do: "it's being built for these"
+  def why(nil), do: "a guess from what they're like"
+  def why(_), do: "it's like what that's for"
 
   ## Words and numbers
 

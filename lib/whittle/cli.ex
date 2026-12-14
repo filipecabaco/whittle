@@ -734,8 +734,12 @@ defmodule Whittle.CLI do
     with {:ok, ids} <- ids(numbers), {:ok, requests} <- Missed.teach(name, ids) do
       case Models.get(name) do
         {:ok, _} ->
+          # By the router, or as Whittle decides now: a model with commands is never the router's.
           router = Router.build()
-          taken = Enum.count(requests, &(elem(Router.pick(router, &1), 0) == name))
+          suggest = Missed.suggester()
+
+          taken =
+            Enum.count(requests, &(elem(Router.pick(router, &1), 0) == name or match?({^name, _}, suggest.(&1))))
 
           {:ok,
            ("#{name} now takes #{taken} of #{length(requests)}." <>
@@ -1136,9 +1140,7 @@ defmodule Whittle.CLI do
   end
 
   defp tune(name) do
-    with {:ok, model} <- Models.get(name),
-         true <- model["kind"] in ["text", "writer"] || {:error, "Only text models and writers can be tuned."},
-         {:ok, change, scores} <- Worker.with(fn port -> Whittle.Retro.tune(model, &tried(port, &1, &2)) end) do
+    with {:ok, change, scores} <- Whittle.Retro.suggestion(name) do
       IO.puts(
         "The larger model suggests adding#{if change["more_instructions"], do: " to its instructions:\n  #{change["more_instructions"]}", else: ":"}"
       )
@@ -1160,7 +1162,7 @@ defmodule Whittle.CLI do
     {:ok, model} = Models.get(p.model)
     IO.puts("\nTrying #{size} on what #{p.model} got right…")
 
-    case Worker.with(fn port -> Whittle.Retro.shadow(model, size, &tried(port, &1, &2)) end) do
+    case Worker.with(fn port -> Whittle.Retro.shadow(model, size, &Whittle.Retro.tried(port, &1, &2)) end) do
       {same, of} = seen ->
         if Whittle.Retro.same_enough?(seen) do
           %{p | why: "#{size} said the same as #{model["size"]} #{same} times of #{of}."}
@@ -1189,9 +1191,6 @@ defmodule Whittle.CLI do
 
   # Run from an editor or a script, nobody's there to ask. Packed, this needs Ampoule 0.1.17 or later.
   defp terminal?, do: :prim_tty.isatty(:stdin) == true
-
-  defp tried(port, %{"kind" => "text"} = m, request), do: Whittle.Talk.write(port, m, request)
-  defp tried(port, m, request), do: Whittle.Writer.write(port, m, request)
 
   # JSON is for the jq model, when there is one.
   defp jq(request, text, jq, opts) do

@@ -170,27 +170,74 @@ defmodule Whittle.TUI.Draw do
   def keys(%{mode: :list, job: %{}} = s), do: [{"p", "progress"} | keys(%{s | job: nil})]
   def keys(%{mode: :help}), do: [{"any key", "back"}]
   def keys(%{mode: {:message, _}}), do: [{"any key", "back"}]
-  def keys(%{mode: {:confirm, c}}), do: [{"y", c.yes}, {"n", "no, change nothing"}]
-  def keys(%{mode: {:details, _}}), do: [{"▴▾", "scroll"}, {"a", "add"}, {"d", "remove"}, {"esc", "back"}]
+  def keys(%{mode: {:confirm, c}}), do: [{"y", c.yes}, {"n", c[:no] || "no, change nothing"}]
+
+  def keys(%{mode: {:review, r}}),
+    do: [{"y", "keep"}, {"n", "drop"}, {"enter", "save #{MapSet.size(r.on)} kept"}, {"esc", "keep none"}]
+
   def keys(%{mode: {:pick, _}}), do: [{"▴▾", "pick"}, {"enter", "choose"}, {"esc", "back"}]
   def keys(%{mode: {:input, _}}), do: [{"enter", "next"}, {"esc", "back"}]
 
-  def keys(%{screen: :models}),
-    do: [
-      {"▴▾", "move"},
-      {"enter", "details"},
-      {"a", "add"},
-      {"d", "remove"},
-      {"f", "filter"},
-      {"r", "reload"},
-      {"?", "keys"},
-      {"q", "quit"}
-    ]
+  def keys(%{mode: {:details, _}} = s) do
+    act = if match?(%{state: :shared}, State.picked(s)), do: {"a", "add"}, else: {"d", "remove"}
+    [{"▴▾", "scroll"}, act, {"esc", "back"}]
+  end
+
+  # What Enter and the other keys do on the row picked, so the keys shown are the ones that do something.
+  def keys(%{screen: :models} = s) do
+    acts =
+      case State.picked(s) do
+        %{state: :shared} -> [{"enter", "read what it does"}, {"a", "add"}]
+        nil -> []
+        _ -> [{"enter", "details"}, {"d", "remove"}]
+      end
+
+    acts ++ [{"f", "filter"}, {"?", "keys"}, {"q", "quit"}]
+  end
+
+  def keys(%{screen: :stats, stats: {:ok, %{recording: false}}}),
+    do: [{"o", "start noting"}, {"r", "reload"}, {"?", "keys"}, {"q", "quit"}]
 
   def keys(%{screen: :stats}), do: [{"r", "reload"}, {"?", "keys"}, {"q", "quit"}]
 
-  def keys(%{screen: :retro}),
-    do: [{"▴▾", "move"}, {"space", "mark"}, {"t", "teach"}, {"n", "new model"}, {"f", "forget"}, {"?", "keys"}, {"q", "quit"}]
+  def keys(%{screen: :retro} = s) do
+    marks = MapSet.size(s.marked)
+
+    acts =
+      case State.picked(s) do
+        {:group, %{model: nil}} ->
+          [{"enter", "forget them"}, {"n", "new model"}, {"space", "mark all"}]
+
+        {:group, g} ->
+          [
+            {"enter", "teach #{g.model} #{if length(g.items) == 1, do: "it", else: "these #{length(g.items)}"}"},
+            {"t", "another model"},
+            {"space", "mark all"}
+          ]
+
+        {:missed, %{model: nil}} ->
+          [{"enter", "forget"}, {"space", "mark"}, {"t", "teach a model"}]
+
+        {:missed, i} ->
+          [{"enter", "teach #{i.model}"}, {"space", "mark"}, {"t", "another model"}]
+
+        {:failed, %{tuned: true}} ->
+          [{"enter", "better words"}, {"u", "undo words"}]
+
+        {:failed, %{tunable: true}} ->
+          [{"enter", "better words"}]
+
+        {:failed, _} ->
+          [{"enter", "what can be done"}]
+
+        _ ->
+          []
+      end
+
+    marked = if marks > 0, do: [{"t", "teach #{marks} marked"}, {"f", "forget #{marks} marked"}, {"c", "clear marks"}], else: []
+    acts = if marks > 0, do: Enum.reject(acts, &(elem(&1, 0) == "t")), else: acts
+    acts ++ marked ++ [{"?", "keys"}, {"q", "quit"}]
+  end
 
   ## Screens
 
@@ -561,7 +608,15 @@ defmodule Whittle.TUI.Draw do
     do: [[panel("Retro", w, h, [[{"Couldn't read what was missed: ", :warning}, {why, :muted}]])]]
 
   defp retro(%{retro: %{groups: [], failed: []}}, w, h),
-    do: [[panel("Retro", w, h, [[{"Nothing was missed, and nothing failed its checks lately.", :muted}]])]]
+    do: [
+      [
+        panel("Retro", w, h, [
+          [{"Nothing was missed, and nothing failed its checks lately.", :muted}],
+          [],
+          [{"A request no model takes shows up here, with the model that might, to teach it to with one key.", :muted}]
+        ])
+      ]
+    ]
 
   defp retro(s, w, h) do
     %{groups: groups, failed: failed} = s.retro
@@ -577,14 +632,18 @@ defmodule Whittle.TUI.Draw do
       else
         lines =
           groups
-          |> Enum.flat_map(fn g ->
-            heading = if g.model, do: [{"Might be for ", :muted}, {g.model, :bold}], else: [{"No model looks right", :muted}]
-            [[], heading | Enum.map(g.items, &{:item, {:missed, &1}})]
-          end)
+          |> Enum.flat_map(fn g -> [[], {:item, {:group, g}} | Enum.map(g.items, &{:item, {:missed, &1}})] end)
           |> tl()
 
+        # What to do, always at the top, as the list under it moves.
+        hint = [
+          [{"enter", :key}, {" on a group teaches it to the model shown   ", :muted}, {"space", :key}] ++
+            [{" marks your own   ", :muted}, {"f", :key}, {" forgets", :muted}],
+          []
+        ]
+
         at = Enum.find_index(lines, &(&1 == {:item, picked})) || 0
-        lines |> Enum.map(&retro_line(&1, picked, s.marked, w - 4)) |> window(at, missed_h - 2)
+        hint ++ (lines |> Enum.map(&retro_line(&1, picked, s.marked, w - 4)) |> window(at, missed_h - 4))
       end
 
     fails =
@@ -599,15 +658,29 @@ defmodule Whittle.TUI.Draw do
   defp retro_line({:item, item}, picked, marked, w), do: retro_row(item, marked, item == picked, w)
   defp retro_line(pieces, _, _, _), do: pieces
 
-  @doc "A row of the Retro screen, `w` wide: a request no model took, or a model that failed its checks."
+  @doc """
+  A row of the Retro screen, `w` wide: a group of requests no model took, under
+  the model that might take them, one of those requests, or a model that failed
+  its checks.
+  """
   def retro_row(item, marked, picked? \\ false, w \\ 100)
+
+  def retro_row({:group, g}, _marked, picked?, _w) do
+    mark = if picked?, do: {"▍ ", :accent}, else: {"  ", :plain}
+    tone = if picked?, do: :picked, else: :bold
+    count = Data.plural(length(g.items), "request")
+
+    if g.model,
+      do: [mark, {g.model, tone}, {"   #{count} · #{Data.why(g[:source])}", :muted}],
+      else: [mark, {"The large model", tone}, {"   #{count} · no small model does these", :muted}]
+  end
 
   def retro_row({:missed, i}, marked, picked?, w) do
     on = MapSet.member?(marked, i.id)
     times = if i.count > 1, do: [{"  #{i.count} times", :muted}], else: []
     mark = if picked?, do: {"▍ ", :accent}, else: {"  ", :plain}
-    box = if on, do: {"◉ ", :bold}, else: {"○ ", :muted}
-    text = cut(one_line(i.request), max(w - 10 - pieces_width(times), 8))
+    box = if on, do: {"  ◉ ", :bold}, else: {"  ○ ", :muted}
+    text = cut(one_line(i.request), max(w - 12 - pieces_width(times), 8))
     tone = if picked?, do: :picked, else: if(on, do: :bold, else: :plain)
     [mark, box, {String.pad_leading("#{i.id}", 3) <> "  ", :muted}, {text, tone} | times]
   end
@@ -616,16 +689,25 @@ defmodule Whittle.TUI.Draw do
     example = if f.examples != [], do: f.examples |> hd() |> one_line() |> cut(max(w - 40, 10))
     such = if example, do: [{"such as ", :muted}, {~s("#{example}"), :plain}], else: []
     mark = if picked?, do: {"▍ ", :accent}, else: {"  ", :plain}
-    [mark, {pad(f.model, 16), if(picked?, do: :picked, else: :plain)}, {pad(Data.plural(f.failed, "time"), 12), :error} | such]
+    tuned = if f[:tuned], do: [{"  words changed", :muted}], else: []
+
+    [mark, {pad(f.model, 16), if(picked?, do: :picked, else: :plain)}, {pad(Data.plural(f.failed, "time"), 12), :error}] ++
+      such ++ tuned
   end
 
   ## Dialogs, over the screen
 
-  defp dialog(%{mode: :help}, w, h), do: box("Keys", help(), w, h, 66)
+  defp dialog(%{mode: :help} = s, w, h), do: box("Keys", help(s.screen), w, h, 76)
   defp dialog(%{mode: {:message, m}}, w, h), do: box(m.title, text(m.lines, min(w - 10, 76)), w, h, 76)
 
   defp dialog(%{mode: {:confirm, c}}, w, h) do
-    buttons = [{" y ", :chip}, {"  " <> c.yes <> "      ", :plain}, {"n", :key}, {"  no, change nothing", :muted}]
+    buttons = [
+      {" y ", :chip},
+      {"  " <> c.yes <> "      ", :plain},
+      {"n", :key},
+      {"  " <> (c[:no] || "no, change nothing"), :muted}
+    ]
+
     text = text(c.lines, min(w - 10, 76))
     # The answers always show: what's read above them scrolls, as a model with a lab has a lot to read.
     room = min(max(h - 8, 1), length(text))
@@ -633,6 +715,56 @@ defmodule Whittle.TUI.Draw do
     title = if length(text) > room, do: "#{c.title}   #{scroll + 1}-#{scroll + room} of #{length(text)}", else: c.title
     more = if length(text) > room, do: [{"   ▴▾ read the rest", :muted}], else: []
     box(title, Enum.slice(text, scroll, room) ++ [[], buttons ++ more], w, h, 76)
+  end
+
+  # The large model's suggestions: how they scored, each to keep or drop, and the one picked in full.
+  defp dialog(%{mode: {:review, r}}, w, h) do
+    inner = min(w - 10, 80)
+    s = r.scores
+
+    scores = [
+      [{"Failed requests it never saw: ", :muted}, {"#{s.before} of #{s.unseen} right before, #{s.after} after", :plain}],
+      [{"Requests it got right: ", :muted}, {"#{s.kept_before} of #{s.passed} before, #{s.kept_after} after", :plain}],
+      [{"Scored with all of them together. Keep or drop each.", :muted}]
+    ]
+
+    rows =
+      for {item, i} <- Enum.with_index(r.items) do
+        mark = if i == r.at, do: {"▍ ", :accent}, else: {"  ", :plain}
+        box = if MapSet.member?(r.on, i), do: {"◉ keep  ", :bold}, else: {"○ drop  ", :muted}
+        tone = if i == r.at, do: :picked, else: :plain
+
+        case item do
+          %{kind: :instructions, text: t} ->
+            [mark, box, {"Instructions  ", :muted}, {one_line(t), tone}]
+
+          %{kind: :example, request: a, reply: b} ->
+            [mark, box, {"Example  ", :muted}, {one_line(a), tone}, {"  →  ", :muted}, {one_line(b), :plain}]
+        end
+      end
+
+    full =
+      case Enum.at(r.items, r.at) do
+        %{kind: :instructions, text: t} -> ["Add to its instructions:", "  " <> one_line(t)]
+        %{kind: :example, request: a, reply: b} -> ["An example request:", "  " <> one_line(a), "Its reply:", "  " <> one_line(b)]
+        _ -> []
+      end
+
+    buttons = [
+      {"y", :key},
+      {" keep   ", :muted},
+      {"n", :key},
+      {" drop   ", :muted},
+      {" enter ", :chip},
+      {" save the #{MapSet.size(r.on)} kept   ", :plain},
+      {"esc", :key},
+      {" keep none", :muted}
+    ]
+
+    room = max(h - 6 - length(scores) - length(rows) - 6, 2)
+    full = full |> Enum.flat_map(&wrap(&1, inner)) |> Enum.take(room) |> Enum.map(&[{&1, :plain}])
+    lines = scores ++ [[]] ++ rows ++ [[{String.duplicate("─", inner), :border}]] ++ full ++ [[], buttons]
+    box("The large model's words for #{r.model}", lines, w, h, 80, 64)
   end
 
   # A job: a bar, if it says how far it's got, else what it says it's doing, and the latest line it printed.
@@ -715,8 +847,35 @@ defmodule Whittle.TUI.Draw do
 
   defp text(lines, w), do: lines |> Enum.flat_map(&wrap(&1, w)) |> Enum.map(&[{&1, :plain}])
 
-  defp help do
+  # The keys everywhere, then this screen's, so it fits a small window.
+  defp help(screen) do
     section = fn title, rows -> [[{title, :bold}] | Enum.map(rows, fn {k, what} -> [{pad(k, 12), :key}, {what, :plain}] end)] end
+
+    here =
+      case screen do
+        :models ->
+          section.("Models", [
+            {"enter", "what it's for, examples, its checks and score"},
+            {"a", "add a shared model, once you've read what it does"},
+            {"d", "remove one you added"},
+            {"f", "every model, only those added, or those you could add"}
+          ])
+
+        :stats ->
+          section.("Stats", [{"o", "start noting requests, when it isn't"}])
+
+        :retro ->
+          section.("Retro", [
+            {"enter", "on a group: teach it to the model shown, or forget it"},
+            {"", "on a model that failed: the large model suggests words"},
+            {"space", "mark a request, or a whole group"},
+            {"t", "pick another model to take them"},
+            {"n", "start a new model from them"},
+            {"f", "forget them"},
+            {"c  esc", "clear the marks"},
+            {"u", "put a model's words back as they came"}
+          ])
+      end
 
     section.("Everywhere", [
       {"1 2 3", "Models, Stats, Retro"},
@@ -725,28 +884,16 @@ defmodule Whittle.TUI.Draw do
       {"q  ctrl+c", "quit"}
     ]) ++
       [[]] ++
-      section.("Models", [
-        {"enter", "what it's for, examples, its checks and score"},
-        {"a", "add a shared model, once you've read what it does"},
-        {"d", "remove one you added"},
-        {"f", "every model, only those added, or those you could add"}
-      ]) ++
-      [[]] ++
-      section.("Retro", [
-        {"space", "mark a request, to act on several"},
-        {"t", "have a model take it from now on"},
-        {"n", "start a new model from it"},
-        {"f", "forget it"}
-      ]) ++
+      here ++
       [[]] ++
       section.("While something long runs", [
         {"esc", "hide it; it carries on, with its bar at the bottom"},
         {"p", "show it again"}
       ]) ++
       [
-        [{"Each of those asks first. So does what's offered after, such as", :muted}],
-        [{"installing what a lab needs, or teaching the decider, which trains", :muted}],
-        [{"on this Mac: only with a y, and only when the Mac is fit for it.", :muted}]
+        [],
+        [{"Anything that changes something asks first, with y: only a y does it.", :muted}],
+        [{"Teaching the decider trains on this Mac, so only when it's fit for it.", :muted}]
       ]
   end
 

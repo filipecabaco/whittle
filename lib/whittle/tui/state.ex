@@ -23,8 +23,10 @@ defmodule Whittle.TUI.State do
   @page 10
 
   # The keys that start something that changes something, which wait while a job is going.
-  @changes ["a", "d", "x", "t", "n", "f"]
+  @changes ["a", "d", "x", "t", "n", "f", "u", "o"]
 
+  # `taught`: a model was taught on Retro, so whether to teach the decider is
+  # asked once, after the last group is taught or on leaving Retro, not after each.
   defstruct screen: :models,
             installed: :loading,
             index: :loading,
@@ -37,6 +39,7 @@ defmodule Whittle.TUI.State do
             mode: :list,
             flash: nil,
             job: nil,
+            taught: false,
             offers: []
 
   def screens, do: @screens
@@ -92,6 +95,24 @@ defmodule Whittle.TUI.State do
     end
   end
 
+  # The large model's suggestions, each kept or dropped: y and n say so and go on, space switches.
+  def key(%__MODULE__{mode: {:review, r}} = s, k) do
+    last = length(r.items) - 1
+    at = &%{s | mode: {:review, %{r | at: &1 |> min(last) |> max(0)}}}
+    put = fn on -> %{s | mode: {:review, %{r | on: on, at: min(r.at + 1, last)}}} end
+
+    case k do
+      k when k in ["ArrowDown", "j"] -> {at.(r.at + 1), []}
+      k when k in ["ArrowUp", "k"] -> {at.(r.at - 1), []}
+      k when k in ["y", "Y"] -> {put.(MapSet.put(r.on, r.at)), []}
+      k when k in ["n", "N"] -> {put.(MapSet.delete(r.on, r.at)), []}
+      " " -> {put.(if(MapSet.member?(r.on, r.at), do: MapSet.delete(r.on, r.at), else: MapSet.put(r.on, r.at))), []}
+      "Enter" -> keep(s, r)
+      k when k in ["Escape", "q"] -> keep(s, %{r | on: MapSet.new()})
+      _ -> {s, []}
+    end
+  end
+
   def key(%__MODULE__{mode: {:pick, p}} = s, k) do
     last = length(p.options) - 1
 
@@ -132,7 +153,9 @@ defmodule Whittle.TUI.State do
     end
   end
 
-  def key(%__MODULE__{mode: :list, job: %{doing: doing}} = s, k) when k in ["q", "p"] or k in @changes do
+  # On Retro, Enter asks to teach, forget or ask the large model, so it waits too.
+  def key(%__MODULE__{mode: :list, job: %{doing: doing}} = s, k)
+      when k in ["q", "p"] or k in @changes or (k == "Enter" and s.screen == :retro) do
     case k do
       "p" ->
         {%{s | mode: :job}, []}
@@ -184,11 +207,19 @@ defmodule Whittle.TUI.State do
   defp start(s, %{job: true} = c),
     do: {%{s | mode: :job, job: %{doing: c.doing, progress: %{}}, offers: [], flash: nil}, [c.effect]}
 
+  # Teaching a model is noted, so the decider is asked about once, when it's done.
+  defp start(s, %{effect: {:teach, _, _}} = c), do: {%{s | mode: {:busy, c.doing}, offers: [], taught: true}, [c.effect]}
   defp start(s, c), do: {%{s | mode: {:busy, c.doing}, offers: []}, [c.effect]}
 
   # The next thing offered, if there is one, once the last is answered.
   defp next(%{offers: [offer | rest]} = s), do: %{s | mode: offer, offers: rest, flash: nil}
   defp next(s), do: s
+
+  # Leaving Retro, having taught a model there, asks whether to teach the decider, if it's out of date.
+  defp go(%{screen: :retro, taught: true} = s, screen) when screen != :retro do
+    {s, effects} = go(%{s | taught: false}, screen)
+    {s, [:teach_offers | effects]}
+  end
 
   defp go(s, screen), do: {%{s | screen: screen, flash: nil}, if(screen == :stats, do: [{:load, :stats}], else: [])}
 
@@ -262,92 +293,170 @@ defmodule Whittle.TUI.State do
   end
 
   defp act(%{screen: :retro} = s, k) do
+    marks = MapSet.size(s.marked)
+
     case {k, picked(s)} do
+      {k, _} when k in ["c", "Escape"] and marks > 0 ->
+        {%{s | marked: MapSet.new(), flash: "No requests marked."}, []}
+
       {_, nil} ->
         {s, []}
 
-      {k, {:failed, f}} when k in ["t", "n", "f", " "] ->
-        {%{
-           s
-           | mode:
-               {:message,
-                %{
-                  title: "#{f.model} failed its checks #{Data.plural(f.failed, "time")}",
-                  lines: [
-                    "Failed requests aren't kept to teach from, only counted.",
-                    "To have the large model suggest better words for #{f.model}, and say yes or no to them:",
-                    "  whittle retro #{f.model}"
-                  ]
-                }}
-         }, []}
+      # A group: Enter teaches all of it to the model shown, or forgets those for the large model.
+      {"Enter", {:group, %{model: nil} = g}} ->
+        forget_confirm(s, g.items, large: true)
+
+      {"Enter", {:group, g}} ->
+        teach_confirm(s, g.model, g.items)
+
+      {" ", {:group, g}} ->
+        ids = MapSet.new(g.items, & &1.id)
+        marked = if MapSet.subset?(ids, s.marked), do: MapSet.difference(s.marked, ids), else: MapSet.union(s.marked, ids)
+        {%{s | marked: marked}, []}
+
+      {"t", {:group, g}} ->
+        pick_model(s, marked_or(s, g.items), g.model)
+
+      {"n", {:group, g}} ->
+        new_input(s, marked_or(s, g.items))
+
+      {"f", {:group, g}} ->
+        forget_confirm(s, marked_or(s, g.items))
+
+      # A request: Enter does what its group's does, for it alone; the rest act on those marked, if any.
+      {"Enter", {:missed, %{model: nil} = i}} ->
+        forget_confirm(s, [i], large: true)
+
+      {"Enter", {:missed, i}} ->
+        teach_confirm(s, i.model, [i])
 
       {" ", {:missed, i}} ->
         marked = if MapSet.member?(s.marked, i.id), do: MapSet.delete(s.marked, i.id), else: MapSet.put(s.marked, i.id)
         {move(%{s | marked: marked}, 1), []}
 
       {"t", {:missed, i}} ->
-        items = chosen(s, i)
-        names = s.installed |> List.wrap() |> Enum.filter(&is_map/1) |> Enum.map(& &1.name)
-        first = Enum.find_index(names, &(&1 == i.model)) || 0
-
-        if names == [],
-          do: {%{s | flash: "No models are added to teach. Add some on the Models screen."}, []},
-          else:
-            {%{s | mode: {:pick, %{title: "Which model should take #{them(items)}?", options: names, at: first, items: items}}},
-             []}
+        pick_model(s, chosen(s, i), i.model)
 
       {"n", {:missed, i}} ->
-        items = chosen(s, i)
-
-        {%{
-           s
-           | mode:
-               {:input,
-                %{
-                  title: "Start a new model from #{them(items)}",
-                  fields: [%{label: "its name, such as git-helper", value: ""}, %{label: "what it's for", value: ""}],
-                  at: 0,
-                  items: items
-                }}
-         }, []}
+        new_input(s, chosen(s, i))
 
       {"f", {:missed, i}} ->
-        items = chosen(s, i)
+        forget_confirm(s, chosen(s, i))
 
+      # A model that failed its checks: the large model may suggest better words for it.
+      {k, {:failed, f}} when k in ["Enter", "t"] ->
+        suggest_offer(s, f)
+
+      {"u", {:failed, %{tuned: true} = f}} ->
         {%{
            s
            | mode:
                {:confirm,
                 %{
-                  title: "Forget #{them(items)}?",
-                  lines: Enum.map(items, &item_line/1) ++ ["", "They're dropped from retro, as whittle retro forget does."],
-                  yes: "forget",
-                  effect: {:forget, Enum.map(items, & &1.id)},
-                  doing: "Forgetting..."
+                  title: "Put #{f.model}'s words back as they came?",
+                  lines: [
+                    "The words you kept from the large model's suggestions for #{f.model} are dropped, as whittle retro undo #{f.model} does."
+                  ],
+                  yes: "put them back",
+                  effect: {:undo, f.model},
+                  doing: "Putting #{f.model} back..."
                 }}
          }, []}
+
+      {"u", {:failed, f}} ->
+        {%{s | flash: "#{f.model}'s words haven't been changed here."}, []}
+
+      {k, {:failed, f}} when k in ["n", "f", " "] ->
+        {%{s | flash: "Failed answers aren't requests to teach. Enter asks the large model for better words for #{f.model}."}, []}
 
       _ ->
         {s, []}
     end
   end
 
+  defp act(%{screen: :stats, stats: {:ok, %{recording: false}}} = s, "o") do
+    {%{
+       s
+       | mode:
+           {:confirm,
+            %{
+              title: "Note what Whittle does?",
+              lines: [
+                "Whittle notes each request it answers or hands on, and which model took it, only on this Mac, so Stats and Retro have something to show. As whittle stats on does.",
+                "To stop: whittle stats off."
+              ],
+              yes: "note them",
+              effect: :stats_on,
+              doing: "Turning it on..."
+            }}
+     }, []}
+  end
+
   defp act(s, _), do: {s, []}
 
   # Those marked, or else the one picked.
-  defp chosen(s, picked) do
+  defp chosen(s, picked), do: marked_or(s, [picked])
+
+  defp marked_or(s, otherwise) do
     missed = for {:missed, i} <- retro_items(s), do: i
 
     case Enum.filter(missed, &MapSet.member?(s.marked, &1.id)) do
-      [] -> [picked]
+      [] -> otherwise
       marked -> marked
     end
   end
 
   defp them([i]), do: "request #{i.id}"
-  defp them(items), do: "requests #{Enum.map_join(items, ", ", & &1.id)}"
+  defp them(items), do: "these #{length(items)} requests"
 
   defp item_line(i), do: "  #{String.pad_leading("#{i.id}", 4)}  #{i.request}"
+
+  # Which model takes them, from those added, starting at the one suggested.
+  defp pick_model(s, items, suggested) do
+    names = s.installed |> List.wrap() |> Enum.filter(&is_map/1) |> Enum.map(& &1.name)
+    first = Enum.find_index(names, &(&1 == suggested)) || 0
+
+    if names == [],
+      do: {%{s | flash: "No models are added to teach. Add some on the Models screen."}, []},
+      else:
+        {%{s | mode: {:pick, %{title: "Which model should take #{them(items)}?", options: names, at: first, items: items}}}, []}
+  end
+
+  defp new_input(s, items) do
+    {%{
+       s
+       | mode:
+           {:input,
+            %{
+              title: "Start a new model from #{them(items)}",
+              fields: [%{label: "its name, such as git-helper", value: ""}, %{label: "what it's for", value: ""}],
+              at: 0,
+              items: items
+            }}
+     }, []}
+  end
+
+  defp forget_confirm(s, items, opts \\ []) do
+    why =
+      if opts[:large],
+        do:
+          "No small model does #{if length(items) == 1, do: "it", else: "these"}: the large model answers them, as it did. Forgetting drops them from this list, as whittle retro forget does.",
+        else: "They're dropped from this list, as whittle retro forget does."
+
+    {%{
+       s
+       | mode:
+           {:confirm,
+            %{
+              title: "Forget #{them(items)}?",
+              lines: Enum.map(items, &item_line/1) ++ ["", why],
+              yes: "forget",
+              no: if(opts[:large], do: "keep them", else: "no, change nothing"),
+              effect: {:forget, Enum.map(items, & &1.id)},
+              doing: "Forgetting..."
+            }}
+     }, []}
+  end
 
   defp teach_confirm(s, name, items) do
     {%{
@@ -355,19 +464,81 @@ defmodule Whittle.TUI.State do
        | mode:
            {:confirm,
             %{
-              title: "Have #{name} take #{them(items)} from now on?",
+              title: "Teach #{name} #{them(items)}?",
               lines:
                 Enum.map(items, &item_line/1) ++
                   [
                     "",
-                    "They're added to the requests #{name} takes, which the router learns from, as whittle retro teach does.",
-                    "Nothing is trained."
+                    "#{name} takes them from now on: they're added to the requests it takes, which the router and the decider learn from, as whittle retro teach does.",
+                    "Nothing is trained now."
                   ],
               yes: "teach #{name}",
               effect: {:teach, name, Enum.map(items, & &1.id)},
               doing: "Teaching #{name}..."
             }}
      }, []}
+  end
+
+  # Asking the large model for better words, if there's one to ask and words to change.
+  defp suggest_offer(s, %{tunable: false} = f) do
+    {%{
+       s
+       | mode:
+           {:message,
+            %{
+              title: "#{f.model} has no words to change",
+              lines: [
+                "Only text models and writers are told what to do in words the large model could improve. #{f.model} isn't one, so what failed is its commands or its checks.",
+                "Enter on it on the Models screen shows its checks and how it scored."
+              ]
+            }}
+     }, []}
+  end
+
+  defp suggest_offer(%{retro: %{large: false}} = s, f) do
+    {%{
+       s
+       | mode: {:message, %{title: "No large model to ask about #{f.model}", lines: String.split(Whittle.Retro.no_large(), "\n")}}
+     }, []}
+  end
+
+  defp suggest_offer(s, f) do
+    such = if f.examples != [], do: [~s(Such as: "#{hd(f.examples)}"), ""], else: [""]
+
+    {%{
+       s
+       | mode:
+           {:confirm,
+            %{
+              title: "Have the large model suggest better words for #{f.model}?",
+              lines:
+                ["#{f.model} failed its checks #{Data.plural(f.failed, "time")} lately." | such] ++
+                  [
+                    "The large model reads the requests #{f.model} got wrong, kept on this Mac, and suggests a sentence for its instructions or a few examples. They're tried on failed requests it never saw, and then you keep or drop each.",
+                    "It runs on this Mac, and can take a few minutes. Nothing changes until you say which to keep."
+                  ],
+              yes: "ask it",
+              effect: {:suggest, f.model},
+              doing: "Asking the large model about #{f.model}",
+              job: true
+            }}
+     }, []}
+  end
+
+  # What was ticked of the large model's suggestions, kept; with none ticked, nothing changes, and that's noted.
+  defp keep(s, r) do
+    kept = for {item, i} <- Enum.with_index(r.items), MapSet.member?(r.on, i), do: item
+
+    change =
+      %{
+        "more_instructions" => Enum.find_value(kept, &(&1.kind == :instructions && &1.text)),
+        "more_examples" => for(%{kind: :example} = e <- kept, do: [e.request, e.reply])
+      }
+      |> Map.reject(&(elem(&1, 1) in [nil, []]))
+
+    if change == %{},
+      do: {%{s | mode: :list, flash: "Nothing changed."}, [{:not_kept, r.model, r.scores}]},
+      else: {%{s | mode: {:busy, "Keeping #{r.model}'s new words..."}}, [{:keep, r.model, change, r.scores}]}
   end
 
   defp new_confirm(s, i) do
@@ -404,7 +575,33 @@ defmodule Whittle.TUI.State do
   def got(s, {:installed, rows}), do: {kept(s, &%{&1 | installed: rows}), []}
   def got(s, {:index, result}), do: {kept(s, &%{&1 | index: result}), []}
   def got(s, {:stats, result, at}), do: {%{s | stats: result, updated: at}, []}
-  def got(s, {:retro, result}), do: {clamp(%{s | retro: result, marked: MapSet.new()}), []}
+
+  def got(s, {:retro, result}) do
+    s = clamp(%{s | retro: result, marked: MapSet.new()})
+
+    # Every group with a model to teach is taught: the decider's asked about now, rather than after each.
+    if s.taught and is_map(result) and not Enum.any?(result.groups, & &1.model),
+      do: {%{s | taught: false}, [:teach_offers]},
+      else: {s, []}
+  end
+
+  # What's offered once teaching's done, now or after what's shown is answered.
+  def got(s, {:offered, []}), do: {s, []}
+  def got(%{mode: :list} = s, {:offered, offers}), do: {next(%{s | offers: offers}), []}
+  def got(s, {:offered, offers}), do: {%{s | offers: s.offers ++ offers}, []}
+
+  # The large model's suggestions, each to keep or drop, all ticked to start with, as that's how they were scored.
+  def got(s, {:suggested, name, {:ok, change, scores}}) do
+    items =
+      if(change["more_instructions"], do: [%{kind: :instructions, text: change["more_instructions"]}], else: []) ++
+        for [request, reply] <- change["more_examples"] || [], do: %{kind: :example, request: request, reply: reply}
+
+    review = %{model: name, items: items, on: MapSet.new(0..(length(items) - 1)//1), at: 0, scores: scores}
+    {%{s | mode: {:review, review}, job: nil}, []}
+  end
+
+  def got(s, {:suggested, name, {:error, why}}),
+    do: {%{s | mode: {:message, %{title: "No better words for #{name}", lines: lines({:error, why})}}, job: nil}, []}
 
   def got(%{mode: {:details, %{title: name} = d}} = s, {:details, name, result}),
     do: {%{s | mode: {:details, %{d | lines: lines(result)}}}, []}

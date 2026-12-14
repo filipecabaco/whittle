@@ -213,11 +213,39 @@ defmodule Whittle.Retro do
   ## Changing the words
 
   @doc """
+  What `whittle retro NAME` asks of the larger model, and `whittle tui`'s Retro
+  screen too: for a text model or writer `name`, its suggestion, scored, as
+  `tune/4` gives it, with each of its own size's answers tried on a small
+  model. `say` is told how far it's got. Nothing is kept: `keep/2` keeps it, if
+  someone says yes.
+  """
+  def suggestion(name, say \\ fn _ -> :ok end) do
+    with {:ok, model} <- Models.get(name),
+         true <- model["kind"] in ["text", "writer"] || {:error, "Only text models and writers can be tuned."},
+         true <- Teacher.engine() != nil || {:error, no_large()} do
+      Whittle.Worker.with(fn port -> tune(model, &tried(port, &1, &2), &ask_teacher/1, say) end)
+    end
+  end
+
+  @doc "What to say when there's no large model to ask, and how to add one."
+  def no_large,
+    do:
+      "There's no large model set up to ask. Add one in a terminal, and Whittle starts it when it's wanted:\n  whittle large add NAME mlx MODEL\nSuch as: whittle large add qwen mlx mlx-community/Qwen3.5-9B-MLX-4bit"
+
+  @doc "A model's answer to a request, as `tune/4` and `shadow/4` take it, on a small model at `port`."
+  def tried(port, %{"kind" => "text"} = m, request), do: Whittle.Talk.write(port, m, request)
+  def tried(port, m, request), do: Whittle.Writer.write(port, m, request)
+
+  @doc "Whether a model's words have been changed here, so `undo/1` would put it back."
+  def changed?(name), do: File.exists?(tuned_file(name))
+
+  @doc """
   Has the larger model suggest words that might help with what went wrong, and
   scores them. `answer` is given the model and a request, and returns what
-  `Whittle.Harness.run/4` does. Returns `{:ok, change, scores}` or `{:error, why}`.
+  `Whittle.Harness.run/4` does. `say` is told how far it's got. Returns
+  `{:ok, change, scores}` or `{:error, why}`.
   """
-  def tune(model, answer, ask \\ &ask_teacher/1) do
+  def tune(model, answer, ask \\ &ask_teacher/1, say \\ fn _ -> :ok end) do
     own = model["size"] || "tiny"
     mine = asked() |> Enum.filter(&(&1["model"] == model["name"] and &1["size"] == own))
     failed = mine |> Enum.reject(& &1["ok"]) |> Enum.uniq_by(& &1["request"]) |> Enum.take(-20)
@@ -227,7 +255,9 @@ defmodule Whittle.Retro do
     {learn, unseen} = failed |> Enum.sort_by(&:erlang.phash2(&1["request"])) |> Enum.split(div(length(failed) + 1, 2))
 
     with true <- length(failed) >= 4 || {:error, "#{model["name"]} hasn't been wrong at its own size often enough to learn from."},
+         _ = say.("Asking the large model about #{length(learn)} requests #{model["name"]} got wrong…"),
          {:ok, change} <- suggest(model, learn, ask) do
+      say.("Trying its words on #{length(unseen) + length(passed)} requests it never saw…")
       tuned = changed(model, change)
       score = fn m, list -> Enum.count(list, &right?(answer.(m, &1["request"]))) end
 
