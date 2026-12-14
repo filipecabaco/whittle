@@ -163,6 +163,24 @@ defmodule Whittle.Engine do
     end
   end
 
+  @doc """
+  Unloads every model server Whittle started, and stops `whittle serve`, saying
+  what was done. Each starts again when it's next needed.
+  """
+  def stop_everything do
+    models =
+      case halt_all() do
+        [] ->
+          "No model was loaded."
+
+        ports ->
+          "Unloaded #{length(ports)} model#{if length(ports) == 1, do: "", else: "s"} (#{Enum.map_join(ports, ", ", &"port #{&1}")})."
+      end
+
+    {:ok, served} = Whittle.Service.stop()
+    "#{models} #{served} Each starts again when it's next needed."
+  end
+
   @doc "Sets `idle/0`, for the servers started from now on."
   def idle(minutes) do
     case Integer.parse(to_string(minutes)) do

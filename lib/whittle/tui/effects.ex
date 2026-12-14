@@ -90,6 +90,7 @@ defmodule Whittle.TUI.Effects do
 
   def run(:teach_offers), do: {:offered, offers([])}
   def run(:retrain_offers), do: {:offered, retrain_offers()}
+  def run(:stop_models), do: {:flash, Application.get_env(:whittle, :tui_stop, &Whittle.Engine.stop_everything/0).()}
 
   # The large model's suggestion for a model, as `whittle retro NAME` asks for it. `:tui_suggest` is for tests.
   def run({:suggest, name}) do

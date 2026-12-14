@@ -66,6 +66,7 @@ defmodule Whittle.CLI do
     whittle attach APP            use Whittle from opencode, pi, Raycast or an MCP app
     whittle make "WHAT IT'S FOR"  have the large model build a small one
     whittle settings              every setting, what it is now and how to change it
+    whittle stop                  unload every model now (whittle settings idle MINUTES: when on their own)
     whittle help all              everything else (whittle help COMMAND for one)
   """
 
@@ -152,7 +153,8 @@ defmodule Whittle.CLI do
     whittle engine SIZE KIND [MODEL] [--at URL] [--port N] [--key-from FILE]
                                   such as: whittle engine tiny llama.cpp unsloth/Qwen3.5-0.8B-GGUF:Q8_0
     whittle engine stop           stop the model servers Whittle started, which otherwise stay loaded
-    whittle engine idle MINUTES   how long a model server stays loaded unused (60 at first)
+    whittle engine idle MINUTES   how long a model server stays loaded unused (60 at first; also settings idle)
+    whittle stop                  unload every model now, and stop serving; they start again when needed
     whittle large                 the large models, which take what no small one does and write examples
     whittle large add NAME KIND MODEL [--at URL] [--port N] [--key-from FILE]
                                   KIND is mlx, llama.cpp, splash or openai, such as:
@@ -267,6 +269,7 @@ defmodule Whittle.CLI do
   defp run(["settings", setting | rest]) when setting in ~w(engine large websearch folders decider orchestrator),
     do: run([setting | rest])
 
+  defp run(["settings", "idle" | rest]), do: run(["engine", "idle" | rest])
   defp run(["settings", "mcp", "web" | rest]), do: run(["mcp", "web" | rest])
   defp run(["settings", "serve", "specialists" | rest]), do: run(["serve", "specialists" | rest])
   defp run(["settings", "stats", word | rest]) when word in ~w(on off keep), do: run(["stats", word | rest])
@@ -438,6 +441,9 @@ defmodule Whittle.CLI do
       ports -> {:ok, "Stopped the model servers at #{Enum.map_join(ports, ", ", &"port #{&1}")}."}
     end
   end
+
+  # Every model unloaded at once, and the server agents use: they start again when needed.
+  defp run(["stop"]), do: {:ok, Whittle.Engine.stop_everything()}
 
   defp run(["engine", "idle", minutes]), do: Whittle.Engine.idle(minutes)
 

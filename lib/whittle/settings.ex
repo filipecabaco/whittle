@@ -43,7 +43,8 @@ defmodule Whittle.Settings do
   def said(s \\ all()) do
     rows = [
       {"engine", Enum.map_join(["tiny", "medium"], ". ", &"#{&1}: #{engine(s.engine[&1])}"), "whittle engine SIZE KIND [MODEL]"},
-      {"engine idle", "a model server stops after #{s.engine_idle_minutes} unused minutes", "whittle engine idle MINUTES"},
+      {"engine idle", "a model server stops after #{s.engine_idle_minutes} unused minutes",
+       "whittle settings idle MINUTES, or whittle stop now"},
       {"large", large(s.large), "whittle large add NAME KIND MODEL, default NAME, remove NAME"},
       {"websearch", if(url = s.websearch["searxng"], do: url, else: "DuckDuckGo"), "whittle websearch URL (or duckduckgo)"},
       {"folders", if(s.folders == [], do: "none yet", else: Enum.join(s.folders, ", ")), "whittle folders FOLDER"},

@@ -23,7 +23,7 @@ defmodule Whittle.TUI.State do
   @page 10
 
   # The keys that start something that changes something, which wait while a job is going.
-  @changes ["a", "d", "x", "t", "n", "f", "u", "o", "T"]
+  @changes ["a", "d", "x", "t", "n", "f", "u", "o", "T", "S"]
 
   # `taught`: a model was taught on Retro, so whether to teach the decider is
   # asked once, after the last group is taught or on leaving Retro, not after each.
@@ -193,6 +193,7 @@ defmodule Whittle.TUI.State do
       "r" -> {%{s | flash: "Reading again..."}, reload(s.screen)}
       # Teaching again is always there, not only when it's out of date, or after a no.
       "T" -> {%{s | flash: "Checking the Mac..."}, [:retrain_offers]}
+      "S" -> {%{s | flash: "Unloading the models..."}, [:stop_models]}
       k when k in ["ArrowDown", "j"] -> {move(s, 1), []}
       k when k in ["ArrowUp", "k"] -> {move(s, -1), []}
       "PageDown" -> {move(s, @page), []}
@@ -579,6 +580,7 @@ defmodule Whittle.TUI.State do
   ## What effects found
 
   @doc "What an effect found."
+  def got(s, {:flash, said}), do: {%{s | flash: said}, []}
   def got(s, {:installed, rows}), do: {kept(s, &%{&1 | installed: rows}), []}
   def got(s, {:index, result}), do: {kept(s, &%{&1 | index: result}), []}
   def got(s, {:stats, result, at}), do: {%{s | stats: result, updated: at}, []}

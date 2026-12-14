@@ -963,6 +963,14 @@ defmodule Whittle.TUITest do
     @out_of_date ["The decider is out of date: whittle decider teach"]
     @unplugged %{name: "Plugged in", ok: false, detail: "Running on battery", next: "Plug the Mac in"}
 
+    test "S unloads every model, and says what it did" do
+      assert {%{flash: "Unloading the models..."}, [:stop_models]} = State.key(%State{}, "S")
+      Application.put_env(:whittle, :tui_stop, fn -> "Unloaded 2 models." end)
+      on_exit(fn -> Application.delete_env(:whittle, :tui_stop) end)
+      assert {:flash, "Unloaded 2 models."} = Effects.run(:stop_models)
+      assert {%{flash: "Unloaded 2 models."}, []} = State.got(%State{}, {:flash, "Unloaded 2 models."})
+    end
+
     test "T offers teaching again whenever it's asked, up to date or not, plugged in or not" do
       assert {%{flash: "Checking the Mac..."}, [:retrain_offers]} = State.key(%State{}, "T")
       asked = %State{mode: {:confirm, %{effect: :teach_orchestrator, title: "", lines: [], yes: "", doing: ""}}}

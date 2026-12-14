@@ -882,6 +882,7 @@ defmodule Whittle.TUI.Draw do
       {"▴▾  j k", "move; PgUp PgDn, g G: a page, the top, the end"},
       {"r", "read again"},
       {"T", "teach the decider or the orchestrator again"},
+      {"S", "unload every model now; each loads again when needed"},
       {"q  ctrl+c", "quit"}
     ]) ++
       [[]] ++

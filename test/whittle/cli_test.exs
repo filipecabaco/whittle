@@ -145,7 +145,7 @@ defmodule Whittle.CLITest do
 
     for {setting, change} <- [
           {"engine", "whittle engine SIZE KIND"},
-          {"engine idle", "whittle engine idle MINUTES"},
+          {"engine idle", "whittle settings idle MINUTES"},
           {"large", "whittle large add"},
           {"websearch", "whittle websearch URL"},
           {"folders", "whittle folders FOLDER"},
