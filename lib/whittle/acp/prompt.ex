@@ -30,19 +30,20 @@ defmodule Whittle.ACP.Prompt do
   @typedoc """
   `request`, what was asked; `before`, text that came before it, unmarked;
   `handoff`, `%{from: name, text: what was said}` or nil; `instructions`, for
-  the agent; `files`, `{uri, text}`, text nil for a link.
+  the agent; `files`, as `Whittle.ACP.Attached.files/1` gives them: `{uri, text}`,
+  text nil for a link and `:binary` for an embedded file that isn't text.
   """
   @type t :: %__MODULE__{
           request: String.t(),
           before: [String.t()],
           handoff: %{from: String.t(), text: String.t()} | nil,
           instructions: [String.t()],
-          files: [{String.t(), String.t() | nil}]
+          files: [{String.t(), String.t() | nil | :binary}]
         }
 
   @doc "Reads ACP prompt blocks."
   def split(blocks) when is_list(blocks) do
-    files = for b <- blocks, f = file(b), do: f
+    files = Whittle.ACP.Attached.files(blocks)
 
     {marked, runs} =
       blocks
@@ -98,10 +99,6 @@ defmodule Whittle.ACP.Prompt do
     said = if String.length(said) > @handoff_most, do: "…" <> String.slice(said, -@handoff_most, @handoff_most), else: said
     %{from: String.slice(from, 0, 100), text: said}
   end
-
-  defp file(%{"type" => "resource", "resource" => %{"text" => t} = r}) when is_binary(t), do: {r["uri"] || "file", t}
-  defp file(%{"type" => "resource_link", "uri" => uri}) when is_binary(uri), do: {uri, nil}
-  defp file(_), do: nil
 
   @doc """
   What was said before the agent took over, as the large model is told it, or

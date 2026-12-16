@@ -11,9 +11,9 @@ defmodule Whittle.Service.Specialists do
       insist on a tool (`tool_choice` "required" or a named one). One with no
       tools and instructions of its own, such as opencode asking for a
       conversation's title, is a side job, left for the large model
-    * it's the person's first message, after any system ones: a follow-up,
-      such as "and in Tokyo?", needs what came before, which a specialist
-      doesn't read
+    * the last message is the person's: one that ends with a tool's result is
+      the large model's task under way. As in ACP, a follow-up such as "and in
+      Tokyo?" is decided on its own words
     * that message is short, as `Whittle.Decide.too_long?/1` says
     * `Whittle.Coordinator.decide/2` picks a model, and is sure of it: from a
       rule, a learned rule, the decider or the sorting model, not a guess
@@ -25,10 +25,11 @@ defmodule Whittle.Service.Specialists do
   the large model instead, labelled as a specialist's, with the parts left
   (see `Whittle.Orchestrator.handoff/2`).
 
-  With the orchestrator on (`whittle orchestrator on`), a first message the
+  With the orchestrator on (`whittle orchestrator on`), a message the
   decision isn't sure of goes to `Whittle.Orchestrator` instead. What its
   specialists found is added to the large model's system prompt. Its answer
-  is given only if the message is short, and either every fact was checked,
+  is given only if it's the person's first message, which is all the
+  orchestrator was shown, it's short, and either every fact was checked,
   or Whittle put it together from what specialists found, each part
   labelled checked or not (`Whittle.Orchestrator.compose/2`), as `whittle run`,
   ACP and MCP give it.
@@ -81,7 +82,7 @@ defmodule Whittle.Service.Specialists do
     answer = opts[:answer] || (&Coordinator.answer/2)
 
     with true <- on?() and askable?(asked),
-         request when is_binary(request) <- last_said(asked["messages"]),
+         {request, _} when is_binary(request) <- last_said(asked["messages"]),
          false <- request == "" or Decide.too_long?(request),
          %{model: name, source: source} = d when is_binary(name) and source in @sure <- decide.(request) do
       case {answer.(request, entry: :serve, decision: d), Map.get(d, :also, [])} do
@@ -101,20 +102,23 @@ defmodule Whittle.Service.Specialists do
     end
   end
 
-  # What's sure goes as it would. The rest of a first message is looked into,
-  # and only answered here when every fact was checked and it's short.
+  # What's sure goes as it would. The rest of what the person said is looked into,
+  # and only answered here when it's a first message, short, and every fact was
+  # checked. The orchestrator sees only the last message, so for a follow-up what
+  # it found goes to the large model, which has the whole conversation.
   defp orchestrated(asked, opts) do
     decide = opts[:decide] || (&Coordinator.decide/2)
 
     with true <- askable?(asked),
-         request when is_binary(request) <- last_said(asked["messages"]),
+         {request, follow_up?} when is_binary(request) <- last_said(asked["messages"]),
          false <- request == "" or byte_size(request) > @most_looked,
          d = decide.(request, entry: :serve),
          {false, _} <- {Orchestrator.sure?(d), d} do
       o = Orchestrator.run(request, [entry: :serve] ++ (opts[:orchestrator] || []))
 
       cond do
-        o.kind == :answer and on?() and not Decide.too_long?(request) and (o.composed or Enum.all?(o.facts, & &1.verified)) ->
+        o.kind == :answer and on?() and not follow_up? and not Decide.too_long?(request) and
+            (o.composed or Enum.all?(o.facts, & &1.verified)) ->
           {:ok, "orchestrator", o.text}
 
         note = Orchestrator.note(o) ->
@@ -158,11 +162,12 @@ defmodule Whittle.Service.Specialists do
     end
   end
 
-  # What the person said, if it's all they've said so far.
+  # What the person just said, and whether anything was said before it. Nil when
+  # the last message isn't theirs, such as a tool's result in the middle of a task.
   defp last_said(messages) do
     case Enum.reject(messages, &(&1["role"] in ["system", "developer"])) do
-      [only] -> said(only)
-      _ -> nil
+      [] -> nil
+      said -> if request = said(List.last(said)), do: {request, length(said) > 1}
     end
   end
 

@@ -27,6 +27,7 @@ defmodule Whittle.ACP do
   """
   alias Whittle.{
     ACP.Answer,
+    ACP.Attached,
     ACP.Folders,
     ACP.MCPClient,
     ACP.Prompt,
@@ -351,6 +352,8 @@ defmodule Whittle.ACP do
         else
           s = heard(s, session, params["prompt"])
           here = s.sessions[session]
+          # Files it links to are read through the app as the turn starts (`Whittle.ACP.Attached`).
+          attached = Attached.reader(params["prompt"], lent(s, here))
 
           case route(params["prompt"], s) do
             {:small, message, decision} ->
@@ -360,7 +363,8 @@ defmodule Whittle.ACP do
                 pending: here.pending,
                 decision: decision,
                 coordinator: coordinator(s),
-                escalate: if(Teacher.all() != %{}, do: {s.large, large_work(s, here, message, nil)})
+                escalate: if(Teacher.all() != %{}, do: {s.large, large_work(s, here, message, nil)}),
+                attached: attached
               }
 
               turn(s, session, id, message, s.answer, work)
@@ -368,7 +372,7 @@ defmodule Whittle.ACP do
             {:large, message, name} ->
               if unknown?(name),
                 do: error(s, id, -32602, "There's no large model called #{String.slice(name, 0, 40)}. See: whittle large"),
-                else: large(s, session, id, here, message, name)
+                else: turn(s, session, id, message, s.large, Map.put(large_work(s, here, message, name), :attached, attached))
           end
         end
     end
@@ -421,12 +425,23 @@ defmodule Whittle.ACP do
     end)
   end
 
-  defp large(s, session, id, here, message, name),
-    do: turn(s, session, id, message, s.large, large_work(s, here, message, name))
-
   # What the large model's given: what was said before, and the tools the app lends it.
   defp large_work(s, here, message, name) do
-    lent = %{
+    history = here.history |> Enum.take(-@kept) |> List.flatten()
+
+    %{
+      message: message,
+      system: here.system,
+      earlier: here[:earlier],
+      history: history,
+      tools: lent(s, here),
+      model: name || model(here)
+    }
+  end
+
+  # What the app lends a session's turn.
+  defp lent(s, here) do
+    %{
       caps: s.caps,
       cwd: here.cwd,
       folders: here.folders,
@@ -437,17 +452,6 @@ defmodule Whittle.ACP do
       skills: here.skills,
       known: here.known,
       coordinator: coordinator(s)
-    }
-
-    history = here.history |> Enum.take(-@kept) |> List.flatten()
-
-    %{
-      message: message,
-      system: here.system,
-      earlier: here[:earlier],
-      history: history,
-      tools: lent,
-      model: name || model(here)
     }
   end
 
@@ -586,7 +590,7 @@ defmodule Whittle.ACP do
       spawn_link(fn ->
         receive do: (:go -> :ok)
         if work[:cwd], do: Process.put(:whittle_folder, work.cwd)
-        answer.(work, main)
+        answer.(Attached.fill(work, main), main)
       end)
 
     s = put_in(s.sessions[session].pending, nil)
@@ -697,12 +701,19 @@ defmodule Whittle.ACP do
   def message(words, files) do
     attached =
       Enum.map(files, fn
-        {uri, nil} -> "Attached: #{uri}"
-        {uri, text} -> "Attached #{uri}:\n```\n#{text}\n```"
+        {uri, nil} -> link(uri)
+        {uri, :binary} -> "Attached #{uri}, which isn't text, so it wasn't read."
+        {uri, text} -> embedded(uri, text)
       end)
 
     Enum.join([words | attached], "\n\n") |> String.trim()
   end
+
+  @doc "`message`, with the text of the file linked at `uri` in place of its link."
+  def embedded(message, uri, text), do: String.replace(message, link(uri), embedded(uri, text))
+
+  defp embedded(uri, text), do: "Attached #{uri}:\n```\n#{text}\n```"
+  defp link(uri), do: "Attached: #{uri}"
 
   # What the app adds to the agent's instructions: only added to, and only words.
   defp system(%{"systemPrompt" => nil}), do: {:ok, nil}

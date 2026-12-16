@@ -237,6 +237,39 @@ defmodule Whittle.ACPToolsTest do
     end
   end
 
+  test "a linked file in the session's folders is read through the app, as an embedded one is given; one outside isn't", %{
+    dir: dir
+  } do
+    inside = Path.join(dir, "notes.md")
+    File.write!(inside, "# Notes\nrelease on every push")
+    away = Path.join(System.tmp_dir!(), "acp away #{System.unique_integer([:positive])}")
+    File.mkdir_p!(away)
+    on_exit(fn -> File.rm_rf!(away) end)
+    outside = Path.join(Folders.real(away), "secret.md")
+    File.write!(outside, "not for whittle")
+
+    Model.start([{:text, "Every push."}])
+    {s, id} = session(@all, dir)
+
+    blocks = [
+      %{type: "resource_link", uri: "file://" <> inside, name: "notes.md", mimeType: "text/markdown"},
+      %{type: "resource_link", uri: "file://" <> outside, name: "secret.md"},
+      %{type: "resource", resource: %{uri: "file:///pic.png", mimeType: "image/png", blob: "iVBORw0KGgo="}},
+      %{type: "text", text: "/large when do releases happen?"}
+    ]
+
+    s = say(s, %{id: 2, method: "session/prompt", params: %{sessionId: id, prompt: blocks}})
+    {_, seen, "end_turn"} = drive(s, &app/2, 2, [])
+
+    assert for(p <- asked(seen, "fs/read_text_file"), do: p["path"]) == [inside]
+    %{"messages" => messages} = last_large()
+    %{"content" => said} = List.last(messages)
+    assert said =~ "Attached file://#{inside}:\n```\n# Notes\nrelease on every push\n```"
+    assert said =~ "Attached: file://#{outside}"
+    refute said =~ "not for whittle"
+    assert said =~ "Attached file:///pic.png, which isn't text, so it wasn't read."
+  end
+
   test "says what it can do" do
     s = say(acp(), %{id: 0, method: "initialize", params: %{protocolVersion: 1, clientCapabilities: @all}})
     assert_receive {:sent, %{"id" => 0, "result" => %{"agentCapabilities" => caps}}}

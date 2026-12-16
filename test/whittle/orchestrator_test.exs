@@ -642,6 +642,36 @@ defmodule Whittle.OrchestratorTest do
       assert system =~ ~s[Parts of the request no specialist answered: "how much battery is left".]
     end
 
+    test "a follow-up is looked into too, but what was found goes to the large model, which has the conversation" do
+      Orchestrator.set(true)
+      chat = chat([calls([helsinki()]), says("13:30.")])
+
+      asked = %{
+        model: "whittle",
+        tools: [%{type: "function", function: %{name: "read", parameters: %{}}}],
+        messages: [
+          %{role: "system", content: "You are an agent."},
+          %{role: "user", content: "write an invite for the team"},
+          %{role: "assistant", content: "Done."},
+          %{role: "user", content: "is it late in Helsinki"}
+        ]
+      }
+
+      conn = %{Plug.Test.conn(:post, "/v1/chat/completions", JSON.encode!(asked)) | host: "127.0.0.1"}
+
+      conn =
+        conn
+        |> Plug.Conn.put_req_header("authorization", "Bearer " <> Service.key())
+        |> Service.call(decide: unsure(), orchestrator: ctx(chat: chat))
+
+      assert conn.status == 200
+      assert Plug.Conn.get_resp_header(conn, "x-whittle-model") != ["orchestrator"]
+      assert_received {:chat, _, _, _}
+      assert_received {:large, %{"messages" => [%{"role" => "system", "content" => system} | rest]}}
+      assert system =~ "timezone (checked): "
+      assert length(rest) == 3
+    end
+
     test "what's sure, and everything when it's off, goes as before" do
       Orchestrator.set(true)
       sure = fn _, _ -> %Decision{model: "timezone", source: :rule} end
