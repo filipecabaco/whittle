@@ -147,17 +147,45 @@ defmodule Whittle.ServiceSpecialistsTest do
       last_not_theirs = %{model: "whittle", messages: [%{role: "user", content: "hi"}, %{role: "assistant", content: "hello"}]}
       assert passed?(ask(last_not_theirs, decide: sure(), answer: never))
 
-      # A follow-up needs what came before it.
+      # A tool's result is the large model's task under way.
+      tool_result = %{
+        model: "whittle",
+        tools: [%{type: "function", function: %{name: "read", parameters: %{}}}],
+        messages: [
+          %{role: "user", content: "what time is it in Tokyo"},
+          %{
+            role: "assistant",
+            content: nil,
+            tool_calls: [%{id: "1", type: "function", function: %{name: "read", arguments: "{}"}}]
+          },
+          %{role: "tool", tool_call_id: "1", content: "file contents"}
+        ]
+      }
+
+      assert passed?(ask(tool_result, decide: sure(), answer: never))
+    end
+
+    test "each thing the person says is decided, not only the first, as ACP does" do
+      test = self()
+
+      decide = fn request, _ ->
+        send(test, {:decided, request})
+        %Decision{model: "timezone", source: :rule}
+      end
+
       follow_up = %{
         model: "whittle",
         messages: [
           %{role: "user", content: "what time is it in Lisbon"},
           %{role: "assistant", content: "14:00"},
-          %{role: "user", content: "and in Tokyo?"}
+          %{role: "user", content: "what time is it in Tokyo"}
         ]
       }
 
-      assert passed?(ask(follow_up, decide: sure(), answer: never))
+      conn = ask(follow_up, decide: decide, answer: checked())
+      assert Plug.Conn.get_resp_header(conn, "x-whittle-model") == ["timezone"]
+      assert_received {:decided, "what time is it in Tokyo"}
+      refute_received {:large, _, _}
     end
 
     test "system messages don't make it a follow-up" do

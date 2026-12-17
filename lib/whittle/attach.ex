@@ -214,7 +214,8 @@ defmodule Whittle.Attach do
     File.write!(notes(), "# Whittle's small models\n\n" <> Whittle.MCP.instructions("whittle_") <> "\n")
   end
 
-  defp label("whittle"), do: "Whittle (the default large model#{if d = Teacher.default(), do: ", #{d}", else: ""})"
+  # Whittle decides each message; what no small model takes goes to the default large model.
+  defp label("whittle"), do: "Whittle (small models first, then #{Teacher.default() || "the default large model"})"
   defp label(name), do: "#{name} (Whittle)"
 
   defp quoted(path), do: "'" <> String.replace(path, "'", ~S('\'')) <> "'"

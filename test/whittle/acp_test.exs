@@ -181,6 +181,25 @@ defmodule Whittle.ACPTest do
            }
   end
 
+  test "a linked file that was read reaches a small model, and the large model it escalates to" do
+    alias Whittle.ACP.Attached
+    link = %{"type" => "resource_link", "uri" => "file:///w/a.json", "name" => "a.json"}
+    prompt = [link, %{"type" => "text", "text" => "how many"}]
+    {words, files} = ACP.prompt(prompt)
+    message = ACP.message(words, files)
+    assert message == "how many\n\nAttached: file:///w/a.json"
+
+    work = %{prompt: prompt, escalate: {:large, %{message: message}}, attached: %{links: ["file:///w/a.json"], given: %{}}}
+    filled = Attached.fill(work, self(), fn "file:///w/a.json" -> "[1, 2]" end)
+
+    assert [%{"type" => "resource", "resource" => %{"uri" => "file:///w/a.json", "text" => "[1, 2]"}}, _] = filled.prompt
+    assert {:large, %{message: "how many\n\nAttached file:///w/a.json:\n```\n[1, 2]\n```"}} = filled.escalate
+
+    # Nothing read, nothing changed.
+    assert Attached.fill(work, self(), fn _ -> nil end) == work
+    assert Attached.fill(%{prompt: prompt}, self()) == %{prompt: prompt}
+  end
+
   test "which takes it" do
     s = %{sort: fn _ -> nil end}
     assert {:small, _, %{model: "timezone", source: :rule}} = ACP.route(text("what time is 3pm in tokyo in lisbon"), s)

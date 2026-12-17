@@ -14,8 +14,8 @@ defmodule Whittle.Service do
                                   Whittle starts if it isn't loaded, as it's written
                                   with "stream": true. Tools and tool calls pass through.
 
-  Unless `whittle serve specialists off` is run, an agent's short first message
-  that a small model is sure to take is answered by it first, if a program checked
+  Unless `whittle serve specialists off` is run, each short message from the
+  person that a small model is sure to take is answered by it first, if a program checked
   its answer (see `Whittle.Service.Specialists`). Its `model` is that one's,
   such as `whittle/timezone`, and so is the `x-whittle-model` header.
 
@@ -285,7 +285,7 @@ defmodule Whittle.Service do
 
   defp refused(conn), do: json(conn, 401, %{error: "Send Whittle's key, from ~/.whittle/serve-key, in x-whittle-key."})
 
-  # `whittle` is the default large model. Small models can't be asked for by name here.
+  # `whittle` is Whittle deciding, then the default large model. Small models can't be asked for by name here.
   defp completions(conn, asked) do
     name = if asked["model"] in [nil, "", "whittle"] and not is_map_key(Teacher.all(), "whittle"), do: nil, else: asked["model"]
 
