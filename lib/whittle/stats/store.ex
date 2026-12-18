@@ -3,7 +3,7 @@ defmodule Whittle.Stats.Store do
   whittle.db, the file `Whittle.Stats` keeps, as memory.db is kept (see
   `Whittle.Memory`): made only for you before SQLite writes to it, opened for
   each batch and closed after, as several Whittles may use it at once, each
-  waiting up to `@busy` ms for another's write to finish, with a rollback
+  waiting up to 5 seconds for another's write to finish, with a rollback
   journal, as the packed binary's SQLite may open it too.
 
   The tables:
@@ -25,7 +25,6 @@ defmodule Whittle.Stats.Store do
   alias Exqlite.Sqlite3
   alias Whittle.Cleaner
 
-  @busy 5_000
   @most_text 2_000
   @most_error 300
   # Each missed request was counted, not repeated; this many of one are kept as requests.
@@ -323,80 +322,12 @@ defmodule Whittle.Stats.Store do
   Opens it, made if need be, only for you, brought up to date, with anything
   from before imported, and runs `fun` with it.
   """
-  def open(path, fun) do
-    # One at a time in each Whittle: each waiting connection holds one of the
-    # BEAM's few dirty schedulers, and enough of them would leave none for the
-    # one holding the file to finish with. Other Whittles wait their turn in SQLite.
-    :global.trans({{__MODULE__, path}, self()}, fn -> opened(path, fun) end, [node()])
-  end
+  def open(path, fun), do: Whittle.SQLite.open(path, @migrations, fun, &import_once(&1, Path.dirname(path)))
 
-  defp opened(path, fun) do
-    dir = Path.dirname(path)
-    File.mkdir_p!(dir)
-    %{mode: mode} = File.stat!(dir)
-    if Bitwise.band(mode, 0o077) != 0, do: File.chmod!(dir, Bitwise.band(mode, 0o700))
-
-    # Made empty, only for you, before SQLite writes anything to it.
-    case File.write(path, "", [:exclusive]) do
-      r when r in [:ok, {:error, :eexist}] -> :ok
-      {:error, why} -> raise File.Error, reason: why, action: "make", path: path
-    end
-
-    File.chmod!(path, 0o600)
-    {:ok, db} = Sqlite3.open(path)
-
-    try do
-      :ok = Sqlite3.set_busy_timeout(db, @busy)
-      # No WAL, as memory.db: the packed binary's SQLite stays with a rollback journal, and both may open the same file.
-      :ok = Sqlite3.execute(db, "pragma foreign_keys = on")
-      migrate(db)
-      import_once(db, dir)
-      fun.(db)
-    after
-      Sqlite3.close(db)
-    end
-  end
-
-  defp migrate(db) do
-    [[now]] = all(db, "pragma user_version", [])
-
-    if now < latest() do
-      # Another Whittle may be doing the same, so it's checked again once it's ours.
-      transaction(db, fn ->
-        [[now]] = all(db, "pragma user_version", [])
-        for {v, sql} <- @migrations, v > now, do: :ok = Sqlite3.execute(db, sql <> "\npragma user_version = #{v};")
-      end)
-    end
-  end
-
-  # Taken for writing at once, so two Whittles never each wait on the other.
-  defp transaction(db, fun) do
-    :ok = Sqlite3.execute(db, "begin immediate")
-
-    try do
-      result = fun.()
-      :ok = Sqlite3.execute(db, "commit")
-      result
-    rescue
-      e ->
-        Sqlite3.execute(db, "rollback")
-        reraise e, __STACKTRACE__
-    end
-  end
+  defp transaction(db, fun), do: Whittle.SQLite.transaction(db, fun)
 
   def run(db, sql, args), do: all(db, sql, args)
-
-  def all(db, sql, args) do
-    {:ok, st} = Sqlite3.prepare(db, sql)
-
-    try do
-      :ok = Sqlite3.bind(st, args)
-      {:ok, rows} = Sqlite3.fetch_all(db, st)
-      rows
-    after
-      Sqlite3.release(db, st)
-    end
-  end
+  def all(db, sql, args), do: Whittle.SQLite.all(db, sql, args)
 
   ## Values
 
