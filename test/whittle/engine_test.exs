@@ -278,4 +278,14 @@ defmodule Whittle.EngineTest do
     assert Engine.netstat_listening(out, 8090) == [77]
     assert Engine.netstat_listening(out, 9000) == []
   end
+
+  test "a netstat that doesn't name the process leaves it to lsof" do
+    out = """
+    Active Internet connections (including servers)
+    Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)      rhiwat  shiwat    pid   epid  state  options
+    tcp4       0      0  127.0.0.1.8089         *.*                    LISTEN       131072  131072  12127      0 00000 00000006
+    """
+
+    assert Engine.netstat_listening(out, 8089) == :unknown
+  end
 end

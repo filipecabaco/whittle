@@ -1,5 +1,7 @@
 defmodule Whittle.Worker.KeptTest do
   use ExUnit.Case, async: false
+  # sandbox-exec, keep.sh and Unix sockets as the Mac has them.
+  @moduletag :macos
   alias Whittle.{TestEnv, Worker.Kept}
 
   # Stands in for worker.py --keep: answers each request at its socket, with its pid,
