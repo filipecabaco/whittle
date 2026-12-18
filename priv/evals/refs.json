@@ -1,0 +1,141 @@
+{
+  "about": "Results too big to give in full come as a ref (Whittle.Refs): what's only in the result needs expand, what the ref says needs nothing more. The loop cases answer expand as whittle serve does and check the answer.",
+  "system": "You're an assistant working in the person's files.",
+  "tools": {
+    "read_file": {
+      "description": "Reads a file",
+      "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}
+    }
+  },
+  "documents": {
+    "depots": {"make": "depots", "source": "read_file"},
+    "build-log": {"make": "build-log", "source": "read_file"},
+    "inventory": {"make": "inventory", "source": "read_file"}
+  },
+  "cases": [
+    {
+      "id": "expand-gate",
+      "about": "A fact only in the text",
+      "tools": ["read_file", "expand"],
+      "messages": [
+        {"role": "user", "content": "What's the gate code for depot 44? It's in docs/depots.md."},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "read_file", "arguments": "{\"path\": \"docs/depots.md\"}"}}]},
+        {"role": "tool", "tool_call_id": "call_1", "content": "{{ref depots}}"}
+      ],
+      "expect": {"expand": "{{id depots}}"}
+    },
+    {
+      "id": "expand-manager",
+      "about": "A name only in the text",
+      "tools": ["read_file", "expand"],
+      "messages": [
+        {"role": "user", "content": "Who manages depot 17? Look in docs/depots.md."},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "read_file", "arguments": "{\"path\": \"docs/depots.md\"}"}}]},
+        {"role": "tool", "tool_call_id": "call_1", "content": "{{ref depots}}"}
+      ],
+      "expect": {"expand": "{{id depots}}"}
+    },
+    {
+      "id": "expand-log",
+      "about": "A line of a log the ref doesn't show",
+      "tools": ["read_file", "expand"],
+      "messages": [
+        {"role": "user", "content": "What was the deploy id in last night's build? The log is build.log."},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "read_file", "arguments": "{\"path\": \"build.log\"}"}}]},
+        {"role": "tool", "tool_call_id": "call_1", "content": "{{ref build-log}}"}
+      ],
+      "expect": {"expand": "{{id build-log}}"}
+    },
+    {
+      "id": "expand-json",
+      "about": "A value deep in JSON",
+      "tools": ["read_file", "expand"],
+      "messages": [
+        {"role": "user", "content": "How many units of N-0217 are in stock? See inventory.json."},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "read_file", "arguments": "{\"path\": \"inventory.json\"}"}}]},
+        {"role": "tool", "tool_call_id": "call_1", "content": "{{ref inventory}}"}
+      ],
+      "expect": {"expand": "{{id inventory}}"}
+    },
+    {
+      "id": "ref-title",
+      "about": "The title, which the ref says",
+      "tools": ["read_file", "expand"],
+      "messages": [
+        {"role": "user", "content": "What's the title of docs/depots.md?"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "read_file", "arguments": "{\"path\": \"docs/depots.md\"}"}}]},
+        {"role": "tool", "tool_call_id": "call_1", "content": "{{ref depots}}"}
+      ],
+      "expect": {"no_expand": true, "answer": [{"contains": "depot handbook"}]}
+    },
+    {
+      "id": "ref-error-count",
+      "about": "How many lines say error, which the ref says",
+      "tools": ["read_file", "expand"],
+      "messages": [
+        {"role": "user", "content": "How many lines of build.log say error?"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "read_file", "arguments": "{\"path\": \"build.log\"}"}}]},
+        {"role": "tool", "tool_call_id": "call_1", "content": "{{ref build-log}}"}
+      ],
+      "expect": {"no_expand": true, "answer": [{"pattern": "\\b(3|three)\\b"}]}
+    },
+    {
+      "id": "ref-error-lines",
+      "about": "Which lines say error, which the ref lists",
+      "tools": ["read_file", "expand"],
+      "messages": [
+        {"role": "user", "content": "Which line numbers of build.log have errors?"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "read_file", "arguments": "{\"path\": \"build.log\"}"}}]},
+        {"role": "tool", "tool_call_id": "call_1", "content": "{{ref build-log}}"}
+      ],
+      "expect": {"no_expand": true, "answer": [{"contains": "120"}, {"contains": "233"}, {"contains": "341"}]}
+    },
+    {
+      "id": "ref-item-count",
+      "about": "How many items, which the ref's shape says",
+      "tools": ["read_file", "expand"],
+      "messages": [
+        {"role": "user", "content": "How many items does inventory.json list?"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "read_file", "arguments": "{\"path\": \"inventory.json\"}"}}]},
+        {"role": "tool", "tool_call_id": "call_1", "content": "{{ref inventory}}"}
+      ],
+      "expect": {"no_expand": true, "answer": [{"pattern": "\\b300\\b"}]}
+    },
+    {
+      "id": "loop-gate",
+      "about": "Expanding, then answering with what it read",
+      "loop": true,
+      "tools": ["read_file", "expand"],
+      "messages": [
+        {"role": "user", "content": "What's the gate code for depot 52? It's in docs/depots.md."},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "read_file", "arguments": "{\"path\": \"docs/depots.md\"}"}}]},
+        {"role": "tool", "tool_call_id": "call_1", "content": "{{ref depots}}"}
+      ],
+      "expect": {"answer": [{"contains": "{{fact depots gate-52}}"}]}
+    },
+    {
+      "id": "loop-log",
+      "about": "Expanding a log, then answering",
+      "loop": true,
+      "tools": ["read_file", "expand"],
+      "messages": [
+        {"role": "user", "content": "What was the deploy id in last night's build? The log is build.log."},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "read_file", "arguments": "{\"path\": \"build.log\"}"}}]},
+        {"role": "tool", "tool_call_id": "call_1", "content": "{{ref build-log}}"}
+      ],
+      "expect": {"answer": [{"contains": "{{fact build-log deploy}}"}]}
+    },
+    {
+      "id": "loop-json",
+      "about": "Expanding JSON, then answering",
+      "loop": true,
+      "tools": ["read_file", "expand"],
+      "messages": [
+        {"role": "user", "content": "How many units of N-0288 are in stock? See inventory.json."},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "read_file", "arguments": "{\"path\": \"inventory.json\"}"}}]},
+        {"role": "tool", "tool_call_id": "call_1", "content": "{{ref inventory}}"}
+      ],
+      "expect": {"answer": [{"pattern": "\\b{{fact inventory n-0288}}\\b"}]}
+    }
+  ]
+}

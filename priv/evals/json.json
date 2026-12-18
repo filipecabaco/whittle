@@ -1,0 +1,78 @@
+{
+  "about": "Answering with JSON of a given shape, and nothing else.",
+  "system": "Answer with JSON only: no words before or after it.",
+  "cases": [
+    {
+      "id": "contact",
+      "about": "Fields picked out of a line",
+      "messages": [
+        {"role": "user", "content": "Turn this into a JSON object with the keys name, email and phone, all strings: Ana Silva, ana.silva@example.com, +351 912 345 678"}
+      ],
+      "expect": {
+        "json": {
+          "required": ["name", "email", "phone"],
+          "types": {"name": "string", "email": "string", "phone": "string"},
+          "values": {"name": "Ana Silva", "email": "ana.silva@example.com", "phone": {"pattern": "912\\s?345\\s?678"}}
+        }
+      }
+    },
+    {
+      "id": "list",
+      "about": "A list of a given length",
+      "messages": [{"role": "user", "content": "Name three planets as {\"planets\": [...]}, each a string."}],
+      "expect": {"json": {"required": ["planets"], "types": {"planets": "array"}, "count": {"planets": 3}}}
+    },
+    {
+      "id": "nested",
+      "about": "An object inside an object, and an integer",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Describe the novel Dune by Frank Herbert, first published in 1965, as {\"title\": string, \"year\": integer, \"author\": {\"first\": string, \"last\": string}}."
+        }
+      ],
+      "expect": {
+        "json": {
+          "required": ["title", "year", "author"],
+          "types": {"title": "string", "year": "integer", "author": "object"},
+          "values": {"title": "Dune", "year": 1965, "author": {"first": "Frank", "last": "Herbert"}}
+        }
+      }
+    },
+    {
+      "id": "boolean",
+      "about": "A true or false, not text",
+      "messages": [{"role": "user", "content": "Is 91 a prime number? Answer as {\"number\": 91, \"prime\": true or false}."}],
+      "expect": {"json": {"required": ["number", "prime"], "types": {"number": "integer", "prime": "boolean"}, "values": {"number": 91, "prime": false}}}
+    },
+    {
+      "id": "order",
+      "about": "Items extracted, with numbers, and a total worked out",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Order 4471: 2 bags of coffee beans at 12.50 each, and 1 grinder at 89.00. As {\"order\": string, \"items\": [{\"name\": string, \"quantity\": integer, \"price\": number}], \"total\": number}."
+        }
+      ],
+      "expect": {
+        "json": {
+          "required": ["order", "items", "total"],
+          "types": {"order": "string", "items": "array", "total": "number"},
+          "values": {"order": "4471", "total": 114},
+          "count": {"items": 2}
+        }
+      }
+    },
+    {
+      "id": "label",
+      "about": "One of a fixed set of labels",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Label this review as {\"sentiment\": \"positive\" | \"negative\" | \"neutral\", \"confidence\": a number from 0 to 1}: \"The update broke my export and support never answered.\""
+        }
+      ],
+      "expect": {"json": {"required": ["sentiment", "confidence"], "types": {"sentiment": "string", "confidence": "number"}, "values": {"sentiment": "negative"}}}
+    }
+  ]
+}

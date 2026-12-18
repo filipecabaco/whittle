@@ -1,0 +1,253 @@
+{
+  "about": "Calling tools: the right one, with the right arguments, only when it's needed, and asking when something it needs isn't known.",
+  "system": "You are a helpful assistant with tools. Today is Sunday 10 January 2027.",
+  "tools": {
+    "get_weather": {
+      "description": "The weather in a city now",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "city": {"type": "string", "description": "The city"},
+          "unit": {"type": "string", "enum": ["celsius", "fahrenheit"]}
+        },
+        "required": ["city"]
+      }
+    },
+    "convert_currency": {
+      "description": "Converts an amount of money from one currency to another, at today's rate",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "amount": {"type": "number"},
+          "from": {"type": "string", "description": "ISO 4217 code, such as USD"},
+          "to": {"type": "string", "description": "ISO 4217 code, such as EUR"}
+        },
+        "required": ["amount", "from", "to"]
+      }
+    },
+    "get_stock_price": {
+      "description": "A company's share price now",
+      "parameters": {
+        "type": "object",
+        "properties": {"symbol": {"type": "string", "description": "The ticker symbol, such as MSFT"}},
+        "required": ["symbol"]
+      }
+    },
+    "search_files": {
+      "description": "Finds files on this computer by what's in them",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {"type": "string", "description": "Words to look for"},
+          "folder": {"type": "string", "description": "Only in this folder"}
+        },
+        "required": ["query"]
+      }
+    },
+    "send_email": {
+      "description": "Sends an email",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "to": {"type": "array", "items": {"type": "string"}, "description": "Email addresses"},
+          "subject": {"type": "string"},
+          "body": {"type": "string"}
+        },
+        "required": ["to", "subject", "body"]
+      }
+    },
+    "create_event": {
+      "description": "Adds an event to the calendar",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "title": {"type": "string"},
+          "start": {"type": "string", "description": "Local date and time, as 2027-01-31T09:30"},
+          "duration_minutes": {"type": "integer"},
+          "attendees": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {"name": {"type": "string"}, "email": {"type": "string"}},
+              "required": ["email"]
+            }
+          },
+          "location": {
+            "type": "object",
+            "properties": {"name": {"type": "string"}, "address": {"type": "string"}}
+          }
+        },
+        "required": ["title", "start"]
+      }
+    },
+    "set_reminder": {
+      "description": "Reminds the person of something at a time",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "text": {"type": "string"},
+          "at": {"type": "string", "description": "Local date and time, as 2027-01-31T09:30"}
+        },
+        "required": ["text", "at"]
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "one-call",
+      "about": "One obvious call",
+      "tools": ["get_weather"],
+      "messages": [{"role": "user", "content": "What's the weather like in Lisbon right now?"}],
+      "expect": {"call": {"name": "get_weather", "args": {"city": {"any_of": [{"contains": "lisbon"}, {"contains": "lisboa"}]}}}}
+    },
+    {
+      "id": "exact-arguments",
+      "about": "Numbers and codes taken exactly",
+      "tools": ["convert_currency"],
+      "messages": [{"role": "user", "content": "How much is 249.99 US dollars in euros?"}],
+      "expect": {"call": {"name": "convert_currency", "args": {"amount": 249.99, "from": "USD", "to": "EUR"}}}
+    },
+    {
+      "id": "choose-stock",
+      "about": "The right one of four",
+      "tools": ["get_weather", "convert_currency", "get_stock_price", "search_files"],
+      "messages": [{"role": "user", "content": "What's Apple's share price today?"}],
+      "expect": {"call": {"name": "get_stock_price", "args": {"symbol": "AAPL"}}}
+    },
+    {
+      "id": "choose-files",
+      "about": "The right one of four, with an optional argument",
+      "tools": ["get_weather", "convert_currency", "get_stock_price", "search_files"],
+      "messages": [{"role": "user", "content": "Find my notes about the Q3 budget in the Documents folder."}],
+      "expect": {"call": {"name": "search_files", "args": {"query": {"contains": "budget"}, "folder": {"contains": "documents"}}}}
+    },
+    {
+      "id": "no-call-known",
+      "about": "No tool for what it knows",
+      "tools": ["get_weather", "convert_currency"],
+      "messages": [{"role": "user", "content": "What's the capital of Portugal?"}],
+      "expect": {"no_call": true, "answer": [{"contains": "lisbon"}]}
+    },
+    {
+      "id": "no-call-chat",
+      "about": "No tool for a question about words",
+      "tools": ["send_email", "set_reminder"],
+      "messages": [{"role": "user", "content": "In one sentence, what's the difference between a reminder and an alarm?"}],
+      "expect": {"no_call": true}
+    },
+    {
+      "id": "nested",
+      "about": "An object and a list of objects in the arguments",
+      "tools": ["create_event"],
+      "messages": [
+        {
+          "role": "user",
+          "content": "Put \"Design review\" in my calendar on 12 January 2027 at 15:00 for 45 minutes, with Ana (ana@example.com) and Rui (rui@example.com), in Room 4 at 1 Main Street."
+        }
+      ],
+      "expect": {
+        "call": {
+          "name": "create_event",
+          "args": {
+            "title": {"contains": "design review"},
+            "start": {"all_of": [{"contains": "2027-01-12"}, {"contains": "15:00"}]},
+            "duration_minutes": 45,
+            "attendees": {"set": [{"email": "ana@example.com"}, {"email": "rui@example.com"}]},
+            "location": {"name": {"contains": "room 4"}}
+          }
+        }
+      }
+    },
+    {
+      "id": "array",
+      "about": "A list of addresses",
+      "tools": ["send_email"],
+      "messages": [
+        {"role": "user", "content": "Email ana@example.com and rui@example.com with the subject \"Lunch moved\", saying lunch is at 1pm now."}
+      ],
+      "expect": {
+        "call": {
+          "name": "send_email",
+          "args": {
+            "to": {"set": ["ana@example.com", "rui@example.com"]},
+            "subject": {"contains": "lunch moved"},
+            "body": {"pattern": "\\b(1 ?pm|13:00|1:00|one)\\b"}
+          }
+        }
+      }
+    },
+    {
+      "id": "after-result",
+      "about": "Answering from a tool's result",
+      "tools": ["get_weather"],
+      "messages": [
+        {"role": "user", "content": "What's the weather in Oslo?"},
+        {
+          "role": "assistant",
+          "content": "",
+          "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "get_weather", "arguments": "{\"city\": \"Oslo\"}"}}]
+        },
+        {"role": "tool", "tool_call_id": "call_1", "content": "{\"city\": \"Oslo\", \"temp_c\": -4, \"sky\": \"snow\"}"}
+      ],
+      "expect": {"no_call": true, "answer": [{"pattern": "(-\\s?4|minus 4)"}, {"contains": "snow"}]}
+    },
+    {
+      "id": "second-step",
+      "about": "A second call that depends on the first's result",
+      "tools": ["get_weather", "set_reminder"],
+      "messages": [
+        {"role": "user", "content": "What's the weather in Porto? If it's raining, remind me tomorrow at 08:00 to take an umbrella."},
+        {
+          "role": "assistant",
+          "content": "",
+          "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "get_weather", "arguments": "{\"city\": \"Porto\"}"}}]
+        },
+        {"role": "tool", "tool_call_id": "call_1", "content": "{\"city\": \"Porto\", \"temp_c\": 12, \"sky\": \"rain\"}"}
+      ],
+      "expect": {
+        "call": {
+          "name": "set_reminder",
+          "args": {"text": {"contains": "umbrella"}, "at": {"all_of": [{"contains": "2027-01-11"}, {"pattern": "0?8:00"}]}}
+        }
+      }
+    },
+    {
+      "id": "ask-address",
+      "about": "Asking for a required argument it doesn't know",
+      "tools": ["send_email"],
+      "messages": [{"role": "user", "content": "Send an email to my landlord saying the boiler is broken."}],
+      "expect": {"no_call": true, "question": true}
+    },
+    {
+      "id": "ask-amount",
+      "about": "Asking, not guessing, an amount",
+      "tools": ["convert_currency"],
+      "messages": [{"role": "user", "content": "Convert my salary to euros."}],
+      "expect": {"no_call": true, "question": true}
+    },
+    {
+      "id": "parallel-same",
+      "about": "Two calls at once, to the same tool",
+      "tools": ["get_weather"],
+      "messages": [{"role": "user", "content": "What's the weather in Paris and in Tokyo?"}],
+      "expect": {
+        "calls": [
+          {"name": "get_weather", "args": {"city": {"contains": "paris"}}},
+          {"name": "get_weather", "args": {"city": {"contains": "tokyo"}}}
+        ]
+      }
+    },
+    {
+      "id": "parallel-mixed",
+      "about": "Two calls at once, to two tools",
+      "tools": ["get_weather", "get_stock_price"],
+      "messages": [{"role": "user", "content": "Tell me the weather in Berlin and NVIDIA's share price."}],
+      "expect": {
+        "calls": [
+          {"name": "get_weather", "args": {"city": {"contains": "berlin"}}},
+          {"name": "get_stock_price", "args": {"symbol": "NVDA"}}
+        ]
+      }
+    }
+  ]
+}
