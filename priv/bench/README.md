@@ -56,14 +56,9 @@ still in the user turn they came from (**in own turn**), and how many before
 they were 2 user turns old (**under 2 turns**): the ones a step-based policy
 refs that `--age 2` doesn't yet, and the likeliest to need an `expand`.
 
-### --live: an A/B with a model
+### Whether a model uses refs
 
-    mix run priv/bench/refs_replay.exs --live [--model NAME] [--json]
-
-Needs `whittle serve` up on 127.0.0.1:4748 and a large model; it sends the key
-in `~/.whittle/serve-key`. The script makes the same 80-section document every
-run, with one gate code per section, and asks five of them at temperature 0:
-once with the whole document in the message, once with its ref and an `expand`
-tool, whose calls the script answers with `Refs.expand/2`. It prints, for
-each, how many it got right, the expand calls and the prompt tokens the
-server reported (characters / 4 if it reported none).
+`whittle eval NAME --suite refs` asks a large model questions about results
+kept as refs, with the real `expand` tool, and checks that it expands for
+what only the result has, answers from the ref when it says enough, and gets
+the fact right once its `expand` calls are answered.

@@ -168,6 +168,17 @@ Large models take what no small model does, in `whittle acp`, `local_agent` and 
 
 Whittle starts `mlx` (`mlx_lm.server`), `llama.cpp` and `splash` itself when they're wanted, offline, in a sandbox that lets them listen on this Mac and reach nothing, and leaves them loaded for any later Whittle of yours to use, past the one that started them, until nobody has used one for an hour (`whittle engine idle MINUTES` changes that; `whittle engine stop` stops them now; `whittle check` shows which are loaded and for how long). Each judges that itself, by its own log, so it needs no Whittle running, and nothing keeps it past a restart. You can add several, and only one large model it starts runs at a time: starting another stops the last once it's finished answering and nobody holds it, as an ACP turn, a sub-agent's task or a `/v1` request does while it runs. If that takes more than two minutes, the new one isn't started, and Whittle says why. Anyone on this Mac can listen on its own addresses, so llama.cpp and splash get a key from `~/.whittle/engine-key`, which only you can read, passed in the server's environment, never its command line, where `ps` would show it. If something at that port answers without the key, someone else got there first: Whittle sends it nothing and says so. `mlx_lm.server` takes no key, so Whittle only uses one that a Whittle of yours started. `openai` is any server you run behind an OpenAI-style address on this Mac, such as Ollama, LM Studio or vLLM, and Whittle never stops it; if it wants a key, `--key-from FILE` says where it is. A trained model, and a model made from something else, always runs on MLX, the only one that trains (training is switched off for now). A server that won't say how likely each answer is, as splash won't, still sorts, but sure of nothing.
 
+### Comparing large models
+
+`whittle eval NAME` scores a large model on this Mac, so two can be compared on the same cases:
+
+    whittle eval qwen --cold                # every suite, each case 3 times
+    whittle eval glimmer --suite tools,refs --repeat 5
+    whittle eval compare qwen glimmer       # the latest run of each, side by side
+    whittle eval                            # the latest runs
+
+The suites are in `priv/evals/`, and each case is checked by rule, never by another model. `speed` measures how long it takes to load (with `--cold`, which stops it first if Whittle started it), reading about 2K, 8K and 32K tokens of Whittle's own files, writing 400 tokens, the time to the first token, and the most memory its server took. llama.cpp's own `timings` are used where it gives them, and it's told not to cache what it read; otherwise the stream is timed. `tools` has 14 cases: the right tool with the right arguments, none when none is needed, asking when something it needs isn't known, a second step after a result, and two calls at once. `refs` gives results as Whittle's refs, with the real `expand` tool, and checks that it expands to find what only the result has, answers from the ref when the ref says enough, and, in a loop that answers its `expand` calls, gets the fact right. `json` asks for JSON of a given shape. Each case is asked as its server samples by default (`--temperature T` to set it), with thinking off, as Whittle asks. Runs are kept in `~/.whittle/evals.db`, with the Mac's chip, memory and macOS version; `--json` on any of them is for other programs.
+
 ## What asks first
 
 A person agrees to changes, going online and connecting. Another model can't agree for them.

@@ -71,7 +71,7 @@ defmodule Whittle.Refs do
   @doc """
   `text` as it is, if it's short, or else kept and described. Options:
   `source` (the tool it came from), `title`, `kind` (`json`, `log` or `text`;
-  guessed if not given) and `threshold`.
+  guessed if not given), `threshold`, and `file`, a refs.db other than `file/0`.
   """
   def maybe(text, opts \\ []) when is_binary(text) do
     if String.length(text) <= (opts[:threshold] || @threshold) do
@@ -96,7 +96,7 @@ defmodule Whittle.Refs do
     now = System.os_time(:second)
     title = title(opts[:title], text, kind)
 
-    SQLite.open(file(), @migrations, fn db ->
+    SQLite.open(opts[:file] || file(), @migrations, fn db ->
       SQLite.transaction(db, fn ->
         case SQLite.all(db, "select 1 from refs where id = ?1", [id]) do
           [] ->
@@ -374,9 +374,10 @@ defmodule Whittle.Refs do
   @doc """
   Parts of a kept result, in its own words: `question`, `section`, `lines`
   ("120-180") or `jq`, one of them. `{:ok, text}` or `{:error, why}`.
+  `file` in `opts` reads a refs.db other than `file/0`.
   """
-  def expand(id, ask) when is_binary(id) and is_map(ask) do
-    SQLite.open(file(), @migrations, fn db ->
+  def expand(id, ask, opts \\ []) when is_binary(id) and is_map(ask) do
+    SQLite.open(opts[:file] || file(), @migrations, fn db ->
       case SQLite.all(db, "select kind, chars, lines from refs where id = ?1", [id]) do
         [] ->
           {:error, "There's no ref #{String.slice(id, 0, 20)}: it may be over #{@days} days old. Get it again."}

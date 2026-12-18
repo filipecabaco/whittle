@@ -138,6 +138,17 @@ defmodule Whittle.CLI do
     whittle widget "REQUEST"      fill one of four widgets apps show, with anything Whittle can look up (--slot 1 to 4)
     whittle clean < FILE          hide private things in text (--json)
 
+  Comparing large models
+    whittle eval NAME             score a large model on this Mac and keep how it went: speed, tool calls,
+                                  refs and JSON, each case checked by rule
+        --suite S[,S]             only these suites: speed, tools, refs, json
+        --repeat N                ask each case N times (3 at first)
+        --cold                    stop it first, if Whittle started it, so how long it takes to load is measured
+        --temperature T           sample at T, not as its server does by default
+        --json                    for other programs
+    whittle eval                  the latest runs (--json)
+    whittle eval compare A B      the latest run of each of two models, side by side (--json)
+
   Settings
     whittle settings              every setting, what it is now and the command to change it (--json)
     whittle help settings         the commands that change them
@@ -876,6 +887,8 @@ defmodule Whittle.CLI do
     do:
       {:error,
        "Try: whittle orchestrator, orchestrator on, orchestrator off, orchestrator score [--apply], orchestrator identify [on|off], or orchestrator teach [--apply]"}
+
+  defp run(["eval" | rest]), do: Whittle.Eval.command(rest)
 
   defp run(["stats", "off"]), do: Stats.set(false)
   defp run(["stats", "on"]), do: Stats.set(true)

@@ -2,7 +2,6 @@
 # recorded on this Mac. See priv/bench/README.md.
 #
 #   mix run priv/bench/refs_replay.exs [--dir DIR] [--threshold N] [--age N] [--age-steps N] [--json]
-#   mix run priv/bench/refs_replay.exs --live [--json]
 #
 # It only reads the recordings, and prints aggregates: never their text,
 # titles, paths or ids. Refs are kept in a temporary WHITTLE_HOME, removed
@@ -21,20 +20,16 @@ defmodule RefsReplay do
           threshold: :integer,
           age: :integer,
           age_steps: :integer,
-          json: :boolean,
-          live: :boolean,
-          model: :string
+          json: :boolean
         ]
       )
 
-    # Read before WHITTLE_HOME is pointed elsewhere.
-    real_home = Whittle.Models.home()
     tmp = Path.join(System.tmp_dir!(), "whittle-refs-replay-#{System.unique_integer([:positive])}")
     File.mkdir_p!(tmp)
     System.put_env("WHITTLE_HOME", tmp)
 
     try do
-      if opts[:live], do: Live.run(opts, real_home), else: replay(opts)
+      replay(opts)
     after
       File.rm_rf!(tmp)
     end
@@ -509,185 +504,6 @@ defmodule RefsReplay do
       |> Enum.map_join("  ", fn {{c, w}, i} -> if i == 0, do: String.pad_trailing(c, w), else: String.pad_leading(c, w) end)
       |> IO.puts()
     end
-  end
-end
-
-defmodule Live do
-  @moduledoc false
-  # A small A/B against `whittle serve`: the same questions about one long
-  # made-up document, once with all of it in context and once with a ref and
-  # an expand tool. Temperature 0, the same document every run.
-  alias Whittle.Refs
-
-  @url "http://127.0.0.1:4748/v1/chat/completions"
-  @rounds 4
-
-  def run(opts, real_home) do
-    key = real_home |> Path.join("serve-key") |> File.read!() |> String.trim()
-    model = opts[:model] || "whittle"
-    {doc, facts} = document()
-    {:ok, ref} = Refs.keep(doc, source: "read_file")
-
-    rows =
-      for {q, answer} <- facts, mode <- [:full, :ref] do
-        {said, used} = ask(mode, q, doc, ref, key, model)
-        %{mode: mode, correct: String.contains?(said, answer), expands: used.expands, prompt_tokens: used.prompt}
-      end
-
-    summary =
-      for mode <- [:full, :ref], into: %{} do
-        rs = Enum.filter(rows, &(&1.mode == mode))
-
-        {mode,
-         %{
-           questions: length(rs),
-           correct: Enum.count(rs, & &1.correct),
-           expand_calls: rs |> Enum.map(& &1.expands) |> Enum.sum(),
-           prompt_tokens: rs |> Enum.map(& &1.prompt_tokens) |> Enum.sum()
-         }}
-      end
-
-    report = %{
-      document_chars: String.length(doc),
-      descriptor_chars: String.length(Refs.described(ref)),
-      model: model,
-      results: summary
-    }
-
-    if opts[:json] do
-      IO.puts(JSON.encode!(report))
-    else
-      IO.puts("Live A/B, #{model}: a #{report.document_chars}-character document, its ref #{report.descriptor_chars} characters")
-
-      for {mode, s} <- summary,
-          do:
-            IO.puts(
-              "  #{mode}: #{s.correct}/#{s.questions} correct, #{s.expand_calls} expand calls, #{s.prompt_tokens} prompt tokens"
-            )
-    end
-  end
-
-  defp ask(:full, q, doc, _, key, model) do
-    msgs = [%{role: "user", content: "Here is a document.\n\n#{doc}\n\n#{q} Answer with the value only."}]
-    {msg, usage} = chat(msgs, nil, key, model)
-    {msg["content"] || "", %{expands: 0, prompt: usage}}
-  end
-
-  defp ask(:ref, q, _, ref, key, model) do
-    msgs = [%{role: "user", content: "Here is a document.\n\n#{Refs.described(ref)}\n\n#{q} Answer with the value only."}]
-    loop(msgs, key, model, %{expands: 0, prompt: 0}, @rounds)
-  end
-
-  defp loop(msgs, key, model, used, rounds) do
-    {msg, tokens} = chat(msgs, [tool()], key, model)
-    used = %{used | prompt: used.prompt + tokens}
-
-    case msg["tool_calls"] do
-      calls when is_list(calls) and calls != [] and rounds > 0 ->
-        answers =
-          for c <- calls do
-            args =
-              case JSON.decode(get_in(c, ["function", "arguments"]) || "{}") do
-                {:ok, a} when is_map(a) -> a
-                _ -> %{}
-              end
-
-            out =
-              case Refs.expand(args["ref"] || "", Map.delete(args, "ref")) do
-                {:ok, t} -> t
-                {:error, why} -> why
-              end
-
-            %{role: "tool", tool_call_id: c["id"], content: out}
-          end
-
-        loop(msgs ++ [msg] ++ answers, key, model, %{used | expands: used.expands + length(calls)}, rounds - 1)
-
-      _ ->
-        {msg["content"] || "", used}
-    end
-  end
-
-  defp chat(msgs, tools, key, model) do
-    body = %{model: model, messages: msgs, temperature: 0, stream: false}
-    body = if tools, do: Map.put(body, :tools, tools), else: body
-
-    resp =
-      Req.post!(@url, json: body, headers: [{"authorization", "Bearer " <> key}], receive_timeout: 300_000, retry: false)
-
-    reply = if is_binary(resp.body), do: from_sse(resp.body), else: resp.body
-    msg = get_in(reply, ["choices", Access.at(0), "message"]) || %{}
-    prompt = get_in(reply, ["usage", "prompt_tokens"]) || div(msgs |> JSON.encode!() |> String.length(), 4)
-    {msg, prompt}
-  end
-
-  # A streamed reply put back together.
-  defp from_sse(body) do
-    chunks =
-      for "data: " <> data <- String.split(body, "\n"), data != "[DONE]", {:ok, c} <- [JSON.decode(data)], do: c
-
-    deltas = Enum.map(chunks, &(get_in(&1, ["choices", Access.at(0), "delta"]) || %{}))
-    content = Enum.map_join(deltas, &(&1["content"] || ""))
-
-    calls =
-      deltas
-      |> Enum.flat_map(&(&1["tool_calls"] || []))
-      |> Enum.group_by(& &1["index"])
-      |> Enum.sort()
-      |> Enum.map(fn {_, parts} ->
-        %{
-          "id" => Enum.find_value(parts, & &1["id"]),
-          "type" => "function",
-          "function" => %{
-            "name" => Enum.find_value(parts, &get_in(&1, ["function", "name"])),
-            "arguments" => Enum.map_join(parts, &(get_in(&1, ["function", "arguments"]) || ""))
-          }
-        }
-      end)
-
-    msg = %{"role" => "assistant", "content" => content}
-    msg = if calls == [], do: msg, else: Map.put(msg, "tool_calls", calls)
-    %{"choices" => [%{"message" => msg}], "usage" => Enum.find_value(chunks, & &1["usage"])}
-  end
-
-  defp tool do
-    %{
-      type: "function",
-      function: %{
-        name: "expand",
-        description: "Read parts of a kept result (a ref) again, by question, section or lines.",
-        parameters: %{
-          type: "object",
-          properties: %{
-            ref: %{type: "string"},
-            question: %{type: "string"},
-            section: %{type: "string"},
-            lines: %{type: "string", description: "A range, such as 120-180"}
-          },
-          required: ["ref"]
-        }
-      }
-    }
-  end
-
-  # 80 sections of filler, each with one fact, made the same way every run.
-  defp document do
-    :rand.seed(:exsss, {7, 11, 13})
-    words = ~w(river stone ledger harbour copper lantern orchard signal quarry meadow ferry anvil beacon thicket valley)
-    filler = fn n -> Enum.map_join(1..n, " ", fn _ -> Enum.random(words) end) end
-
-    sections =
-      for i <- 1..80 do
-        code = 1000 + :rand.uniform(8999)
-        {"## Depot #{i}\n\n#{filler.(120)}.\n\nThe gate code for depot #{i} is #{code}.\n\n#{filler.(120)}.\n", {i, code}}
-      end
-
-    doc = "# Depot handbook\n\n" <> Enum.map_join(sections, "\n", &elem(&1, 0))
-
-    facts =
-      for {_, {i, code}} <- sections, i in [3, 21, 44, 62, 79], do: {"What is the gate code for depot #{i}?", to_string(code)}
-
-    {doc, facts}
   end
 end
 

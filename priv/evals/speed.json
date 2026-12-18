@@ -1,0 +1,11 @@
+{
+  "about": "How fast it loads, reads and writes on this Mac, and how much memory its server takes. Each is measured, not passed or failed.",
+  "cases": [
+    {"id": "load", "measure": "load", "about": "From asking for it to its first answer. Only counts when it wasn't loaded: use --cold."},
+    {"id": "read-2k", "measure": "read", "tokens": 2000, "about": "Reading about 2,000 tokens of Whittle's own files"},
+    {"id": "read-8k", "measure": "read", "tokens": 8000, "about": "Reading about 8,000 tokens"},
+    {"id": "read-32k", "measure": "read", "tokens": 32000, "about": "Reading about 32,000 tokens"},
+    {"id": "write-400", "measure": "write", "tokens": 400, "about": "Writing 400 tokens of a story"},
+    {"id": "memory", "measure": "memory", "about": "The most memory its server and what it started took during the run, for a server Whittle started"}
+  ]
+}

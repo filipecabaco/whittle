@@ -118,10 +118,12 @@ defmodule Whittle.Engine.OpenAI do
   @doc """
   Asks a server's `/chat/completions`, for the likeliest word unless `body`
   says otherwise, and without thinking first. Models that can think needn't;
-  others pay no attention to it. `req` is more for Req.
+  others pay no attention to it. A field that's nil in `body` isn't sent, so
+  `temperature: nil` leaves it to the server. `req` is more for Req.
   """
   def chat(url, body, req \\ []) do
-    body = Map.merge(%{temperature: 0, chat_template_kwargs: %{enable_thinking: false}}, body)
+    body =
+      %{temperature: 0, chat_template_kwargs: %{enable_thinking: false}} |> Map.merge(body) |> Map.reject(&is_nil(elem(&1, 1)))
 
     case Req.post(
            url <> "/chat/completions",
@@ -137,8 +139,10 @@ defmodule Whittle.Engine.OpenAI do
   The same, for an answer as it's written, also without thinking first. `said`
   is given each part, as `{:text, words}`, or `{:thought, words}` from a model
   that thinks all the same.
-  Returns `{:ok, %{text: all_it_wrote, calls: tool_calls}}`, each call put
-  together from its parts as `%{id, name, arguments}`, or `{:error, why}`.
+  Returns `{:ok, %{text: all_it_wrote, calls: tool_calls, usage:, timings:}}`,
+  each call put together from its parts as `%{id, name, arguments}`, `usage`
+  and `timings` as the server said them last (llama.cpp says `timings`), or
+  nil, or `{:error, why}`.
   """
   def stream(url, body, req, said) do
     body = Map.merge(%{chat_template_kwargs: %{enable_thinking: false}}, body)
@@ -146,18 +150,21 @@ defmodule Whittle.Engine.OpenAI do
     into = fn {:data, data}, {r, resp} ->
       if resp.status == 200 do
         [rest | lines] = (Req.Response.get_private(resp, :rest, "") <> data) |> String.split("\n") |> Enum.reverse()
-        got = {Req.Response.get_private(resp, :text, []), Req.Response.get_private(resp, :calls, %{})}
+        got = {Req.Response.get_private(resp, :text, []), Req.Response.get_private(resp, :calls, %{}), resp}
 
-        {text, calls} =
+        {text, calls, resp} =
           for line <- Enum.reverse(lines), part <- part(line), reduce: got do
-            {text, calls} ->
+            {text, calls, resp} ->
               case part do
                 {:call, i, delta} ->
-                  {text, Map.update(calls, i, call(%{id: nil, name: nil, arguments: ""}, delta), &call(&1, delta))}
+                  {text, Map.update(calls, i, call(%{id: nil, name: nil, arguments: ""}, delta), &call(&1, delta)), resp}
+
+                {:meta, key, value} ->
+                  {text, calls, Req.Response.put_private(resp, key, value)}
 
                 {kind, words} ->
                   said.(part)
-                  {if(kind == :text, do: [text | words], else: text), calls}
+                  {if(kind == :text, do: [text | words], else: text), calls, resp}
               end
           end
 
@@ -173,7 +180,9 @@ defmodule Whittle.Engine.OpenAI do
     case Req.post(url <> "/chat/completions", Keyword.merge(opts, req)) do
       {:ok, %{status: 200} = resp} ->
         calls = resp |> Req.Response.get_private(:calls, %{}) |> Enum.sort() |> Enum.map(&elem(&1, 1))
-        {:ok, %{text: IO.iodata_to_binary(Req.Response.get_private(resp, :text, [])), calls: calls}}
+        text = IO.iodata_to_binary(Req.Response.get_private(resp, :text, []))
+        {usage, timings} = {Req.Response.get_private(resp, :usage), Req.Response.get_private(resp, :timings)}
+        {:ok, %{text: text, calls: calls, usage: usage, timings: timings}}
 
       {:ok, %{status: status, body: said}} ->
         {:error, "the model server said #{status}: #{why(decoded(said))}"}
@@ -191,7 +200,20 @@ defmodule Whittle.Engine.OpenAI do
 
   defp part("data: " <> json) do
     case JSON.decode(json) do
-      {:ok, %{"choices" => [%{"delta" => delta} | _]}} ->
+      {:ok, %{} = chunk} -> meta(chunk) ++ delta(chunk)
+      _ -> []
+    end
+  end
+
+  defp part(_), do: []
+
+  # How many tokens, and how fast, if the server says: usage in a chunk of its
+  # own at the end, when asked for, and llama.cpp's timings with the last part.
+  defp meta(chunk), do: for(key <- [:usage, :timings], %{} = v <- [chunk[to_string(key)]], do: {:meta, key, v})
+
+  defp delta(chunk) do
+    case chunk do
+      %{"choices" => [%{"delta" => delta} | _]} ->
         # Thoughts are `reasoning_content` from most servers, `reasoning` from mlx_lm.server.
         words =
           for {key, kind} <- [{"reasoning_content", :thought}, {"reasoning", :thought}, {"content", :text}],
@@ -205,8 +227,6 @@ defmodule Whittle.Engine.OpenAI do
         []
     end
   end
-
-  defp part(_), do: []
 
   defp decoded(said) do
     case JSON.decode(said) do
