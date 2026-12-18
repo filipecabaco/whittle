@@ -24,6 +24,7 @@ defmodule Whittle.MCP do
   """
   alias Whittle.{ACP, Calc, Capabilities, Coordinator, Decide, Desk, MCP.Agent, MCP.Memory, Models, Orchestrator, Runner, Teacher}
   alias Whittle.ACP.Web
+  alias Whittle.Refs
 
   @versions ~w(2025-11-25 2025-06-18 2025-03-26 2024-11-05)
   @most 200_000
@@ -109,11 +110,11 @@ defmodule Whittle.MCP do
   defp reply("tools/call", %{"name" => "local_agent"} = params, {_, ctx}) do
     if Process.get({__MODULE__, :busy}),
       do: wrong("The local agent is busy with another task."),
-      else: agent(params, ctx)
+      else: agent(params, ctx) |> referred("local_agent")
   end
 
   defp reply("tools/call", %{"name" => name} = params, io) do
-    call(name, map(params["arguments"]), io)
+    call(name, map(params["arguments"]), io) |> referred(name)
   rescue
     _ -> wrong("Whittle couldn't do that.")
   catch
@@ -153,7 +154,8 @@ defmodule Whittle.MCP do
 
     web =
       "#{prefix}web_search searches the web and gives each result's title, address and a line from it. " <>
-        "#{prefix}web_fetch gets a public web page as clean text, with its title and address. Pass question to get back only the part about it."
+        "#{prefix}web_fetch gets a public web page as clean text, with its title and address. Pass question to get back only the part about it.\n\n" <>
+        "A result too big to give in full comes as a ref, such as [ref r1a2b3c4d5 · …], with its outline and how it starts. #{prefix}expand reads more of it, in its own words: the parts about a question, a section, some lines, or a jq filter for JSON. Expand rather than guess what a ref holds."
 
     "Small models on this Mac, which cost nothing to ask and send nothing anywhere. They only look: they change nothing and don't go online.\n\n" <>
       listed <>
@@ -165,7 +167,7 @@ defmodule Whittle.MCP do
   ## Tools
 
   defp tools do
-    fixed() ++ Enum.map(model_tools(), & &1.spec) ++ [web_tool(), search_tool()] ++ Memory.tools()
+    fixed() ++ Enum.map(model_tools(), & &1.spec) ++ [web_tool(), search_tool(), expand_tool()] ++ Memory.tools()
   end
 
   defp fixed do
@@ -235,6 +237,15 @@ defmodule Whittle.MCP do
         annotations: safe
       },
       %{
+        name: "stop_large_models",
+        title: "Stop the large models",
+        description:
+          "Stops each large model Whittle started that's loaded, which frees its memory on this Mac. Each starts again when it's next asked, which takes a while to load. " <>
+            "The small models, whittle serve and any model server the person runs themselves are left running. Use it when you're done with the large models, or the person asks.",
+        inputSchema: %{type: "object", properties: %{}},
+        annotations: %{readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false}
+      },
+      %{
         name: "list_models",
         title: "List the small models",
         description: "Every small model, by what it's for, what it needs, and how it scored.",
@@ -244,7 +255,7 @@ defmodule Whittle.MCP do
     ]
   end
 
-  @fixed ~w(small_model local_agent calculate pick_model list_models web_fetch web_search)
+  @fixed ~w(small_model local_agent calculate pick_model list_models web_fetch web_search expand stop_large_models)
 
   @doc """
   The small models with a tool of their own: each that could ever answer here
@@ -404,6 +415,44 @@ defmodule Whittle.MCP do
     }
   end
 
+  defp expand_tool do
+    %{name: name, description: description, parameters: schema} = Refs.tool()
+
+    %{
+      name: name,
+      title: "Read more of a kept result",
+      description: description,
+      inputSchema: schema,
+      annotations: %{readOnlyHint: true, destructiveHint: false, openWorldHint: false}
+    }
+  end
+
+  @doc false
+  # A result too big for the agent's context is kept, and given as a ref (see `Whittle.Refs`).
+  def referred(%{isError: false, content: [%{type: "text", text: text}]} = result, tool)
+      when tool != "expand" and byte_size(text) > 4_000 do
+    if String.length(text) > Refs.threshold() and not String.starts_with?(text, "[ref r") do
+      case Refs.keep(text, source: tool) do
+        {:ok, ref} ->
+          small = for {k, v} <- result[:structuredContent] || %{}, small?(v), into: %{}, do: {k, v}
+
+          %{result | content: [%{type: "text", text: Refs.described(ref)}]}
+          |> Map.put(:structuredContent, Map.put(small, :ref, ref.id))
+
+        {:error, _} ->
+          result
+      end
+    else
+      result
+    end
+  end
+
+  def referred(result, _), do: result
+
+  defp small?(v) when is_binary(v), do: String.length(v) <= 200
+  defp small?(v) when is_number(v) or is_boolean(v) or is_nil(v) or is_atom(v), do: true
+  defp small?(_), do: false
+
   defp search_tool do
     %{
       name: "web_search",
@@ -502,6 +551,20 @@ defmodule Whittle.MCP do
 
   defp call("list_models", _, _), do: right(Decide.said(), %{groups: Decide.all()})
 
+  defp call("stop_large_models", _, _) do
+    case Teacher.stop() do
+      [] ->
+        right("No large model Whittle started is loaded.", %{stopped: []})
+
+      stopped ->
+        said = Enum.map_join(stopped, ", ", fn {name, port} -> "#{name} (port #{port})" end)
+
+        right("Stopped #{said}. Each starts again when it's next asked, which takes a while to load.", %{
+          stopped: for({name, port} <- stopped, do: %{name: name, port: port})
+        })
+    end
+  end
+
   defp call("calculate", %{"expression" => e}, _) when is_binary(e) do
     case Calc.evaluate(e) do
       {:ok, r} -> right(Calc.calculated(r), %{expression: r.shown, exact: r.exact, rounded: r.value})
@@ -536,6 +599,15 @@ defmodule Whittle.MCP do
       true -> searched(args["query"])
     end
   end
+
+  defp call("expand", %{"ref" => id} = args, _) when is_binary(id) do
+    case Refs.expand(id, Map.take(args, ~w(question section lines jq))) do
+      {:ok, text} -> right(text, %{ref: id})
+      {:error, why} -> wrong(why)
+    end
+  end
+
+  defp call("expand", _, _), do: wrong("Say which ref, in ref.")
 
   defp call("memory_" <> _ = name, args, _), do: Memory.call(name, args, Process.get({__MODULE__, :client}))
   defp call(name, _, _) when name in ~w(small_model pick_model), do: wrong("Say what's wanted, in request.")
@@ -623,20 +695,45 @@ defmodule Whittle.MCP do
       {:ok, page} ->
         whole = String.length(page.text)
         q = if is_binary(question) and String.trim(question) != "", do: String.slice(question, 0, 500)
-        text = if q, do: Web.relevant(page.text, q), else: Web.cap(page.text)
-        title = if page.title && not String.starts_with?(text, "# "), do: "# #{page.title}\n\n", else: ""
+        from = "(From #{page.url}, #{ms} ms)"
+        data = %{url: page.url, title: page.title, chars: whole, ms: ms}
 
-        right("#{title}#{text}\n\n(From #{page.url}, #{ms} ms)", %{
-          url: page.url,
-          title: page.title,
-          text: text,
-          chars: whole,
-          cut: String.length(text) < whole,
-          ms: ms
-        })
+        cond do
+          # Only the parts asked about, and the whole page kept, if it's big, for more.
+          q ->
+            text = Web.relevant(page.text, q)
+            title = if page.title && not String.starts_with?(text, "# "), do: "# #{page.title}\n\n", else: ""
+
+            case kept(page) do
+              nil ->
+                right("#{title}#{text}\n\n#{from}", Map.put(data, :text, text))
+
+              ref ->
+                right(
+                  "#{title}#{text}\n\n#{from} The whole page is kept as ref #{ref.id}: expand it for more.",
+                  Map.put(data, :ref, ref.id)
+                )
+            end
+
+          ref = kept(page) ->
+            right(Refs.described(ref) <> "\n\n" <> from, Map.put(data, :ref, ref.id))
+
+          true ->
+            title = if page.title && not String.starts_with?(page.text, "# "), do: "# #{page.title}\n\n", else: ""
+            right("#{title}#{page.text}\n\n#{from}", Map.put(data, :text, page.text))
+        end
 
       {:error, why} ->
         wrong(why)
+    end
+  end
+
+  defp kept(page) do
+    with true <- String.length(page.text) > Refs.threshold(),
+         {:ok, ref} <- Refs.keep(page.text, source: "web_fetch #{page.url}", title: page.title) do
+      ref
+    else
+      _ -> nil
     end
   end
 

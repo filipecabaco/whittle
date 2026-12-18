@@ -512,64 +512,8 @@ defmodule Whittle.Memory do
   end
 
   # Opened for each job and closed after, as several agents may use it at once.
-  defp db(fun) do
-    path = file()
-    dir = Path.dirname(path)
-    File.mkdir_p!(dir)
-    %{mode: mode} = File.stat!(dir)
-    if Bitwise.band(mode, 0o077) != 0, do: File.chmod!(dir, Bitwise.band(mode, 0o700))
+  defp db(fun), do: Whittle.SQLite.open(file(), @migrations, fun)
 
-    # Made empty, only for you, before SQLite writes anything to it.
-    case File.write(path, "", [:exclusive]) do
-      r when r in [:ok, {:error, :eexist}] -> :ok
-      {:error, why} -> raise File.Error, reason: why, action: "make", path: path
-    end
-
-    File.chmod!(path, 0o600)
-    {:ok, db} = Sqlite3.open(path)
-
-    try do
-      :ok = Sqlite3.set_busy_timeout(db, 5_000)
-      # No WAL: the packed binary's SQLite stays with a rollback journal, and both may open the same file.
-      :ok = Sqlite3.execute(db, "pragma foreign_keys = on")
-      migrate(db)
-      fun.(db)
-    after
-      Sqlite3.close(db)
-    end
-  end
-
-  defp migrate(db) do
-    [[now]] = all(db, "pragma user_version", [])
-    latest = @migrations |> List.last() |> elem(0)
-
-    if now < latest do
-      # Another agent may be doing the same, so it's checked again once it's ours.
-      :ok = Sqlite3.execute(db, "begin immediate")
-
-      try do
-        [[now]] = all(db, "pragma user_version", [])
-        for {v, sql} <- @migrations, v > now, do: :ok = Sqlite3.execute(db, sql <> "\npragma user_version = #{v};")
-        :ok = Sqlite3.execute(db, "commit")
-      rescue
-        e ->
-          Sqlite3.execute(db, "rollback")
-          reraise e, __STACKTRACE__
-      end
-    end
-  end
-
-  defp run(db, sql, args), do: all(db, sql, args)
-
-  defp all(db, sql, args) do
-    {:ok, st} = Sqlite3.prepare(db, sql)
-
-    try do
-      :ok = Sqlite3.bind(st, args)
-      {:ok, rows} = Sqlite3.fetch_all(db, st)
-      rows
-    after
-      Sqlite3.release(db, st)
-    end
-  end
+  defp run(db, sql, args), do: Whittle.SQLite.all(db, sql, args)
+  defp all(db, sql, args), do: Whittle.SQLite.all(db, sql, args)
 end

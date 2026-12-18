@@ -201,6 +201,28 @@ defmodule Whittle.TeacherTest do
   end
 
   @tag :macos
+  test "an agent can stop the large models, and only those Whittle started that are loaded" do
+    fake_mlx()
+    [a, b] = ports()
+    {:ok, _} = Teacher.add("one", "mlx", model: "m", port: a)
+    {:ok, _} = Teacher.add("two", "mlx", model: "m", port: free_port())
+    assert :ok = Teacher.ready("one")
+    # Another kept server, not a large model: a small model's, say.
+    another_whittle(b)
+    assert eventually(fn -> Engine.listening(b) != [] end)
+
+    call = %{jsonrpc: "2.0", id: 1, method: "tools/call", params: %{name: "stop_large_models", arguments: %{}}}
+    r = call |> JSON.encode!() |> Whittle.MCP.handle()
+    assert hd(r.result.content).text =~ "Stopped one (port #{a})."
+    assert r.result.structuredContent == %{stopped: [%{name: "one", port: a}]}
+    assert eventually(fn -> Engine.listening(a) == [] end)
+    assert Engine.listening(b) != []
+
+    r = call |> JSON.encode!() |> Whittle.MCP.handle()
+    assert hd(r.result.content).text == "No large model Whittle started is loaded."
+  end
+
+  @tag :macos
   test "a server stops itself once it's been unused for its idle time, whatever Whittle is running" do
     fake_mlx()
     [a, _] = ports()

@@ -123,7 +123,9 @@ defmodule Whittle.ServiceOpenAITest do
 
     assert_received {:large, asked, auth}
     assert asked["model"] == "served-big"
-    assert asked["tools"] == JSON.decode!(JSON.encode!(tools))
+    # The client's tools as they were, with expand after them (see Whittle.Service.Kept).
+    assert [theirs, %{"function" => %{"name" => "expand"}}] = asked["tools"]
+    assert [theirs] == JSON.decode!(JSON.encode!(tools))
     assert asked["chat_template_kwargs"] == %{"enable_thinking" => false}
     # Whittle's key is its own, never passed on to a server you run.
     assert auth == []

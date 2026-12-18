@@ -37,6 +37,7 @@ defmodule Whittle.ACP do
     Kit,
     Models,
     Orchestrator,
+    Refs,
     Runner,
     Teacher
   }
@@ -248,14 +249,15 @@ defmodule Whittle.ACP do
   def handle(_, s), do: s
 
   # Each turn is kept whole, so a tool's result never loses the call it answers.
-  # Results kept for later are shorter.
+  # A result too big to keep in the history is kept as a ref (see `Whittle.Refs`),
+  # whole, and the history has what it is and how to read more.
   defp kept(s, %{session: session, asked: asked, said: said} = turn) do
     said = IO.iodata_to_binary(said)
 
     messages =
       case turn.messages do
         nil -> [%{role: "assistant", content: said}]
-        messages -> for m <- messages, do: if(m.role == "tool", do: %{m | content: String.slice(m.content, 0, 2000)}, else: m)
+        messages -> referred(messages)
       end
 
     if s.sessions[session] && (said != "" or turn.messages != nil) do
@@ -267,6 +269,22 @@ defmodule Whittle.ACP do
     else
       s
     end
+  end
+
+  # Each result is matched to the calls just before it, as ids can repeat from one step to the next.
+  defp referred(messages) do
+    messages
+    |> Enum.map_reduce(%{}, fn
+      %{role: "tool", content: content} = m, names when is_binary(content) ->
+        {%{m | content: Refs.maybe(content, source: names[m[:tool_call_id]])}, names}
+
+      %{tool_calls: [_ | _] = calls} = m, _ ->
+        {m, Map.new(calls, &{&1[:id], get_in(&1, [:function, :name])})}
+
+      m, names ->
+        {m, names}
+    end)
+    |> elem(0)
   end
 
   ## Requests

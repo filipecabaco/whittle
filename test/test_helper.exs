@@ -103,7 +103,7 @@ end
 
 defmodule Whittle.FakeLarge do
   @moduledoc """
-  The large model, as a server that streams its answer, "Hello". It tells the
+  The large model, as a server that answers "Hello", streamed when asked. It tells the
   test what it was asked, as `{:large, body}`, and `:gone` once whoever asked
   has gone. Asked to wait, it keeps writing until then.
   """
@@ -124,9 +124,16 @@ defmodule Whittle.FakeLarge do
     {:ok, body, conn} = read_body(conn)
     asked = JSON.decode!(body)
     send(test, {:large, asked})
-    conn = conn |> put_resp_content_type("text/event-stream") |> send_chunked(200)
-    wait? = List.last(asked["messages"])["content"] =~ "wait"
-    write(conn, test, wait?, ["Hel", "lo"])
+
+    # As a real server does, it streams only when asked to.
+    if asked["stream"] == true do
+      conn = conn |> put_resp_content_type("text/event-stream") |> send_chunked(200)
+      wait? = List.last(asked["messages"])["content"] =~ "wait"
+      write(conn, test, wait?, ["Hel", "lo"])
+    else
+      reply = %{choices: [%{index: 0, message: %{role: "assistant", content: "Hello"}, finish_reason: "stop"}]}
+      conn |> put_resp_content_type("application/json") |> send_resp(200, JSON.encode!(reply))
+    end
   end
 
   defp write(conn, _, _, []), do: conn
