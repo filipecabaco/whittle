@@ -262,4 +262,20 @@ defmodule Whittle.EngineTest do
     assert {:error, "Give the minutes" <> _} = Engine.idle("0")
     assert {:error, _} = Engine.idle("soon")
   end
+
+  test "who listens at a port is read from netstat, at any address, whatever the program's called" do
+    out = """
+    Active Internet connections (including servers)
+    Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)          rxbytes      txbytes  rhiwat  shiwat          process:pid    state  options
+    tcp4       0      0  127.0.0.1.8089         *.*                    LISTEN                 0            0  131072  131072       python3.13:12127  00000 00000006
+    tcp46      0      0  *.8089                 *.*                    LISTEN                 0            0  131072  131072  Some App Helper:4242  00000 00000006
+    tcp6       0      0  ::1.8090               *.*                    LISTEN                 0            0  131072  131072            nc:77  00000 00000006
+    tcp4       0      0  127.0.0.1.8089         127.0.0.1.61201        ESTABLISHED          666          263  408128  146988       beam.smp:27909  00102 0000008c
+    tcp4       0      0  127.0.0.1.18089        *.*                    LISTEN                 0            0  131072  131072       python3.13:555  00000 00000006
+    """
+
+    assert Engine.netstat_listening(out, 8089) == [12127, 4242]
+    assert Engine.netstat_listening(out, 8090) == [77]
+    assert Engine.netstat_listening(out, 9000) == []
+  end
 end
