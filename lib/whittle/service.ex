@@ -14,6 +14,10 @@ defmodule Whittle.Service do
                                   Whittle starts if it isn't loaded, as it's written
                                   with "stream": true. Tools and tool calls pass through.
 
+  Large tool results from before the person's last two messages are passed as
+  refs, and the model gets an `expand` tool to read them again, which Whittle
+  answers itself (see `Whittle.Service.Kept`).
+
   Unless `whittle serve specialists off` is run, each short message from the
   person that a small model is sure to take is answered by it first, if a program checked
   its answer (see `Whittle.Service.Specialists`). Its `model` is that one's,
@@ -31,7 +35,7 @@ defmodule Whittle.Service do
   or as `Authorization: Bearer KEY`, as OpenAI clients do.
   """
   import Plug.Conn
-  alias Whittle.{Engine, Engine.Lease, Service.Specialists, Teacher}
+  alias Whittle.{Engine, Engine.Lease, Service.Kept, Service.Specialists, Teacher}
 
   # An agent sends the whole conversation each time, with its tools.
   @most_asked 32_000_000
@@ -361,13 +365,17 @@ defmodule Whittle.Service do
   defp passed(conn, asked, name) do
     case Teacher.up(name) do
       {:ok, url, engine} ->
-        body = asked |> Map.put("model", Teacher.name(url, engine)) |> thinking()
+        {body, expand?} = asked |> Map.put("model", Teacher.name(url, engine)) |> thinking() |> Kept.prepare()
 
         req =
           [url: url <> "/chat/completions", json: body, retry: false, redirect: false, compressed: false] ++
             [receive_timeout: 600_000, decode_body: false] ++ Engine.auth(engine)
 
-        if body["stream"] == true, do: streamed(conn, req), else: whole(conn, req)
+        cond do
+          expand? -> looped(conn, req, body)
+          body["stream"] == true -> streamed(conn, req)
+          true -> whole(conn, req)
+        end
 
       {:error, why} ->
         failed(conn, 503, why)
@@ -395,6 +403,46 @@ defmodule Whittle.Service do
     case Req.post(req) do
       {:ok, %{status: status, body: said}} -> conn |> put_resp_content_type("application/json") |> send_resp(status, said)
       {:error, _} -> failed(conn, 502, "The large model's server didn't answer.")
+    end
+  end
+
+  # With expand, the model's asked whole, so its calls to expand can be
+  # answered here (`Kept.answer/2`), and its answer is streamed after, if the
+  # client asked for that.
+  defp looped(conn, req, body) do
+    ask = fn body ->
+      case Req.post(Keyword.put(req, :json, Map.drop(body, ["stream", "stream_options"]))) do
+        {:ok, %{status: 200, body: said}} ->
+          case JSON.decode(said) do
+            {:ok, %{} = reply} -> {:ok, reply}
+            _ -> :unanswered
+          end
+
+        {:ok, %{status: status, body: said}} ->
+          {:said, status, said}
+
+        {:error, _} ->
+          :unanswered
+      end
+    end
+
+    case {Kept.answer(body, ask), body["stream"]} do
+      {{:ok, reply}, true} ->
+        Enum.reduce_while(Kept.streamed(reply, body), started(conn), fn part, c ->
+          case chunk(c, part) do
+            {:ok, c} -> {:cont, c}
+            {:error, _} -> {:halt, c}
+          end
+        end)
+
+      {{:ok, reply}, _} ->
+        json(conn, 200, reply)
+
+      {{:said, status, said}, _} ->
+        conn |> put_resp_content_type("application/json") |> send_resp(status, said)
+
+      {:unanswered, _} ->
+        failed(conn, 502, "The large model's server didn't answer.")
     end
   end
 
