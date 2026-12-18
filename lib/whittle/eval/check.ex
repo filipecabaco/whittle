@@ -62,7 +62,7 @@ defmodule Whittle.Eval.Check do
   end
 
   defp rule("question", true, %{text: text} = r) do
-    if String.contains?(text || "", "?"), do: :ok, else: {:fail, "didn't ask anything: #{said(r)}"}
+    if asks?(text || ""), do: :ok, else: {:fail, "didn't ask anything: #{said(r)}"}
   end
 
   defp rule("answer", wants, %{text: text} = r) do
@@ -206,6 +206,10 @@ defmodule Whittle.Eval.Check do
       "#{c.name}(#{short(args)})"
     end)
   end
+
+  # A question mark, or asking without one: "Please provide the amount."
+  @asking ~r/\b(please (provide|share|tell|let me know|send|specify|confirm|give)|let me know|i('ll| will)? need (to know|the|your)|could you|can you (tell|share|provide|give))\b/i
+  defp asks?(text), do: String.contains?(text, "?") or text =~ @asking
 
   defp said(%{text: text}) do
     case String.trim(unthought(text || "")) do

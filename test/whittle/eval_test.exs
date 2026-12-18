@@ -103,6 +103,17 @@ defmodule Whittle.EvalTest do
     test "no call, asking back, and the answer" do
       assert :ok = Check.check(%{"no_call" => true, "question" => true}, reply([], "Which address?"))
       assert {:fail, "didn't ask anything" <> _} = Check.check(%{"no_call" => true, "question" => true}, reply([], "Done."))
+
+      # As qwen asks: no question mark, but plainly asking.
+      assert :ok =
+               Check.check(
+                 %{"no_call" => true, "question" => true},
+                 reply([], "I'll need to know:\n\n1. **The amount** of your salary.\n\nPlease provide those details.")
+               )
+
+      assert {:fail, "didn't ask anything" <> _} =
+               Check.check(%{"no_call" => true, "question" => true}, reply([], "Your salary is 3000 EUR."))
+
       assert {:fail, "called when it needn't have" <> _} = Check.check(%{"no_call" => true}, reply([{"x", %{}}]))
       assert {:fail, "the answer doesn't have" <> _} = Check.check(%{"answer" => [%{"contains" => "lisbon"}]}, reply([], "Porto"))
     end
@@ -328,7 +339,8 @@ defmodule Whittle.EvalTest do
       assert String.length(text) > 6000
 
       assert {:ok, %{"write_tps" => 41.3, "tokens" => 400, "draft_accepted" => 0.7, "from" => "server"}} = Speed.write(ctx, 400)
-      assert_received {:asked, %{"ignore_eos" => true, "max_tokens" => 400}}
+      assert_received {:asked, %{"max_tokens" => 400} = asked}
+      refute is_map_key(asked, "ignore_eos")
     end
 
     test "timed, from the stream, when the server doesn't say", %{answer: answer, url: url} do

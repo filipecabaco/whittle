@@ -24,7 +24,7 @@ defmodule Whittle.Eval.Speed do
     text = text(round(tokens * @chars_per_token))
     asked = "#{nonce()}\n\nHere are some of Whittle's own files.\n\n#{text}\n\nThat's all of them. Say OK."
 
-    with {:ok, got} <- timed(ctx, asked, 8, false) do
+    with {:ok, got} <- timed(ctx, asked, 8) do
       timings = got.timings || %{}
       prompt = get_in(got, [:usage, "prompt_tokens"]) || timings["prompt_n"]
 
@@ -59,10 +59,10 @@ defmodule Whittle.Eval.Speed do
   @doc "Writing about `tokens` tokens: `{:ok, metrics}` or `{:error, why}`."
   def write(ctx, tokens) do
     asked =
-      "#{nonce()}\n\nWrite a long story about a lighthouse keeper who finds a ship's logbook on the shore. " <>
-        "Keep going for at least #{tokens * 2} words, with no headings."
+      "#{nonce()}\n\nExplain in plain prose how a hash map works: hashing, buckets, collisions and resizing. " <>
+        "Write at least #{tokens * 2} words, with no headings."
 
-    with {:ok, got} <- timed(ctx, asked, tokens, true) do
+    with {:ok, got} <- timed(ctx, asked, tokens) do
       timings = got.timings || %{}
       n = get_in(got, [:usage, "completion_tokens"]) || timings["predicted_n"] || got.parts
       span = (got.last || 0) - (got.first || 0)
@@ -96,7 +96,7 @@ defmodule Whittle.Eval.Speed do
 
   # Streams an answer to `asked`, timing its parts in milliseconds from the
   # request: `first` and `last`, and how many `parts` came.
-  defp timed(ctx, asked, most, write?) do
+  defp timed(ctx, asked, most) do
     llama? = ctx.engine["kind"] == "llama.cpp"
 
     body =
@@ -106,8 +106,9 @@ defmodule Whittle.Eval.Speed do
         max_tokens: most,
         temperature: ctx[:temperature],
         stream_options: %{include_usage: true},
-        cache_prompt: if(llama?, do: false),
-        ignore_eos: if(llama? and write?, do: true)
+        # Not ignore_eos: text forced past its end is unlike what a model
+        # writes, and a drafter guesses it worse, so writing reads slower.
+        cache_prompt: if(llama?, do: false)
       }
       |> Map.reject(&is_nil(elem(&1, 1)))
 
