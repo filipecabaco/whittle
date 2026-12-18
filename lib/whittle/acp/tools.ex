@@ -226,7 +226,9 @@ defmodule Whittle.ACP.Tools do
   # A result too big for the model's context is kept whole, and it's given a
   # ref to expand (see `Whittle.Refs`). What expand gives back is already
   # short, and if a result can't be kept, its head and tail are given.
-  defp referred(said, "expand"), do: cut(said)
+  # A file read stays whole in its turn, as before, since an edit needs its
+  # exact text; it becomes a ref only in the history kept after (see `Whittle.ACP`).
+  defp referred(said, name) when name in ["expand", "read_file"], do: cut(said)
   defp referred(said, name), do: cut(Refs.maybe(said, source: name))
 
   defp words(text), do: [%{type: "content", content: %{type: "text", text: text}}]

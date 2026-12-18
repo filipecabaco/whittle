@@ -505,9 +505,10 @@ defmodule Whittle.ACPToolsTest do
     # It only reads what was given already, so nobody's asked.
     assert asked(seen, "session/request_permission") == []
     assert hd(body["messages"])["content"] =~ "Expand rather than guess what a ref holds."
-    assert [described, some, all, missing] = tool_said(body)
-    assert described == Whittle.Refs.described(ref) and described =~ "[ref #{ref.id} · "
-    assert String.length(described) < Whittle.Refs.threshold()
+    # A file read is whole in its turn, since an edit needs its exact text.
+    assert [^whole, some, all, missing] = tool_said(body)
+    described = Whittle.Refs.described(ref)
+    assert described =~ "[ref #{ref.id} · " and String.length(described) < Whittle.Refs.threshold()
     assert some == Enum.join(Enum.slice(lines, 119..121), "\n")
     # What expand gives back is never made a ref again, nor cut.
     assert all == whole

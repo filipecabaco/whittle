@@ -271,14 +271,20 @@ defmodule Whittle.ACP do
     end
   end
 
+  # Each result is matched to the calls just before it, as ids can repeat from one step to the next.
   defp referred(messages) do
-    names = for %{tool_calls: [_ | _] = calls} <- messages, c <- calls, into: %{}, do: {c[:id], get_in(c, [:function, :name])}
+    messages
+    |> Enum.map_reduce(%{}, fn
+      %{role: "tool", content: content} = m, names when is_binary(content) ->
+        {%{m | content: Refs.maybe(content, source: names[m[:tool_call_id]])}, names}
 
-    for m <- messages do
-      if m.role == "tool" and is_binary(m.content),
-        do: %{m | content: Refs.maybe(m.content, source: names[m.tool_call_id])},
-        else: m
-    end
+      %{tool_calls: [_ | _] = calls} = m, _ ->
+        {m, Map.new(calls, &{&1[:id], get_in(&1, [:function, :name])})}
+
+      m, names ->
+        {m, names}
+    end)
+    |> elem(0)
   end
 
   ## Requests
