@@ -372,6 +372,7 @@ defmodule Whittle.Service do
             [receive_timeout: 600_000, decode_body: false] ++ Engine.auth(engine)
 
         cond do
+          expand? and body["stream"] == true -> Kept.relay(conn, req, body)
           expand? -> looped(conn, req, body)
           body["stream"] == true -> streamed(conn, req)
           true -> whole(conn, req)
@@ -406,12 +407,10 @@ defmodule Whittle.Service do
     end
   end
 
-  # With expand, the model's asked whole, so its calls to expand can be
-  # answered here (`Kept.answer/2`), and its answer is streamed after, if the
-  # client asked for that.
+  # Not streamed, with expand: its calls to expand are answered here (`Kept.answer/2`).
   defp looped(conn, req, body) do
     ask = fn body ->
-      case Req.post(Keyword.put(req, :json, Map.drop(body, ["stream", "stream_options"]))) do
+      case Req.post(Keyword.put(req, :json, body)) do
         {:ok, %{status: 200, body: said}} ->
           case JSON.decode(said) do
             {:ok, %{} = reply} -> {:ok, reply}
@@ -426,22 +425,14 @@ defmodule Whittle.Service do
       end
     end
 
-    case {Kept.answer(body, ask), body["stream"]} do
-      {{:ok, reply}, true} ->
-        Enum.reduce_while(Kept.streamed(reply, body), started(conn), fn part, c ->
-          case chunk(c, part) do
-            {:ok, c} -> {:cont, c}
-            {:error, _} -> {:halt, c}
-          end
-        end)
-
-      {{:ok, reply}, _} ->
+    case Kept.answer(body, ask) do
+      {:ok, reply} ->
         json(conn, 200, reply)
 
-      {{:said, status, said}, _} ->
+      {:said, status, said} ->
         conn |> put_resp_content_type("application/json") |> send_resp(status, said)
 
-      {:unanswered, _} ->
+      :unanswered ->
         failed(conn, 502, "The large model's server didn't answer.")
     end
   end

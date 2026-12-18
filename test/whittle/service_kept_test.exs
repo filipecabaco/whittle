@@ -3,7 +3,9 @@ defmodule Whittle.ServiceKeptTest do
   alias Whittle.{Service, TestEnv}
 
   # A large model's server that tells the test what it was asked, and gives
-  # the replies the test lined up, one each time, then the last one again.
+  # the replies the test lined up, one each time, then the last one again. A
+  # reply that's a list is streamed, a part at a time; at :pause it waits for
+  # the test to say :go.
   defmodule Fake do
     import Plug.Conn
 
@@ -21,6 +23,27 @@ defmodule Whittle.ServiceKeptTest do
           [one | rest] -> {one, rest}
         end)
 
+      if is_list(message), do: streamed(conn, test, message), else: whole(conn, message)
+    end
+
+    defp streamed(conn, test, parts) do
+      conn = conn |> put_resp_content_type("text/event-stream") |> send_chunked(200)
+
+      Enum.reduce(parts ++ ["[DONE]"], conn, fn
+        :pause, conn ->
+          send(test, {:paused, self()})
+
+          receive do
+            :go -> conn
+          end
+
+        part, conn ->
+          {:ok, conn} = chunk(conn, "data: #{if is_binary(part), do: part, else: JSON.encode!(part)}\n\n")
+          conn
+      end)
+    end
+
+    defp whole(conn, message) do
       finish = if message[:tool_calls], do: "tool_calls", else: "stop"
 
       reply = %{
@@ -188,35 +211,206 @@ defmodule Whittle.ServiceKeptTest do
     assert call["id"] == "c"
   end
 
-  test "a stream is written from the whole answer, with its tool calls", %{replies: replies} do
+  ## Streamed
+
+  defp part(delta, finish \\ nil),
+    do: %{
+      id: "chatcmpl-1",
+      object: "chat.completion.chunk",
+      created: 1,
+      model: "served-big",
+      choices: [%{index: 0, delta: delta, finish_reason: finish}]
+    }
+
+  defp piece(i, fields), do: part(%{tool_calls: [Map.put(fields, :index, i)]})
+
+  defp usage,
+    do: %{
+      id: "chatcmpl-1",
+      object: "chat.completion.chunk",
+      created: 1,
+      model: "served-big",
+      choices: [],
+      usage: %{total_tokens: 12}
+    }
+
+  # Its data: lines, decoded, and [DONE].
+  defp parts(body) do
+    for "data: " <> p <- String.split(body, "\n\n", trim: true), do: if(p == "[DONE]", do: p, else: JSON.decode!(p))
+  end
+
+  defp deltas(parts), do: for(%{"choices" => [%{"delta" => d}]} <- parts, do: d)
+
+  defp streamed(asked), do: ask(Map.merge(%{model: "big", stream: true, tools: @tools, messages: conversation()}, asked))
+
+  test "its words reach the client as they come, before the model's done", %{replies: replies} do
+    expand = %{ref: "r0000000000", lines: "1-2"} |> JSON.encode!()
+
     lined_up(replies, [
-      %{content: nil, tool_calls: [called("x", "expand", %{ref: "r0000000000", lines: "1-2"})]},
-      %{content: "Reading c.", tool_calls: [called("c", "read", %{path: "c"})]}
+      [
+        part(%{role: "assistant", content: ""}),
+        part(%{content: "Looking."}),
+        :pause,
+        piece(0, %{id: "x", type: "function", function: %{name: "expand", arguments: ""}}),
+        piece(0, %{function: %{arguments: String.slice(expand, 0, 10)}}),
+        piece(0, %{function: %{arguments: String.slice(expand, 10..-1//1)}}),
+        part(%{}, "tool_calls")
+      ],
+      [part(%{role: "assistant", content: ""}), part(%{content: " Done."}), part(%{}, "stop"), usage()]
     ])
 
-    asked = %{model: "big", stream: true, stream_options: %{include_usage: true}, tools: @tools, messages: conversation()}
-    conn = ask(asked)
-    assert conn.state == :chunked
-    assert ["text/event-stream" <> _] = Plug.Conn.get_resp_header(conn, "content-type")
+    service = start_supervised!({Bandit, plug: Service, port: 0, ip: :loopback, startup_log: false}, id: :service)
+    {:ok, {_, port}} = ThousandIsland.listener_info(service)
+    test = self()
 
-    assert [first, _] = large()
-    refute Map.has_key?(first, "stream")
-    refute Map.has_key?(first, "stream_options")
+    client =
+      Task.async(fn ->
+        Req.post!("http://127.0.0.1:#{port}/v1/chat/completions",
+          json: %{model: "big", stream: true, stream_options: %{include_usage: true}, tools: @tools, messages: conversation()},
+          headers: [{"authorization", "Bearer " <> Service.key()}],
+          retry: false,
+          into: fn {:data, data}, acc ->
+            send(test, {:client, data})
+            {:cont, acc}
+          end
+        )
+      end)
 
-    parts = conn.resp_body |> String.split("\n\n", trim: true)
-    assert List.last(parts) == "data: [DONE]"
-    chunks = for "data: {" <> _ = p <- parts, do: JSON.decode!(String.trim_leading(p, "data: "))
-    assert Enum.all?(chunks, &(&1["object"] == "chat.completion.chunk" and &1["id"] == "chatcmpl-1"))
+    assert_receive {:paused, fake}, 5_000
+    # Sent on before the model has finished, let alone been asked again.
+    data = until_said("", "Looking.")
+    send(fake, :go)
+    Task.await(client)
 
-    assert [said, calls, done, used] = chunks
-    assert [%{"delta" => %{"role" => "assistant", "content" => "Reading c."}, "finish_reason" => nil}] = said["choices"]
-    assert [%{"delta" => %{"tool_calls" => [%{"index" => 0, "id" => "c", "function" => %{"name" => "read"}}]}}] = calls["choices"]
-    assert [%{"delta" => %{}, "finish_reason" => "tool_calls"}] = done["choices"]
+    body = data <> rest()
+    parts = parts(body)
+    assert [first, second] = large()
+    assert first["stream"] == true and first["stream_options"] == %{"include_usage" => true}
 
-    assert used ==
-             Map.merge(used, %{
-               "choices" => [],
-               "usage" => %{"prompt_tokens" => 10, "completion_tokens" => 2, "total_tokens" => 12}
-             })
+    assert [%{"role" => "assistant", "content" => "Looking.", "tool_calls" => [call]}, %{"role" => "tool", "tool_call_id" => "x"}] =
+             Enum.drop(second["messages"], 7)
+
+    assert call["function"] == %{"name" => "expand", "arguments" => expand}
+
+    assert Enum.count(deltas(parts), &Map.has_key?(&1, "role")) == 1
+    assert Enum.count(parts, &(&1 == "[DONE]")) == 1
+    assert List.last(parts) == "[DONE]"
+    assert deltas(parts) |> Enum.map_join(&(&1["content"] || "")) == "Looking. Done."
+    refute body =~ "tool_calls"
+
+    assert [%{"choices" => [%{"finish_reason" => "stop"}]}, %{"usage" => %{"total_tokens" => 12}}, "[DONE]"] =
+             Enum.take(parts, -3)
+  end
+
+  # What the client got after, all there once it's done.
+  defp rest do
+    receive do
+      {:client, d} -> d <> rest()
+    after
+      0 -> ""
+    end
+  end
+
+  defp until_said(data, text) do
+    if data =~ text do
+      data
+    else
+      assert_receive {:client, more}, 5_000
+      until_said(data <> more, text)
+    end
+  end
+
+  test "the client's calls are held until the end, then given whole, in order", %{replies: replies} do
+    lined_up(replies, [
+      [
+        part(%{role: "assistant", content: "Reading both."}),
+        piece(0, %{id: "c1", type: "function", function: %{name: "read", arguments: "{\"pa"}}),
+        piece(1, %{id: "c2", type: "function", function: %{name: "read", arguments: "{\"path\""}}),
+        piece(0, %{function: %{arguments: "th\":\"a\"}"}}),
+        piece(1, %{function: %{arguments: ":\"b\"}"}}),
+        part(%{}, "tool_calls")
+      ]
+    ])
+
+    conn = streamed(%{})
+    assert [_] = large()
+    parts = parts(conn.resp_body)
+
+    assert [%{"role" => "assistant", "content" => "Reading both."}, %{"tool_calls" => [a]}, %{"tool_calls" => [b]}, %{}] =
+             deltas(parts)
+
+    assert a == %{
+             "index" => 0,
+             "id" => "c1",
+             "type" => "function",
+             "function" => %{"name" => "read", "arguments" => ~s({"path":"a"})}
+           }
+
+    assert b == %{
+             "index" => 1,
+             "id" => "c2",
+             "type" => "function",
+             "function" => %{"name" => "read", "arguments" => ~s({"path":"b"})}
+           }
+
+    assert [%{"choices" => [%{"finish_reason" => "tool_calls"}]}, "[DONE]"] = Enum.take(parts, -2)
+  end
+
+  test "streamed, when expand is called with the client's tools, the client gets only its own", %{replies: replies} do
+    lined_up(replies, [
+      [
+        piece(0, %{id: "x", type: "function", function: %{name: "expand", arguments: ~s({"ref":"r0000000000","lines":"1-2"})}}),
+        piece(1, %{id: "c", type: "function", function: %{name: "read", arguments: ~s({"path":"c"})}}),
+        part(%{}, "tool_calls")
+      ]
+    ])
+
+    conn = streamed(%{})
+    assert [_] = large()
+    parts = parts(conn.resp_body)
+    # Nothing was said before the calls, so the first of them says whose it is.
+    assert [%{"role" => "assistant", "tool_calls" => [call]}, %{}] = deltas(parts)
+    assert %{"index" => 0, "id" => "c", "function" => %{"name" => "read"}} = call
+    assert [%{"choices" => [%{"finish_reason" => "tool_calls"}]}, "[DONE]"] = Enum.take(parts, -2)
+  end
+
+  test "an old result is kept once, and then remembered" do
+    asked = %{model: "big", tools: @tools, messages: conversation()}
+    ask(asked)
+    File.rm!(Whittle.Refs.file())
+    ask(asked)
+    assert [first, again] = large()
+    assert first == again
+    # Written from memory, without opening refs.db.
+    refute File.exists?(Whittle.Refs.file())
+  end
+end
+
+defmodule Whittle.ServiceKeptGoneTest do
+  use ExUnit.Case, async: false
+  alias Whittle.{Service, TestEnv}
+
+  setup do
+    TestEnv.home("serve kept gone", models: [])
+    Whittle.Service.Specialists.set(false)
+    Whittle.FakeLarge.start()
+    :ok
+  end
+
+  test "once the client has gone, the model is stopped writing" do
+    service = start_supervised!({Bandit, plug: Service, port: 0, ip: :loopback, startup_log: false}, id: :service)
+    {:ok, {_, port}} = ThousandIsland.listener_info(service)
+    tools = [%{type: "function", function: %{name: "read", parameters: %{type: "object"}}}]
+
+    # It reads the first part, then hangs up.
+    Req.post("http://127.0.0.1:#{port}/v1/chat/completions",
+      json: %{model: "big", stream: true, tools: tools, messages: [%{role: "user", content: "please wait"}]},
+      headers: [{"authorization", "Bearer " <> Service.key()}],
+      retry: false,
+      into: fn {:data, _}, acc -> {:halt, acc} end
+    )
+
+    assert_receive {:large, %{"stream" => true, "tools" => [_, %{"function" => %{"name" => "expand"}}]}}, 2_000
+    assert_receive :gone, 5_000
   end
 end
