@@ -469,7 +469,8 @@ defmodule Whittle.ACPToolsTest do
              "memory_search",
              "memory_recent",
              "memory_save",
-             "memory_forget"
+             "memory_forget",
+             "expand"
            ] =
              for(t <- last_large()["tools"], do: t["function"]["name"])
   end
@@ -481,6 +482,51 @@ defmodule Whittle.ACPToolsTest do
     assert Enum.any?(updates(seen, "agent_message_chunk"), &(&1["content"]["text"] == "ok"))
     {_, _, "end_turn"} = prompt(s, id, "again", &files/2, 3)
     refute Map.has_key?(last_large(), "tools")
+  end
+
+  test "a result too big for the model's context comes as a ref, kept whole, and expand reads it again", %{dir: dir} do
+    file = Path.join(dir, "big.txt")
+    lines = for n <- 1..300, do: "line #{n}: some words about the thing, number #{n * 7}"
+    whole = Enum.join(lines, "\n")
+    File.write!(file, whole)
+    {:ok, ref} = Whittle.Refs.keep(whole, source: "read_file")
+
+    calls = [
+      {"expand", %{ref: ref.id, lines: "120-122"}},
+      {"expand", %{ref: ref.id, lines: "1-300"}},
+      {"expand", %{lines: "1-2"}}
+    ]
+
+    Model.start([{:calls, [{"read_file", %{path: file}}]}, {:calls, calls}, {:text, "ok"}])
+    {s, id} = session(@all, dir)
+    {s, seen, "end_turn"} = prompt(s, id, "read big", &files/2)
+    body = last_large()
+
+    # It only reads what was given already, so nobody's asked.
+    assert asked(seen, "session/request_permission") == []
+    assert hd(body["messages"])["content"] =~ "Expand rather than guess what a ref holds."
+    assert [described, some, all, missing] = tool_said(body)
+    assert described == Whittle.Refs.described(ref) and described =~ "[ref #{ref.id} · "
+    assert String.length(described) < Whittle.Refs.threshold()
+    assert some == Enum.join(Enum.slice(lines, 119..121), "\n")
+    # What expand gives back is never made a ref again, nor cut.
+    assert all == whole
+    assert missing =~ "Say which ref"
+
+    # The kept session has refs, not results cut short.
+    saved = JSON.decode!(File.read!(Path.join([Whittle.Models.home(), "acp", "sessions", id <> ".json"])))
+    results = for turn <- saved["turns"], %{"role" => "tool", "content" => c} <- turn, do: c
+    assert [^described, ^some, again, ^missing] = results
+    assert again =~ ~r/\A\[ref r[0-9a-f]{10} · text from expand · /
+    refute Enum.any?(results, &(&1 =~ "line 250:"))
+
+    # The next turn is given them, and can read the whole again.
+    stop_supervised!(:model)
+    Model.start([{:text, "ok"}])
+    {_, _, "end_turn"} = prompt(s, id, "and now?", &files/2, 3)
+    assert [^described, ^some, ^again, ^missing] = tool_said(last_large())
+    [_, again_id] = Regex.run(~r/\[ref (r[0-9a-f]{10})/, again)
+    assert Whittle.Refs.expand(again_id, %{"lines" => "250-250"}) == {:ok, Enum.at(lines, 249)}
   end
 
   test "it stops after 100 steps", %{dir: dir} do

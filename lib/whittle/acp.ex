@@ -37,6 +37,7 @@ defmodule Whittle.ACP do
     Kit,
     Models,
     Orchestrator,
+    Refs,
     Runner,
     Teacher
   }
@@ -248,14 +249,15 @@ defmodule Whittle.ACP do
   def handle(_, s), do: s
 
   # Each turn is kept whole, so a tool's result never loses the call it answers.
-  # Results kept for later are shorter.
+  # A result too big to keep in the history is kept as a ref (see `Whittle.Refs`),
+  # whole, and the history has what it is and how to read more.
   defp kept(s, %{session: session, asked: asked, said: said} = turn) do
     said = IO.iodata_to_binary(said)
 
     messages =
       case turn.messages do
         nil -> [%{role: "assistant", content: said}]
-        messages -> for m <- messages, do: if(m.role == "tool", do: %{m | content: String.slice(m.content, 0, 2000)}, else: m)
+        messages -> referred(messages)
       end
 
     if s.sessions[session] && (said != "" or turn.messages != nil) do
@@ -266,6 +268,16 @@ defmodule Whittle.ACP do
       s
     else
       s
+    end
+  end
+
+  defp referred(messages) do
+    names = for %{tool_calls: [_ | _] = calls} <- messages, c <- calls, into: %{}, do: {c[:id], get_in(c, [:function, :name])}
+
+    for m <- messages do
+      if m.role == "tool" and is_binary(m.content),
+        do: %{m | content: Refs.maybe(m.content, source: names[m.tool_call_id])},
+        else: m
     end
   end
 
