@@ -4,8 +4,12 @@ defmodule Whittle.Service.Kept do
   behind refs it reads again with `expand` (see `Whittle.Refs`).
 
   A tool's result over `Refs.threshold/0` characters is given as a ref once
-  it's older than the person's last `turns/0` messages. The latest turns are
-  passed as they are. The same result is always written the same way, byte for
+  the model has been called `steps/0` times since, or it's older than the
+  person's last `turns/0` messages. Most of an agent's results come in one long
+  run of calls between two of the person's messages, so counting calls is what
+  saves the most: replaying this Mac's recorded sessions
+  (`priv/bench/refs_replay.exs`), 4 calls saved about a third of what was sent,
+  and 2 messages a tenth. Results newer than both are passed as they are. The same result is always written the same way, byte for
   byte, and once it's old enough it's written that way in every later request,
   so a prompt cache keeps matching.
 
@@ -16,12 +20,15 @@ defmodule Whittle.Service.Kept do
   import Plug.Conn
   alias Whittle.Refs
 
-  # The person's last messages, and all that came after them, are passed as they are.
+  # The person's last messages, and all that came after them, are passed as they are,
   @turns 2
+  # unless the model has been called this many times since a result.
+  @steps 4
   # The most times the model reads a ref before it answers.
   @rounds 3
 
   def turns, do: @turns
+  def steps, do: @steps
   def rounds, do: @rounds
 
   @doc """
@@ -50,24 +57,34 @@ defmodule Whittle.Service.Kept do
   defp name(%{"function" => %{"name" => name}}), do: name
   defp name(_), do: nil
 
-  # Only tool results before the person's last @turns messages.
+  # Only tool results before the person's last @turns messages, or with @steps
+  # of the model's calls after them. Either only grows, so once a result is a
+  # ref it stays one.
   defp rewritten(messages) when is_list(messages) do
     users = for {%{"role" => "user"}, i} <- Enum.with_index(messages), do: i
 
-    case Enum.reverse(users) |> Enum.drop(@turns - 1) do
-      [cut | _] ->
-        named = names(messages)
+    cut =
+      case Enum.reverse(users) |> Enum.drop(@turns - 1),
+        do: (
+          [c | _] -> c
+          [] -> -1
+        )
 
-        messages
-        |> Enum.with_index()
-        |> Enum.map(fn
-          {%{"role" => "tool"} = m, i} when i < cut -> kept(m, named[m["tool_call_id"]])
-          {m, _} -> m
-        end)
+    named = names(messages)
 
-      [] ->
-        messages
-    end
+    # How many of the model's calls come after each message.
+    {after_it, _} =
+      messages
+      |> Enum.reverse()
+      |> Enum.map_reduce(0, fn m, n -> {n, if(m["role"] == "assistant", do: n + 1, else: n)} end)
+
+    messages
+    |> Enum.zip(Enum.reverse(after_it))
+    |> Enum.with_index()
+    |> Enum.map(fn
+      {{%{"role" => "tool"} = m, calls}, i} when i < cut or calls >= @steps -> kept(m, named[m["tool_call_id"]])
+      {{m, _}, _} -> m
+    end)
   end
 
   defp rewritten(messages), do: messages

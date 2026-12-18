@@ -132,6 +132,31 @@ defmodule Whittle.ServiceKeptTest do
     assert [%{"type" => "text", "text" => "[ref r" <> _}] = Enum.at(later["messages"], 5)["content"]
   end
 
+  test "in one long run of calls, a result is passed as a ref once the model's been called four times since" do
+    steps = fn n ->
+      Enum.flat_map(1..n, fn i ->
+        [
+          %{role: "assistant", content: nil, tool_calls: [called("s#{i}", "read", %{path: "s#{i}"})]},
+          %{role: "tool", tool_call_id: "s#{i}", content: "ok"}
+        ]
+      end)
+    end
+
+    first = [
+      %{role: "user", content: "fix it"},
+      %{role: "assistant", content: nil, tool_calls: [called("x", "read", %{path: "x"})]},
+      %{role: "tool", tool_call_id: "x", content: big(3)}
+    ]
+
+    ask(%{model: "big", tools: @tools, messages: first ++ steps.(Whittle.Service.Kept.steps() - 1)})
+    [body] = large()
+    assert Enum.at(body["messages"], 2)["content"] == big(3)
+
+    ask(%{model: "big", tools: @tools, messages: first ++ steps.(Whittle.Service.Kept.steps())})
+    [body] = large()
+    assert "[ref r" <> _ = Enum.at(body["messages"], 2)["content"]
+  end
+
   test "expand is added after the client's tools, or when there's a ref, and not when the client has its own" do
     ask(%{model: "big", tools: @tools, messages: [%{role: "user", content: "hi"}]})
     assert [%{"tools" => [%{"function" => %{"name" => "read"}}, %{"type" => "function", "function" => expand}]}] = large()
