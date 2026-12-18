@@ -407,24 +407,13 @@ defmodule Whittle.MCP do
   end
 
   defp expand_tool do
+    %{name: name, description: description, parameters: schema} = Refs.tool()
+
     %{
-      name: "expand",
+      name: name,
       title: "Read more of a kept result",
-      description:
-        "A result too big to give in full is kept by Whittle and given as a ref, such as [ref r1a2b3c4d5 · …], with its outline and how it starts. " <>
-          "This reads more of it, in its own words: the parts about a question, a section by name, some lines, or, for JSON, what a jq filter picks out. Give one of them. " <>
-          "Use it rather than guessing what a ref holds.",
-      inputSchema: %{
-        type: "object",
-        properties: %{
-          ref: %{type: "string", description: "The ref, such as r1a2b3c4d5"},
-          question: %{type: "string", description: "What you want from it, to get only the parts about that"},
-          section: %{type: "string", description: "A section's name, or part of it"},
-          lines: %{type: "string", description: "A range of lines, such as 120-180"},
-          jq: %{type: "string", description: "For JSON: a jq filter that picks things out, such as .items | length"}
-        },
-        required: ["ref"]
-      },
+      description: description,
+      inputSchema: schema,
       annotations: %{readOnlyHint: true, destructiveHint: false, openWorldHint: false}
     }
   end

@@ -141,6 +141,19 @@ defmodule Whittle.ACP.Tools.Told do
       {"Removes a memory that's wrong or out of date, by its id, for every agent. The person approves it first.",
        %{id: %{type: "integer"}}, ["id"]}
 
+  defp about("expand"),
+    do:
+      {"A result too big to give in full is kept by Whittle and given as a ref, such as [ref r1a2b3c4d5 · …], with its outline and how it starts. " <>
+         "This reads more of it, in its own words: the parts about a question, a section by name, some lines, or, for JSON, what a jq filter picks out. Give one of them. " <>
+         "Use it rather than guessing what a ref holds.",
+       %{
+         ref: %{type: "string", description: "The ref, such as r1a2b3c4d5"},
+         question: %{type: "string", description: "What you want from it, to get only the parts about that"},
+         section: %{type: "string", description: "A section's name, or part of it"},
+         lines: %{type: "string", description: "A range of lines, such as 120-180"},
+         jq: %{type: "string", description: "For JSON: a jq filter that picks things out, such as .items | length"}
+       }, ["ref"]}
+
   defp about("skill"),
     do:
       {"Reads a skill's SKILL.md, by its name, or with file, a file beside it, such as one it mentions.",
@@ -175,7 +188,16 @@ defmodule Whittle.ACP.Tools.Told do
       "Look before you answer, and make the changes you're asked for. The app runs each tool, and the person approves every change, " <>
       "command, web access and outside tool first. If they say no, don't try another way: carry on without it, or ask them. " <>
       "Paths are full paths, in these folders only: #{Enum.join(t.folders, ", ")}. Hidden folders such as .git, and ~/Library, are off limits.#{run}" <>
-      web(names) <> " " <> today() <> calculate(t) <> specialists(t) <> memory(t) <> skills
+      web(names) <> " " <> today() <> refs(t) <> calculate(t) <> specialists(t) <> memory(t) <> skills
+  end
+
+  # What a ref is, as `whittle mcp` says it.
+  defp refs(t) do
+    if "expand" in t.builtin,
+      do:
+        " A result too big to give in full comes as a ref, such as [ref r1a2b3c4d5 · …], with its outline and how it starts. " <>
+          "expand reads more of it, in its own words: the parts about a question, a section, some lines, or a jq filter for JSON. Expand rather than guess what a ref holds.",
+      else: ""
   end
 
   # Models get sums wrong, so a program works them out.

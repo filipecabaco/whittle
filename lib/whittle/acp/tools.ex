@@ -23,6 +23,9 @@ defmodule Whittle.ACP.Tools do
       looks, so it goes ahead.
     * `task` hands a job to a sub-agent with the same tools but `task`.
     * `question` asks the person, in a form, as choices, or in the chat.
+    * `expand` reads more of a result too big to give in full, which the model
+      was given as a ref (see `Whittle.Refs`). It reads only what was already
+      given, so it goes ahead.
     * `memory_search` and `memory_recent` read the memory every agent on this
       Mac shares, so they go ahead. `memory_save` and `memory_forget` change
       it, so they ask first. Each takes the session's folder name as its effort
@@ -36,7 +39,7 @@ defmodule Whittle.ACP.Tools do
   listing, searching and the web need its terminal. With neither, and no MCP
   servers, the model has no tools.
   """
-  alias Whittle.{ACP.Answer, ACP.Files, ACP.MCPClient, ACP.Tools.Told, ACP.Web, Calc, Coordinator, Kit, MCP, Screen}
+  alias Whittle.{ACP.Answer, ACP.Files, ACP.MCPClient, ACP.Tools.Told, ACP.Web, Calc, Coordinator, Kit, MCP, Refs, Screen}
   alias Whittle.Coordinator.Trail
 
   # What the model's given of each result, and what the terminal keeps.
@@ -87,6 +90,7 @@ defmodule Whittle.ACP.Tools do
               {"memory_recent", true},
               {"memory_save", true},
               {"memory_forget", true},
+              {"expand", true},
               {"skill", read? and skills != []}
             ],
             yes,
@@ -216,8 +220,16 @@ defmodule Whittle.ACP.Tools do
       )
     end
 
-    {cut(said), t}
+    {referred(said, call.name), t}
   end
+
+  # A result too big for the model's context is kept whole, and it's given a
+  # ref to expand (see `Whittle.Refs`). What expand gives back is already
+  # short, and if a result can't be kept, its head and tail are given.
+  # A file read stays whole in its turn, as before, since an edit needs its
+  # exact text; it becomes a ref only in the history kept after (see `Whittle.ACP`).
+  defp referred(said, name) when name in ["expand", "read_file"], do: cut(said)
+  defp referred(said, name), do: cut(Refs.maybe(said, source: name))
 
   defp words(text), do: [%{type: "content", content: %{type: "text", text: text}}]
 
@@ -359,6 +371,16 @@ defmodule Whittle.ACP.Tools do
     end
   end
 
+  # It reads only what was given already, so it goes ahead.
+  defp builtin("expand", %{"ref" => ref} = args, _) when is_binary(ref) and ref != "" do
+    asked = Map.take(args, ~w(question section lines jq))
+
+    {:ok,
+     %{do: {:expand, ref, asked}, title: "Read more of #{String.slice(ref, 0, 20)}", kind: "read", locations: [], ask: false}}
+  end
+
+  defp builtin("expand", _, _), do: {:error, "Say which ref, in ref."}
+
   defp builtin(name, args, _) when name in ["web_fetch", "web_search"], do: Web.plan(name, args)
   defp builtin(name, args, t), do: Files.plan(name, args, t)
 
@@ -480,6 +502,13 @@ defmodule Whittle.ACP.Tools do
 
       other ->
         failed("Couldn't run it", other, t)
+    end
+  end
+
+  defp go(%{do: {:expand, ref, asked}}, t, _) do
+    case Refs.expand(ref, asked) do
+      {:ok, text} -> {"completed", [], text, t}
+      {:error, why} -> {"failed", words(why), why, t}
     end
   end
 
