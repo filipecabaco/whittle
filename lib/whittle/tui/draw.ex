@@ -16,9 +16,10 @@ defmodule Whittle.TUI.Draw do
   each (see DESIGN.md: one chalk line, square corners).
   """
   alias Whittle.Progress
+  alias Whittle.Eval.Report
   alias Whittle.TUI.{Data, State}
 
-  @tabs [models: "Models", stats: "Stats", retro: "Retro", settings: "Settings"]
+  @tabs [models: "Models", stats: "Stats", retro: "Retro", settings: "Settings", evals: "Evals"]
 
   # A window narrower than this has the panels one above the other.
   @split 96
@@ -155,6 +156,7 @@ defmodule Whittle.TUI.Draw do
   defp busy(%{screen: :stats, stats: :loading}), do: [{"Reading Whittle's stats…", :muted}]
   defp busy(%{screen: :retro, retro: :loading}), do: [{"Reading what was missed…", :muted}]
   defp busy(%{screen: :settings, settings: :loading}), do: [{"Reading the settings…", :muted}]
+  defp busy(%{screen: :evals, evals: :loading}), do: [{"Reading the evals…", :muted}]
   defp busy(_), do: nil
 
   # A bar in the accent on a muted track, as the Stats screen's.
@@ -183,6 +185,8 @@ defmodule Whittle.TUI.Draw do
     typed = if c.number, do: [{"0-9", "type a number"}], else: []
     [{"▴▾", "pick"}, {"enter", "choose"}] ++ typed ++ [{"esc", "back"}]
   end
+
+  def keys(%{mode: {:cases, _}}), do: [{"▴▾", "scroll"}, {"esc", "back"}]
 
   def keys(%{mode: {:details, _}} = s) do
     act = if match?(%{state: :shared}, State.picked(s)), do: {"a", "add"}, else: {"d", "remove"}
@@ -217,6 +221,17 @@ defmodule Whittle.TUI.Draw do
 
     teach = if match?(%{teach: true}, State.picked(s)), do: [{"T", "teach"}], else: []
     acts ++ teach ++ [{"r", "reload"}, {"?", "keys"}, {"q", "quit"}]
+  end
+
+  def keys(%{screen: :evals} = s) do
+    acts =
+      case State.picked(s) do
+        nil -> []
+        %{model: name} -> [{"enter", "cases"}, {"space", if(name in s.pair, do: "unmark", else: "mark to compare")}]
+      end
+
+    clear = if s.pair != [], do: [{"c", "clear marks"}], else: []
+    acts ++ clear ++ [{"r", "reload"}, {"?", "keys"}, {"q", "quit"}]
   end
 
   def keys(%{screen: :retro} = s) do
@@ -307,6 +322,7 @@ defmodule Whittle.TUI.Draw do
   defp screen(%{screen: :stats} = s, w, h), do: stats(s, w, h)
   defp screen(%{screen: :retro} = s, w, h), do: retro(s, w, h)
   defp screen(%{screen: :settings} = s, w, h), do: settings(s, w, h)
+  defp screen(%{screen: :evals} = s, w, h), do: evals(s, w, h)
 
   ## Models
 
@@ -810,6 +826,156 @@ defmodule Whittle.TUI.Draw do
     |> Enum.map(fn {line, i} -> [{pad(if(i == 0, do: label, else: ""), 10), :muted}, {line, tone}] end)
   end
 
+  ## Evals
+
+  defp evals(%{evals: :loading}, w, h), do: [[panel("Evals", w, h, [[{"Reading the evals…", :muted}]])]]
+
+  defp evals(%{evals: {:error, why}}, w, h),
+    do: [[panel("Evals", w, h, Enum.map(wrap(why, w - 4), &[{&1, :warning}]))]]
+
+  defp evals(%{evals: []}, w, h) do
+    lines =
+      [
+        [{"No large model has been evaluated on this Mac yet.", :plain}],
+        [],
+        [{"To make one, in a terminal: ", :muted}, {"whittle eval NAME", :bold}]
+      ] ++
+        Enum.map(
+          wrap(
+            "whittle large lists the large models. An eval loads the model and takes minutes, so it isn't started here.",
+            w - 4
+          ),
+          &[{&1, :muted}]
+        )
+
+    [[panel("Evals", w, h, lines)]]
+  end
+
+  defp evals(s, w, h) do
+    runs = State.evals(s)
+    list_h = min(length(runs) + 2, max(div(h, 3), 4))
+    list_h = if h - list_h < 6, do: h, else: list_h
+    aside = if s.pair == [], do: nil, else: "#{length(s.pair)} marked"
+    lines = runs |> Enum.with_index() |> Enum.map(fn {run, i} -> eval_line(run, w - 4, i == s.at.evals, run.model in s.pair) end)
+    list = panel("Evaluated on this Mac", w, list_h, window(lines, s.at.evals, list_h - 2), aside: aside)
+
+    if list_h == h do
+      [[list]]
+    else
+      pair = State.pair(s)
+      title = pair |> Enum.map(& &1.model) |> Enum.join(" beside ")
+      [[list], [panel(title, w, h - list_h, compared(pair, w - 4))]]
+    end
+  end
+
+  @doc """
+  A model's row on the Evals list, `w` wide: whether it's marked, its name, when
+  its latest run started, each suite's pass rate, how fast it writes, and the Mac.
+  """
+  def eval_line(run, w, picked? \\ false, marked? \\ false) do
+    mark = if picked?, do: {"▍ ", :accent}, else: {"  ", :plain}
+    box = if marked?, do: {"◉ ", :bold}, else: {"○ ", :muted}
+    figures = Report.figures(run)
+
+    rates =
+      for %{suite: suite} = f <- figures, suite != "speed" do
+        [{f.label <> " ", :muted}, {Data.pct(f.value), ok_tone(f.value)}, {"  ", :plain}]
+      end
+
+    writes =
+      case Enum.find(figures, &(&1.suite == "speed" and String.starts_with?(&1.key, "write") and &1.value)) do
+        nil -> []
+        f -> [[{"writes ", :muted}, {f.said, :plain}, {"  ", :plain}]]
+      end
+
+    head = [
+      mark,
+      box,
+      {pad(cut(run.model, 15), 16), if(picked?, do: :picked, else: :plain)},
+      {Report.started(run.started) <> "  ", :muted}
+    ]
+
+    # Only what fits whole, in order: a number cut off says nothing.
+    {rest, _} =
+      Enum.reduce(rates ++ writes ++ [[{Report.device(run.device), :muted}]], {[], w - pieces_width(head)}, fn part,
+                                                                                                               {kept, room} ->
+        n = pieces_width(part)
+        if n <= room, do: {kept ++ part, room - n}, else: {kept, 0}
+      end)
+
+    line(head ++ rest, w)
+  end
+
+  # Two runs side by side, each number with the better of the two marked, as whittle eval compare sets them.
+  defp compared([], _), do: []
+
+  defp compared(pair, w) do
+    label_w = min(14, max(div(w, 4), 10))
+    col = div(w - label_w, length(pair))
+    by = Enum.map(pair, &Map.new(Report.figures(&1), fn f -> {f.key, f} end))
+    # Those passed first, then speed, each in the order the runs have them.
+    keys = pair |> Enum.map(&Report.figures/1) |> Enum.reduce(&merged(&2, &1)) |> Enum.sort_by(&(&1.suite == "speed"))
+    # Each column has room for the mark, then its text.
+    cell = fn text, tone -> {pad(cut(text, col - 3), col - 2), tone} end
+    over = fn said -> [{pad("", label_w), :plain} | Enum.flat_map(pair, &[{"  ", :plain}, said.(&1)])] end
+
+    head = [
+      over.(&cell.("#{&1.model}, run #{&1.id}", :bold)),
+      over.(&cell.(Report.started(&1.started), :muted)),
+      over.(&cell.(Report.device(&1.device), :muted))
+    ]
+
+    rows =
+      keys
+      |> Enum.chunk_by(&(&1.suite == "speed"))
+      |> Enum.flat_map(fn [first | _] = group ->
+        heading = if first.suite == "speed", do: "speed", else: "cases passed"
+
+        [[], [{heading, :bold}]] ++
+          for f <- group do
+            mine = Enum.map(by, & &1[f.key])
+            best = better(mine, f.better)
+
+            cells =
+              for {fig, i} <- Enum.with_index(mine) do
+                cond do
+                  fig == nil -> [{"  ", :plain}, cell.("-", :muted)]
+                  best == i -> [{"● ", :success}, cell.(fig.said, :bold)]
+                  true -> [{"  ", :plain}, cell.(fig.said, :plain)]
+                end
+              end
+
+            [{pad("  " <> cut(f.label, label_w - 3), label_w), :plain} | List.flatten(cells)]
+          end
+      end)
+
+    note =
+      if length(pair) == 1,
+        do: "To set another beside it, evaluate it in a terminal: whittle eval NAME.",
+        else: "● marks the better of the two. Each number is the median of the attempts that passed."
+
+    head ++ rows ++ [[] | Enum.map(wrap(note, w), &[{&1, :muted}])]
+  end
+
+  # The figures of `a`, with those only `b` has after the one they follow in `b`.
+  defp merged(a, b) do
+    b
+    |> Enum.with_index()
+    |> Enum.reduce(a, fn {f, i}, acc ->
+      cond do
+        Enum.any?(acc, &(&1.key == f.key)) -> acc
+        i == 0 -> [f | acc]
+        true -> List.insert_at(acc, Enum.find_index(acc, &(&1.key == Enum.at(b, i - 1).key)) + 1, f)
+      end
+    end)
+  end
+
+  # Which of two figures is better, by its index, or nil when there's nothing to choose between them.
+  defp better([%{value: a}, %{value: b}], way) when is_number(a) and is_number(b) and a != b,
+    do: if((a > b and way == :higher) or (a < b and way == :lower), do: 0, else: 1)
+
+  defp better(_, _), do: nil
+
   ## Dialogs, over the screen
 
   defp dialog(%{mode: :help} = s, w, h), do: box("Keys", help(s.screen), w, h, 76)
@@ -909,6 +1075,23 @@ defmodule Whittle.TUI.Draw do
     box(doing, lines, w, h, 76, 60)
   end
 
+  # How each case of a run went: every attempt, passed or not, and what went wrong.
+  defp dialog(%{mode: {:cases, c}} = s, w, h) do
+    inner = min(w - 10, 92)
+
+    text =
+      case Enum.find(State.evals(s), &(&1.model == c.model)) do
+        nil -> [[{"It isn't there any more.", :muted}]]
+        run -> cases(run, inner)
+      end
+
+    room = min(max(h - 10, 1), length(text))
+    scroll = c.scroll |> min(max(length(text) - room, 0))
+    title = "#{c.model}: each case"
+    title = if length(text) > room, do: "#{title}   #{scroll + 1}-#{scroll + room} of #{length(text)}", else: title
+    box(title, text |> Enum.drop(scroll) |> Enum.take(room), w, h, 92, 64)
+  end
+
   defp dialog(%{mode: {:details, d}}, w, h) do
     text = text(d.lines, min(w - 10, 92))
     room = min(max(h - 10, 1), length(text))
@@ -1006,6 +1189,14 @@ defmodule Whittle.TUI.Draw do
             {"T", "teach the decider or the orchestrator"}
           ])
 
+        :evals ->
+          section.("Evals", [
+            {"enter", "each case, attempt by attempt, and what went wrong"},
+            {"space", "mark a model; the two marked are side by side"},
+            {"c  esc", "clear the marks: the newest two are side by side"},
+            {"", "evals run in a terminal: whittle eval NAME"}
+          ])
+
         :retro ->
           section.("Retro", [
             {"enter", "on a group: teach it to the model shown, or forget it"},
@@ -1020,7 +1211,7 @@ defmodule Whittle.TUI.Draw do
       end
 
     section.("Everywhere", [
-      {"1 2 3 4", "Models, Stats, Retro, Settings"},
+      {"1 2 3 4 5", "Models, Stats, Retro, Settings, Evals"},
       {"▴▾  j k", "move; PgUp PgDn, g G: a page, the top, the end"},
       {"r", "read again"},
       {"T", "teach the decider or the orchestrator again"},
@@ -1039,6 +1230,55 @@ defmodule Whittle.TUI.Draw do
         [{"Anything that changes something asks first, with y: only a y does it.", :muted}],
         [{"Teaching the decider trains on this Mac, so only when it's fit for it.", :muted}]
       ]
+  end
+
+  @doc """
+  A run's cases, `w` wide, as lines: what ran it and where, then each suite and
+  its cases, a mark for each attempt, and under a case what each failed
+  attempt went wrong on, or for speed, what was measured.
+  """
+  def cases(run, w) do
+    about =
+      [Report.started(run.started), Report.device(run.device), run.engine["said"], "each case #{run.opts["repeat"]} times"]
+      |> Enum.reject(&is_nil/1)
+      |> Enum.join(" · ")
+
+    suites =
+      Enum.flat_map(run.suites, fn suite ->
+        said =
+          if suite.name == "speed",
+            do: "measured, not passed or failed",
+            else:
+              "#{suite.passed} of #{suite.attempts} passed (#{Data.pct(if suite.attempts > 0, do: suite.passed / suite.attempts)})"
+
+        [[], [{suite.name, :bold}, {"  " <> said, :muted}]] ++ Enum.flat_map(suite.cases, &case_lines(suite.name, &1, w))
+      end)
+
+    Enum.map(wrap(about, w), &[{&1, :muted}]) ++ suites
+  end
+
+  defp case_lines(suite, c, w) do
+    marks = c.tried |> Enum.map(&if(&1.pass, do: {"✓", :success}, else: {"✗", :error})) |> Enum.intersperse({" ", :plain})
+    head = [{"  " <> pad(cut(c.name, 21), 22), :plain} | marks] ++ [{"  #{c.passed}/#{c.attempts}", :muted}]
+
+    under =
+      if suite == "speed" and c.passed > 0 do
+        [{"", Report.measured(c.name, c.metrics), :muted}]
+      else
+        for t <- c.tried, not t.pass, do: {"#{t.attempt}: ", t.detail || "failed, with nothing said", :plain}
+      end
+
+    [head | Enum.flat_map(under, fn {lead, text, tone} -> indented(lead, one_line(text), tone, w) end)]
+  end
+
+  # Text under a case, wrapped, after `lead`, with what follows lined up under its first line.
+  defp indented(lead, text, tone, w) do
+    room = max(w - 6 - width(lead), 8)
+
+    text
+    |> wrap(room)
+    |> Enum.with_index()
+    |> Enum.map(fn {l, i} -> [{"    " <> pad(if(i == 0, do: lead, else: ""), width(lead)), :muted}, {l, tone}] end)
   end
 
   ## Pieces

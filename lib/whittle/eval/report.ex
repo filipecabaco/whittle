@@ -127,7 +127,8 @@ defmodule Whittle.Eval.Report do
       if(s.finished, do: "", else: "\nIt was stopped before it finished.")
   end
 
-  defp device(d) do
+  @doc "The Mac a run was on, in words: its chip, memory and macOS version, as far as they're known."
+  def device(d) do
     [d["chip"], d["memory_gb"] && "#{d["memory_gb"]} GB", d["macos"] && "macOS #{d["macos"]}"]
     |> Enum.reject(&is_nil/1)
     |> case do
@@ -170,18 +171,107 @@ defmodule Whittle.Eval.Report do
           end)
 
         stopped = if s.finished, do: "", else: " (stopped)"
-        "  #{String.pad_leading("#{s.id}", 4)}  #{String.pad_trailing(s.model, 12)} #{when_(s.started)}  #{suites}#{stopped}"
+        "  #{String.pad_leading("#{s.id}", 4)}  #{String.pad_trailing(s.model, 12)} #{started(s.started)}  #{suites}#{stopped}"
       end
 
     Enum.join(["Latest runs. whittle eval compare A B puts two models side by side." | lines], "\n")
   end
 
-  defp when_(at) do
+  @doc "When a run started, on this Mac's clock: year, month, day, hour and minute."
+  def started(at) do
     {{y, mo, d}, {h, mi, _}} = :calendar.system_time_to_local_time(at, :second)
     "#{y}-#{pad(mo)}-#{pad(d)} #{pad(h)}:#{pad(mi)}"
   end
 
   defp pad(n), do: String.pad_leading("#{n}", 2, "0")
+
+  @doc """
+  A run summed up, as `summary/1` has it, with each case's attempts in order
+  as `tried`, each `%{attempt, pass, detail, metrics}`, to see why one failed.
+  """
+  def detailed(run) do
+    s = summary(run)
+
+    suites =
+      for suite <- s.suites do
+        cases =
+          for c <- suite.cases do
+            tried =
+              for r <- run.results,
+                  r.suite == suite.name and r.name == c.name,
+                  do: Map.take(r, [:attempt, :pass, :detail, :metrics])
+
+            Map.put(c, :tried, tried)
+          end
+
+        %{suite | cases: cases}
+      end
+
+    %{s | suites: suites}
+  end
+
+  @doc """
+  A summary's numbers to set beside another's, as `compare/2` does: each
+  suite's pass rate, then each speed case's number, and, from writing, the time
+  to the first token and the share of drafted tokens kept, if any were, after
+  it. Each is
+  `%{suite, key, label, value, said, better}`: `value` is the number to compare,
+  nil if there's none to (not measured, or a load time with it already loaded),
+  and `better` is `:higher` or `:lower`.
+  """
+  def figures(%{suites: suites}) do
+    Enum.flat_map(suites, fn
+      %{name: "speed", cases: cases} ->
+        written = Enum.find(cases, &(&1.passed > 0 and is_number(&1.metrics["write_tps"])))
+        Enum.flat_map(cases, &[speed_figure(&1) | if(&1 == written, do: written_figures(&1.metrics), else: [])])
+
+      suite ->
+        value = if suite.attempts > 0, do: suite.passed / suite.attempts
+        [%{suite: suite.name, key: suite.name, label: suite.name, value: value, said: total(suite), better: :higher}]
+    end)
+  end
+
+  defp speed_figure(c) do
+    {value, better} =
+      case c.metrics do
+        _ when c.passed == 0 -> {nil, :higher}
+        %{"peak_mb" => mb} -> {mb, :lower}
+        %{"ms" => _, "cold" => false} -> {nil, :lower}
+        %{"ms" => ms} -> {ms, :lower}
+        %{"read_tps" => tps} -> {tps, :higher}
+        %{"write_tps" => tps} -> {tps, :higher}
+        _ -> {nil, :higher}
+      end
+
+    %{suite: "speed", key: c.name, label: c.name, value: value, said: shown("speed", c), better: better}
+  end
+
+  defp written_figures(m) do
+    first = %{
+      suite: "speed",
+      key: "first token",
+      label: "first token",
+      value: m["ttft_ms"],
+      said: secs(m["ttft_ms"]),
+      better: :lower
+    }
+
+    drafts =
+      if is_number(m["draft_accepted"]),
+        do: [
+          %{
+            suite: "speed",
+            key: "drafts kept",
+            label: "drafts kept",
+            value: m["draft_accepted"],
+            said: "#{round(m["draft_accepted"] * 100)}%",
+            better: :higher
+          }
+        ],
+        else: []
+
+    [first | drafts]
+  end
 
   @doc "The latest run of each of two models, side by side."
   def compare(ra, rb) do

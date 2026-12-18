@@ -184,6 +184,7 @@ defmodule Whittle.TUI.View do
   defp failed({:load, :stats}, why), do: {:stats, {:error, why}, System.os_time(:second)}
   defp failed({:load, :retro}, why), do: {:retro, {:error, why}}
   defp failed({:load, :settings}, why), do: {:settings, {:error, why}}
+  defp failed({:load, :evals}, why), do: {:evals, {:error, why}}
   defp failed({:setting, key, value}, why), do: {:set, key, value, {:error, why}}
   defp failed({:details, name}, why), do: {:details, name, {:error, why}}
   defp failed({:fetch, name, :details}, why), do: {:details, name, {:error, why}}

@@ -17,6 +17,10 @@ defmodule Whittle.TUI.State do
   it back; one with a value is chosen in a dialog first. Either way, what its
   command says comes back as `{:set, key, value, result}`, and the screen is read again.
 
+  The Evals screen only reads what `whittle eval` kept: an eval loads a model
+  and takes minutes, so it's run in a terminal. Space marks two models to set
+  side by side, and Enter shows how each case went, attempt by attempt.
+
   Long work, a job, shows how far it's got in a dialog (`progress/2` takes
   what it reports). Esc hides it, and it carries on, with how far it's got
   at the bottom, until it's done and says so; nothing else that changes
@@ -24,7 +28,7 @@ defmodule Whittle.TUI.State do
   """
   alias Whittle.TUI.Data
 
-  @screens [:models, :stats, :retro, :settings]
+  @screens [:models, :stats, :retro, :settings, :evals]
   @page 10
 
   # The keys that start something that changes something, which wait while a job is going.
@@ -40,7 +44,9 @@ defmodule Whittle.TUI.State do
             updated: nil,
             retro: :loading,
             settings: :loading,
-            at: %{models: 0, retro: 0, settings: 0},
+            evals: :loading,
+            at: %{models: 0, retro: 0, settings: 0, evals: 0},
+            pair: [],
             marked: MapSet.new(),
             mode: :list,
             flash: nil,
@@ -64,10 +70,18 @@ defmodule Whittle.TUI.State do
   def settings(%__MODULE__{settings: rows}) when is_list(rows), do: rows
   def settings(_), do: []
 
+  @doc "The models evaluated, on the Evals screen, once they're read (see `Whittle.TUI.Data.evals/0`)."
+  def evals(%__MODULE__{evals: runs}) when is_list(runs), do: runs
+  def evals(_), do: []
+
+  @doc "The two runs set side by side on the Evals screen (see `Whittle.TUI.Data.pair/2`)."
+  def pair(%__MODULE__{} = s), do: Data.pair(evals(s), s.pair)
+
   @doc "The row picked on a screen, or nil."
   def picked(%__MODULE__{screen: :models} = s), do: Enum.at(models(s), s.at.models)
   def picked(%__MODULE__{screen: :retro} = s), do: Enum.at(retro_items(s), s.at.retro)
   def picked(%__MODULE__{screen: :settings} = s), do: Enum.at(settings(s), s.at.settings)
+  def picked(%__MODULE__{screen: :evals} = s), do: Enum.at(evals(s), s.at.evals)
   def picked(_), do: nil
 
   ## Keys
@@ -101,6 +115,18 @@ defmodule Whittle.TUI.State do
       "PageDown" -> {%{s | mode: {:details, %{d | scroll: d.scroll + @page}}}, []}
       "PageUp" -> {%{s | mode: {:details, %{d | scroll: max(d.scroll - @page, 0)}}}, []}
       k when k in ["a", "d", "x"] -> act(%{s | mode: :list}, k)
+      k when k in ["Escape", "Enter", "q", "Backspace"] -> {%{s | mode: :list}, []}
+      _ -> {s, []}
+    end
+  end
+
+  # How each case of a run went, to scroll through.
+  def key(%__MODULE__{mode: {:cases, c}} = s, k) do
+    case k do
+      k when k in ["ArrowDown", "j"] -> {%{s | mode: {:cases, %{c | scroll: c.scroll + 1}}}, []}
+      k when k in ["ArrowUp", "k"] -> {%{s | mode: {:cases, %{c | scroll: max(c.scroll - 1, 0)}}}, []}
+      "PageDown" -> {%{s | mode: {:cases, %{c | scroll: c.scroll + @page}}}, []}
+      "PageUp" -> {%{s | mode: {:cases, %{c | scroll: max(c.scroll - @page, 0)}}}, []}
       k when k in ["Escape", "Enter", "q", "Backspace"] -> {%{s | mode: :list}, []}
       _ -> {s, []}
     end
@@ -217,7 +243,7 @@ defmodule Whittle.TUI.State do
     case k do
       "q" -> {s, [:quit]}
       "?" -> {%{s | mode: :help}, []}
-      n when n in ["1", "2", "3", "4"] -> go(s, Enum.at(@screens, String.to_integer(n) - 1))
+      n when n in ["1", "2", "3", "4", "5"] -> go(s, Enum.at(@screens, String.to_integer(n) - 1))
       t when t in ["\t", "Tab", "ArrowRight", "l"] -> go(s, next(s.screen, 1))
       t when t in ["ShiftTab", "ArrowLeft", "h"] -> go(s, next(s.screen, -1))
       "r" -> {%{s | flash: "Reading again..."}, reload(s.screen)}
@@ -259,9 +285,9 @@ defmodule Whittle.TUI.State do
     {s, [:teach_offers | effects]}
   end
 
-  # Stats and Settings are read again each time they're shown.
+  # Stats, Settings and Evals are read again each time they're shown.
   defp go(s, screen),
-    do: {%{s | screen: screen, flash: nil}, if(screen in [:stats, :settings], do: [{:load, screen}], else: [])}
+    do: {%{s | screen: screen, flash: nil}, if(screen in [:stats, :settings, :evals], do: [{:load, screen}], else: [])}
 
   defp next(screen, by) do
     i = Enum.find_index(@screens, &(&1 == screen))
@@ -271,8 +297,8 @@ defmodule Whittle.TUI.State do
   defp reload(:models), do: [{:load, :installed}, {:load, :index}]
   defp reload(screen), do: [{:load, screen}]
 
-  defp move(%{screen: screen} = s, by) when screen in [:models, :retro, :settings] do
-    count = length(%{models: &models/1, retro: &retro_items/1, settings: &settings/1}[screen].(s))
+  defp move(%{screen: screen} = s, by) when screen in [:models, :retro, :settings, :evals] do
+    count = length(%{models: &models/1, retro: &retro_items/1, settings: &settings/1, evals: &evals/1}[screen].(s))
     at = (s.at[screen] + by) |> min(count - 1) |> max(0)
     %{s | at: Map.put(s.at, screen, at), flash: nil}
   end
@@ -447,6 +473,27 @@ defmodule Whittle.TUI.State do
 
       {" ", %{kind: :choose}} ->
         {%{s | flash: "Enter picks another."}, []}
+
+      _ ->
+        {s, []}
+    end
+  end
+
+  # Only reading: Enter shows a run's cases, space marks two models to set side by side, c clears the marks.
+  defp act(%{screen: :evals} = s, k) do
+    case {k, picked(s)} do
+      {k, _} when k in ["c", "Escape"] and s.pair != [] ->
+        {%{s | pair: [], flash: "The newest two are side by side."}, []}
+
+      {_, nil} ->
+        {s, []}
+
+      {"Enter", run} ->
+        {%{s | mode: {:cases, %{model: run.model, scroll: 0}}}, []}
+
+      {" ", %{model: name}} ->
+        pair = if name in s.pair, do: List.delete(s.pair, name), else: Enum.take(s.pair ++ [name], -2)
+        {%{s | pair: pair, flash: nil}, []}
 
       _ ->
         {s, []}
@@ -695,6 +742,13 @@ defmodule Whittle.TUI.State do
   def got(s, {:stats, result, at}), do: {%{s | stats: result, updated: at}, []}
   def got(s, {:settings, result}), do: {clamp(%{s | settings: result}), []}
 
+  # Marks on models no longer there are dropped.
+  def got(s, {:evals, result}) do
+    s = clamp(%{s | evals: result})
+    names = Enum.map(evals(s), & &1.model)
+    {%{s | pair: Enum.filter(s.pair, &(&1 in names))}, []}
+  end
+
   # A setting changed, or not, said so; read again either way, and Stats with what it notes.
   # A switch says which way it went; anything else, the first of what its command says.
   def got(s, {:set, key, value, result}) do
@@ -807,7 +861,8 @@ defmodule Whittle.TUI.State do
     at = %{
       models: s.at.models |> min(length(models(s)) - 1) |> max(0),
       retro: s.at.retro |> min(length(retro_items(s)) - 1) |> max(0),
-      settings: Map.get(s.at, :settings, 0) |> min(length(settings(s)) - 1) |> max(0)
+      settings: Map.get(s.at, :settings, 0) |> min(length(settings(s)) - 1) |> max(0),
+      evals: Map.get(s.at, :evals, 0) |> min(length(evals(s)) - 1) |> max(0)
     }
 
     %{s | at: at}

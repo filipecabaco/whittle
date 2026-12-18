@@ -1,6 +1,7 @@
 defmodule Whittle.TUITest do
   use ExUnit.Case
   alias Whittle.{Missed, Models}
+  alias Whittle.Eval.Store
   alias Whittle.TUI
   alias Whittle.TUI.{Data, Draw, Effects, State, View}
 
@@ -144,7 +145,7 @@ defmodule Whittle.TUITest do
       assert {%{screen: :stats}, [{:load, :stats}]} = State.key(s, "2")
       assert {%{screen: :retro}, []} = State.key(s, "3")
       assert {%{screen: :stats}, _} = State.key(s, "\t")
-      assert {%{screen: :settings}, _} = State.key(s, "ShiftTab")
+      assert {%{screen: :evals}, [{:load, :evals}]} = State.key(s, "ShiftTab")
       assert {_, [:quit]} = State.key(s, "q")
       assert {%{mode: :help}, []} = State.key(s, "?")
       assert {%{mode: :list}, []} = State.key(%{s | mode: :help}, "x")
@@ -1114,7 +1115,7 @@ defmodule Whittle.TUITest do
     test "4 shows it, read each time, and Tab gets there too" do
       assert {%{screen: :settings}, [{:load, :settings}]} = State.key(loaded(), "4")
       assert {%{screen: :settings}, [{:load, :settings}]} = State.key(loaded(screen: :retro), "\t")
-      assert {%{screen: :models}, []} = State.key(on_settings(), "\t")
+      assert {%{screen: :evals}, [{:load, :evals}]} = State.key(on_settings(), "\t")
       assert {%{flash: "Reading again..."}, [{:load, :settings}]} = State.key(on_settings(), "r")
       assert {%{at: %{settings: 8}}, []} = State.key(on_settings(), "PageDown") |> elem(0) |> State.key("k")
     end
@@ -1303,6 +1304,243 @@ defmodule Whittle.TUITest do
       Application.put_env(:whittle, :tui_set, fn key, value -> {:ok, "#{key} #{inspect(value)}"} end)
       on_exit(fn -> Application.delete_env(:whittle, :tui_set) end)
       assert {:set, :decider, _, {:ok, ~s(decider "off")}} = Effects.run({:setting, :decider, "off"})
+    end
+  end
+
+  ## Evals
+
+  # A finished run of `model`, kept through the eval store, as whittle eval keeps one:
+  # `tools` each `{case, attempt, passed, what went wrong}`, `speed` each `{case, metrics}`, measured twice.
+  defp evaluated(model, tools, speed, device \\ %{chip: "Apple M3 Max", memory_gb: 64, macos: "26.1"}) do
+    engine = %{"kind" => "llama.cpp", "said" => "llama.cpp, #{model}.gguf"}
+    run = Store.start(model, engine, device, %{suites: ["speed", "tools"], repeat: 2})
+
+    for {name, metrics} <- speed,
+        attempt <- 1..2,
+        do: Store.result(run, %{suite: "speed", name: name, attempt: attempt, pass: true, metrics: metrics})
+
+    for {name, attempt, pass, detail} <- tools,
+        do:
+          Store.result(run, %{suite: "tools", name: name, attempt: attempt, pass: pass, metrics: %{"ms" => 100}, detail: detail})
+
+    Store.finish(run)
+    run
+  end
+
+  @qwen_tools [
+    {"one-call", 1, true, nil},
+    {"one-call", 2, false, ~s(called get_weather with {"city":"Lisbon"}, not {"city":"Porto"})},
+    {"ask-first", 1, false, "called book_flight without asking which day"},
+    {"ask-first", 2, false, "answered without a call"}
+  ]
+
+  @qwen_speed [
+    {"load", %{"ms" => 4200, "cold" => true}},
+    {"read-2k", %{"read_tps" => 610.0, "tokens" => 2000, "ttft_ms" => 3300}},
+    {"read-8k", %{"read_tps" => 480.5, "tokens" => 8000, "ttft_ms" => 16_600}},
+    {"write-400", %{"write_tps" => 38.2, "tokens" => 400, "ttft_ms" => 310}}
+  ]
+
+  @glimmer_tools [
+    {"one-call", 1, true, nil},
+    {"one-call", 2, true, nil},
+    {"ask-first", 1, true, nil},
+    {"ask-first", 2, false, "called book_flight without asking which day"}
+  ]
+
+  @glimmer_speed [
+    {"load", %{"ms" => 2100, "cold" => false}},
+    {"read-2k", %{"read_tps" => 702.3, "tokens" => 2000, "ttft_ms" => 2800}},
+    {"write-400", %{"write_tps" => 51.7, "tokens" => 400, "ttft_ms" => 420, "draft_accepted" => 0.7}},
+    {"memory", %{"peak_mb" => 41_230}}
+  ]
+
+  defp on_evals(evals, changes \\ []), do: loaded([screen: :evals, evals: evals] ++ changes)
+
+  # The screen as text, a line each, without the borders' tones.
+  defp drawn(s, size) do
+    frame = Draw.frame(s, size)
+    Enum.map_join(Draw.screen_lines(frame.rows), "\n", fn l -> Enum.map_join(l, &elem(&1, 0)) end)
+  end
+
+  describe "evals" do
+    test "5 shows them, read each time, and Tab and Shift+Tab get there too" do
+      assert {%{screen: :evals}, [{:load, :evals}]} = State.key(loaded(), "5")
+      assert {%{screen: :evals}, [{:load, :evals}]} = State.key(loaded(screen: :settings), "\t")
+      assert {%{screen: :models}, []} = State.key(on_evals([]), "\t")
+      assert {%{screen: :settings}, [{:load, :settings}]} = State.key(on_evals([]), "ShiftTab")
+      assert {%{flash: "Reading again..."}, [{:load, :evals}]} = State.key(on_evals([]), "r")
+      # Nothing to pick, nothing to do.
+      assert {%{mode: :list}, []} = State.key(on_evals([]), "Enter")
+
+      frame = Draw.frame(loaded(screen: :evals), {100, 24})
+      assert {"Evals", :picked} in frame.tabs
+      assert frame.busy == "Reading the evals…"
+      assert said(%{loaded(mode: :help) | screen: :evals} |> Draw.frame({100, 40})) =~ "Models, Stats, Retro, Settings, Evals"
+    end
+
+    test "with none, it says how to make one, which isn't done here" do
+      text = drawn(on_evals([]), {100, 24})
+      assert text =~ "No large model has been evaluated on this Mac yet."
+      assert text =~ "To make one, in a terminal: whittle eval NAME"
+      assert text =~ "An eval loads the model and takes minutes"
+      assert Draw.keys(on_evals([])) == [{"r", "reload"}, {"?", "keys"}, {"q", "quit"}]
+
+      error = drawn(on_evals({:error, "Couldn't read evals.db: locked"}), {100, 24})
+      assert error =~ "Couldn't read evals.db: locked"
+    end
+  end
+
+  describe "evals, on a home of their own" do
+    setup do: Whittle.TestEnv.home("tui evals", models: []) && :ok
+
+    test "they're read through the eval store, and evals.db isn't made when there's none" do
+      assert {:evals, []} = Effects.run({:load, :evals})
+      refute File.exists?(Store.file())
+
+      qwen = evaluated("qwen", @qwen_tools, @qwen_speed)
+      # Stopped before it finished: not shown.
+      Store.start("glimmer", %{}, %{}, %{suites: ["tools"], repeat: 1})
+      assert {:evals, [%{id: ^qwen, model: "qwen", suites: [_, _]}]} = Effects.run({:load, :evals})
+    end
+
+    test "one model: its row, and its numbers alone" do
+      evaluated("qwen", @qwen_tools, @qwen_speed)
+      {:evals, runs} = Effects.run({:load, :evals})
+      {s, []} = State.got(on_evals(:loading), {:evals, runs})
+
+      text = drawn(s, {120, 30})
+      assert text =~ ~r/┌─ Evaluated on this Mac ─+┐/u
+      assert text =~ ~r/▍ ○ qwen\s+\d{4}-\d\d-\d\d \d\d:\d\d  tools 25%  writes 38.2 tok\/s  Apple M3 Max, 64 GB, macOS 26.1/u
+      assert text =~ ~r/┌─ qwen ─+┐/u
+      assert text =~ ~r/tools\s+1\/4 \(25%\)/
+      assert text =~ ~r/read-8k\s+480.5 tok\/s/
+      assert text =~ ~r/first token\s+0.3 s/
+      refute text =~ "●"
+      assert text =~ "To set another beside it, evaluate it in a terminal: whittle eval NAME."
+      assert Draw.keys(s) == [{"enter", "cases"}, {"space", "mark to compare"}, {"r", "reload"}, {"?", "keys"}, {"q", "quit"}]
+    end
+
+    test "two models side by side, the better number marked, or two marked with space" do
+      evaluated("qwen", @qwen_tools, @qwen_speed)
+      evaluated("glimmer", @glimmer_tools, @glimmer_speed, %{chip: "Apple M4 Pro", memory_gb: 48, macos: "26.2"})
+      {:evals, runs} = Effects.run({:load, :evals})
+      s = on_evals(runs)
+
+      # The newest first, so it's on the left.
+      text = drawn(s, {120, 34})
+      assert text =~ ~r/┌─ glimmer beside qwen ─+┐/u
+      assert text =~ ~r/glimmer, run \d+\s+qwen, run \d+/
+      assert text =~ ~r/Apple M4 Pro, 48 GB, macOS 26.2\s+Apple M3 Max, 64 GB, macOS 26.1/
+      assert text =~ ~r/tools\s+● 3\/4 \(75%\)\s+1\/4 \(25%\)/u
+      assert text =~ ~r/read-2k\s+● 702.3 tok\/s\s+610.0 tok\/s/u
+      assert text =~ ~r/read-8k\s+-\s+480.5 tok\/s/u
+      assert text =~ ~r/write-400\s+● 51.7 tok\/s\s+38.2 tok\/s/u
+      assert text =~ ~r/first token\s+0.4 s\s+● 0.3 s/u
+      assert text =~ ~r/drafts kept\s+70%\s+-/u
+      assert text =~ ~r/memory\s+41230 MB\s+-/u
+      # Already loaded, so its load time isn't set against one that loaded.
+      assert text =~ ~r/load\s+2.1 s \(loaded\)\s+4.2 s/u
+      refute text =~ ~r/● 2.1 s|● 4.2 s/u
+      assert text =~ "● marks the better of the two."
+
+      # The better one is in green, its mark too, and nothing new is in the accent.
+      frame = Draw.frame(s, {120, 34})
+      assert {"● ", :success} in List.flatten(Draw.screen_lines(frame.rows))
+      chalk = for l <- Draw.screen_lines(frame.rows), {t, :accent} <- l, do: String.trim(t)
+      assert chalk == ["▍"]
+
+      # A third, marked with the oldest: those two.
+      evaluated("art", @glimmer_tools, [])
+      {:evals, runs} = Effects.run({:load, :evals})
+      s = on_evals(runs)
+      assert drawn(s, {120, 34}) =~ "art beside glimmer"
+      {s, []} = keys(s, ["G", " "])
+      assert s.pair == ["qwen"]
+      assert drawn(s, {120, 34}) =~ "qwen beside art"
+      assert drawn(s, {120, 34}) =~ ~r/1 marked ─┐/u
+      {s, []} = keys(s, ["k", " "])
+      assert drawn(s, {120, 34}) =~ "glimmer beside qwen"
+      assert Draw.keys(s) |> Enum.take(3) == [{"enter", "cases"}, {"space", "unmark"}, {"c", "clear marks"}]
+      # A third marked lets the first go.
+      {s, []} = keys(s, ["k", " "])
+      assert s.pair == ["glimmer", "art"]
+      assert {%{pair: [], flash: "The newest two are side by side."}, []} = State.key(s, "c")
+      # Read again without one marked, its mark goes.
+      assert {%{pair: ["art"]}, []} = State.got(s, {:evals, Enum.reject(runs, &(&1.model == "glimmer"))})
+    end
+
+    test "Enter shows each case, attempt by attempt, and what went wrong" do
+      evaluated("qwen", @qwen_tools, @qwen_speed)
+      {:evals, runs} = Effects.run({:load, :evals})
+      {s, []} = State.key(on_evals(runs), "Enter")
+      assert {:cases, %{model: "qwen", scroll: 0}} = s.mode
+      assert Draw.keys(s) == [{"▴▾", "scroll"}, {"esc", "back"}]
+
+      frame = Draw.frame(s, {120, 40})
+      assert frame.dialog.title == "qwen: each case"
+      text = said(frame)
+      assert text =~ "llama.cpp, qwen.gguf · each case 2 times"
+      assert text =~ "tools  1 of 4 passed (25%)"
+      assert text =~ ~r/one-call\s+✓ ✗  1\/2/u
+      assert text =~ ~s(2: called get_weather with {"city":"Lisbon"}, not {"city":"Porto"})
+      assert text =~ ~r/ask-first\s+✗ ✗  0\/2/u
+      assert text =~ "1: called book_flight without asking which day"
+      assert text =~ "2: answered without a call"
+      assert text =~ "speed  measured, not passed or failed"
+      assert text =~ "38.2 tok/s writing 400 tokens, first token in 0.3 s"
+      assert {"✗", :error} in List.flatten(frame.dialog.lines)
+
+      # Too long for a small window: it scrolls, and Esc goes back.
+      small = Draw.frame(s, {80, 20})
+      assert small.dialog.title =~ ~r/qwen: each case   1-10 of \d+/
+      {down, []} = keys(s, ["j", "j"])
+      assert Draw.frame(down, {80, 20}).dialog.title =~ ~r/3-12 of/
+      assert {%{mode: :list}, []} = State.key(down, "Escape")
+    end
+
+    test "every line fits, however narrow the window" do
+      evaluated("qwen", @qwen_tools, @qwen_speed)
+      evaluated("a-model-with-a-very-long-name", @glimmer_tools, @glimmer_speed)
+      {:evals, runs} = Effects.run({:load, :evals})
+
+      for s <- [on_evals(runs), elem(State.key(on_evals(runs), "Enter"), 0), on_evals([])],
+          {w, h} = size <- [{40, 10}, {60, 16}, {80, 24}, {100, 30}, {160, 50}] do
+        frame = Draw.frame(s, size)
+        lines = Draw.screen_lines(frame.rows)
+        assert length(lines) <= h - 3
+        for l <- lines, do: assert(line_width(l) == w)
+
+        if d = frame.dialog do
+          assert d.width <= w and d.height <= h
+          for l <- d.lines, do: assert(line_width(l) == d.width - 6)
+        end
+      end
+
+      narrow = drawn(on_evals(runs), {60, 24})
+      assert narrow =~ ~r/▍ ○ a-model-with-a\S*… \d{4}/u
+      # What doesn't fit whole is left out, not cut.
+      assert narrow =~ ~r/tools 75%\s+│/u
+      refute narrow =~ "writes"
+      assert narrow =~ ~r/tools\s+● 3\/4 \(75%\)\s+1\/4 \(25%\)/u
+    end
+
+    test "the view shows them when 5 is pressed" do
+      evaluated("qwen", @qwen_tools, @qwen_speed)
+
+      run = fn
+        {:load, :evals} = effect -> Effects.run(effect)
+        effect -> found(effect)
+      end
+
+      session = Breeze.Test.start!(View, size: {120, 30}, start_opts: [async: false, run: run])
+      on_exit(fn -> Breeze.Test.stop(session) end)
+
+      Breeze.Test.input(session, "5")
+      assert text(session) =~ ~r/▍ ○ qwen/u
+      assert text(session) =~ ~r/┌─ qwen ─+┐/u
+      Breeze.Test.input(session, "Enter")
+      assert text(session) =~ "qwen: each case"
     end
   end
 end

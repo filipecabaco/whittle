@@ -36,6 +36,13 @@ defmodule Whittle.TUI.Effects do
     e -> {:settings, {:error, "Couldn't read the settings: #{Exception.message(e)}"}}
   end
 
+  # Only read, through the eval store, which doesn't make evals.db if there's none.
+  def run({:load, :evals}) do
+    {:evals, Data.evals()}
+  rescue
+    e -> {:evals, {:error, "Couldn't read evals.db: #{Exception.message(e)}"}}
+  end
+
   # A setting, changed as its command changes it. `:tui_set` is for tests, as the decider may stop a server.
   def run({:setting, key, value}) do
     set = Application.get_env(:whittle, :tui_set, &set/2)

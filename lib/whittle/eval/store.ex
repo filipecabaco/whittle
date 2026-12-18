@@ -107,6 +107,21 @@ defmodule Whittle.Eval.Store do
     end)
   end
 
+  @doc """
+  The latest finished run of each large model that has one, with its results,
+  the newest first. With no evals.db yet, none, and it isn't made.
+  """
+  def latest_each do
+    if File.exists?(file()) do
+      open(fn db ->
+        sql = "#{@select} where id in (select max(id) from runs where finished is not null group by model) order by id desc"
+        for row <- SQLite.all(db, sql), do: with_results(db, run(row))
+      end)
+    else
+      []
+    end
+  end
+
   defp run([id, model, engine, device, whittle, opts, started, finished]) do
     %{
       id: id,
