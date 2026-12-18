@@ -246,16 +246,28 @@ defmodule Whittle.Refs do
   @doc "What the agent's given in place of a kept result: what it is, its outline, how it starts, and how to read more."
   def described(%{id: id} = ref) do
     title = if ref.title, do: " \"#{ref.title}\"", else: ""
-    from = if ref[:source], do: " from #{ref.source}", else: ""
+    from = if ref[:source], do: " from #{String.slice(ref.source, 0, 200)}", else: ""
 
     [
       "[ref #{id} · #{ref.kind}#{title}#{from} · #{ref.chars} characters, #{ref.lines} lines · kept by Whittle, not shown in full]",
-      outline(ref),
+      ref |> outline() |> short(1_200),
       "How it starts:\n" <> start(ref.text),
       how(ref)
     ]
     |> Enum.reject(&(&1 in [nil, ""]))
     |> Enum.join("\n\n")
+  end
+
+  # At most `most` characters, cut at a line, so a description stays well under the threshold.
+  defp short(nil, _), do: nil
+
+  defp short(text, most) do
+    if String.length(text) <= most do
+      text
+    else
+      cut = String.slice(text, 0, most)
+      (String.replace(cut, ~r/\n[^\n]*\z/, "") |> String.slice(0, most - 2)) <> "\n…"
+    end
   end
 
   defp outline(%{kind: "json", text: text}) do

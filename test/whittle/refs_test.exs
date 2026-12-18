@@ -82,6 +82,16 @@ defmodule Whittle.RefsTest do
     assert {:ok, "2026-12-18 10:00:42 [ERROR] request 42 done"} = Refs.expand(ref.id, %{"lines" => "42-42"})
   end
 
+  test "a description stays short, whatever it describes" do
+    wide = for n <- 1..30, into: %{}, do: {"key_with_a_long_name_#{n}", %{"inner_#{n}" => [%{"a" => 1, "b" => "x"}]}}
+    errors = Enum.map_join(1..300, "\n", &"2026-12-18 10:00:00 [ERROR] #{String.duplicate("failed thing #{&1} ", 30)}")
+
+    for text <- [JSON.encode!(wide) <> String.duplicate(" ", 4000), errors] do
+      {:ok, ref} = Refs.keep(text, source: "web_fetch https://example.com/" <> String.duplicate("a", 500))
+      assert String.length(Refs.described(ref)) < 2_500
+    end
+  end
+
   test "keys are hidden before anything is kept, and old refs are dropped" do
     key = "sk-ant-api03-" <> String.duplicate("a1B2", 20)
     {:ok, ref} = Refs.keep(page() <> "\n\nkey: #{key}\n")
