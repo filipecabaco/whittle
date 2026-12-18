@@ -237,6 +237,15 @@ defmodule Whittle.MCP do
         annotations: safe
       },
       %{
+        name: "stop_large_models",
+        title: "Stop the large models",
+        description:
+          "Stops each large model Whittle started that's loaded, which frees its memory on this Mac. Each starts again when it's next asked, which takes a while to load. " <>
+            "The small models, whittle serve and any model server the person runs themselves are left running. Use it when you're done with the large models, or the person asks.",
+        inputSchema: %{type: "object", properties: %{}},
+        annotations: %{readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false}
+      },
+      %{
         name: "list_models",
         title: "List the small models",
         description: "Every small model, by what it's for, what it needs, and how it scored.",
@@ -246,7 +255,7 @@ defmodule Whittle.MCP do
     ]
   end
 
-  @fixed ~w(small_model local_agent calculate pick_model list_models web_fetch web_search expand)
+  @fixed ~w(small_model local_agent calculate pick_model list_models web_fetch web_search expand stop_large_models)
 
   @doc """
   The small models with a tool of their own: each that could ever answer here
@@ -541,6 +550,20 @@ defmodule Whittle.MCP do
   end
 
   defp call("list_models", _, _), do: right(Decide.said(), %{groups: Decide.all()})
+
+  defp call("stop_large_models", _, _) do
+    case Teacher.stop() do
+      [] ->
+        right("No large model Whittle started is loaded.", %{stopped: []})
+
+      stopped ->
+        said = Enum.map_join(stopped, ", ", fn {name, port} -> "#{name} (port #{port})" end)
+
+        right("Stopped #{said}. Each starts again when it's next asked, which takes a while to load.", %{
+          stopped: for({name, port} <- stopped, do: %{name: name, port: port})
+        })
+    end
+  end
 
   defp call("calculate", %{"expression" => e}, _) when is_binary(e) do
     case Calc.evaluate(e) do
