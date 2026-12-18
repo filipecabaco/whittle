@@ -1,7 +1,7 @@
 # What context by reference would save, measured on agent conversations
 # recorded on this Mac. See priv/bench/README.md.
 #
-#   mix run priv/bench/refs_replay.exs [--dir DIR] [--threshold N] [--age N] [--json]
+#   mix run priv/bench/refs_replay.exs [--dir DIR] [--threshold N] [--age N] [--age-steps N] [--json]
 #   mix run priv/bench/refs_replay.exs --live [--json]
 #
 # It only reads the recordings, and prints aggregates: never their text,
@@ -16,7 +16,15 @@ defmodule RefsReplay do
   def main(argv) do
     {opts, _} =
       OptionParser.parse!(argv,
-        strict: [dir: :string, threshold: :integer, age: :integer, json: :boolean, live: :boolean, model: :string]
+        strict: [
+          dir: :string,
+          threshold: :integer,
+          age: :integer,
+          age_steps: :integer,
+          json: :boolean,
+          live: :boolean,
+          model: :string
+        ]
       )
 
     # Read before WHITTLE_HOME is pointed elsewhere.
@@ -36,7 +44,10 @@ defmodule RefsReplay do
 
   defp replay(opts) do
     threshold = opts[:threshold] || Refs.threshold()
-    age = opts[:age] || 2
+    steps = opts[:age_steps]
+    # Two user turns unless only --age-steps is given.
+    age = opts[:age] || if(steps, do: nil, else: 2)
+    policy = %{age: age, steps: steps}
     :ets.new(:descs, [:named_table, :public, read_concurrency: true])
     :persistent_term.put({__MODULE__, :threshold}, threshold)
 
@@ -44,7 +55,7 @@ defmodule RefsReplay do
 
     convs =
       jobs
-      |> Task.async_stream(fn {source, job} -> {source, safely(source, job, threshold, age)} end,
+      |> Task.async_stream(fn {source, job} -> {source, safely(source, job, threshold, policy)} end,
         max_concurrency: System.schedulers_online(),
         timeout: :infinity,
         ordered: false
@@ -60,6 +71,7 @@ defmodule RefsReplay do
       skipped: length(skipped),
       threshold: threshold,
       age: age,
+      age_steps: steps,
       tokens: "characters / 4",
       sources: per,
       overall: aggregate(Enum.map(convs, &elem(&1, 1)))
@@ -95,8 +107,8 @@ defmodule RefsReplay do
   end
 
   # A recording that can't be read is counted, not shown.
-  defp safely(source, job, threshold, age) do
-    simulate(events(source, job), threshold, age)
+  defp safely(source, job, threshold, policy) do
+    simulate(events(source, job), threshold, policy)
   rescue
     _ -> [:skipped]
   end
@@ -292,56 +304,87 @@ defmodule RefsReplay do
   ## The /v1 policy, replayed
 
   # At each model call the context is everything so far, except that tool
-  # results from `age` or more user turns ago, over the threshold, are their
-  # descriptor instead.
-  defp simulate(convs, _threshold, age) do
-    Enum.map(convs, &simulate1(&1, age))
+  # results over the threshold are their descriptor once they're old enough:
+  # `age` or more user turns ago, or `steps` or more model calls ago, either
+  # one, whichever is given.
+  defp simulate(convs, _threshold, policy) do
+    Enum.map(convs, &simulate1(&1, policy))
   end
 
-  defp simulate1(events, age) do
-    init = %{full: 0, with: 0, turn: 0, pending: [], calls: [], results: 0, over: 0, rchars: 0, ochars: 0, descs: [], origs: []}
+  defp simulate1(events, policy) do
+    init = %{
+      full: 0,
+      with: 0,
+      turn: 0,
+      step: 0,
+      pending: [],
+      calls: [],
+      results: 0,
+      over: 0,
+      rchars: 0,
+      ochars: 0,
+      descs: [],
+      origs: [],
+      refd: 0,
+      same_turn: 0,
+      early: 0
+    }
 
     events
     |> Enum.reduce(init, fn
       {:user, n}, s ->
-        s = %{s | turn: s.turn + 1, full: s.full + n, with: s.with + n}
-        {old, young} = Enum.split_with(s.pending, fn {t, _, _} -> s.turn - t >= age end)
-        swapped = Enum.reduce(old, 0, fn {_, f, d}, acc -> acc + f - d end)
-        %{s | pending: young, with: s.with - swapped}
+        swap(%{s | turn: s.turn + 1, full: s.full + n, with: s.with + n}, policy)
 
       {:add, n}, s ->
         %{s | full: s.full + n, with: s.with + n}
 
       :call, s ->
+        s = swap(%{s | step: s.step + 1}, policy)
         %{s | calls: [{s.full, s.with} | s.calls]}
 
       {:reset, n}, s ->
         %{s | full: n, with: n, pending: []}
 
       {:result, f, d}, s ->
-        s = %{s | full: s.full + f, results: s.results + 1, rchars: s.rchars + f}
+        s = %{s | full: s.full + f, with: s.with + f, results: s.results + 1, rchars: s.rchars + f}
 
-        cond do
-          f == d ->
-            %{s | with: s.with + f}
-
-          age == 0 ->
-            %{s | with: s.with + d, over: s.over + 1, ochars: s.ochars + f, descs: [d | s.descs], origs: [f | s.origs]}
-
-          true ->
+        if f == d do
+          s
+        else
+          swap(
             %{
               s
-              | with: s.with + f,
-                pending: [{s.turn, f, d} | s.pending],
+              | pending: [{s.turn, s.step, f, d} | s.pending],
                 over: s.over + 1,
                 ochars: s.ochars + f,
                 descs: [d | s.descs],
                 origs: [f | s.origs]
-            }
+            },
+            policy
+          )
         end
     end)
-    |> Map.drop([:full, :with, :turn, :pending])
+    |> Map.drop([:full, :with, :turn, :step, :pending])
   end
+
+  # Results old enough become their descriptor, counted by how young they
+  # were: still in their own user turn, or under 2 turns old.
+  defp swap(s, policy) do
+    {old, young} = Enum.split_with(s.pending, fn {t, st, _, _} -> old?(s, t, st, policy) end)
+    swapped = Enum.reduce(old, 0, fn {_, _, f, d}, acc -> acc + f - d end)
+
+    %{
+      s
+      | pending: young,
+        with: s.with - swapped,
+        refd: s.refd + length(old),
+        same_turn: s.same_turn + Enum.count(old, fn {t, _, _, _} -> t == s.turn end),
+        early: s.early + Enum.count(old, fn {t, _, _, _} -> s.turn - t < 2 end)
+    }
+  end
+
+  defp old?(s, turn, step, %{age: age, steps: steps}),
+    do: (age != nil and s.turn - turn >= age) or (steps != nil and s.step - step >= steps)
 
   ## Adding up
 
@@ -362,6 +405,9 @@ defmodule RefsReplay do
       over_threshold: sum(convs, :over),
       over_share: share(sum(convs, :over), results),
       over_chars_share: share(sum(convs, :ochars), sum(convs, :rchars)),
+      refd: sum(convs, :refd),
+      refd_same_turn: sum(convs, :same_turn),
+      refd_under_2_turns: sum(convs, :early),
       context_chars: %{without: dist(full), with: dist(with_)},
       peak_chars: %{without: Enum.max(full, fn -> 0 end), with: Enum.max(with_, fn -> 0 end)},
       sent_chars: %{without: sent_full, with: sent_with},
@@ -388,7 +434,12 @@ defmodule RefsReplay do
   ## The table
 
   defp print(r) do
-    IO.puts("Refs replay: tool results over #{r.threshold} characters, #{r.age}+ user turns old, as Refs.described")
+    old =
+      [r.age && "#{r.age}+ user turns", r.age_steps && "#{r.age_steps}+ model calls"]
+      |> Enum.reject(&is_nil/1)
+      |> Enum.join(" or ")
+
+    IO.puts("Refs replay: tool results over #{r.threshold} characters, #{old} old, as Refs.described")
     IO.puts("Tokens are characters / 4. Context is messages only: no system prompt, tool list, thinking or images.")
     IO.puts("#{r.skipped} recordings couldn't be read and were skipped.\n")
 
@@ -424,6 +475,13 @@ defmodule RefsReplay do
     table(
       ["sent, all calls (tok)", "without", "with refs", "saved"],
       for({n, a} <- rows, do: [n, a.sent_tokens.without, a.sent_tokens.with, pct(a.saved_share)])
+    )
+
+    IO.puts("")
+
+    table(
+      ["made refs", "refs", "in own turn", "under 2 turns"],
+      for({n, a} <- rows, do: [n, a.refd, a.refd_same_turn, a.refd_under_2_turns])
     )
 
     IO.puts("")

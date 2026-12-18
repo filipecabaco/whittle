@@ -2,7 +2,7 @@
 
 ## refs_replay.exs: what context by reference saves
 
-    mix run priv/bench/refs_replay.exs [--dir DIR] [--threshold N] [--age N] [--json]
+    mix run priv/bench/refs_replay.exs [--dir DIR] [--threshold N] [--age N] [--age-steps N] [--json]
 
 It replays agent conversations recorded on this Mac as if each model call had
 gone through `whittle serve`'s /v1: a tool result over `--threshold` characters
@@ -38,6 +38,23 @@ Tokens are characters / 4, not a tokenizer's count. Context means the
 messages only: the system prompt, tool list, thinking and images aren't in it,
 so the real totals are larger and the share saved somewhat smaller. A
 conversation compacted by Claude Code starts again from its summary.
+
+### Comparing policies
+
+A result can become a ref by user turns, `--age N` (2 if neither is given),
+or by model calls, `--age-steps N`: once N or more calls have been made after
+it, even in the same turn. Give both and either one is enough. Run one policy
+at a time and compare `saved`, `context/call` and `made refs`:
+
+    mix run priv/bench/refs_replay.exs --age 2
+    mix run priv/bench/refs_replay.exs --age-steps 4
+    mix run priv/bench/refs_replay.exs --age-steps 4 --threshold 8000
+    for n in 1 2 4 8 16; do mix run priv/bench/refs_replay.exs --age-steps $n --json; done
+
+**made refs** counts the results that became refs, how many did so while
+still in the user turn they came from (**in own turn**), and how many before
+they were 2 user turns old (**under 2 turns**): the ones a step-based policy
+refs that `--age 2` doesn't yet, and the likeliest to need an `expand`.
 
 ### --live: an A/B with a model
 
