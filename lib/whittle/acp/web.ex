@@ -286,6 +286,63 @@ defmodule Whittle.ACP.Web do
     end
   end
 
+  @doc """
+  Whether this Mac has a network it could go online through: an interface
+  that's up and running, not loopback, with an address that isn't link-local.
+  Nothing is sent, so a fetch or search with none fails at once rather than
+  waiting for curl to time out. `ifaddrs` is for tests.
+  """
+  def online?(ifaddrs \\ Application.get_env(:whittle, :ifaddrs, &:inet.getifaddrs/0)) do
+    case ifaddrs.() do
+      {:ok, ifs} -> Enum.any?(ifs, fn {_, opts} -> usable?(opts) end)
+      _ -> true
+    end
+  end
+
+  @offline "This Mac isn't online: it has no network connection, so nothing was fetched or searched."
+
+  @doc false
+  def offline, do: @offline
+
+  defp usable?(opts) do
+    flags = Keyword.get(opts, :flags, [])
+
+    :up in flags and :running in flags and :loopback not in flags and
+      Enum.any?(Keyword.get_values(opts, :addr), &routable?/1)
+  end
+
+  defp routable?({169, 254, _, _}), do: false
+  defp routable?({_, _, _, _}), do: true
+  defp routable?({w, _, _, _, _, _, _, _}) when Bitwise.band(w, 0xFFC0) == 0xFE80, do: false
+  defp routable?({_, _, _, _, _, _, _, _}), do: true
+  defp routable?(_), do: false
+
+  @doc """
+  Searches here, as `whittle mcp`'s web_search does, rather than in an app's
+  terminal: DuckDuckGo's address is checked and pinned as a fetch is, and a
+  SearXNG gets its key from a header file. `{:ok, results}` as text, or
+  `{:error, why}`. Options `run` (curl) and `resolve` are for tests.
+  """
+  def search(query, opts \\ []) when is_binary(query) do
+    run = opts[:run] || fn program, args -> System.cmd(program, args, stderr_to_stdout: true) end
+    resolve = opts[:resolve] || Application.get_env(:whittle, :resolve, &resolve/1)
+    query = query |> String.replace(~r/\s+/u, " ") |> String.trim() |> String.slice(0, 400)
+
+    with :ok <- if(query == "", do: {:error, "Say what to search for, in query."}, else: :ok),
+         :ok <- if(searxng(), do: :ok, else: searching()),
+         {:ok, url, searx} <- search_url(query),
+         {:ok, [program | args]} <- if(searx, do: {:ok, searx(url, searx)}, else: pinned(url, resolve)) do
+      {out, code} = run.(program, args)
+
+      case if(code == 0, do: searched(url, String.replace_invalid(out, ""), searx), else: {"failed", stopped(code, out)}) do
+        {"completed", said} -> {:ok, said}
+        {_, why} -> {:error, why}
+      end
+    end
+  end
+
+  defp pinned(url, resolve), do: with({:ok, at} <- check(url, resolve), do: {:ok, fetch(at)})
+
   # The same name, with or without www., and https still.
   defp same_site?(from, to) do
     with %{host: a} when is_binary(a) <- URI.parse(from), %{scheme: "https", host: b} when is_binary(b) <- URI.parse(to) do

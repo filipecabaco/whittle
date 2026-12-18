@@ -5,7 +5,7 @@ Read `priv/skills/whittle-model/SKILL.md` before you build or change a model, or
 - **Sign in with OAuth and PKCE**, through `lib/whittle/login.ex`, from the site's connector (`whittle connector draft HOST`). A key someone pastes is the last resort, for a site that has nothing better.
 - **No secrets anywhere**: not in models, code, tests, logs, arguments or the chat. A site that needs a client secret isn't added.
 - **Ask for the least**, which is reading.
-- **A person agrees** to changes, going online and connecting. Never do it for them.
+- **A person agrees** to changes, going online and connecting. Never do it for them. The one exception is `whittle mcp`'s `web_search` and `web_fetch`: they're always offered, since the agent using them is already working for the person, and they fail at once when the Mac isn't online.
 - Don't loosen a check, or its test, to get a model through. Ask.
 
 Check with `whittle verify FILE` and `mix test`.

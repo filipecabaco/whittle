@@ -75,6 +75,8 @@ defmodule Whittle.AttachTest do
     assert File.read!(Attach.notes()) =~ "Whittle's small models"
     # By the names opencode gives Whittle's tools.
     assert File.read!(Attach.notes()) =~ "whittle_small_model"
+    # And how they're called from its execute tool, in JavaScript.
+    assert File.read!(Attach.notes()) =~ ~s{await tools.whittle.small_model({ request: }
 
     # In the order it was, with what's new at the end.
     assert File.read!(opencode()) =~ ~r/"theme".*"provider".*"other".*"whittle".*"model".*"mcp"/s

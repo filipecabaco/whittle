@@ -41,17 +41,7 @@ defmodule Whittle.Preflight do
         )
         | optional: true
       }
-    ] ++ [loaded(), serving(), specialists(), orchestrator(), decider(), memory(), stats(), mcp_web()] ++ labs() ++ readers()
-  end
-
-  # Whether agents using whittle mcp may fetch web pages. Off until the person turns it on.
-  defp mcp_web do
-    {detail, next} =
-      if Whittle.MCP.web?(),
-        do: {"On: agents using whittle mcp can fetch public pages", "whittle mcp web off, to stop it"},
-        else: {"Off. Turn it on with: whittle mcp web on", nil}
-
-    %{part(:mcp_web, "Web pages for MCP agents", true, detail, next) | optional: true}
+    ] ++ [loaded(), serving(), specialists(), orchestrator(), decider(), memory(), stats()] ++ labs() ++ readers()
   end
 
   # opencode and pi, once attached, reach the large models through it. A quick look, on this Mac only.
