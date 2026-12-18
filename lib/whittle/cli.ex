@@ -155,7 +155,9 @@ defmodule Whittle.CLI do
     whittle engine stop           stop the model servers Whittle started, which otherwise stay loaded
     whittle engine idle MINUTES   how long a model server stays loaded unused (60 at first; also settings idle)
     whittle stop                  unload every model now, and stop serving; they start again when needed
-    whittle large                 the large models, which take what no small one does and write examples
+    whittle large                 the large models, which take what no small one does and write examples,
+                                  and those that can be installed with one command
+    whittle large add NAME        install one from its recipe: llama.cpp and its files, after asking (--yes)
     whittle large add NAME KIND MODEL [--at URL] [--port N] [--key-from FILE]
                                   KIND is mlx, llama.cpp, splash or openai, such as:
                                   whittle large add qwen mlx mlx-community/Qwen3.5-9B-MLX-4bit
@@ -467,18 +469,33 @@ defmodule Whittle.CLI do
     end
   end
 
-  defp run(["large"]), do: {:ok, Teacher.said()}
+  defp run(["large"]) do
+    recipes =
+      case Whittle.Large.recipes() do
+        {:ok, [_ | _] = all} ->
+          "\n\nTo install with one command, whittle large add NAME:\n" <>
+            Enum.map_join(all, "\n", &("  " <> Whittle.Large.Recipe.line(&1)))
 
-  defp run(["large", "add", name, kind | rest]) do
-    case OptionParser.parse(rest, strict: [at: :string, port: :integer, key_from: :string]) do
-      {opts, model, []} when length(model) <= 1 -> Teacher.add(name, kind, [model: List.first(model)] ++ opts)
-      _ -> {:error, "Try: whittle large add qwen mlx mlx-community/Qwen3.5-9B-MLX-4bit"}
+        _ ->
+          ""
+      end
+
+    {:ok, Teacher.said() <> recipes}
+  end
+
+  # One argument: from its recipe. More: a model you have, run on KIND.
+  defp run(["large", "add", name | rest]) do
+    case OptionParser.parse(rest, strict: [yes: :boolean, port: :integer]) do
+      {opts, [], []} -> Whittle.Large.install(name, yes: opts[:yes], port: opts[:port], ask: if(terminal?(), do: &yes?/1))
+      _ -> large_add(name, rest)
     end
   end
 
   defp run(["large", "default", name]), do: Teacher.make_default(name)
   defp run(["large", "remove", name]), do: Teacher.remove(name)
-  defp run(["large" | _]), do: {:error, "Try: whittle large, whittle large add NAME KIND MODEL, default NAME or remove NAME"}
+
+  defp run(["large" | _]),
+    do: {:error, "Try: whittle large, whittle large add NAME, whittle large add NAME KIND MODEL, default NAME or remove NAME"}
 
   defp run(["websearch"]) do
     case Whittle.ACP.Web.searxng() do
@@ -1208,6 +1225,16 @@ defmodule Whittle.CLI do
   end
 
   defp shadowed(p), do: p
+
+  defp large_add(name, [kind | rest]) do
+    case OptionParser.parse(rest, strict: [at: :string, port: :integer, key_from: :string]) do
+      {opts, model, []} when length(model) <= 1 -> Teacher.add(name, kind, [model: List.first(model)] ++ opts)
+      _ -> {:error, "Try: whittle large add qwen mlx mlx-community/Qwen3.5-9B-MLX-4bit"}
+    end
+  end
+
+  defp large_add(_, _),
+    do: {:error, "Try: whittle large add glimmer, or whittle large add qwen mlx mlx-community/Qwen3.5-9B-MLX-4bit"}
 
   defp yes?(question), do: match?("y" <> _, IO.gets(question))
 

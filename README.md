@@ -158,9 +158,12 @@ Small models run on MLX, through Whittle's own Python, unless you say otherwise.
     whittle engine tiny openai qwen3.5:0.8b --at http://localhost:11434/v1
     whittle engine tiny mlx
 
-Large models take what no small model does, in `whittle acp`, `local_agent` and `whittle serve`, and write practice examples, build models and run the `large` ones. There are none until you add one, and Whittle downloads none: name a model you have. The first you add is the default.
+Large models take what no small model does, in `whittle acp`, `local_agent` and `whittle serve`, and write practice examples, build models and run the `large` ones. There are none until you add one. The first you add is the default.
 
-    whittle large                                                  # the large models, and which is the default
+`whittle large add glimmer` installs one from a recipe in the shared index, here Muse Glimmer 1.5 30B. It checks the Mac has the memory, the disk space and Apple silicon, says what it will download and asks once (`--yes` agrees). Then it downloads Whittle's own llama.cpp (build b13468, pinned in Whittle with its SHA-256, into `~/.whittle/llama.cpp/`) and the model's files from Hugging Face, pinned to a commit, into `~/.whittle/large/NAME/`. Each file is checked by size and SHA-256 before it's used, and one that isn't right is deleted. A download that stops carries on from where it was. A recipe is only data: its files, its context, its drafter and its sampling, which Whittle turns into llama-server's flags itself. Or name a model you have:
+
+    whittle large                                                  # the large models, which is the default, and the recipes
+    whittle large add glimmer                                      # from its recipe: about 16.4 GiB, needs 32 GB of memory
     whittle large add qwen mlx mlx-community/Qwen3.5-9B-MLX-4bit   # or llama.cpp, splash or openai; --port N
     whittle large add mine openai MODEL --at http://localhost:8080/v1 --key-from FILE
     whittle large default qwen

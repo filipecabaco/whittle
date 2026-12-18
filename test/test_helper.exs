@@ -46,7 +46,8 @@ defmodule Whittle.TestEnv do
   end
 
   @doc """
-  The index of shared models, as if test/fixtures/models were listed, and
+  The index of shared models, as if test/fixtures/models were listed, with
+  the recipes in test/fixtures/large, and
   a `get` for `Whittle.Index` that reads them from here. Nothing goes online.
   """
   def index do
@@ -60,7 +61,11 @@ defmodule Whittle.TestEnv do
         Whittle.Index.entry(text, Whittle.Index.upstream(), commit, "models/#{name}/model.json", "filipecabaco", rest)
       end
 
-    list = Whittle.Index.format(%{"models" => Enum.sort_by(entries, & &1["name"])})
+    # And the recipes for large models in test/fixtures/large, as whittle-models' large/ is listed.
+    large =
+      for file <- Enum.sort(Path.wildcard(Path.expand("fixtures/large/*.json", __DIR__))), do: JSON.decode!(File.read!(file))
+
+    list = Whittle.Index.format(%{"models" => Enum.sort_by(entries, & &1["name"]), "large" => large})
     prefix = "https://raw.githubusercontent.com/#{Whittle.Index.upstream()}/#{commit}/models/"
 
     fn url ->

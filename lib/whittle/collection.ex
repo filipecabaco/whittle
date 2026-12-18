@@ -8,6 +8,7 @@ defmodule Whittle.Collection do
         listed.json    models kept in other repositories, listed by `whittle publish`
         adapters/      the pins of adapters shared with them, as `whittle models adapter` writes
                        them: NAME.json for a model's reader, orchestrator.json for the orchestrator
+        large/         recipes for large models, NAME.json each (see `Whittle.Large.Recipe`)
 
   It's how that repository's CI checks what's proposed and builds the index
   Whittle reads, with the same checks as `whittle add`, so there's one place
@@ -36,6 +37,7 @@ defmodule Whittle.Collection do
       listed = listed(dir, names)
       starter = Enum.reject(Whittle.Setup.starter(), &(&1 in names))
       adapters = adapters(dir, names)
+      large = large(dir)
 
       problems =
         for({name, {:error, why}} <- rows, do: "#{name}: #{why}") ++
@@ -45,7 +47,7 @@ defmodule Whittle.Collection do
             else: [
               "whittle setup offers #{Enum.join(starter, ", ")}, which isn't here. Keep it, or change Whittle's starter set first."
             ]
-          ) ++ adapters.problems
+          ) ++ adapters.problems ++ large.problems
 
       lines =
         for {name, result} <- rows do
@@ -61,6 +63,7 @@ defmodule Whittle.Collection do
         Enum.join(
           lines ++
             if(adapters.lines == [], do: [], else: ["", "Adapters" | adapters.lines]) ++
+            if(large.lines == [], do: [], else: ["", "Large models" | large.lines]) ++
             ["", "#{length(names)} models here, #{count} listed from elsewhere."],
           "\n"
         )
@@ -70,6 +73,53 @@ defmodule Whittle.Collection do
         else: {:error, report <> "\n\n" <> Enum.join(problems, "\n")}
     end
   end
+
+  @doc """
+  The recipes in `dir`'s `large/`, each checked as Whittle checks it, and named
+  as its file is: `%{recipes: [recipe], lines, problems}`.
+  """
+  def large(dir) do
+    root = Path.join(dir, "large")
+
+    files =
+      case File.ls(root) do
+        {:ok, all} -> Enum.sort(all -- [".DS_Store", "README.md"])
+        _ -> []
+      end
+
+    results =
+      for f <- files do
+        name = Path.rootname(f)
+
+        result =
+          with true <- Path.extname(f) == ".json" || {:error, "isn't a recipe, as NAME.json"},
+               {:ok, text} <- File.read(Path.join(root, f)) |> readable(),
+               {:ok, r} <- Whittle.Large.Recipe.parse(text),
+               true <- r["name"] == name || {:error, "is called #{r["name"]}, not #{name}."} do
+            {:ok, r}
+          end
+
+        {name, result}
+      end
+
+    %{
+      recipes: for({_, {:ok, r}} <- results, do: r),
+      lines:
+        for {name, result} <- results do
+          case result do
+            {:ok, r} ->
+              "ok    #{String.pad_trailing(name, 16)}#{r["title"]}, #{Whittle.Large.Recipe.size(Whittle.Large.Recipe.bytes(r))}"
+
+            {:error, why} ->
+              "FAIL  #{String.pad_trailing(name, 16)}#{why}"
+          end
+        end,
+      problems: for({name, {:error, why}} <- results, do: "large/#{name}: #{why}")
+    }
+  end
+
+  defp readable({:ok, text}) when byte_size(text) < 64_000, do: {:ok, text}
+  defp readable(_), do: {:error, "couldn't be read"}
 
   defp names(dir) do
     root = Path.join(dir, "models")
@@ -208,7 +258,7 @@ defmodule Whittle.Collection do
 
   Each adapter in `adapters/` that fits its model as it is goes in its
   listing, as `"adapter"`, and the orchestrator's, if it fits the starter set,
-  at the top, as `"orchestrator"`. Gives `{:ok, index_text, said}` or `{:error, why}`.
+  at the top, as `"orchestrator"`, and each recipe in `large/`, as `"large"`. Gives `{:ok, index_text, said}` or `{:error, why}`.
   """
   def pin(dir, opts \\ []) do
     with {:ok, lists, said} <- pin_all(dir, opts), do: {:ok, lists["mac"], said}
@@ -233,7 +283,9 @@ defmodule Whittle.Collection do
          {:ok, others} <- listed(dir, names),
          {:ok, ""} <-
            git(dir, ["status", "--porcelain", "--untracked-files=all", "--", "adapters"]) |> committed("adapters/"),
+         {:ok, ""} <- git(dir, ["status", "--porcelain", "--untracked-files=all", "--", "large"]) |> committed("large/"),
          adapters = adapters(dir, names),
+         large = large(dir).recipes,
          :ok <- if(opts[:online], do: online(others, opts[:get] || (&Index.download/1)), else: :ok),
          :ok <- if(opts[:online], do: online_adapters(adapters, opts[:download] || (&Shared.download/1)), else: :ok) do
       own =
@@ -251,6 +303,7 @@ defmodule Whittle.Collection do
            |> then(
              &if(device == "mac" and adapters.orchestrator, do: Map.put(&1, "orchestrator", adapters.orchestrator), else: &1)
            )
+           |> then(&if(device == "mac" and large != [], do: Map.put(&1, "large", large), else: &1))
            |> Index.format()}
         end)
 
@@ -263,6 +316,10 @@ defmodule Whittle.Collection do
            if(adapters.count == 0,
              do: "",
              else: " #{adapters.count} adapters#{if opts[:online], do: " downloaded and checked", else: " pinned"}."
+           ) <>
+           if(large == [],
+             do: "",
+             else: " #{length(large)} large #{if length(large) == 1, do: "model", else: "models"} to install from a recipe."
            )}
       end
     end

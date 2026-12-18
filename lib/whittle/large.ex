@@ -1,0 +1,305 @@
+defmodule Whittle.Large do
+  @moduledoc """
+  Installs a large model from its recipe (`Whittle.Large.Recipe`) with one
+  command, `whittle large add NAME`: checks the Mac can run it, asks once,
+  downloads Whittle's llama.cpp (`Whittle.Large.LlamaCpp`) and the model's
+  files from Hugging Face, each checked by size and SHA-256, and adds it as a
+  large model (`Whittle.Teacher.add/3`) that Whittle starts with the flags
+  the recipe's fields map to.
+
+  The files go in `~/.whittle/large/NAME/`. One already there with the right
+  size and SHA-256 isn't downloaded again, and one cut short is carried on
+  from where it stopped.
+  """
+  alias Whittle.{Index, Models, Teacher}
+  alias Whittle.Large.{LlamaCpp, Recipe}
+
+  # Room left on the disk after everything's downloaded.
+  @margin 2 * 1024 * 1024 * 1024
+  # llama.cpp takes about this much more room unpacked than downloaded.
+  @unpacked 3
+
+  @doc "The recipes in the shared index: `{:ok, list}` or `{:error, why}`."
+  def recipes(get \\ Index.getter()), do: Index.large(get)
+
+  @doc "The recipe called `name`: `{:ok, recipe}` or `{:error, why}`."
+  def recipe(name, get \\ Index.getter()) do
+    with {:ok, all} <- recipes(get) do
+      case Enum.find(all, &(&1["name"] == name)) do
+        nil when all == [] -> {:error, "There's no recipe called #{name}, and the shared list has none yet."}
+        nil -> {:error, "There's no recipe called #{name}. There's: #{Enum.map_join(all, ", ", & &1["name"])}"}
+        r -> {:ok, r}
+      end
+    end
+  end
+
+  @doc "Where a recipe's files go."
+  def dir(name), do: Path.join([Models.home(), "large", name])
+
+  @doc """
+  Installs the recipe called `name`. Options:
+
+    * `:yes`, agreed already, as `--yes`;
+    * `:ask`, asks the question and says whether the answer's yes, or nil
+      with no terminal to ask in;
+    * `:port`, as for `Whittle.Teacher.add/3`;
+    * `:get`, how the index is read, `:fetch`, how a file is downloaded
+      (`fetch.(url, path)`, as `fetch/2`), `:machine`, what this Mac has (as
+      `machine/1`), and `:llama_cpp`, the pin: for tests.
+
+  Gives `{:ok, said}` or `{:error, why}`.
+  """
+  def install(name, opts \\ []) do
+    pin = opts[:llama_cpp] || LlamaCpp.pin()
+    fetch = opts[:fetch] || (&fetch/2)
+
+    with {:ok, r} <- recipe(name, opts[:get] || Index.getter()),
+         :ok <- unclaimed(name),
+         :ok <- new_enough(r, pin),
+         plan = plan(r, pin),
+         :ok <- fits(r, plan, opts[:machine] || machine(dir(name))),
+         :ok <- agreed(r, plan, opts),
+         :ok <- runtime(plan, fetch, pin),
+         {:ok, paths} <- weights(r, fetch) do
+      engine =
+        [
+          model: r["repo"],
+          file: paths["model"],
+          draft: paths["draft"],
+          context: r["context"],
+          speculative: r["speculative"],
+          sampling: r["sampling"],
+          runtime: LlamaCpp.server(pin),
+          port: opts[:port]
+        ]
+        |> Enum.reject(fn {_, v} -> is_nil(v) end)
+
+      with {:ok, said} <- Teacher.add(name, "llama.cpp", engine) do
+        {:ok,
+         "#{r["title"]} is installed. #{said} Whittle starts it when it's wanted. Try: whittle run --model #{name} \"hello\""}
+      end
+    end
+  end
+
+  # A small model's name is taken.
+  defp unclaimed(name) do
+    case Models.find(name) do
+      {:ok, _} -> {:error, "There's a small model called #{name}, so the large one can't have that name."}
+      _ -> :ok
+    end
+  end
+
+  defp new_enough(%{"min_build" => min} = r, pin) when is_integer(min) and min > pin.build,
+    do: {:error, "#{r["title"]} needs llama.cpp b#{min}, and this Whittle runs b#{pin.build}. #{Index.update_hint()}"}
+
+  defp new_enough(_, _), do: :ok
+
+  @doc """
+  What's still to be downloaded: `%{runtime: bytes or 0, files: [file], bytes: total}`.
+  A file of the recipe that's there with the right size is taken as there;
+  its SHA-256 is checked before it's used.
+  """
+  def plan(r, pin \\ LlamaCpp.pin()) do
+    missing = Enum.reject(Recipe.files(r), &(File.stat(Path.join(dir(r["name"]), &1["file"])) |> sized?(&1["size"])))
+    # Part of one may be there already.
+    left = Enum.sum_by(missing, &(&1["size"] - partial(r, &1)))
+    runtime = if LlamaCpp.installed?(pin), do: 0, else: pin.size
+    %{runtime: runtime, files: missing, bytes: left}
+  end
+
+  defp sized?({:ok, %{type: :regular, size: size}}, size), do: true
+  defp sized?(_, _), do: false
+
+  defp partial(r, f) do
+    most = f["size"]
+
+    case File.stat(part(r, f)) do
+      {:ok, %{type: :regular, size: size}} when size <= most -> size
+      _ -> 0
+    end
+  end
+
+  defp part(r, f), do: Path.join(dir(r["name"]), f["file"] <> ".part")
+
+  @doc """
+  What this Mac has, for the checks: `%{memory: bytes, free: bytes, arm: boolean}`.
+  `free` is what's free on the disk `dir` would be on.
+  """
+  def machine(dir) do
+    File.mkdir_p(dir)
+
+    memory =
+      case System.cmd("/usr/sbin/sysctl", ["-n", "hw.memsize"], stderr_to_stdout: true) do
+        {out, 0} -> String.to_integer(String.trim(out))
+        _ -> 0
+      end
+
+    free =
+      case System.cmd("/bin/df", ["-k", dir], stderr_to_stdout: true) do
+        {out, 0} ->
+          out
+          |> String.split("\n", trim: true)
+          |> List.last()
+          |> String.split()
+          |> Enum.at(3)
+          |> String.to_integer()
+          |> Kernel.*(1024)
+
+        _ ->
+          0
+      end
+
+    arm = to_string(:erlang.system_info(:system_architecture)) =~ ~r/\A(aarch64|arm)/
+    %{memory: memory, free: free, arm: arm}
+  rescue
+    _ -> %{memory: 0, free: 0, arm: false}
+  end
+
+  @doc "Whether this Mac can run it, and has room: `:ok` or why not."
+  def fits(r, plan, machine) do
+    need = plan.bytes + plan.runtime * @unpacked + @margin
+    gb = 1024 * 1024 * 1024
+
+    cond do
+      not machine.arm ->
+        {:error, "#{r["title"]} runs on a Mac with Apple silicon, and this one isn't."}
+
+      machine.memory < r["memory_gb"] * gb ->
+        {:error,
+         "#{r["title"]} needs #{r["memory_gb"]} GB of memory, and this Mac has #{div(machine.memory, gb)} GB. It wasn't downloaded."}
+
+      machine.free < need ->
+        {:error,
+         "#{r["title"]} needs #{Recipe.size(need)} free on the disk, with some to spare, and there's #{Recipe.size(machine.free)}. It wasn't downloaded."}
+
+      true ->
+        :ok
+    end
+  end
+
+  # Going online is for the person to agree to. With nothing to download, there's nothing to ask.
+  defp agreed(_, %{bytes: 0, runtime: 0, files: []}, _), do: :ok
+
+  defp agreed(r, plan, opts) do
+    question = question(r, plan)
+
+    cond do
+      opts[:yes] ->
+        :ok
+
+      ask = opts[:ask] ->
+        if ask.(question), do: :ok, else: {:error, "Nothing was downloaded."}
+
+      true ->
+        {:error,
+         "#{question |> String.replace_suffix(" Go ahead? [y/N] ", "")}\nRun it in a terminal to be asked, or agree now with: whittle large add #{r["name"]} --yes"}
+    end
+  end
+
+  @doc "What it asks before it downloads anything."
+  def question(r, plan) do
+    weights = if plan.files != [], do: ["#{Recipe.size(plan.bytes)} from Hugging Face (#{r["repo"]})"], else: []
+    runtime = if plan.runtime > 0, do: ["llama.cpp b#{LlamaCpp.build()} (#{Recipe.size(plan.runtime)}) from GitHub"], else: []
+
+    "#{r["title"]}: #{r["for"]}#{if r["license"], do: " License: #{r["license"]}."}\n" <>
+      "This downloads #{Enum.join(weights ++ runtime, " and ")}, into #{Path.join(Models.home(), "")}. Go ahead? [y/N] "
+  end
+
+  defp runtime(%{runtime: 0}, _, _), do: :ok
+
+  defp runtime(_, fetch, pin) do
+    IO.puts(:stderr, "Downloading llama.cpp b#{pin.build}")
+    LlamaCpp.install(fetch, pin)
+  end
+
+  # Each file, downloaded unless it's there, then checked. One that isn't what was pinned is deleted.
+  defp weights(r, fetch) do
+    File.mkdir_p!(dir(r["name"]))
+
+    Enum.reduce_while([{"model", r["model"]}, {"draft", r["draft"]}], {:ok, %{}}, fn
+      {_, nil}, acc ->
+        {:cont, acc}
+
+      {role, f}, {:ok, paths} ->
+        case one(r, f, fetch) do
+          {:ok, path} -> {:cont, {:ok, Map.put(paths, role, path)}}
+          error -> {:halt, error}
+        end
+    end)
+  end
+
+  defp one(r, f, fetch) do
+    path = Path.join(dir(r["name"]), f["file"])
+    part = part(r, f)
+
+    cond do
+      sized?(File.stat(path), f["size"]) and sha256(path) == f["sha256"] ->
+        {:ok, path}
+
+      # It was counted as there, so downloading it again wasn't asked for.
+      sized?(File.stat(path), f["size"]) ->
+        File.rm(path)
+
+        {:error,
+         "#{f["file"]} isn't what the recipe pinned (its SHA-256 differs), so it was deleted. Run it again to download it."}
+
+      true ->
+        File.rm(path)
+        # More than it should be can't be carried on from.
+        if partial(r, f) == 0, do: File.rm(part)
+
+        done =
+          if sized?(File.stat(part), f["size"]) do
+            :ok
+          else
+            IO.puts(:stderr, "Downloading #{f["file"]} (#{Recipe.size(f["size"])})")
+            fetch.(Recipe.url(r, f), part)
+          end
+
+        with :ok <- done do
+          cond do
+            not sized?(File.stat(part), f["size"]) ->
+              File.rm(part)
+              {:error, "#{f["file"]} isn't the size the recipe says, so it was deleted. Try again."}
+
+            sha256(part) != f["sha256"] ->
+              File.rm(part)
+              {:error, "#{f["file"]} isn't what the recipe pinned (its SHA-256 differs), so it was deleted."}
+
+            true ->
+              File.rename!(part, path)
+              {:ok, path}
+          end
+        end
+    end
+  end
+
+  @doc "A file's SHA-256, read a piece at a time."
+  def sha256(path) do
+    path
+    |> File.stream!(8 * 1024 * 1024)
+    |> Enum.reduce(:crypto.hash_init(:sha256), &:crypto.hash_update(&2, &1))
+    |> :crypto.hash_final()
+    |> Base.encode16(case: :lower)
+  end
+
+  @doc """
+  Downloads `url` to `path` with curl, over HTTPS only, carrying on from
+  what's there already, with curl's progress bar: `:ok` or `{:error, why}`.
+  """
+  def fetch(url, path) do
+    File.mkdir_p!(Path.dirname(path))
+
+    args =
+      ["--fail", "--location", "--proto", "=https", "--proto-redir", "=https", "--retry", "3", "--continue-at", "-"] ++
+        ["--progress-bar", "--output", path, url]
+
+    case System.cmd("/usr/bin/curl", args) do
+      {_, 0} -> :ok
+      {_, 6} -> {:error, "Couldn't reach #{URI.parse(url).host}. Is this Mac online?"}
+      {_, status} -> {:error, "Downloading #{Path.basename(url)} stopped (curl #{status}). Run it again to carry on."}
+    end
+  rescue
+    ErlangError -> {:error, "This needs curl."}
+  end
+end
