@@ -112,7 +112,8 @@ defmodule Whittle.Runner do
 
   # Started once something needs answering, and again if it stopped while it was.
   defp worker(nil), do: Worker.open()
-  defp worker(port), do: if(Port.info(port), do: {:ok, port}, else: Worker.open())
+  defp worker(port) when is_port(port), do: if(Port.info(port), do: {:ok, port}, else: Worker.open())
+  defp worker(kept), do: {:ok, kept}
 
   defp reply(name, {:ok, answer}), do: {:ok, %{model: name, answer: answer}}
   defp reply(_, error), do: error

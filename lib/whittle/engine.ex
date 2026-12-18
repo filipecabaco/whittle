@@ -164,17 +164,24 @@ defmodule Whittle.Engine do
   end
 
   @doc """
-  Unloads every model server Whittle started, and stops `whittle serve`, saying
-  what was done. Each starts again when it's next needed.
+  Unloads every model server Whittle started, and the model worker kept between
+  runs, and stops `whittle serve`, saying what was done. Each starts again when
+  it's next needed.
   """
   def stop_everything do
+    worker = Whittle.Worker.stop()
+
     models =
-      case halt_all() do
-        [] ->
+      case {halt_all(), worker} do
+        {[], false} ->
           "No model was loaded."
 
-        ports ->
-          "Unloaded #{length(ports)} model#{if length(ports) == 1, do: "", else: "s"} (#{Enum.map_join(ports, ", ", &"port #{&1}")})."
+        {[], true} ->
+          "Unloaded the model worker."
+
+        {ports, worker} ->
+          "Unloaded #{length(ports)} model#{if length(ports) == 1, do: "", else: "s"} (#{Enum.map_join(ports, ", ", &"port #{&1}")})" <>
+            if(worker, do: " and the model worker.", else: ".")
       end
 
     {:ok, served} = Whittle.Service.stop()
@@ -391,8 +398,41 @@ defmodule Whittle.Engine do
     end
   end
 
-  @doc "The processes listening at a port on this Mac."
+  @doc """
+  The processes listening at a port on this Mac, at any address. Where
+  `netstat -anv` names the process behind every socket, anyone's, as it does
+  from macOS 26, it's read, in a few milliseconds. Otherwise `lsof` is asked,
+  which takes over half a second.
+  """
   def listening(port) do
+    case System.cmd("/usr/sbin/netstat", ["-anv", "-p", "tcp"], stderr_to_stdout: true) do
+      {out, 0} -> with(:unknown <- netstat_listening(out, port), do: lsof_listening(port))
+      _ -> lsof_listening(port)
+    end
+  rescue
+    ErlangError -> lsof_listening(port)
+  end
+
+  # Its rows are `tcp4 0 0 127.0.0.1.8089 *.* LISTEN … python3.13:12127 00000 …`: the
+  # local address ends in the port, and the process, whose name may have spaces, is
+  # `name:pid` just before the five-digit state. `:unknown` when its header has no
+  # `process:pid`, as before macOS 26.
+  @doc false
+  def netstat_listening(out, port) do
+    row = ~r/\Atcp\S*\s+\d+\s+\d+\s+\S*[.:](\d+)\s+\S+\s+LISTEN\s.*:(\d+)\s+[0-9a-f]{5}\s/
+
+    if out =~ ~r/^Proto .*\sprocess:pid\s/m do
+      for line <- String.split(out, "\n"),
+          [_, at, pid] <- [Regex.run(row, line)],
+          String.to_integer(at) == port,
+          uniq: true,
+          do: String.to_integer(pid)
+    else
+      :unknown
+    end
+  end
+
+  defp lsof_listening(port) do
     case System.cmd("/usr/sbin/lsof", ["-nP", "-t", "-iTCP:#{port}", "-sTCP:LISTEN"], stderr_to_stdout: true) do
       {out, 0} -> for line <- String.split(out), {pid, ""} <- [Integer.parse(line)], do: pid
       _ -> []

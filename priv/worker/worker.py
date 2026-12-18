@@ -37,29 +37,68 @@ LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 LORA = {"rank": 16, "scale": 10.0, "dropout": 0.0}
 PAD_TO = 32
 
-loaded = {"key": None, "model": None, "tokenizer": None}
+# The base models kept loaded, the last used last, each with the shape of the LoRA layers
+# put in it (if any) and which adapter's weights are in them now. Two, so a request that
+# goes from the medium model to a tiny one, and back, loads neither again.
+MOST_BASES = 2
+loaded = {}
+
+
+def forget(name=None):
+    if name is None:
+        loaded.clear()
+    else:
+        loaded.pop(name, None)
+    mx.clear_cache()
 
 
 def reply(id, **fields):
     REPLIES.write(json.dumps({"id": id, **fields}) + "\n")
 
 
+def lora_names(model):
+    return {name for name, _ in tree_flatten(model.trainable_parameters())}
+
+
 def get_model(name, adapter=None):
-    """The model with its adapter, kept loaded between requests."""
-    key = (name, adapter)
-    if loaded["key"] != key:
-        loaded.update(key=None, model=None, tokenizer=None)
-        mx.clear_cache()
+    """The model with its adapter, kept loaded between requests. Adapters of the same
+    shape on the same base are swapped by their weights alone, so moving between them
+    doesn't load the model again; without one, the LoRA layers' weights are zero, which
+    adds nothing to what the base model gives."""
+    if name in loaded:
+        loaded[name] = loaded.pop(name)
+    else:
+        while len(loaded) >= MOST_BASES:
+            forget(next(iter(loaded)))
         model, tokenizer = load(name)
-        if adapter:
-            config = json.loads((Path(adapter) / "adapter_config.json").read_text())
-            model.freeze()
-            linear_to_lora_layers(model, config["num_layers"], config["lora_parameters"])
-            model.load_weights(str(Path(adapter) / "adapters.safetensors"), strict=False)
         model.eval()
         mx.eval(model.parameters())
-        loaded.update(key=key, model=model, tokenizer=tokenizer)
-    return loaded["model"], loaded["tokenizer"]
+        loaded[name] = {"shape": None, "adapter": None, "model": model, "tokenizer": tokenizer}
+
+    base = loaded[name]
+    model = base["model"]
+    if base["adapter"] == adapter:
+        return model, base["tokenizer"]
+
+    if adapter is None:
+        model.update(tree_map(mx.zeros_like, model.trainable_parameters()))
+    else:
+        config = json.loads((Path(adapter) / "adapter_config.json").read_text())
+        shape = (config["num_layers"], json.dumps(config["lora_parameters"], sort_keys=True))
+        weights = mx.load(str(Path(adapter) / "adapters.safetensors"))
+        if base["shape"] not in (None, shape) or (base["shape"] and set(weights) != lora_names(model)):
+            # Another shape: start again from the base, so nothing of the last one is left.
+            forget(name)
+            return get_model(name, adapter)
+        if base["shape"] is None:
+            model.freeze()
+            linear_to_lora_layers(model, config["num_layers"], config["lora_parameters"])
+            base["shape"] = shape
+        model.load_weights(list(weights.items()), strict=False)
+        model.eval()
+    mx.eval(model.parameters())
+    base["adapter"] = adapter
+    return model, base["tokenizer"]
 
 
 def system_prompt(request):
@@ -134,7 +173,7 @@ def predict(request):
 
 def train(request):
     # Training changes the model in memory, so never leave it for predict to reuse.
-    loaded.update(key=None, model=None, tokenizer=None)
+    forget()
     mx.clear_cache()
     mx.reset_peak_memory()
     seed = request.get("seed", 7)
@@ -299,7 +338,7 @@ def tune_batch(chunk):
 def tune(request):
     """LoRA on a small model, so it writes `answer` for each row. Its adapter goes to `out`,
     as `get_model` loads it, from the step with the lowest loss on `valid`."""
-    loaded.update(key=None, model=None, tokenizer=None)
+    forget()
     mx.clear_cache()
     mx.reset_peak_memory()
     p = {**TUNE, **{k: request[k] for k in TUNE if k in request}}
@@ -472,7 +511,7 @@ def tune_chat(request):
     files of {"messages", "tools"} rows. As `tune`: the top layers, and the step with the lowest
     loss on `valid` kept in `out`, as `mlx_lm.server --adapter-path` loads it. It stops after
     `most_seconds`, keeping the best so far, and says it was cut short."""
-    loaded.update(key=None, model=None, tokenizer=None)
+    forget()
     mx.clear_cache()
     mx.reset_peak_memory()
     # Hand freed memory back rather than keeping it for later, so what it holds is what it uses.
@@ -651,17 +690,98 @@ def embed(request):
 OPS = {"embed": embed, "generate": generate, "predict": predict, "train": train, "tune": tune, "tune_chat": tune_chat, "ping": lambda request: reply(request["id"], ok=True)}
 
 
-def main():
-    for line in sys.stdin:
+def answer(lines, ops):
+    for line in lines:
         if not line.strip():
             continue
         request = json.loads(line)
         try:
-            OPS[request["op"]](request)
+            ops[request["op"]](request)
         except Exception as error:
             traceback.print_exc()
             reply(request.get("id"), ok=False, error=f"{type(error).__name__}: {error}")
 
 
+def main():
+    answer(sys.stdin, OPS)
+
+
+class Replies:
+    """Where replies go while one Whittle is connected: its socket."""
+
+    def __init__(self, conn):
+        self.conn = conn
+
+    def write(self, text):
+        self.conn.sendall(text.encode())
+
+
+# What the kept worker does. Training stays in a worker of its own, which frees all it
+# held when it's done, and never keeps others waiting behind it.
+ASKING = ("embed", "generate", "predict", "ping")
+
+
+class Quit(BaseException):
+    """Not an Exception, so `answer` doesn't take it for a failed request."""
+
+
+def keep(path):
+    """Kept between runs, by `keep.sh`: answers one Whittle at a time at a Unix socket only
+    you can open, in a folder only you can open. Each request is a line in its log, which
+    is how keep.sh knows it's still used."""
+    import socket
+
+    os.umask(0o077)
+    try:
+        # Another started at the same time, and answers already.
+        probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        probe.connect(path)
+        probe.close()
+        return
+    except OSError:
+        pass
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener.bind(path)
+    listener.listen(16)
+
+    def quit(request):
+        reply(request["id"], ok=True)
+        raise Quit()
+
+    ops = {op: OPS[op] for op in ASKING} | {"quit": quit}
+
+    def logged(lines):
+        for line in lines:
+            print(f"{time.strftime('%H:%M:%S')} {len(line)} bytes", file=sys.stderr, flush=True)
+            yield line
+
+    global REPLIES
+    try:
+        while True:
+            conn, _ = listener.accept()
+            with conn:
+                REPLIES = Replies(conn)
+                try:
+                    answer(logged(conn.makefile("r", encoding="utf-8")), ops)
+                except (BrokenPipeError, ConnectionResetError):
+                    # Whoever asked has gone; the next one is waiting.
+                    pass
+    except Quit:
+        pass
+    finally:
+        listener.close()
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+
+
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) == 3 and sys.argv[1] == "--keep":
+        keep(sys.argv[2])
+    else:
+        main()
