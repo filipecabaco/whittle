@@ -256,7 +256,8 @@
                 <dt><code>local_agent</code></dt><dd>A whole task: a small model if one does it, else the large model, given the task's words and nothing else. A small model asks you through the agent's app before it changes anything or goes online. An app that can't ask gets a no.</dd>
                 <dt><code>pick_model</code></dt><dd>Which model would take a request, and what it needs.</dd>
                 <dt><code>list_models</code></dt><dd>Every model.</dd>
-                <dt><code>web_fetch</code></dt><dd>A public web page as readable text, or only the part about a <code>question</code>. Off until you run <code>whittle mcp web on</code>.</dd>
+                <dt><code>web_search</code></dt><dd>Up to 10 results from DuckDuckGo, or your own SearXNG, each with its title, address and a line from it.</dd>
+                <dt><code>web_fetch</code></dt><dd>A public web page as readable text, or only the part about a <code>question</code>. Both fail at once when this Mac isn't online.</dd>
                 <dt><code>memory_save</code>, <code>memory_search</code></dt><dd>One memory every agent on this Mac shares: decisions, progress and facts, by effort. It's kept in <code>~/.whittle/memory.db</code>, keys hidden. Search finds words even misspelt, and by meaning once <code>whittle setup memory</code> has downloaded its embedding model. <code>memory_recent</code> and <code>memory_forget</code> too, and <code>whittle memory</code> to look yourself.</dd>
               </dl>
               <pre class="code"><button class="copy" type="button" data-copy="claude mcp add --scope user whittle -- whittle mcp">Copy</button>claude mcp add --scope user whittle -- whittle mcp</pre>

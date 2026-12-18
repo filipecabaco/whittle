@@ -86,9 +86,9 @@ defmodule Whittle.MCPTest do
     names = Enum.map(tools, & &1.name)
 
     for name <- ~w(timezone mac docker jq leak-guard plain to-json namer), do: assert(name in names, name)
-    # It always fetches, only Whittle asks them, or it's off until the person says.
-    for name <- ~w(curl screen-maker widget-maker web_fetch), do: refute(name in names, name)
-    assert ~w(small_model local_agent pick_model list_models) -- names == []
+    # It always fetches, or only Whittle asks them.
+    for name <- ~w(curl screen-maker widget-maker), do: refute(name in names, name)
+    assert ~w(small_model local_agent pick_model list_models web_fetch web_search) -- names == []
 
     timezone = Enum.find(tools, &(&1.name == "timezone"))
     assert timezone.description =~ ~r/\AThe time now, here or somewhere else.*e\.g\. "what time is it in tokyo"/

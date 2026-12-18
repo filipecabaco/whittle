@@ -210,8 +210,18 @@ defmodule Whittle.Attach do
   @doc "The file telling opencode's model which of Whittle's small models to ask, and when."
   def notes, do: Path.join(Models.home(), "opencode-instructions.md")
 
+  # opencode can call tools from JavaScript, in its execute tool, where small models
+  # write Python's name="…" and get "Unknown identifier" back, again and again.
+  @in_code """
+  In opencode's execute tool, code is JavaScript and these tools are under tools.whittle. Each takes one object and is awaited, such as:
+
+      const r = await tools.whittle.small_model({ request: "what time is it in tokyo" })
+
+  Never name = "…" inside the brackets. If a call fails, read why before trying again, and don't send the same call twice.
+  """
+
   defp write_notes do
-    File.write!(notes(), "# Whittle's small models\n\n" <> Whittle.MCP.instructions("whittle_") <> "\n")
+    File.write!(notes(), "# Whittle's small models\n\n" <> Whittle.MCP.instructions("whittle_") <> "\n\n" <> @in_code)
   end
 
   # Whittle decides each message; what no small model takes goes to the default large model.

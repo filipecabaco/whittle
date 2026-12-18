@@ -1070,7 +1070,6 @@ defmodule Whittle.TUITest do
       next: "whittle setup decider"
     },
     orchestrator: %{on: false, adapter: nil},
-    mcp_web: false,
     serve_specialists: true,
     stats: %{on: true, keep_days: 90}
   }
@@ -1087,7 +1086,6 @@ defmodule Whittle.TUITest do
 
       assert Enum.map(rows, &{&1.key, &1.kind}) == [
                orchestrator: :toggle,
-               mcp_web: :toggle,
                serve_specialists: :toggle,
                stats: :toggle,
                stats_keep: :choose,
@@ -1118,7 +1116,7 @@ defmodule Whittle.TUITest do
       assert {%{screen: :settings}, [{:load, :settings}]} = State.key(loaded(screen: :retro), "\t")
       assert {%{screen: :models}, []} = State.key(on_settings(), "\t")
       assert {%{flash: "Reading again..."}, [{:load, :settings}]} = State.key(on_settings(), "r")
-      assert {%{at: %{settings: 9}}, []} = State.key(on_settings(), "PageDown") |> elem(0) |> State.key("k")
+      assert {%{at: %{settings: 8}}, []} = State.key(on_settings(), "PageDown") |> elem(0) |> State.key("k")
     end
 
     test "Enter or space switches one that's on or off, at once, as its command does" do
@@ -1147,7 +1145,7 @@ defmodule Whittle.TUITest do
 
       assert m.title == "Engine idle didn't change" and m.lines == ["Give the minutes, from 1 to 1440."]
       assert {%{settings: [_ | _] = rows}, []} = State.got(%State{}, {:settings, Data.settings(@all)})
-      assert length(rows) == 11
+      assert length(rows) == 10
     end
 
     test "a number is chosen from a few, or typed" do
@@ -1174,7 +1172,7 @@ defmodule Whittle.TUITest do
       assert {%{mode: {:busy, _}}, [{:setting, :websearch, "https://s.example"}]} = State.key(s, "Enter")
 
       assert {_, [{:setting, :websearch, :duckduckgo}]} =
-               keys(on_settings(%{@all | websearch: %{"searxng" => "x"}}, 6), ["Enter", "k", "Enter"])
+               keys(on_settings(%{@all | websearch: %{"searxng" => "x"}}, 5), ["Enter", "k", "Enter"])
 
       s = at_setting(on_settings(), :decider)
       assert {%{flash: "It's Off: the medium model decides already."}, []} = keys(s, ["Enter", "Enter"])
@@ -1268,7 +1266,6 @@ defmodule Whittle.TUITest do
 
       for {key, read} <- [
             orchestrator: &Whittle.Orchestrator.on?/0,
-            mcp_web: &Whittle.MCP.web?/0,
             serve_specialists: &Whittle.Service.Specialists.on?/0,
             stats: fn -> Whittle.Stats.settings().on end
           ],

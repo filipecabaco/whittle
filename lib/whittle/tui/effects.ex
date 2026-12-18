@@ -213,7 +213,6 @@ defmodule Whittle.TUI.Effects do
   laya|off|systemone --at URL`.
   """
   def set(:orchestrator, on) when is_boolean(on), do: Orchestrator.set(on)
-  def set(:mcp_web, on) when is_boolean(on), do: Whittle.MCP.web(on)
   def set(:serve_specialists, on) when is_boolean(on), do: Whittle.Service.Specialists.set(on)
   def set(:stats, on) when is_boolean(on), do: Whittle.Stats.set(on)
   def set(:stats_keep, days), do: Whittle.Stats.keep(days)

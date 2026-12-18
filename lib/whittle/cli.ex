@@ -132,8 +132,8 @@ defmodule Whittle.CLI do
     whittle serve stop            stop serving; it starts again when an agent needs it
     whittle serve specialists off stop small models answering /v1 requests they're sure of first (on again with on)
     whittle mcp                   for agents that speak the Model Context Protocol (whittle attach mcp):
-                                  a tool for each small model, such as timezone, and small_model to pick one
-    whittle mcp web on            let agents using whittle mcp fetch public web pages as text, with web_fetch (off to stop)
+                                  a tool for each small model, such as timezone, small_model to pick one,
+                                  and web_search and web_fetch
     whittle acp                   for editors and apps that speak the Agent Client Protocol
     whittle widget "REQUEST"      fill one of four widgets apps show, with anything Whittle can look up (--slot 1 to 4)
     whittle clean < FILE          hide private things in text (--json)
@@ -184,7 +184,6 @@ defmodule Whittle.CLI do
     whittle orchestrator teach    teach the medium model an adapter for it, from what your specialists say, at most
                                   90 minutes. It's kept only if it then scores as above (--apply turns it on too;
                                   --write makes what it's taught from again; --score scores the last one again)
-    whittle mcp web on            let agents using whittle mcp fetch public web pages as text, with web_fetch (off to stop)
     whittle serve specialists off stop small models answering /v1 requests they're sure of first (on again with on)
     whittle stats off             keep nothing more (on to start again; keep DAYS, 90 at first; forget wipes it)
   """
@@ -282,7 +281,6 @@ defmodule Whittle.CLI do
     do: run([setting | rest])
 
   defp run(["settings", "idle" | rest]), do: run(["engine", "idle" | rest])
-  defp run(["settings", "mcp", "web" | rest]), do: run(["mcp", "web" | rest])
   defp run(["settings", "serve", "specialists" | rest]), do: run(["serve", "specialists" | rest])
   defp run(["settings", "stats", word | rest]) when word in ~w(on off keep), do: run(["stats", word | rest])
   defp run(["settings" | _]), do: {:error, "Try: whittle settings, or whittle settings --json"}
@@ -424,9 +422,12 @@ defmodule Whittle.CLI do
 
   defp run(["acp"]), do: ACP.serve()
   defp run(["mcp"]), do: Whittle.MCP.serve()
-  defp run(["mcp", "web"]), do: {:ok, Whittle.MCP.web_said()}
-  defp run(["mcp", "web", on_off]) when on_off in ["on", "off"], do: Whittle.MCP.web(on_off == "on")
-  defp run(["mcp" | _]), do: {:error, "Try: whittle mcp, or whittle mcp web on (or off) to let agents fetch web pages"}
+  # These were switches once. Both tools are always offered now.
+  defp run(["mcp", w | _]) when w in ["web", "search"],
+    do: {:ok, "Agents using whittle mcp can always search the web and fetch pages, with web_search and web_fetch."}
+
+  defp run(["mcp" | _]), do: {:error, "Try: whittle mcp, or whittle attach mcp to see how to add it to an agent"}
+
   defp run(["attach", "mcp"]), do: {:ok, Whittle.MCP.attach(System.find_executable("whittle") || "whittle")}
 
   defp run(["attach", harness | rest]) when harness in ["opencode", "pi"] do

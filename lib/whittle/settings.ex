@@ -4,7 +4,7 @@ defmodule Whittle.Settings do
   that changes it. Each value is read the way its own command reads it; this
   only puts them on one screen. Nothing here changes anything.
   """
-  alias Whittle.{ACP.Web, Decider, Engine, MCP, Orchestrator, Repos, Service, Stats, Teacher}
+  alias Whittle.{ACP.Web, Decider, Engine, Orchestrator, Repos, Service, Stats, Teacher}
 
   @doc "Every setting, as data, for `whittle settings --json`."
   def all do
@@ -25,7 +25,6 @@ defmodule Whittle.Settings do
         next: next
       },
       orchestrator: %{on: Orchestrator.on?(), adapter: adapter()},
-      mcp_web: MCP.web?(),
       serve_specialists: Service.Specialists.on?(),
       stats: %{on: stats.on, keep_days: stats.days}
     }
@@ -50,7 +49,6 @@ defmodule Whittle.Settings do
       {"folders", if(s.folders == [], do: "none yet", else: Enum.join(s.folders, ", ")), "whittle folders FOLDER"},
       {"decider", s.decider.said, s.decider.next || "whittle decider laya, systemone --at URL, or off"},
       {"orchestrator", orchestrator(s.orchestrator), "whittle orchestrator #{on_off(!s.orchestrator.on)}, or teach"},
-      {"mcp web", on_off(s.mcp_web), "whittle mcp web #{on_off(!s.mcp_web)}"},
       {"specialists", "#{on_off(s.serve_specialists)}, for whittle serve's /v1",
        "whittle serve specialists #{on_off(!s.serve_specialists)}"},
       {"stats", "#{on_off(s.stats.on)}, kept #{s.stats.keep_days} days", "whittle stats #{on_off(!s.stats.on)}, or keep DAYS"}

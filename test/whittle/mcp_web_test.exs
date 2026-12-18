@@ -1,5 +1,5 @@
 defmodule Whittle.MCPWebTest do
-  # It changes a setting in WHITTLE_HOME.
+  # It changes WHITTLE_HOME, and the network Whittle sees.
   use ExUnit.Case, async: false
   alias Whittle.{ACP.Web, CLI, MCP}
 
@@ -14,19 +14,23 @@ defmodule Whittle.MCPWebTest do
 
   defp tools, do: Enum.map(send_to("tools/list", %{}).result.tools, & &1.name)
 
-  test "web_fetch is off, and not listed, until the person turns it on" do
-    refute "web_fetch" in tools()
+  @online [
+    {~c"lo0", [flags: [:up, :loopback, :running], addr: {127, 0, 0, 1}]},
+    {~c"en0", [flags: [:up, :running], addr: {192, 168, 1, 20}]}
+  ]
 
-    assert send_to("tools/call", %{name: "web_fetch", arguments: %{url: "https://example.com/"}}).error.message =~
-             "whittle mcp web on"
+  defp on_network(ifs) do
+    Application.put_env(:whittle, :ifaddrs, fn -> {:ok, ifs} end)
+    on_exit(fn -> Application.delete_env(:whittle, :ifaddrs) end)
+  end
 
-    assert CLI.command(["mcp", "web"]) == {:ok, MCP.web_said()}
-    refute MCP.instructions() =~ "web_fetch"
-
-    assert {:ok, said} = CLI.command(["mcp", "web", "on"])
-    assert said =~ "can fetch"
-    assert "web_fetch" in tools()
-    assert MCP.instructions() =~ "web_fetch"
+  test "web_fetch and web_search are always offered, and checked before anything goes out" do
+    on_network(@online)
+    assert "web_fetch" in tools() and "web_search" in tools()
+    assert MCP.instructions("whittle_") =~ "whittle_web_search" and MCP.instructions("whittle_") =~ "whittle_web_fetch"
+    # Once switches, they now only say so.
+    assert {:ok, "Agents using whittle mcp can always" <> _} = CLI.command(["mcp", "web", "on"])
+    assert {:error, _} = CLI.command(["mcp", "maybe"])
 
     # Names aren't looked up in tests, so it can't be found, and nothing goes online.
     r = send_to("tools/call", %{name: "web_fetch", arguments: %{url: "https://example.com/"}}).result
@@ -37,9 +41,50 @@ defmodule Whittle.MCPWebTest do
       assert r.isError, url
     end
 
-    assert {:ok, _} = CLI.command(["mcp", "web", "off"])
-    refute "web_fetch" in tools()
-    assert {:error, _} = CLI.command(["mcp", "web", "maybe"])
+    r = send_to("tools/call", %{name: "web_search", arguments: %{}}).result
+    assert r.isError and hd(r.content).text =~ "query"
+  end
+
+  test "with no network, a fetch or a search fails at once" do
+    # Only loopback, and a link-local address a cable with nothing at the other end gets.
+    on_network([
+      {~c"lo0", [flags: [:up, :loopback, :running], addr: {127, 0, 0, 1}, addr: {0, 0, 0, 0, 0, 0, 0, 1}]},
+      {~c"en0", [flags: [:up, :running], addr: {169, 254, 3, 4}, addr: {0xFE80, 0, 0, 0, 1, 2, 3, 4}]},
+      {~c"en1", [flags: [:up], addr: {192, 168, 1, 20}]}
+    ])
+
+    refute Web.online?()
+
+    for {name, args} <- [{"web_fetch", %{url: "https://example.com/"}}, {"web_search", %{query: "voice models"}}] do
+      r = send_to("tools/call", %{name: name, arguments: args}).result
+      assert r.isError and hd(r.content).text =~ "isn't online", name
+    end
+
+    assert Web.online?(fn -> {:ok, @online} end)
+    assert Web.online?(fn -> {:ok, [{~c"en0", [flags: [:up, :running], addr: {0x2001, 0xDB8, 0, 0, 0, 0, 0, 1}]}]} end)
+    # When it can't tell, it tries.
+    assert Web.online?(fn -> {:error, :enotsup} end)
+  end
+
+  test "a search is run here, DuckDuckGo pinned to the address checked, and its results listed" do
+    Web.resume_searches()
+
+    ddg =
+      ~s{<div class="result"><a class="result__a" href="https://example.com/tts">Small TTS models</a>} <>
+        ~s{<a class="result__snippet">Kokoro runs on a laptop.</a></div>}
+
+    url = "https://html.duckduckgo.com/html/?q=voice+models"
+    run = curl(%{url => {ddg <> "\n[whittle] 200 text/html ", 0}})
+    ips = resolve(%{"html.duckduckgo.com" => [{52, 1, 2, 3}]})
+
+    assert {:ok, said} = Web.search("  voice\n models ", run: run, resolve: ips)
+    assert said =~ "https://example.com/tts"
+    assert_received {:fetched, ^url, args}
+    assert ["--resolve", "html.duckduckgo.com:443:52.1.2.3"] in Enum.chunk_every(args, 2, 1)
+
+    assert {:error, _} = Web.search("   ", run: run, resolve: ips)
+    assert {:error, why} = Web.search("voice models", run: curl(%{url => {"curl: (6)", 6}}), resolve: ips)
+    assert why =~ "exit code 6"
   end
 
   @html ~s{<html><head><title>Elixir &amp; you</title><script>x()</script></head><body><h1>Intro</h1><p>Elixir runs on the BEAM.</p><h2>Install</h2><p>Install Elixir with mise or Homebrew.</p><p>Unrelated footer.</p></body></html>}

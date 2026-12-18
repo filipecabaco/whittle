@@ -18,8 +18,9 @@ defmodule Whittle.MCP do
   through the client, and refused if the client can't ask them.
 
   `web_fetch` gets a public web page as readable text, with Whittle's own
-  checks (see `Whittle.ACP.Web`). It's off, and not listed, until the person
-  runs `whittle mcp web on`.
+  checks, and `web_search` searches DuckDuckGo, or the person's SearXNG (see
+  `Whittle.ACP.Web`). Both are always offered, and fail at once when this Mac
+  isn't online.
   """
   alias Whittle.{ACP, Calc, Capabilities, Coordinator, Decide, Desk, MCP.Agent, MCP.Memory, Models, Orchestrator, Runner, Teacher}
   alias Whittle.ACP.Web
@@ -151,22 +152,20 @@ defmodule Whittle.MCP do
       end
 
     web =
-      if web?(),
-        do:
-          "web_fetch gets a public web page as clean text, with its title and address. Pass question to get back only the part about it.\n\n",
-        else: ""
+      "#{prefix}web_search searches the web and gives each result's title, address and a line from it. " <>
+        "#{prefix}web_fetch gets a public web page as clean text, with its title and address. Pass question to get back only the part about it."
 
     "Small models on this Mac, which cost nothing to ask and send nothing anywhere. They only look: they change nothing and don't go online.\n\n" <>
       listed <>
       "For any arithmetic, #{prefix}calculate works the sum out exactly with a program: use it rather than working it out yourself. " <>
       "For anything else a small model might do, #{prefix}small_model picks one. If none can, do it yourself. For a whole self-contained task (draft a doc, explain some code you paste, answer a question), #{prefix}local_agent hands it to a small model or Whittle's large model on this Mac, so it costs you only the answer." <>
-      String.trim_trailing("\n\n" <> web)
+      "\n\n" <> web
   end
 
   ## Tools
 
   defp tools do
-    fixed() ++ Enum.map(model_tools(), & &1.spec) ++ if(web?(), do: [web_tool()], else: []) ++ Memory.tools()
+    fixed() ++ Enum.map(model_tools(), & &1.spec) ++ [web_tool(), search_tool()] ++ Memory.tools()
   end
 
   defp fixed do
@@ -245,7 +244,7 @@ defmodule Whittle.MCP do
     ]
   end
 
-  @fixed ~w(small_model local_agent calculate pick_model list_models web_fetch)
+  @fixed ~w(small_model local_agent calculate pick_model list_models web_fetch web_search)
 
   @doc """
   The small models with a tool of their own: each that could ever answer here
@@ -405,25 +404,28 @@ defmodule Whittle.MCP do
     }
   end
 
-  ## Web fetching, which the person turns on
-
-  @doc "Whether `web_fetch` is offered, as the person said with `whittle mcp web on`."
-  def web?, do: Models.read_json(settings(), %{})["web"] == true
-
-  @doc "Turns `web_fetch` on or off for agents that use `whittle mcp`."
-  def web(on?) do
-    Models.write_json(settings(), Map.put(Models.read_json(settings(), %{}), "web", on?))
-    {:ok, web_said()}
+  defp search_tool do
+    %{
+      name: "web_search",
+      title: "Search the web",
+      description:
+        "Searches the web and gives up to 10 results, each with its title, address and a line from it. Then use web_fetch on one to read it. " <>
+          "The query goes to #{searched_by()}, and nothing else from this Mac does.",
+      inputSchema: %{
+        type: "object",
+        properties: %{query: %{type: "string", description: "What to search for, such as: on-device text to speech models"}},
+        required: ["query"]
+      },
+      annotations: %{readOnlyHint: true, destructiveHint: false, openWorldHint: true}
+    }
   end
 
-  @doc "Whether it's on, for someone to read."
-  def web_said do
-    if web?(),
-      do: "Agents using whittle mcp can fetch public web pages, with web_fetch. To stop that: whittle mcp web off",
-      else: "Agents using whittle mcp can't fetch web pages. To let them, with web_fetch: whittle mcp web on"
+  defp searched_by do
+    case Web.searxng() do
+      nil -> "DuckDuckGo"
+      s -> "the person's SearXNG at #{URI.parse(s["searxng"]).host}"
+    end
   end
-
-  defp settings, do: Path.join(Models.home(), "mcp.json")
 
   # Puts a question to the client's person, if it can. Whatever else it says meanwhile waits.
   defp elicit(message) do
@@ -521,9 +523,17 @@ defmodule Whittle.MCP do
 
   defp call("web_fetch", args, _) do
     cond do
-      not web?() -> {:error, -32602, "Whittle's web_fetch is off. The person can turn it on with: whittle mcp web on"}
       not is_binary(args["url"]) -> wrong("Say which page, in url.")
+      not Web.online?() -> wrong(Web.offline())
       true -> fetched(args["url"], args["question"])
+    end
+  end
+
+  defp call("web_search", args, _) do
+    cond do
+      not is_binary(args["query"]) -> wrong("Say what to search for, in query.")
+      not Web.online?() -> wrong(Web.offline())
+      true -> searched(args["query"])
     end
   end
 
@@ -630,6 +640,16 @@ defmodule Whittle.MCP do
     end
   end
 
+  defp searched(query) do
+    {us, got} = :timer.tc(fn -> Web.search(query) end)
+    ms = div(us, 1000)
+
+    case got do
+      {:ok, text} -> right("#{text}\n\n(From #{searched_by()}, #{ms} ms)", %{query: query, text: text, ms: ms})
+      {:error, why} -> wrong(why)
+    end
+  end
+
   # Whoever asks is a model that can do it itself, so a guess isn't good enough (see `Whittle.Coordinator`).
   defp pick(request, ctx), do: Coordinator.decide(request, Keyword.merge([entry: :mcp, sort: &Runner.sort/1], ctx))
 
@@ -682,7 +702,7 @@ defmodule Whittle.MCP do
 
     "To add Whittle to Claude Code:\n  claude mcp add --scope user whittle -- #{program} mcp\n\nFor anything else that takes MCP servers:\n  " <>
       JSON.encode!(%{mcpServers: %{whittle: %{command: program, args: ["mcp"], description: description()}}}) <>
-      "\n\n#{tools}\n\n#{web_said()}\n\nModels are kept in #{Models.home()}."
+      "\n\n#{tools}\n\nAgents can also search the web, with web_search, and read pages, with web_fetch.\n\nModels are kept in #{Models.home()}."
   end
 
   @doc "One line on what Whittle's for, for an agent's list of MCP servers."

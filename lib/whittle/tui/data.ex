@@ -199,15 +199,6 @@ defmodule Whittle.TUI.Data do
         teach: true
       },
       %{
-        key: :mcp_web,
-        name: "mcp web",
-        kind: :toggle,
-        on: all.mcp_web,
-        value: on_off(all.mcp_web),
-        about: "Agents using whittle mcp can fetch public web pages, with web_fetch.",
-        command: "whittle mcp web on, or off"
-      },
-      %{
         key: :serve_specialists,
         name: "specialists",
         kind: :toggle,
