@@ -19,6 +19,20 @@ defmodule Whittle.Teacher do
   @doc "The large models, by name."
   def all, do: carried(Engine.stored())["large"] || %{}
 
+  @doc """
+  Stops each large model Whittle started that's loaded, as `{name, port}`,
+  which frees its memory. Each starts again when it's next asked. The small
+  models, and a server you run yourself, are left as they are.
+  """
+  def stop do
+    loaded = for %{port: port} <- Engine.kept(), into: MapSet.new(), do: port
+
+    for {name, %{"port" => port}} <- Enum.sort(all()), port in loaded do
+      Engine.halt(port, "stopped by an agent")
+      {name, port}
+    end
+  end
+
   @doc "The default's name, or nil if there's none."
   def default do
     all = carried(Engine.stored())
