@@ -1351,7 +1351,7 @@ defmodule Whittle.TUITest do
   @glimmer_speed [
     {"load", %{"ms" => 2100, "cold" => false}},
     {"read-2k", %{"read_tps" => 702.3, "tokens" => 2000, "ttft_ms" => 2800}},
-    {"write-400", %{"write_tps" => 51.7, "tokens" => 400, "ttft_ms" => 420, "draft_accepted" => 0.7}},
+    {"write-400", %{"write_tps" => 51.7, "tokens" => 400, "ttft_ms" => 420, "draft_accepted" => 0.71}},
     {"memory", %{"peak_mb" => 41_230}}
   ]
 
@@ -1437,7 +1437,7 @@ defmodule Whittle.TUITest do
       assert text =~ ~r/read-8k\s+-\s+480.5 tok\/s/u
       assert text =~ ~r/write-400\s+● 51.7 tok\/s\s+38.2 tok\/s/u
       assert text =~ ~r/first token\s+0.4 s\s+● 0.3 s/u
-      assert text =~ ~r/drafts kept\s+70%\s+-/u
+      assert text =~ ~r/drafts kept\s+71%\s+-/u
       assert text =~ ~r/memory\s+41230 MB\s+-/u
       # Already loaded, so its load time isn't set against one that loaded.
       assert text =~ ~r/load\s+2.1 s \(loaded\)\s+4.2 s/u

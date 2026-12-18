@@ -37,7 +37,7 @@ defmodule Whittle.Eval.Report do
     sorted = Enum.sort(values)
     n = length(sorted)
     m = if rem(n, 2) == 1, do: Enum.at(sorted, div(n, 2)), else: (Enum.at(sorted, div(n, 2) - 1) + Enum.at(sorted, div(n, 2))) / 2
-    if is_float(m), do: Float.round(m, 1), else: m
+    if is_float(m), do: Float.round(m, 3), else: m
   end
 
   @doc "A run, with each suite and case summed up."
