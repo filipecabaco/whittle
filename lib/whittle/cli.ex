@@ -496,6 +496,8 @@ defmodule Whittle.CLI do
     recipes =
       case Whittle.Large.recipes() do
         {:ok, [_ | _] = all} ->
+          Whittle.Large.keep(all)
+
           "\n\nTo install with one command, whittle large add NAME:\n" <>
             Enum.map_join(all, "\n", &("  " <> Whittle.Large.Recipe.line(&1)))
 
@@ -1371,14 +1373,25 @@ defmodule Whittle.CLI do
       o = Orchestrator.run(request, entry: :run, data: data)
       facts = Enum.map(o.facts, &Orchestrator.Tools.fact/1)
       {by, said} = if o.kind == :answer, do: {"orchestrator", {:ok, o.text}}, else: {"large", large(request, o)}
-      shown = if o.composed, do: "orchestrator: put together from the specialists' answers, with no model", else: by
+
+      shown =
+        cond do
+          o.composed -> "orchestrator: put together from the specialists' answers, with no model"
+          o.large -> "large: #{o.large}, which the orchestrator chose"
+          true -> by
+        end
 
       json = opts[:json] == true
 
       case said do
-        {:ok, answer} when json -> {:ok, JSON.encode!(%{model: by, answer: answer, facts: facts, composed: o.composed})}
-        {:ok, answer} -> tap({:ok, answer}, fn _ -> IO.puts(:stderr, shown) end)
-        error -> error
+        {:ok, answer} when json ->
+          {:ok, JSON.encode!(%{model: by, large: o.large, answer: answer, facts: facts, composed: o.composed})}
+
+        {:ok, answer} ->
+          tap({:ok, answer}, fn _ -> IO.puts(:stderr, shown) end)
+
+        error ->
+          error
       end
     end
   end
@@ -1397,7 +1410,8 @@ defmodule Whittle.CLI do
       true ->
         system = Enum.join([@large_said | List.wrap(note)], "\n\n")
 
-        case Teacher.ask([%{role: "system", content: system}, %{role: "user", content: request}], most: 2000) do
+        # The large model the orchestrator chose, if it chose one; else the default.
+        case Teacher.ask([%{role: "system", content: system}, %{role: "user", content: request}], most: 2000, model: o.large) do
           text when is_binary(text) -> {:ok, String.trim(text)}
           _ -> {:error, "The large model didn't say anything."}
         end
@@ -1511,13 +1525,20 @@ defmodule Whittle.CLI do
         cond do
           o.composed -> "Every part was answered, so Whittle puts the answers together, with no model:\n#{o.text}"
           o.kind == :answer -> "It answers: #{o.text}"
-          true -> "It hands it to the large model: #{o.why}"
+          o.large -> "It hands it to the large model #{o.large}, which the orchestrator chose: #{o.why}"
+          true -> "It hands it to the large model#{if Whittle.Large.Choice.offered() != [], do: " it uses by default"}: #{o.why}"
         end
 
       facts = Enum.map(o.facts, &Orchestrator.Tools.fact/1)
 
       if opts[:json] do
-        steps = for s <- o.steps, do: %{step: Orchestrator.title(s), ms: s.ms}
+        steps =
+          for s <- o.steps,
+              do:
+                Map.merge(
+                  %{step: Orchestrator.title(s), ms: s.ms},
+                  if(s[:large], do: %{large: s.large, chosen_by: "orchestrator"}, else: %{})
+                )
 
         # `model` is only ever one model, from `whittle list`, as apps look it up: here no one
         # model takes it, so it's nil, and `by` and `asked` say who looked and which were asked.
@@ -1530,6 +1551,8 @@ defmodule Whittle.CLI do
            why: d.why,
            outcome: o.kind,
            composed: o.composed,
+           large: o.large,
+           large_chosen_by: if(o.large, do: "orchestrator"),
            steps: steps,
            facts: facts
          })}

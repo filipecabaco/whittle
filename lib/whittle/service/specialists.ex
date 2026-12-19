@@ -64,9 +64,14 @@ defmodule Whittle.Service.Specialists do
   @doc """
   A checked answer to `asked`, an OpenAI chat request, as `{:ok, model, text}`;
   `{:facts, note}`, what the orchestrator found, for the large model's system
-  prompt; or `:pass` for the large model to answer it as it is. `opts` takes
-  `:decide` and `:answer`, in place of those in `Whittle.Coordinator`, and
-  `:orchestrator`, options for `Whittle.Orchestrator.run/2`, for tests.
+  prompt; `{:facts, note, large}` when the orchestrator also chose which large
+  model takes it (`note` may be nil); or `:pass` for the large model to answer
+  it as it is. The orchestrator is only offered the choice with
+  `choose_large: true`, which the client asks for by not naming a model, and
+  on a conversation's first message, so it never switches model partway.
+  `opts` also takes `:decide` and `:answer`, in place of those in
+  `Whittle.Coordinator`, and `:orchestrator`, options for
+  `Whittle.Orchestrator.run/2`, for tests.
   """
   def answer(asked, opts \\ []) do
     if Orchestrator.on?(), do: orchestrated(asked, opts), else: specialist(asked, opts)
@@ -114,12 +119,16 @@ defmodule Whittle.Service.Specialists do
          false <- request == "" or byte_size(request) > @most_looked,
          d = decide.(request, entry: :serve),
          {false, _} <- {Orchestrator.sure?(d), d} do
-      o = Orchestrator.run(request, [entry: :serve] ++ (opts[:orchestrator] || []))
+      choose = opts[:choose_large] == true and not Enum.any?(asked["messages"], &(&1["role"] == "assistant"))
+      o = Orchestrator.run(request, [entry: :serve] ++ if(choose, do: [], else: [large: []]) ++ (opts[:orchestrator] || []))
 
       cond do
         o.kind == :answer and on?() and not follow_up? and not Decide.too_long?(request) and
             (o.composed or Enum.all?(o.facts, & &1.verified)) ->
           {:ok, "orchestrator", o.text}
+
+        o.kind == :hand and is_binary(o.large) ->
+          {:facts, Orchestrator.note(o), o.large}
 
         note = Orchestrator.note(o) ->
           {:facts, note}

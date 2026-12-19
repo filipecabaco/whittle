@@ -668,7 +668,7 @@ defmodule Whittle.MCP do
     if not fits?(request, data) do
       wrong("That's too much for a small model.")
     else
-      {us, o} = :timer.tc(fn -> Orchestrator.run(request, [entry: :mcp, data: data] ++ (ctx[:orchestrator] || [])) end)
+      {us, o} = :timer.tc(fn -> Orchestrator.run(request, [entry: :mcp, data: data, large: []] ++ (ctx[:orchestrator] || [])) end)
       ms = div(us, 1000)
       facts = Enum.map(o.facts, &Orchestrator.Tools.fact/1)
       data = %{model: "orchestrator", ms: ms, facts: facts, steps: Enum.map(o.steps, &Orchestrator.title/1), composed: o.composed}

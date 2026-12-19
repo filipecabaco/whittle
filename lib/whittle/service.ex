@@ -307,7 +307,7 @@ defmodule Whittle.Service do
         Whittle.Stats.client_here(Whittle.Stats.agent(List.first(get_req_header(conn, "user-agent"))))
 
         case Whittle.Stats.request(:v1, last_said(asked), [only_seen: true, outcome: &specialists/1], fn ->
-               Specialists.answer(asked, conn.private[__MODULE__] || [])
+               Specialists.answer(asked, [choose_large: name == nil] ++ (conn.private[__MODULE__] || []))
              end) do
           {:ok, model, text} ->
             specialist(conn, asked, model, text)
@@ -319,6 +319,11 @@ defmodule Whittle.Service do
           {:facts, note} ->
             asked = Specialists.told(asked, note)
             Lease.hold(Teacher.engine(name), "a /v1 request", fn -> passed(conn, asked, name) end)
+
+          # The orchestrator chose the large model, as only it may where the default would be used.
+          {:facts, note, chosen} ->
+            asked = if note, do: Specialists.told(asked, note), else: asked
+            Lease.hold(Teacher.engine(chosen), "a /v1 request", fn -> passed(conn, asked, chosen) end)
         end
     end
   end

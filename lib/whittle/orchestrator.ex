@@ -35,10 +35,18 @@ defmodule Whittle.Orchestrator do
   every part, Whittle composes the answer without asking the medium model at
   all. Those steps are marked `first`.
 
+  With two or more large models, `hand_to_large` also takes which one, by
+  name, each described by what its recipe is for and its eval numbers (see
+  `Whittle.Large.Choice`). Left out, or naming one that isn't offered, it's
+  the default. The one chosen is the outcome's `large`. Whoever runs it only
+  offers the choice where the default would have been used: never over a
+  model someone named, nor partway through a conversation.
+
   The model, its tools and what it's told are in `Whittle.Orchestrator.Tools`,
   and its server in `Whittle.Orchestrator.Server`.
   """
   alias Whittle.{Asks, Capabilities, Coordinator, Identify, MCP, Models, Stats}
+  alias Whittle.Large.Choice
   alias Whittle.Coordinator.{Result, Trail}
   alias Whittle.Orchestrator.{Schema, Server, Tools}
 
@@ -59,6 +67,8 @@ defmodule Whittle.Orchestrator do
     composed the answer from what specialists said, with no model.
     `skipped` is each specialist identified for a part that wasn't asked
     first, as `{model, part, why}` (see `Whittle.Identify.prefetch/3`).
+    `large` is the large model the medium model chose to hand it to, by name,
+    or nil for the default.
     """
     defstruct kind: :hand,
               request: nil,
@@ -70,7 +80,8 @@ defmodule Whittle.Orchestrator do
               steps: [],
               messages: [],
               tools: [],
-              skipped: []
+              skipped: [],
+              large: nil
   end
 
   ## The setting
@@ -122,6 +133,9 @@ defmodule Whittle.Orchestrator do
     * `:data`, what the request is about
     * `:coordinator`, more for `Whittle.Coordinator.answer/2`
     * `:on_step`, given each step as it's done, to show it
+    * `:large`, the large models it may choose between, as
+      `Whittle.Large.Choice.offered/1` gives them: those installed, when
+      there are two or more, unless said. `[]` offers no choice
     * `:chat`, `:answer`, `:memory` and `:specialists`, in place of the medium
       model, `Whittle.Coordinator.answer/2`, the memory and those offered,
       and `:budget`, in ms, for tests
@@ -170,13 +184,15 @@ defmodule Whittle.Orchestrator do
 
   defp running(request, ctx) do
     specialists = Keyword.get_lazy(ctx, :specialists, &Tools.specialists/0)
-    %{"messages" => messages, "tools" => tools} = Tools.render(request, specialists: specialists, data: ctx[:data])
+    large = Keyword.get_lazy(ctx, :large, fn -> Choice.offered() end)
+    %{"messages" => messages, "tools" => tools} = Tools.render(request, specialists: specialists, data: ctx[:data], large: large)
 
     s = %{
       request: request,
       ctx: ctx,
       started: now(),
       tools: tools,
+      large: large,
       schemas: Tools.schemas(tools),
       models: Map.new(specialists, &{&1.tool, &1.model}),
       looks: for(%{tool: t} = sp <- specialists, looks?(sp), into: MapSet.new(), do: t),
@@ -307,9 +323,18 @@ defmodule Whittle.Orchestrator do
   end
 
   defp called(s, [%{name: "hand_to_large"} = c | _]) do
+    {c, unknown} = unchosen(c, s.large)
+
     case args(c, s) do
-      {:ok, args} -> s |> step(%{tool: "hand_to_large", args: args, outcome: :handed, ms: 0}) |> hand(args["task"], nil)
-      {:error, why} -> s |> step(%{tool: "hand_to_large", outcome: :error, said: why, ms: 0}) |> hand(nil, why)
+      {:ok, args} ->
+        large = Choice.chosen(args["model"], s.large)
+
+        s
+        |> step(%{tool: "hand_to_large", args: args, outcome: :handed, ms: 0, large: large, unknown: unknown})
+        |> hand(args["task"], nil, large)
+
+      {:error, why} ->
+        s |> step(%{tool: "hand_to_large", outcome: :error, said: why, ms: 0}) |> hand(nil, why)
     end
   end
 
@@ -318,6 +343,15 @@ defmodule Whittle.Orchestrator do
   defp called(s, [c | rest]) do
     if Map.get(s.failed, c.name, 0) >= 2, do: twice(s, c, rest), else: calling(s, c, rest)
   end
+
+  # A large model it named that isn't offered is left out, so it's the default, and that's said.
+  defp unchosen(%{arguments: %{"model" => name} = args} = c, large) do
+    if Choice.chosen(name, large),
+      do: {c, nil},
+      else: {%{c | arguments: Map.delete(args, "model")}, name |> to_string() |> String.slice(0, 40)}
+  end
+
+  defp unchosen(c, _), do: {c, nil}
 
   defp twice(s, c, rest) do
     why = "#{c.name} failed twice already, so it isn't asked again"
@@ -456,12 +490,12 @@ defmodule Whittle.Orchestrator do
   end
 
   # What every part was answered by is composed, even when the medium model would hand it on.
-  defp hand(s, task, why) do
+  defp hand(s, task, why, large \\ nil) do
     case composed(s) do
       nil ->
         s = if why, do: step(s, %{tool: nil, outcome: :handed, said: why, ms: 0}), else: s
         task = if is_binary(task) and String.trim(task) != "", do: task, else: s.request
-        done(s, %Outcome{kind: :hand, task: task, why: why || "the medium model handed it on"})
+        done(s, %Outcome{kind: :hand, task: task, why: why || "the medium model handed it on", large: large})
 
       s ->
         s
@@ -579,6 +613,13 @@ defmodule Whittle.Orchestrator do
   def title(%{tool: nil, outcome: :answered}), do: "answered from what was checked"
   def title(%{tool: nil, outcome: :composed}), do: "every part was answered, so Whittle put the answers together itself"
   def title(%{tool: nil, said: said}), do: "handed it on: #{said}"
+
+  def title(%{tool: "hand_to_large", outcome: :handed, large: large}) when is_binary(large),
+    do: "handed it to the large model #{large}, which the orchestrator chose"
+
+  def title(%{tool: "hand_to_large", outcome: :handed, unknown: unknown}) when is_binary(unknown),
+    do: "handed it to the large model: it named #{unknown}, which isn't one here, so the default"
+
   def title(%{tool: "hand_to_large", outcome: :handed}), do: "handed it to the large model"
   def title(%{first: true, tool: tool, args: %{"request" => r}} = s), do: ~s(#{tool} "#{short(r)}", asked first: #{outcome(s)})
   def title(%{tool: tool, args: %{"request" => r}} = s), do: ~s(#{tool} "#{short(r)}": #{outcome(s)})

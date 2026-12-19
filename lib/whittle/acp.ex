@@ -382,6 +382,9 @@ defmodule Whittle.ACP do
                 decision: decision,
                 coordinator: coordinator(s),
                 escalate: if(Teacher.all() != %{}, do: {s.large, large_work(s, here, message, nil)}),
+                # The orchestrator may choose the large model only where the default would be
+                # used, and only on a session's first turn, so it doesn't switch model partway.
+                choose_large: not is_map_key(Teacher.all(), here[:model]) and here.history == [],
                 attached: attached
               }
 

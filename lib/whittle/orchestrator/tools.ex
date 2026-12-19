@@ -12,7 +12,10 @@ defmodule Whittle.Orchestrator.Tools do
       described by what it's for and the examples it's asked with, so it's
       asked in its own words
     * `memory_search`, what agents on this Mac remembered
-    * `hand_to_large`, the task for the large model, with the facts found
+    * `hand_to_large`, the task for the large model, with the facts found,
+      and, when there are two or more large models, which one, by name
+      (`Whittle.Large.Choice`). With one, it's as it always was, so an
+      adapter taught then still fits
 
   A call's `arguments` are an object, not a JSON string: `mlx_lm.server` takes
   either, and Qwen's chat template, which training uses, only an object.
@@ -37,19 +40,29 @@ defmodule Whittle.Orchestrator.Tools do
   @doc """
   The messages and tools sent for `request`, as `%{"messages" => [system, user],
   "tools" => tools}`. Options: `:specialists`, as `specialists/0` gives them,
-  and `:data`, what the request is about.
+  `:large`, the large models it may choose between, as
+  `Whittle.Large.Choice.offered/1` gives them (none, unless said), and
+  `:data`, what the request is about.
   """
   def render(request, opts \\ []) do
     specialists = Keyword.get_lazy(opts, :specialists, &specialists/0)
-    %{"messages" => [%{"role" => "system", "content" => @system}, user(request, opts[:data])], "tools" => tools(specialists)}
+
+    %{
+      "messages" => [%{"role" => "system", "content" => @system}, user(request, opts[:data])],
+      "tools" => tools(specialists, opts[:large] || [])
+    }
   end
 
   @doc "The person's message: the request, and what it's about, if anything."
   def user(request, nil), do: %{"role" => "user", "content" => request}
   def user(request, data), do: %{"role" => "user", "content" => "#{request}\n\nAttached:\n#{String.slice(data, 0, 2000)}"}
 
-  @doc "The tools, OpenAI-style: the specialists', then `memory_search` and `hand_to_large`."
-  def tools(specialists), do: Enum.map(specialists, &specialist/1) ++ [memory(), hand()]
+  @doc """
+  The tools, OpenAI-style: the specialists', then `memory_search` and
+  `hand_to_large`, which has a `model` to choose by only when `large` has two
+  or more.
+  """
+  def tools(specialists, large \\ []), do: Enum.map(specialists, &specialist/1) ++ [memory(), hand(large)]
 
   @doc "The schema each tool's arguments are checked against, by name."
   def schemas(tools), do: Map.new(tools, &{&1["function"]["name"], &1["function"]["parameters"]})
@@ -88,20 +101,35 @@ defmodule Whittle.Orchestrator.Tools do
     )
   end
 
-  defp hand do
-    function(
-      "hand_to_large",
-      "Hands the task to the large model, with the facts you found, each with who said it and whether it was checked.",
-      %{
-        "task" => %{"type" => "string", "maxLength" => 2000, "description" => "What the large model is to do."},
-        "facts" => %{
-          "type" => "array",
-          "items" => %{"type" => "string"},
-          "description" => ~s[Such as "Helsinki: Europe/Helsinki, now 13:30 (timezone, checked)".]
+  @handed "Hands the task to the large model, with the facts you found, each with who said it and whether it was checked."
+
+  defp hand(large) do
+    properties = %{
+      "task" => %{"type" => "string", "maxLength" => 2000, "description" => "What the large model is to do."},
+      "facts" => %{
+        "type" => "array",
+        "items" => %{"type" => "string"},
+        "description" => ~s[Such as "Helsinki: Europe/Helsinki, now 13:30 (timezone, checked)".]
+      }
+    }
+
+    case large do
+      [_, _ | _] ->
+        default = Enum.find_value(large, &(&1[:default] && &1.name))
+
+        model = %{
+          "type" => "string",
+          "enum" => Enum.map(large, & &1.name),
+          "description" =>
+            "Which large model: the one best at tool calls for a long coding or agent task, a faster one for a quick rewrite or short answer. Leave it out for the default#{if default, do: ", #{default}"}."
         }
-      },
-      ["task"]
-    )
+
+        described = Enum.map_join(large, "\n", &("- " <> &1.said))
+        function("hand_to_large", "#{@handed} The large models:\n#{described}", Map.put(properties, "model", model), ["task"])
+
+      _ ->
+        function("hand_to_large", @handed, properties, ["task"])
+    end
   end
 
   defp function(name, description, properties, required) do
