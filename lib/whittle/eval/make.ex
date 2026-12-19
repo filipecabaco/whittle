@@ -207,12 +207,13 @@ defmodule Whittle.Eval.Make do
          {:ok, writer} <- large(opts[:writer]),
          {:ok, reference} <- large(opts[:reference] || writer),
          prompt = prompt(subject, n),
-         {:ok, written, tries} <- written(writer, prompt, subject, n, say) do
+         {:ok, written, tries, leaked} <- written(writer, prompt, subject, n, say) do
       name = name(subject)
       say.("Asking #{reference} each of its #{length(written["cases"])} cases, to drop any it can't do…")
 
       with {:ok, tried} <- tried(reference, written, subject),
-           {:ok, kept, dropped} <- solvable(written, tried) do
+           {:ok, kept, dropped} <- solvable(written, tried),
+           dropped = leaked ++ dropped do
         {small, smalls, note} = small(reference, kept, subject, say)
 
         {:ok,
@@ -268,15 +269,24 @@ defmodule Whittle.Eval.Make do
 
         cond do
           problems == [] ->
-            {:ok, Map.put(suite, "name", name(subject)), tries}
+            {:ok, Map.put(suite, "name", name(subject)), tries, []}
 
           try >= @tries ->
-            {:error,
-             "#{writer} couldn't write a suite that passes the checks, in #{@tries} tries. The last one:\n" <>
-               Enum.map_join(problems, "\n", &"- #{&1}")}
+            # A case whose answer is in its question is dropped, as one the
+            # reference can't do is, if what's left is enough and has nothing else wrong.
+            case without_leaks(suite, n) do
+              {:ok, kept, leaked} ->
+                say.("Dropping #{plural(length(leaked), "case")} whose answer is in the question.")
+                {:ok, Map.put(kept, "name", name(subject)), tries, leaked}
+
+              :error ->
+                {:error,
+                 "#{writer} couldn't write a suite that passes the checks, in #{@tries} tries. The last one:\n" <>
+                   Enum.map_join(problems, "\n", &"- #{&1}")}
+            end
 
           true ->
-            say.("Not yet: #{length(problems)} things to put right.")
+            say.("Not yet: #{plural(length(problems), "thing")} to put right.")
 
             again = [
               start,
@@ -291,6 +301,24 @@ defmodule Whittle.Eval.Make do
         end
     end
   end
+
+  defp without_leaks(nil, _), do: :error
+
+  defp without_leaks(suite, n) do
+    enums = enums(if is_map(suite["tools"]), do: suite["tools"], else: %{})
+    cases = if is_list(suite["cases"]), do: suite["cases"], else: []
+    {leaky, clean} = Enum.split_with(cases, &(is_map(&1) and leaks(&1, enums) != []))
+    kept = Map.put(suite, "cases", clean)
+
+    if leaky != [] and problems(kept, n) == [],
+      do:
+        {:ok, kept,
+         for(k <- leaky, do: %{id: k["id"], why: "its answer is in its question: #{Enum.join(leaks(k, enums), ", ")}"})},
+      else: :error
+  end
+
+  defp plural(1, word), do: "1 #{word}"
+  defp plural(n, word), do: "#{n} #{word}s"
 
   defp ask(writer, messages) do
     case Teacher.ask(messages, model: writer, most: 8000, wait: 600_000) do
@@ -494,7 +522,9 @@ defmodule Whittle.Eval.Make do
         do:
           for(
             v <- leaks(kase, enums(declared)),
-            do: "#{at}: the user's own words have #{v}, so a reply that just repeats them passes."
+            do:
+              "#{at}: the user's own words have #{v}, so a reply that just repeats them passes. " <>
+                "Check for what only a right answer has, such as a function, keyword or value it must contain, and the question doesn't."
           ),
         else: []
 

@@ -163,6 +163,26 @@ defmodule Whittle.EvalMakeTest do
     assert why =~ "It isn't a JSON object"
   end
 
+  test "a case that still gives its answer away after three tries is dropped, not the suite", %{answer: answer} do
+    leaky = kase("cap", "Is the capital Lisbon or Porto?", %{"answer" => [%{"contains" => "Lisbon"}]})
+    answering(answer, [suite(suite()["cases"] ++ [leaky])])
+    me = self()
+
+    assert {:ok, made} = Make.make(about(), cases: 4, say: &send(me, {:said, &1}))
+    assert length(made.tries) == 3
+    assert_received {:said, "Not yet: 1 thing to put right."}
+    assert_received {:said, "Dropping 1 case whose answer is in the question."}
+    assert Enum.map(made.suite["cases"], & &1["id"]) == ~w(rain-oslo no-weather capital leap)
+    assert [%{id: "cap", why: "its answer is in its question" <> _}] = made.dropped
+  end
+
+  test "a suite with only leaky cases left is still refused", %{answer: answer} do
+    leaky = kase("cap", "Is the capital Lisbon or Porto?", %{"answer" => [%{"contains" => "Lisbon"}]})
+    answering(answer, [suite([leaky])])
+    assert {:error, why} = Make.make(about(), cases: 1)
+    assert why =~ "couldn't write a suite that passes the checks"
+  end
+
   describe "the checks" do
     test "Whittle's own suites pass them" do
       for name <- ~w(tools json) do
@@ -284,8 +304,9 @@ defmodule Whittle.EvalMakeTest do
 
       s = suite([kase("cap", "Is the capital Lisbon or Porto?", %{"answer" => [%{"contains" => "Lisbon"}]})])
 
-      assert [~s(Case cap: the user's own words have {"contains":"Lisbon"}, so a reply that just repeats them passes.)] =
-               Make.problems(s, 1)
+      assert [why] = Make.problems(s, 1)
+      assert why =~ ~s(Case cap: the user's own words have {"contains":"Lisbon"}, so a reply that just repeats them passes.)
+      assert why =~ "Check for what only a right answer has"
     end
   end
 

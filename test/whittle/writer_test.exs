@@ -16,6 +16,12 @@ defmodule Whittle.WriterTest do
     assert length(Writer.suited(List.duplicate(hd(@notes), 2) ++ @notes ++ @notes, "timer list modal")) <= 4
   end
 
+  test "a skill with one note gives it when it suits, and not when it doesn't" do
+    one = [hd(@notes)]
+    assert Writer.suited(one, "a timer that ticks in useEffect") == one
+    assert Writer.suited(one, "qqqq zzzz") == []
+  end
+
   test "what the model's asked" do
     asked = Writer.fields(@model, "show a list", @notes)
     assert asked.instructions =~ "stable key"
