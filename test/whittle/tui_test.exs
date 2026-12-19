@@ -1481,7 +1481,7 @@ defmodule Whittle.TUITest do
       frame = Draw.frame(s, {160, 40})
       assert frame.dialog.title == "qwen: each case"
       text = said(frame)
-      assert text =~ "llama.cpp, qwen.gguf · each case 2 times"
+      assert text =~ "llama.cpp, qwen.gguf · each case 2 times", inspect(Enum.take(frame.dialog.lines, 4))
       assert text =~ "tools  1 of 4 passed (25%)"
       assert text =~ ~r/one-call\s+✓ ✗  1\/2/u
       assert text =~ ~s(2: called get_weather with {"city":"Lisbon"}, not {"city":"Porto"})
