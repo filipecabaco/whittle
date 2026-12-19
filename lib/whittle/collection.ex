@@ -9,6 +9,7 @@ defmodule Whittle.Collection do
         adapters/      the pins of adapters shared with them, as `whittle models adapter` writes
                        them: NAME.json for a model's reader, orchestrator.json for the orchestrator
         large/         recipes for large models, NAME.json each (see `Whittle.Large.Recipe`)
+        evals/         eval suites, NAME.json each (see `Whittle.Eval.Added`)
 
   It's how that repository's CI checks what's proposed and builds the index
   Whittle reads, with the same checks as `whittle add`, so there's one place
@@ -38,6 +39,7 @@ defmodule Whittle.Collection do
       starter = Enum.reject(Whittle.Setup.starter(), &(&1 in names))
       adapters = adapters(dir, names)
       large = large(dir)
+      evals = evals(dir)
 
       problems =
         for({name, {:error, why}} <- rows, do: "#{name}: #{why}") ++
@@ -47,7 +49,7 @@ defmodule Whittle.Collection do
             else: [
               "whittle setup offers #{Enum.join(starter, ", ")}, which isn't here. Keep it, or change Whittle's starter set first."
             ]
-          ) ++ adapters.problems ++ large.problems
+          ) ++ adapters.problems ++ large.problems ++ evals.problems
 
       lines =
         for {name, result} <- rows do
@@ -64,6 +66,7 @@ defmodule Whittle.Collection do
           lines ++
             if(adapters.lines == [], do: [], else: ["", "Adapters" | adapters.lines]) ++
             if(large.lines == [], do: [], else: ["", "Large models" | large.lines]) ++
+            if(evals.lines == [], do: [], else: ["", "Eval suites" | evals.lines]) ++
             ["", "#{length(names)} models here, #{count} listed from elsewhere."],
           "\n"
         )
@@ -115,6 +118,53 @@ defmodule Whittle.Collection do
           end
         end,
       problems: for({name, {:error, why}} <- results, do: "large/#{name}: #{why}")
+    }
+  end
+
+  @doc """
+  The eval suites in `dir`'s `evals/`, each checked with the checks that need
+  no model, as `whittle eval add` checks one (`Whittle.Eval.Added.checks/3`),
+  and named as its file is: `%{suites: [{name, text}], lines, problems}`.
+  """
+  def evals(dir) do
+    root = Path.join(dir, "evals")
+
+    files =
+      case File.ls(root) do
+        {:ok, all} -> Enum.sort(all -- [".DS_Store", "README.md"])
+        _ -> []
+      end
+
+    results =
+      for f <- files do
+        name = Path.rootname(f)
+
+        result =
+          with true <- Path.extname(f) == ".json" || {:error, "isn't a suite, as NAME.json"},
+               {:ok, text} <- File.read(Path.join(root, f)) |> readable(),
+               %{problems: []} = c <- Whittle.Eval.Added.checks(text, name, true) do
+            {:ok, text, c}
+          else
+            %{problems: problems} ->
+              {:error, Enum.map_join(problems, " ", &if(&1.case, do: "#{&1.case}: #{&1.why}", else: &1.why))}
+
+            error ->
+              error
+          end
+
+        {name, result}
+      end
+
+    %{
+      suites: for({name, {:ok, text, _}} <- results, do: {name, text}),
+      lines:
+        for {name, result} <- results do
+          case result do
+            {:ok, _, c} -> "ok    #{String.pad_trailing(name, 16)}#{length(c.suite["cases"])} cases: #{c.suite["about"]}"
+            {:error, why} -> "FAIL  #{String.pad_trailing(name, 16)}#{why}"
+          end
+        end,
+      problems: for({name, {:error, why}} <- results, do: "evals/#{name}: #{why}")
     }
   end
 
@@ -258,7 +308,8 @@ defmodule Whittle.Collection do
 
   Each adapter in `adapters/` that fits its model as it is goes in its
   listing, as `"adapter"`, and the orchestrator's, if it fits the starter set,
-  at the top, as `"orchestrator"`, and each recipe in `large/`, as `"large"`. Gives `{:ok, index_text, said}` or `{:error, why}`.
+  at the top, as `"orchestrator"`, each recipe in `large/`, as `"large"`, and
+  each suite in `evals/`, as `"evals"`, pinned to the last commit that changed it. Gives `{:ok, index_text, said}` or `{:error, why}`.
   """
   def pin(dir, opts \\ []) do
     with {:ok, lists, said} <- pin_all(dir, opts), do: {:ok, lists["mac"], said}
@@ -284,6 +335,8 @@ defmodule Whittle.Collection do
          {:ok, ""} <-
            git(dir, ["status", "--porcelain", "--untracked-files=all", "--", "adapters"]) |> committed("adapters/"),
          {:ok, ""} <- git(dir, ["status", "--porcelain", "--untracked-files=all", "--", "large"]) |> committed("large/"),
+         {:ok, ""} <- git(dir, ["status", "--porcelain", "--untracked-files=all", "--", "evals"]) |> committed("evals/"),
+         {:ok, evals} <- pinned_evals(dir, evals(dir).suites, repo, owner),
          adapters = adapters(dir, names),
          large = large(dir).recipes,
          :ok <- if(opts[:online], do: online(others, opts[:get] || (&Index.download/1)), else: :ok),
@@ -304,6 +357,7 @@ defmodule Whittle.Collection do
              &if(device == "mac" and adapters.orchestrator, do: Map.put(&1, "orchestrator", adapters.orchestrator), else: &1)
            )
            |> then(&if(device == "mac" and large != [], do: Map.put(&1, "large", large), else: &1))
+           |> then(&if(device == "mac" and evals != [], do: Map.put(&1, "evals", evals), else: &1))
            |> Index.format()}
         end)
 
@@ -320,7 +374,8 @@ defmodule Whittle.Collection do
            if(large == [],
              do: "",
              else: " #{length(large)} large #{if length(large) == 1, do: "model", else: "models"} to install from a recipe."
-           )}
+           ) <>
+           if(evals == [], do: "", else: " #{length(evals)} eval #{if length(evals) == 1, do: "suite", else: "suites"}.")}
       end
     end
   end
@@ -500,6 +555,23 @@ defmodule Whittle.Collection do
         {:ok, ""} -> {:halt, {:error, "#{folder} has never been committed."}}
         {:ok, _} -> {:halt, {:error, "#{folder} has changes that aren't committed. What's pinned must be what anyone downloads."}}
         {:error, why} -> {:halt, {:error, "#{name}: #{why}"}}
+      end
+    end)
+  end
+
+  # Each suite, pinned to the last commit that changed it, as Git has it there, and checked again.
+  defp pinned_evals(dir, suites, repo, owner) do
+    Enum.reduce_while(suites, {:ok, []}, fn {name, _}, {:ok, acc} ->
+      path = "evals/#{name}.json"
+
+      with {:ok, commit} when commit != "" <- git(dir, ["log", "-1", "--format=%H", "--", path]),
+           {:ok, text} <- git(dir, ["show", "#{commit}:#{path}"], raw: true),
+           %{problems: []} <- Whittle.Eval.Added.checks(text, name, true) do
+        {:cont, {:ok, acc ++ [Index.eval_entry(text, name, repo, commit, owner)]}}
+      else
+        {:ok, ""} -> {:halt, {:error, "#{path} has never been committed."}}
+        %{problems: _} -> {:halt, {:error, "#{path} isn't what was checked."}}
+        {:error, why} -> {:halt, {:error, "#{path}: #{why}"}}
       end
     end)
   end

@@ -21,8 +21,26 @@ defmodule Whittle.MCP do
   checks, and `web_search` searches DuckDuckGo, or the person's SearXNG (see
   `Whittle.ACP.Web`). Both are always offered, and fail at once when this Mac
   isn't online.
+
+  `eval_brief` and `eval_check` are for an agent writing an eval suite (see
+  `Whittle.MCP.Evals`). Neither adds one: that's the person's.
   """
-  alias Whittle.{ACP, Calc, Capabilities, Coordinator, Decide, Desk, MCP.Agent, MCP.Memory, Models, Orchestrator, Runner, Teacher}
+  alias Whittle.{
+    ACP,
+    Calc,
+    Capabilities,
+    Coordinator,
+    Decide,
+    Desk,
+    MCP.Agent,
+    MCP.Evals,
+    MCP.Memory,
+    Models,
+    Orchestrator,
+    Runner,
+    Teacher
+  }
+
   alias Whittle.ACP.Web
   alias Whittle.Refs
 
@@ -167,7 +185,7 @@ defmodule Whittle.MCP do
   ## Tools
 
   defp tools do
-    fixed() ++ Enum.map(model_tools(), & &1.spec) ++ [web_tool(), search_tool(), expand_tool()] ++ Memory.tools()
+    fixed() ++ Enum.map(model_tools(), & &1.spec) ++ [web_tool(), search_tool(), expand_tool()] ++ Memory.tools() ++ Evals.tools()
   end
 
   defp fixed do
@@ -255,7 +273,7 @@ defmodule Whittle.MCP do
     ]
   end
 
-  @fixed ~w(small_model local_agent calculate pick_model list_models web_fetch web_search expand stop_large_models)
+  @fixed ~w(small_model local_agent calculate pick_model list_models web_fetch web_search expand stop_large_models eval_brief eval_check)
 
   @doc """
   The small models with a tool of their own: each that could ever answer here
@@ -429,8 +447,9 @@ defmodule Whittle.MCP do
 
   @doc false
   # A result too big for the agent's context is kept, and given as a ref (see `Whittle.Refs`).
+  # The brief is what the agent asked to read, so it's given whole.
   def referred(%{isError: false, content: [%{type: "text", text: text}]} = result, tool)
-      when tool != "expand" and byte_size(text) > 4_000 do
+      when tool not in ["expand", "eval_brief"] and byte_size(text) > 4_000 do
     if String.length(text) > Refs.threshold() and not String.starts_with?(text, "[ref r") do
       case Refs.keep(text, source: tool) do
         {:ok, ref} ->
@@ -610,6 +629,7 @@ defmodule Whittle.MCP do
   defp call("expand", _, _), do: wrong("Say which ref, in ref.")
 
   defp call("memory_" <> _ = name, args, _), do: Memory.call(name, args, Process.get({__MODULE__, :client}))
+  defp call(name, args, _) when name in ~w(eval_brief eval_check), do: Evals.call(name, args)
   defp call(name, _, _) when name in ~w(small_model pick_model), do: wrong("Say what's wanted, in request.")
 
   defp call(name, args, io) do

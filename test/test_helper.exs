@@ -47,7 +47,7 @@ defmodule Whittle.TestEnv do
 
   @doc """
   The index of shared models, as if test/fixtures/models were listed, with
-  the recipes in test/fixtures/large, and
+  the recipes in test/fixtures/large, the eval suites in test/fixtures/evals, and
   a `get` for `Whittle.Index` that reads them from here. Nothing goes online.
   """
   def index do
@@ -65,13 +65,24 @@ defmodule Whittle.TestEnv do
     large =
       for file <- Enum.sort(Path.wildcard(Path.expand("fixtures/large/*.json", __DIR__))), do: JSON.decode!(File.read!(file))
 
-    list = Whittle.Index.format(%{"models" => Enum.sort_by(entries, & &1["name"]), "large" => large})
+    # And the eval suites in test/fixtures/evals, as whittle-models' evals/ is listed.
+    evals_dir = Path.expand("fixtures/evals", __DIR__)
+
+    evals =
+      for file <- Enum.sort(Path.wildcard(Path.join(evals_dir, "*.json"))) do
+        name = Path.basename(file, ".json")
+        Whittle.Index.eval_entry(File.read!(file), name, Whittle.Index.upstream(), commit, "filipecabaco")
+      end
+
+    list = Whittle.Index.format(%{"models" => Enum.sort_by(entries, & &1["name"]), "large" => large, "evals" => evals})
     prefix = "https://raw.githubusercontent.com/#{Whittle.Index.upstream()}/#{commit}/models/"
+    evals_prefix = "https://raw.githubusercontent.com/#{Whittle.Index.upstream()}/#{commit}/evals/"
 
     fn url ->
       cond do
         url == Whittle.Index.url() -> {:ok, list}
         String.starts_with?(url, prefix) -> File.read(Path.join(@models, String.replace_prefix(url, prefix, "")))
+        String.starts_with?(url, evals_prefix) -> File.read(Path.join(evals_dir, String.replace_prefix(url, evals_prefix, "")))
         true -> {:error, "Tests don't go online: #{url}"}
       end
     end

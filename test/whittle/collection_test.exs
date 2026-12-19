@@ -117,6 +117,64 @@ defmodule Whittle.CollectionTest do
     assert File.read!(out) == text
   end
 
+  test "eval suites in evals/ are checked as whittle eval add checks one, and pinned in the Mac's list", %{dir: dir} do
+    weather = File.read!(Path.expand("../fixtures/evals/weather.json", __DIR__))
+    File.mkdir_p!(Path.join(dir, "evals"))
+    File.write!(Path.join(dir, "evals/weather.json"), weather)
+    first = commit(dir, "A suite")
+
+    assert {:ok, report} = Collection.check(dir)
+    assert report =~ ~r/Eval suites\nok +weather +4 cases: Reading the weather, and dates./
+
+    assert {:ok, lists, said} = Collection.pin_all(dir, repo: "someone/whittle-models")
+    assert said =~ " 1 eval suite."
+    assert [e] = JSON.decode!(lists["mac"])["evals"]
+
+    assert e == %{
+             "name" => "weather",
+             "about" => "Reading the weather, and dates.",
+             "cases" => 4,
+             "repo" => "someone/whittle-models",
+             "path" => "evals/weather.json",
+             "commit" => first,
+             "sha256" => Index.sha256(weather),
+             "author" => "someone"
+           }
+
+    assert Index.eval_entries(lists["mac"]) == [e]
+    refute Map.has_key?(JSON.decode!(lists["iphone"]), "evals")
+    # Models are read from it as they always were.
+    assert {:ok, _} = Index.parse(lists["mac"])
+
+    # Not committed, it isn't pinned.
+    File.write!(Path.join(dir, "evals/weather.json"), String.replace(weather, "Oslo?", "Oslo now?"))
+    assert {:error, "evals/ has changes that aren't committed" <> _} = Collection.pin(dir)
+
+    # One that fails a check, or is called as Whittle's own, fails it all.
+    leaky =
+      weather
+      |> JSON.decode!()
+      |> Map.update!("cases", fn cases ->
+        cases ++
+          [
+            %{
+              "id" => "cap",
+              "about" => "x",
+              "messages" => [%{"role" => "user", "content" => "Is the capital Lisbon or Porto?"}],
+              "expect" => %{"answer" => [%{"contains" => "Lisbon"}]}
+            }
+          ]
+      end)
+
+    File.write!(Path.join(dir, "evals/weather.json"), JSON.encode!(leaky))
+    File.write!(Path.join(dir, "evals/tools.json"), weather)
+    File.write!(Path.join(dir, "evals/notes.txt"), "hi")
+    assert {:error, report} = Collection.check(dir)
+    assert report =~ "evals/weather: cap: Case cap: the user's own words have"
+    assert report =~ "evals/tools: tools is one of Whittle's own suites"
+    assert report =~ "evals/notes: isn't a suite, as NAME.json"
+  end
+
   test "nothing is pinned that isn't committed, nor from a clone without its history", %{dir: dir} do
     edit(dir, "models/curl/model.json", &String.replace(&1, "web addresses", "Web addresses"))
     assert {:error, "models/curl has changes that aren't committed" <> _} = Collection.pin(dir)

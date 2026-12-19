@@ -176,8 +176,8 @@ defmodule Whittle.Eval.Make do
     """
   end
 
-  # One case that calls a tool, one that asks, and one of JSON, from Whittle's own suites, as they are.
-  defp examples do
+  @doc "One case that calls a tool, one that asks, and one of JSON, from Whittle's own suites, as they are: two suites."
+  def examples do
     {:ok, tools} = Suite.load("tools")
     {:ok, json} = Suite.load("json")
     picked = fn suite, ids -> Enum.filter(suite["cases"], &(&1["id"] in ids)) end
@@ -232,6 +232,34 @@ defmodule Whittle.Eval.Make do
            note: note,
            suite: kept(kept, subject, writer, reference, tried, smalls)
          }}
+      end
+    end
+  end
+
+  @doc """
+  The checks that need a large model, for a suite someone else wrote, as
+  `make/2` runs them: the reference (`reference`, or the default large model)
+  is asked each case once, and a case it fails would be dropped; then the
+  smallest other large model is asked the rest, and a case it passes too
+  tells little. `{:ok, %{reference, tried, dropped, small, smalls, note}}`,
+  or `{:error, why}`. Options: `reference`, `say`.
+  """
+  def tried_by_models(suite, opts \\ []) do
+    say = opts[:say] || fn _ -> :ok end
+    subject = %{kind: "draft"}
+
+    with {:ok, reference} <- large(opts[:reference]) do
+      say.("Asking #{reference} each of its #{length(suite["cases"])} cases…")
+
+      with {:ok, tried} <- tried(reference, suite, subject) do
+        failed = for t <- tried, not t.result.pass, do: %{id: t.id, why: t.result.detail || "failed"}
+        ids = MapSet.new(failed, & &1.id)
+        left = %{suite | "cases" => Enum.reject(suite["cases"], &(&1["id"] in ids))}
+
+        {small, smalls, note} =
+          if left["cases"] == [], do: {nil, nil, nil}, else: small(reference, left, subject, say)
+
+        {:ok, %{reference: reference, tried: tried, dropped: failed, small: small, smalls: smalls, note: note}}
       end
     end
   end
@@ -431,7 +459,14 @@ defmodule Whittle.Eval.Make do
   What's wrong with a suite a writer wrote, which was asked for `n` cases, as
   sentences to say to it: none if it's fine.
   """
-  def problems(%{} = suite, n) do
+  def problems(suite, n), do: Enum.map(found(suite, n), & &1.why)
+
+  @doc """
+  As `problems/2`, each with the case it's about (its id, or its place if it
+  has none; nil for the whole suite) and which check found it: `format`,
+  `tools` (tools and calls agree) or `leaks`.
+  """
+  def found(%{} = suite, n) do
     cases = if is_list(suite["cases"]), do: suite["cases"], else: []
 
     whole =
@@ -443,7 +478,9 @@ defmodule Whittle.Eval.Make do
           do: "It has #{length(cases)} cases. Write at least #{div(n + 1, 2)}, and #{n} if you can."
         ),
         if(Map.has_key?(suite, "documents"), do: ~s("documents" is only for Whittle's own refs suite. Leave it out.))
-      ] ++ tools_problems(suite["tools"])
+      ]
+      |> Enum.reject(&is_nil/1)
+      |> tagged(nil, "format")
 
     ids = for %{"id" => id} <- cases, do: id
     twice = ids |> Enum.frequencies() |> Enum.filter(&(elem(&1, 1) > 1)) |> Enum.map(&elem(&1, 0))
@@ -454,10 +491,12 @@ defmodule Whittle.Eval.Make do
       |> Enum.with_index(1)
       |> Enum.flat_map(fn {kase, i} -> case_problems(suite, kase, i) end)
 
-    Enum.reject(whole, &is_nil/1) ++ twice ++ each
+    whole ++ tagged(tools_problems(suite["tools"]), nil, "tools") ++ tagged(twice, nil, "format") ++ each
   end
 
-  def problems(_, _), do: ["It isn't a JSON object, and nothing else."]
+  def found(_, _), do: [%{case: nil, check: "format", why: "It isn't a JSON object, and nothing else."}]
+
+  defp tagged(whys, kase, check), do: for(why <- whys, do: %{case: kase, check: check, why: why})
 
   defp tools_problems(nil), do: []
   defp tools_problems(tools) when not is_map(tools), do: [~s("tools" must be an object, each tool by its name.)]
@@ -514,7 +553,7 @@ defmodule Whittle.Eval.Make do
     expect =
       case kase["expect"] do
         %{} = e when map_size(e) > 0 -> expect_problems(at, e, Map.take(declared, List.wrap(offered)))
-        _ -> [~s(#{at} needs "expect", with at least one rule.)]
+        _ -> [{"format", ~s(#{at} needs "expect", with at least one rule.)}]
       end
 
     leaks =
@@ -528,10 +567,15 @@ defmodule Whittle.Eval.Make do
           ),
         else: []
 
-    shape ++ tools ++ expect ++ leaks ++ prepared(suite, kase, at, shape ++ tools)
+    which = if is_binary(id), do: id, else: "#{i}"
+
+    tagged(shape, which, "format") ++
+      tagged(tools, which, "tools") ++
+      Enum.map(expect, fn {check, why} -> %{case: which, check: check, why: why} end) ++
+      tagged(leaks, which, "leaks") ++ tagged(prepared(suite, kase, at, shape ++ tools), which, "format")
   end
 
-  defp case_problems(_, _, i), do: ["Case #{i} must be an object."]
+  defp case_problems(_, _, i), do: tagged(["Case #{i} must be an object."], "#{i}", "format")
 
   # Whether Whittle can ask it at all.
   defp prepared(suite, kase, at, []) do
@@ -564,15 +608,24 @@ defmodule Whittle.Eval.Make do
   defp expect_problems(at, expect, tools) do
     known = for {name, _} <- Check.rules(), name not in @refs_only, do: name
 
+    # A call's problems are where tools and calls don't agree; the rest are its format.
     Enum.flat_map(expect, fn {rule, want} ->
       cond do
-        rule in @refs_only -> ["#{at} expects #{rule}, which is only for Whittle's own refs suite."]
-        rule not in known -> ["#{at} expects #{inspect(rule)}, which isn't a rule. The rules are: #{Enum.join(known, ", ")}."]
-        true -> rule_problems(at, rule, want, tools)
+        rule in @refs_only ->
+          [{"format", "#{at} expects #{rule}, which is only for Whittle's own refs suite."}]
+
+        rule not in known ->
+          [{"format", "#{at} expects #{inspect(rule)}, which isn't a rule. The rules are: #{Enum.join(known, ", ")}."}]
+
+        rule in ~w(call calls) ->
+          for why <- rule_problems(at, rule, want, tools), do: {"tools", why}
+
+        true ->
+          for why <- rule_problems(at, rule, want, tools), do: {"format", why}
       end
     end) ++
       if(is_map_key(expect, "no_call") and (is_map_key(expect, "call") or is_map_key(expect, "calls")),
-        do: ["#{at} expects a call and no call."],
+        do: [{"format", "#{at} expects a call and no call."}],
         else: []
       )
   end
@@ -785,9 +838,26 @@ defmodule Whittle.Eval.Make do
   def save(made, file \\ nil, kept_by_person) do
     file = file || Path.join(Suite.user_dir(), "#{made.name}.json")
     Models.write(file, encoded(made.suite))
-    File.mkdir_p!(Suite.user_dir())
-    File.write!(made_file(), JSON.encode!(record(made, file, kept_by_person)) <> "\n", [:append])
+    log(record(made, file, kept_by_person))
     file
+  end
+
+  @doc """
+  Adds a record to `made.jsonl`, a line, with keys and tokens hidden
+  (`Whittle.Cleaner.secrets/1`): one `record/3` made, or one for a suite
+  someone added or checked (`Whittle.Eval.Added`), in the same format.
+  """
+  def log(record) do
+    File.mkdir_p!(Suite.user_dir())
+    File.write!(made_file(), JSON.encode!(hidden(record)) <> "\n", [:append])
+  end
+
+  @doc "A model's results on each case, as `made.jsonl` keeps them."
+  def results(tried) do
+    for t <- tried || [] do
+      r = %{"id" => t.id, "pass" => t.result.pass, "detail" => t.result.detail}
+      if t[:without], do: Map.merge(r, %{"without_skill" => t.without.pass, "section" => t.section}), else: r
+    end
   end
 
   @doc """
@@ -797,12 +867,7 @@ defmodule Whittle.Eval.Make do
   kept it. Keys and tokens are hidden first (`Whittle.Cleaner.secrets/1`).
   """
   def record(made, file, kept_by_person) do
-    results = fn tried ->
-      for t <- tried || [] do
-        r = %{"id" => t.id, "pass" => t.result.pass, "detail" => t.result.detail}
-        if t[:without], do: Map.merge(r, %{"without_skill" => t.without.pass, "section" => t.section}), else: r
-      end
-    end
+    results = &results/1
 
     %{
       "at" => System.os_time(:second),
@@ -812,6 +877,8 @@ defmodule Whittle.Eval.Make do
       "yours" => Path.dirname(file) == Suite.user_dir(),
       "subject" => %{"kind" => made.subject.kind, "name" => made.subject.name, "hash" => made.subject.hash},
       "writer" => made.writer,
+      # Who wrote it: a large model's name here; "agent", "file" or "index" for one added or checked.
+      "by" => made.writer,
       "prompt" => made.prompt,
       "written" => made.written,
       "suite" => made.suite,
@@ -823,6 +890,7 @@ defmodule Whittle.Eval.Make do
       },
       "reference" => %{"name" => made.reference, "results" => results.(made.tried)},
       "small" => made.small && %{"name" => made.small, "results" => results.(made.smalls)},
+      "kept" => true,
       "kept_by_person" => kept_by_person
     }
     |> hidden()
@@ -833,8 +901,8 @@ defmodule Whittle.Eval.Make do
   defp hidden(%{} = map), do: Map.new(map, fn {k, v} -> {k, hidden(v)} end)
   defp hidden(other), do: other
 
-  # A line for each case, so it reads and diffs well.
-  defp encoded(suite) do
+  @doc "A suite's JSON as it's kept: a line for each case, so it reads and diffs well."
+  def encoded(suite) do
     head = suite |> Map.delete("cases") |> Enum.sort() |> Enum.map(fn {k, v} -> "  #{JSON.encode!(k)}: #{JSON.encode!(v)}" end)
     cases = "  \"cases\": [\n" <> Enum.map_join(suite["cases"], ",\n", &("    " <> JSON.encode!(&1))) <> "\n  ]"
     "{\n" <> Enum.join(head ++ [cases], ",\n") <> "\n}\n"
@@ -935,26 +1003,40 @@ defmodule Whittle.Eval.Make do
       reference: :string,
       out: :string,
       yes: :boolean,
-      json: :boolean
+      json: :boolean,
+      brief: :boolean,
+      draft: :string
     ]
 
     case OptionParser.parse(args, strict: strict) do
-      {opts, [], []} ->
-        given = for k <- [:skill, :model, :about], opts[k], do: {k, opts[k]}
+      {[brief: true], [], []} ->
+        {:ok, Whittle.Eval.Added.brief()}
 
-        case given do
-          [one] -> made(one, opts, ask)
-          _ -> {:error, usage()}
-        end
+      {opts, [], []} ->
+        if opts[:draft], do: drafted(opts), else: subject_given(opts, ask)
 
       _ ->
         {:error, usage()}
     end
   end
 
+  defp drafted(opts) do
+    if Keyword.keys(opts) -- [:draft, :json, :reference] == [],
+      do: Whittle.Eval.Added.draft(opts[:draft], json: opts[:json], reference: opts[:reference]),
+      else: {:error, usage()}
+  end
+
+  defp subject_given(opts, ask) do
+    case for k <- [:skill, :model, :about], opts[k], do: {k, opts[k]} do
+      [one] -> made(one, opts, ask)
+      _ -> {:error, usage()}
+    end
+  end
+
   defp usage,
     do:
-      "Try: whittle eval make (--skill NAME_OR_FOLDER | --model NAME | --about \"WHAT\") [--writer LARGE] [--cases N] [--reference LARGE] [--out FILE] [--yes] [--json]"
+      "Try: whittle eval make (--skill NAME_OR_FOLDER | --model NAME | --about \"WHAT\") [--writer LARGE] [--cases N] [--reference LARGE] [--out FILE] [--yes] [--json], " <>
+        "whittle eval make --brief, or whittle eval make --draft FILE [--reference LARGE] [--json]"
 
   defp made(given, opts, ask) do
     json? = opts[:json] == true

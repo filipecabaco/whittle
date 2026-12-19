@@ -149,7 +149,12 @@ defmodule Whittle.CLI do
         --json                    for other programs
     whittle eval                  the latest runs (--json)
     whittle eval compare A B      the latest run of each of two models, side by side (--json)
-    whittle eval suites           the suites there are, Whittle's and yours, and how many cases each has (--json)
+    whittle eval suites           the suites there are, Whittle's and yours, how many cases each has and where
+                                  yours came from (--json)
+    whittle eval add FILE|NAME    add a suite from a file, or one shared in the index, once it passes the checks
+                                  that need no model and you've said yes (--yes to agree without being asked)
+    whittle eval remove NAME      remove one of yours (--yes)
+    whittle eval search [WORDS]   find suites people have shared
     whittle eval make             have a large model write a suite, checked and tried before it's kept
         --skill NAME|FOLDER       for a skill: whittle skills lists those Whittle has
         --model NAME              for a small model, from its model.json and tests
@@ -160,6 +165,11 @@ defmodule Whittle.CLI do
         --out FILE                save it here, not in ~/.whittle/evals
         --yes                     save it without asking
         --json                    for other programs
+    whittle eval make --brief     print how to write a suite, for any other model or agent
+    whittle eval make --draft FILE
+                                  check a suite someone else wrote with every check, the reference large model
+                                  too if there is one, and say what to put right. It isn't added
+                                  (--reference LARGE, --json)
 
   Settings
     whittle settings              every setting, what it is now and the command to change it (--json)

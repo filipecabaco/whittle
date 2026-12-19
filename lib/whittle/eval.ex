@@ -14,7 +14,7 @@ defmodule Whittle.Eval do
   first, so how long it takes to load is measured.
   """
   alias Whittle.{Engine, Engine.Lease, Engine.OpenAI, Engine.Served, Refs, Skills, Teacher, Writer}
-  alias Whittle.Eval.{Check, Make, Report, Speed, Store, Suite}
+  alias Whittle.Eval.{Added, Check, Make, Report, Speed, Store, Suite}
 
   @repeat 3
   @most_repeat 20
@@ -401,12 +401,32 @@ defmodule Whittle.Eval do
 
   @doc "`whittle eval ARGS`: `{:ok, said}` or `{:error, why}`."
   def command(["make" | args]), do: Make.command(args)
+  def command(["search" | words]), do: Added.search(words)
+
+  def command([what, given | rest]) when what in ~w(add remove) do
+    case OptionParser.parse(rest, strict: [yes: :boolean]) do
+      {opts, [], []} -> if what == "add", do: Added.add(given, opts), else: Added.remove(given, opts)
+      _ -> {:error, "Try: whittle eval #{what} #{if what == "add", do: "FILE|NAME", else: "NAME"} [--yes]"}
+    end
+  end
+
+  def command(["add"]), do: {:error, "Say which: whittle eval add FILE, or the name of a shared one (whittle eval search)"}
+  def command(["remove"]), do: {:error, "Say which: whittle eval remove NAME (whittle eval suites lists yours)"}
 
   def command(["suites" | args]) when args in [[], ["--json"]] do
     listed =
       for name <- Suite.names(), {:ok, s} = Suite.load(name) do
         made = s["made"] || %{}
-        %{name: name, cases: length(s["cases"]), from: s["from"], about: s["about"], made_from: made["from"], by: made["by"]}
+
+        %{
+          name: name,
+          cases: length(s["cases"]),
+          from: s["from"],
+          origin: Added.origin(s),
+          about: s["about"],
+          made_from: made["from"],
+          by: made["by"]
+        }
       end
 
     {:ok, if(args == ["--json"], do: JSON.encode!(%{suites: listed}), else: suites_said(listed))}
@@ -447,7 +467,7 @@ defmodule Whittle.Eval do
 
       _ ->
         {:error,
-         "Try: whittle eval NAME [--suite speed,tools,refs,json] [--repeat N] [--cold] [--skill SKILL] [--json], whittle eval, whittle eval suites, whittle eval make, or whittle eval compare A B"}
+         "Try: whittle eval NAME [--suite speed,tools,refs,json] [--repeat N] [--cold] [--skill SKILL] [--json], whittle eval, whittle eval suites, whittle eval make, whittle eval add FILE|NAME, whittle eval remove NAME, whittle eval search, or whittle eval compare A B"}
     end
   end
 
@@ -457,6 +477,8 @@ defmodule Whittle.Eval do
         from =
           case s do
             %{from: "whittle"} -> "Whittle's"
+            %{origin: "file"} -> "yours, added from a file"
+            %{origin: "index"} -> "yours, added from the shared index"
             %{made_from: %{"kind" => kind, "name" => name}, by: by} -> "yours, written by #{by} for the #{kind} #{name}"
             _ -> "yours"
           end
@@ -464,7 +486,10 @@ defmodule Whittle.Eval do
         "  #{String.pad_trailing(s.name, 22)} #{String.pad_leading("#{s.cases}", 3)} cases  #{from}"
       end
 
-    Enum.join(["Suites. Yours are in #{Suite.user_dir()}; make one with whittle eval make." | lines], "\n")
+    Enum.join(
+      ["Suites. Yours are in #{Suite.user_dir()}; make one with whittle eval make, or add one with whittle eval add." | lines],
+      "\n"
+    )
   end
 
   defp compare(a, b, json?) do
