@@ -25,7 +25,7 @@ defmodule Whittle.Orchestrator.Teach do
   """
   alias Whittle.{Coordinator, Models, Orchestrator, Preflight, Runner, Setup, Teacher, Worker}
   alias Whittle.Decider.Generate
-  alias Whittle.Large.{Choice, Effort}
+  alias Whittle.Large.{Choice, Effort, EffortPick}
   alias Whittle.Orchestrator.{Data, Score, Server, Tools}
 
   @most_minutes 90
@@ -291,22 +291,27 @@ defmodule Whittle.Orchestrator.Teach do
 
   # Made once for these specialists, and kept, as asking each one takes a while.
   # Made again too once the large models to choose between, or which is right for what, change,
-  # or whether it may say how much the large model thinks first.
+  # or whether it may say how much the large model thinks first, or how much the evals say it should
+  # (`Whittle.Large.EffortPick`), as a new eval run may.
   defp data(specialists, opts, say) do
     fingerprint = fingerprint(specialists)
     large = Keyword.get_lazy(opts, :large, fn -> Choice.offered() end)
     choices = Data.choices(large)
     effort = Keyword.get_lazy(opts, :effort, fn -> Effort.offered?(large) end)
+    labels = Keyword.get_lazy(opts, :labels, fn -> EffortPick.labels(large) end)
+    # Only what's taught with counts: without an effort offered, which large model, already in choices.
+    taught = if effort, do: labels
     built = Models.read_json(Path.join(data_dir(), "built.json"), %{})
     files = for f <- ["train.jsonl", "valid.jsonl"], do: Path.join(data_dir(), f)
 
     if !opts[:write] and built["fingerprint"] == fingerprint and (built["large"] || %{}) == choices and
-         (built["effort"] || false) == effort and Enum.all?(files, &File.regular?/1) do
+         (built["effort"] || false) == effort and built["labels"] == taught and Enum.all?(files, &File.regular?/1) do
       say.("Using what it was taught from before, made #{built["date"]}. To make it again: --write")
       {:ok, Map.merge(built, %{"train" => hd(files), "valid" => List.last(files)})}
     else
       say.("Making what it's taught from…")
-      build = opts[:build] || (&build(specialists, Keyword.merge(&1, large: large, effort: effort)))
+      if effort, do: say.("How much the large model thinks first, as taught: " <> EffortPick.source(labels) <> ".")
+      build = opts[:build] || (&build(specialists, Keyword.merge(&1, large: large, effort: effort, labels: labels)))
 
       case build.(say: say) do
         {:ok, %{rows: [_ | _] = rows, counts: counts}} ->
@@ -322,7 +327,8 @@ defmodule Whittle.Orchestrator.Teach do
             "date" => Date.to_iso8601(Date.utc_today()),
             "counts" => counts,
             "large" => choices,
-            "effort" => effort
+            "effort" => effort,
+            "labels" => taught
           }
 
           Models.write_json(Path.join(data_dir(), "built.json"), built)
@@ -350,6 +356,7 @@ defmodule Whittle.Orchestrator.Teach do
       specialists: specialists,
       large: opts[:large],
       effort: opts[:effort],
+      labels: opts[:labels],
       ask: ask,
       say: opts[:say],
       decide: fn r -> Coordinator.decide(r, entry: :run, sort: &Runner.sort/1) end

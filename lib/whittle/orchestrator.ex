@@ -52,7 +52,7 @@ defmodule Whittle.Orchestrator do
   and its server in `Whittle.Orchestrator.Server`.
   """
   alias Whittle.{Asks, Capabilities, Coordinator, Identify, MCP, Models, Stats}
-  alias Whittle.Large.{Choice, Effort}
+  alias Whittle.Large.{Choice, Effort, EffortPick}
   alias Whittle.Coordinator.{Result, Trail}
   alias Whittle.Orchestrator.{Schema, Server, Tools}
 
@@ -105,11 +105,26 @@ defmodule Whittle.Orchestrator do
 
   @doc "Whether it's on, for someone to read."
   def said do
-    if on?(),
-      do:
-        "When Whittle isn't sure which small model a request is for, the medium model asks the specialists that fit, then answers from what was checked or hands the task to the large model with the facts. To stop that: whittle orchestrator off",
-      else:
-        "Whittle picks one model for each request. To have the medium model ask several specialists when it isn't sure, and hand the large model what they found: whittle orchestrator on"
+    said =
+      if on?(),
+        do:
+          "When Whittle isn't sure which small model a request is for, the medium model asks the specialists that fit, then answers from what was checked or hands the task to the large model with the facts. To stop that: whittle orchestrator off",
+        else:
+          "Whittle picks one model for each request. To have the medium model ask several specialists when it isn't sure, and hand the large model what they found: whittle orchestrator on"
+
+    if e = effort_said(), do: said <> "\n" <> e, else: said
+  end
+
+  @doc """
+  Where how much the large model thinks first, as the orchestrator's taught
+  it, comes from, in a line: the evals, at which efforts, or the fixed guess
+  (`Whittle.Large.EffortPick`). Nil when it can't be told.
+  """
+  def effort_said do
+    large = Choice.offered()
+
+    if Effort.offered?(large),
+      do: "How much the large model thinks first, as it's taught: " <> EffortPick.source(EffortPick.labels(large)) <> "."
   end
 
   defp settings, do: Path.join(Models.home(), "orchestrator.json")
@@ -146,7 +161,9 @@ defmodule Whittle.Orchestrator do
       there are two or more, unless said. `[]` offers no choice
     * `:effort`, whether it may say how much the large model thinks first:
       unless said, when any it may hand to can be told
-      (`Whittle.Large.Effort.offered?/1`)
+      (`Whittle.Large.Effort.offered?/1`), and `:effort_said`, what it's
+      told of it: unless said, what the evals say
+      (`Whittle.Large.EffortPick.said/1`), else nil for the usual wording
     * `:chat`, `:answer`, `:memory` and `:specialists`, in place of the medium
       model, `Whittle.Coordinator.answer/2`, the memory and those offered,
       and `:budget`, in ms, for tests
@@ -197,9 +214,10 @@ defmodule Whittle.Orchestrator do
     specialists = Keyword.get_lazy(ctx, :specialists, &Tools.specialists/0)
     large = Keyword.get_lazy(ctx, :large, fn -> Choice.offered() end)
     effort = Keyword.get_lazy(ctx, :effort, fn -> Effort.offered?(large) end)
+    said = if effort, do: Keyword.get_lazy(ctx, :effort_said, fn -> EffortPick.said(EffortPick.labels(large)) end)
 
     %{"messages" => messages, "tools" => tools} =
-      Tools.render(request, specialists: specialists, data: ctx[:data], large: large, effort: effort)
+      Tools.render(request, specialists: specialists, data: ctx[:data], large: large, effort: effort, effort_said: said)
 
     s = %{
       request: request,

@@ -81,8 +81,10 @@ defmodule Whittle.Preflight do
         do: ". Each part of a request is identified first, and the specialists that only look are asked before it",
         else: ""
 
+    effort = if e = Whittle.Orchestrator.effort_said(), do: ". " <> String.trim_trailing(e, "."), else: ""
+
     %{
-      part(:orchestrator, "Orchestrator", taught?, "#{detail}. Its adapter: #{taught}#{identify}", teach || next)
+      part(:orchestrator, "Orchestrator", taught?, "#{detail}. Its adapter: #{taught}#{identify}#{effort}", teach || next)
       | optional: true
     }
   end

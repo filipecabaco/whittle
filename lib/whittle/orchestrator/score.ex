@@ -54,10 +54,12 @@ defmodule Whittle.Orchestrator.Score do
   `:identify`, `:first`, `:routing`, `:compound` and `:parts` replace them,
   and `:large` (the large models offered, as `Whittle.Large.Choice.offered/1`
   gives them), `:large_cases` and `:run_large` (given a request and those
-  offered, gives what `Whittle.Orchestrator.run/2` does).
+  offered, gives what `Whittle.Orchestrator.run/2` does), and `:effort`,
+  `:labels`, `:engine` and `:default`, as `efforts/4` takes them.
   """
   alias Whittle.{Coordinator, Decide, Decider, Identify, Models, Orchestrator, Runner}
-  alias Whittle.Large.Choice
+  alias Whittle.Teacher
+  alias Whittle.Large.{Choice, Effort, EffortPick}
 
   @compound ["compound", "parts"]
 
@@ -90,7 +92,7 @@ defmodule Whittle.Orchestrator.Score do
     scores = scores(sets, paths)
     found = if identify, do: found(sets), else: %{}
 
-    choice = choice(opts, say)
+    {choice, efforts} = choice(opts, say)
 
     better = better?(scores)
     identify_better = identify != false and better?(scores, "identify", "orchestrator")
@@ -105,13 +107,17 @@ defmodule Whittle.Orchestrator.Score do
         "better" => better,
         "identify_better" => identify_better,
         "found" => found,
-        "large" => choice
+        "large" => choice,
+        "effort" => efforts
       })
 
     # Laya was only started to vote here, unless identifying is on.
     if not Keyword.has_key?(opts, :identify) and not Identify.on?(), do: stop_voter()
     Models.write_json(file(), record)
-    {:ok, said(scores, found, better, identify_better, opts[:apply] == true) <> "\n\n" <> choice_said(choice)}
+
+    {:ok,
+     said(scores, found, better, identify_better, opts[:apply] == true) <>
+       "\n\n" <> choice_said(choice) <> "\n\n" <> efforts_said(efforts)}
   end
 
   @doc "The requests for a large model, as `%{request, needs, pair}`, from `priv/orchestrator/large.json`."
@@ -120,12 +126,114 @@ defmodule Whittle.Orchestrator.Score do
     for %{"request" => request, "needs" => needs} = row <- rows, do: %{request: request, needs: needs, pair: row["pair"]}
   end
 
+  # Each request is asked once, for both: which large model it went to, and how much it said that one thinks first.
   defp choice(opts, say) do
     offered = Keyword.get_lazy(opts, :large, fn -> Choice.offered() end)
+    effort = Keyword.get_lazy(opts, :effort, fn -> Effort.offered?(offered) end)
     cases = Keyword.get_lazy(opts, :large_cases, &large_cases/0)
     run = opts[:run_large] || fn r, large -> Orchestrator.run(r, entry: :run, identified: false, large: large, stats: false) end
-    if offered != [], do: say.("Asking which large model #{length(cases)} requests go to…")
-    choice(cases, offered, run)
+
+    outcomes =
+      if offered != [] or effort do
+        say.("Asking where #{length(cases)} requests for the large model go, and how much it thinks first…")
+        Map.new(cases, &{&1.request, run.(&1.request, offered)})
+      else
+        %{}
+      end
+
+    asked = fn r, _ -> outcomes[r] end
+    labels = Keyword.get_lazy(opts, :labels, fn -> EffortPick.labels(offered) end)
+    engine = opts[:engine] || (&Teacher.engine/1)
+    default = Enum.find_value(offered, &(&1[:default] && &1.name)) || Keyword.get_lazy(opts, :default, &Teacher.default/0)
+    {choice(cases, offered, asked), efforts(cases, if(effort, do: asked), labels, engine: engine, default: default)}
+  end
+
+  @doc """
+  How often the orchestrator's effort, on `cases`, each asked of `run` (nil
+  when it isn't offered one), matched the one `labels` give for its kind
+  (`Whittle.Large.EffortPick.labels/2`): `%{"skipped" => why}`, or
+  `%{"matched" => [right, of], "tools" => ..., "quick" => ..., "labels" =>
+  %{needs => level}, "from" => %{needs => "evals" | "guess"}}`, and, where
+  the evals measured both, the average tokens and ms an answer took at the
+  efforts it chose against at the labels', as `"tokens"` and `"ms"`, each
+  `[chosen, labels]`. Left out, its effort is the model's default. Options:
+  `:engine`, given a name, gives its engine, and `:default`, the default
+  model's name.
+  """
+  def efforts(cases, run, labels, opts \\ [])
+
+  def efforts(_, nil, _, _),
+    do: %{"skipped" => "The large model can't be told how much to think first, so the orchestrator isn't asked."}
+
+  def efforts(cases, run, labels, opts) do
+    engine = opts[:engine] || (&Teacher.engine/1)
+    default = opts[:default]
+
+    rows =
+      for c <- cases, label = labels[c.needs], label != nil, o = run.(c.request, []) do
+        handed = o.kind == :hand
+        model = handed && (o.large || default)
+        e = model && engine.(model)
+        got = handed && (o.effort || (e && Effort.default(e)))
+        want = label["effort"]
+        right = handed and (got == want or Effort.same?(e, got, want))
+        # Measured for the model it went to, only if that's the one the label is for.
+        same = model == label["for"]
+
+        %{
+          needs: c.needs,
+          right: right,
+          chosen: same && EffortPick.at(label, got, e),
+          wanted: same && EffortPick.at(label, want, e)
+        }
+      end
+
+    count = fn rows -> [Enum.count(rows, & &1.right), length(rows)] end
+    half = fn needs -> count.(Enum.filter(rows, &(&1.needs == needs))) end
+    both = Enum.filter(rows, &(&1.chosen && &1.wanted))
+
+    averaged = fn key ->
+      pairs = for r <- both, is_number(r.chosen[key]) and is_number(r.wanted[key]), do: {r.chosen[key], r.wanted[key]}
+      if pairs != [], do: [mean(Enum.map(pairs, &elem(&1, 0))), mean(Enum.map(pairs, &elem(&1, 1)))]
+    end
+
+    %{
+      "matched" => count.(rows),
+      "tools" => half.("tools"),
+      "quick" => half.("quick"),
+      "labels" => Map.new(labels, fn {needs, l} -> {needs, l["effort"]} end),
+      "from" => Map.new(labels, fn {needs, l} -> {needs, l["from"]} end),
+      "tokens" => averaged.("tokens"),
+      "ms" => averaged.("ms")
+    }
+    |> Map.reject(fn {_, v} -> is_nil(v) end)
+  end
+
+  defp mean(values), do: round(Enum.sum(values) / length(values))
+
+  @doc "What `efforts/4` found, for people."
+  def efforts_said(%{"skipped" => why}), do: "How much the large model thinks first: " <> why
+
+  def efforts_said(e) do
+    of = fn [right, n] -> "#{right} of #{n}" end
+
+    labels =
+      Enum.map_join(["tools", "quick"], ", ", fn needs ->
+        from = if e["from"][needs] == "evals", do: "by the evals", else: "a fixed guess"
+        "#{e["labels"][needs]} for #{needs} (#{from})"
+      end)
+
+    measured =
+      [
+        e["tokens"] &&
+          "~#{Enum.at(e["tokens"], 0)} tokens an answer at the efforts it chose, ~#{Enum.at(e["tokens"], 1)} at the labels'",
+        e["ms"] && "~#{Enum.at(e["ms"], 0)} ms against ~#{Enum.at(e["ms"], 1)} ms"
+      ]
+      |> Enum.reject(&is_nil/1)
+
+    "How much the large model thinks first (#{labels}):\n" <>
+      "  orchestrator #{of.(e["matched"])} as labelled (tools #{of.(e["tools"])}, quick #{of.(e["quick"])})" <>
+      if(measured != [], do: "\n  the evals measured " <> Enum.join(measured, ", "), else: "")
   end
 
   @doc """

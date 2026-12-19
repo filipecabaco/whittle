@@ -43,9 +43,12 @@ defmodule Whittle.Orchestrator.Data do
       those whose right one is known. Every other row hands on without
       `model`, as the default is right when nothing says otherwise. When
       the large model can be told how much to think first, the same
-      requests are taught with `effort` too, as their kind says (`efforts/0`):
-      high for the long tool-heavy ones, none for the quick ones, even with
-      one large model. Every other row leaves `effort` out, for the default
+      requests are taught with `effort` too, even with one large model: the
+      cheapest effort the evals say didn't lose accuracy for that model and
+      kind (`Whittle.Large.EffortPick`), or, without evals at two efforts,
+      the fixed guess (`efforts/0`), high for the long tool-heavy ones and
+      none for the quick ones. Every other row leaves `effort` out, for the
+      default
 
   A specialist is asked only as the orchestrator asks it, through
   `Whittle.Coordinator.answer/2`, which never runs a change: that comes back
@@ -58,7 +61,7 @@ defmodule Whittle.Orchestrator.Data do
   alias Whittle.Decider
   alias Whittle.Decider.Generate
   alias Whittle.Orchestrator.{Score, Tools}
-  alias Whittle.Large.{Choice, Effort}
+  alias Whittle.Large.{Choice, Effort, EffortPick}
 
   # Each specialist's own requests, at most, so one with many doesn't crowd out the rest.
   @per 24
@@ -174,10 +177,12 @@ defmodule Whittle.Orchestrator.Data do
   """
   def large_tasks, do: @large_tasks
 
-  @efforts %{"tools" => "high", "quick" => "none"}
-
-  @doc "How much the large model's told to think first for each kind of task it's taught with: `%{needs => level}`."
-  def efforts, do: @efforts
+  @doc """
+  How much the large model's told to think first for each kind of task it's
+  taught with when the evals don't say: `%{needs => level}`
+  (`Whittle.Large.EffortPick.guess/0`).
+  """
+  def efforts, do: EffortPick.guess()
 
   @doc """
   The large model right for each kind of task among `offered`, as
@@ -217,6 +222,8 @@ defmodule Whittle.Orchestrator.Data do
     * `:large`, the large models offered, as `Whittle.Large.Choice.offered/1`
       gives them, and `:effort`, whether `hand_to_large` takes an effort, as
       `Whittle.Large.Effort.offered?/1` says
+    * `:labels`, the model and effort right for each kind of large task, as
+      `Whittle.Large.EffortPick.labels/2` gives them
     * `:casual`, everyday ways to ask each specialist, as `casual/0` gives them
     * `:say`, for progress
   """
@@ -226,6 +233,9 @@ defmodule Whittle.Orchestrator.Data do
     held = Keyword.get_lazy(opts, :held, &held_out/0)
     offered = opts[:large] || Choice.offered()
     effort = Keyword.get_lazy(opts, :effort, fn -> Effort.offered?(offered) end)
+    labels = opts[:labels] || EffortPick.labels(offered)
+    # What hand_to_large's effort says, as the orchestrator is shown it in use.
+    effort = if effort, do: EffortPick.said(labels) || true, else: false
     plan = plan(specialists, held, opts)
 
     say.("Asking each specialist its #{length(plan.singles)} requests, as the orchestrator would…")
@@ -239,7 +249,7 @@ defmodule Whittle.Orchestrator.Data do
         compounds(singles, plan.none, held) ++
         mixed(singles, held) ++
         Enum.map(plan.none, &{:none, &1, [], true}) ++
-        large_rows(offered, held, effort)
+        large_rows(labels, held, effort)
 
     rows =
       for convo <- convos,
@@ -597,11 +607,9 @@ defmodule Whittle.Orchestrator.Data do
   defp with_model(convo), do: convo
 
   # Those whose right large model is known, handed straight to it, or whose effort is, when it's offered.
-  defp large_rows(offered, held, effort) do
-    picks = choices(offered)
-
+  defp large_rows(labels, held, effort) do
     for {needs, text} <- @large_tasks,
-        {model, level} = {picks[needs], if(effort, do: @efforts[needs])},
+        {model, level} = {labels[needs]["model"], if(effort, do: labels[needs]["effort"])},
         model != nil or level != nil,
         taught?(text, held),
         do: {:large, text, [], true, model, level}
@@ -620,16 +628,19 @@ defmodule Whittle.Orchestrator.Data do
   row ends at the medium model's calls. `:large` in `opts` is the large
   models offered (none, unless said), and `:model` the one it's handed to,
   when that's known; else it's handed on without saying, to the default.
-  `:effort` says whether `hand_to_large` takes an effort, and `:level` the
-  one it's handed on with, if any.
+  `:effort` says whether `hand_to_large` takes an effort, true, or what it
+  says of it (`Whittle.Large.EffortPick.said/1`), and `:level` the one it's
+  handed on with, if any.
   """
   def conversation(request, calls, large, ran, specialists, opts \\ []) do
     calls = Enum.map(calls, &Map.put_new(&1, :ask, &1.text))
     results = Enum.map(calls, &ran[{&1.model, &1.ask}])
     expected = if Enum.any?(results, &is_nil/1), do: nil, else: expected(request, calls, results, large, specialists)
     model = Choice.chosen(opts[:model], opts[:large] || [])
-    level = if opts[:effort] == true and Effort.level?(opts[:level]), do: opts[:level]
-    how = %{offered: opts[:large] || [], model: model, effort: opts[:effort] == true, level: level}
+    offered? = opts[:effort] == true or is_binary(opts[:effort])
+    level = if offered? and Effort.level?(opts[:level]), do: opts[:level]
+    said = if is_binary(opts[:effort]), do: opts[:effort]
+    how = %{offered: opts[:large] || [], model: model, effort: offered?, said: said, level: level}
     row = if expected, do: conversed(request, calls, results, expected, ran, specialists, how)
     if opts[:with] == :composed, do: {row, expected == :composed}, else: row
   end
@@ -644,6 +655,7 @@ defmodule Whittle.Orchestrator.Data do
         specialists: specialists,
         large: how.offered,
         effort: how.effort,
+        effort_said: how.said,
         chat: scripted(replies),
         answer: fn text, ctx -> ran[{ctx[:model], text}] end,
         memory: fn _ -> {:error, "memory isn't taught"} end,
@@ -775,7 +787,8 @@ defmodule Whittle.Orchestrator.Data do
         Orchestrator.run(request,
           specialists: specialists,
           large: offered,
-          effort: effort,
+          effort: effort != false,
+          effort_said: if(is_binary(effort), do: effort),
           chat: scripted(replies),
           answer: fn text, ctx -> ran[{ctx[:model], text}] end,
           memory: fn _ -> {:error, "memory isn't taught"} end,

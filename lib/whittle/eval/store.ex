@@ -97,6 +97,15 @@ defmodule Whittle.Eval.Store do
   @doc "Notes that a run is over."
   def finish(run), do: open(&SQLite.all(&1, "update runs set finished = ?2 where id = ?1", [run, System.os_time(:second)]))
 
+  @doc """
+  What changes whenever a run starts or finishes, or a result is kept, read
+  without the results themselves, to tell whether runs read before are still
+  the latest.
+  """
+  def stamp do
+    open(&SQLite.all(&1, "select (select max(id) from runs), (select count(finished) from runs), (select max(id) from results)"))
+  end
+
   @doc "The latest runs, newest first, with their results."
   def runs(most \\ 20) do
     open(fn db -> for row <- SQLite.all(db, "#{@select} order by id desc limit ?1", [most]), do: with_results(db, run(row)) end)
