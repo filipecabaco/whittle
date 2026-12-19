@@ -1477,7 +1477,8 @@ defmodule Whittle.TUITest do
       assert {:cases, %{model: "qwen", scroll: 0}} = s.mode
       assert Draw.keys(s) == [{"▴▾", "scroll"}, {"esc", "back"}]
 
-      frame = Draw.frame(s, {120, 40})
+      # Wide enough that the line saying what ran it is whole wherever text is measured.
+      frame = Draw.frame(s, {160, 40})
       assert frame.dialog.title == "qwen: each case"
       text = said(frame)
       assert text =~ "llama.cpp, qwen.gguf · each case 2 times"

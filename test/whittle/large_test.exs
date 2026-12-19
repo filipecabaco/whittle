@@ -437,7 +437,8 @@ defmodule Whittle.LargeTest do
       assert {:error, "There's no recipe called nope. There's: glimmer"} = CLI.command(["large", "add", "nope"])
       # No terminal here, and no --yes: nothing's downloaded.
       assert {:error, why} = CLI.command(["large", "add", "glimmer"])
-      assert why =~ "--yes" or why =~ "free on the disk" or why =~ "memory"
+      # Here it's refused before asking; on CI's Linux, for not being Apple silicon.
+      assert why =~ "--yes" or why =~ "free on the disk" or why =~ "memory" or why =~ "Apple silicon"
       refute File.exists?(Path.join([Whittle.Models.home(), "large", "glimmer", "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf.part"]))
 
       assert {:ok, said} = CLI.command(["large", "add", "qwen", "mlx", "mlx-community/Qwen3.5-9B-MLX-4bit"])
