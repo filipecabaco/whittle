@@ -278,6 +278,8 @@ defmodule Whittle.CLI do
     Whittle.Interrupt.install()
     for app <- [:req, :bandit], do: {:ok, _} = Application.ensure_all_started(app)
     if pwd = System.get_env("PWD"), do: File.cd(pwd)
+    # So a Whittle that keeps running, as `whittle acp` does, can tell a newer one was installed.
+    Whittle.Installed.note()
     # Only what answers notes requests; teaching and scoring ask models too (see `Whittle.Stats`).
     unless List.first(argv) in @answering, do: Stats.quiet()
 

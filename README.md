@@ -138,6 +138,8 @@ Paths stay in the session's folders.
 
 **yaah** speaks ACP: add `whittle acp` as an agent. What it adds to the system prompt, such as its guide to its UI tools, goes to the large model, and so do its files, terminal and MCP tools, asking you first.
 
+An app keeps `whittle acp` running while it's open, so it goes on as the version it started as, even once you update Whittle. When a newer one has been installed, its next answer in each chat starts by saying so: restart the agent (a new chat, or reopen the app) to use the newer one.
+
 `whittle serve` listens at 127.0.0.1:4748 for apps and other programs on this Mac: `GET /models`, `POST /ask` and `POST /sort`. Anyone on this Mac can reach it, so it answers only requests that carry the key in `~/.whittle/serve-key` in an `x-whittle-key` header. Whittle reads it, and apps ask through Whittle.
 
 ### For apps
