@@ -40,19 +40,25 @@ defmodule Whittle.Eval.Report do
     if is_float(m), do: Float.round(m, 3), else: m
   end
 
-  @doc "A run, with each suite and case summed up."
+  @doc """
+  A run, with each suite and case summed up. In a run with a skill, a suite's
+  attempts with it are a suite of their own after it, `SUITE+SKILL`, with
+  `with_skill` true and `of` the suite's name, so they're never mixed up.
+  """
   def summary(run) do
-    by_suite = Enum.group_by(run.results, & &1.suite)
+    by_suite = Enum.group_by(run.results, &{&1.suite, &1[:with_skill] == true})
     order = Enum.uniq((run.opts["suites"] || []) ++ Enum.map(run.results, & &1.suite))
 
     suites =
-      for suite <- order, rs = by_suite[suite], rs != nil do
+      for suite <- order, with? <- [false, true], rs = by_suite[{suite, with?}], rs != nil do
         cases =
           for name <- rs |> Enum.map(& &1.name) |> Enum.uniq(),
               do: case_summary(suite, name, Enum.filter(rs, &(&1.name == name)))
 
         %{
-          name: suite,
+          name: if(with?, do: "#{suite}+#{run.opts["skill"] || "skill"}", else: suite),
+          of: suite,
+          with_skill: with?,
           passed: Enum.sum(Enum.map(cases, & &1.passed)),
           attempts: Enum.sum(Enum.map(cases, & &1.attempts)),
           cases: cases
@@ -62,9 +68,72 @@ defmodule Whittle.Eval.Report do
     run |> Map.delete(:results) |> Map.put(:suites, suites)
   end
 
+  @doc """
+  A run with a skill, each suite's cases without it and with it: `%{suite,
+  skill, cases: [%{name, without, with, attempts}], without, with, helped,
+  hurt, unsuited}`. A case counts as passed when most of its attempts
+  passed. It helped on a case that passed more often with it, and hurt on one
+  that passed less often. `unsuited` is how many cases got none of the skill:
+  no part of it was close enough to what they asked. Empty for a run without one.
+  """
+  def skilled(%{suites: suites, opts: opts}) do
+    for %{with_skill: true, of: of} = w <- suites, o = Enum.find(suites, &(&1.of == of and not &1.with_skill)) do
+      cases =
+        for c <- o.cases, wc = Enum.find(w.cases, &(&1.name == c.name)) do
+          %{name: c.name, without: c.passed, with: wc.passed, attempts: c.attempts, unsuited: wc.metrics["skill"] == nil}
+        end
+
+      most = fn n, of -> n * 2 > of end
+
+      %{
+        suite: of,
+        skill: opts["skill"],
+        cases: cases,
+        of: length(cases),
+        without: Enum.count(cases, &most.(&1.without, &1.attempts)),
+        with: Enum.count(cases, &most.(&1.with, &1.attempts)),
+        helped: Enum.count(cases, &(&1.with > &1.without)),
+        hurt: Enum.count(cases, &(&1.with < &1.without)),
+        unsuited: Enum.count(cases, & &1.unsuited)
+      }
+    end
+  end
+
+  @doc "What `skilled/1` found, in words."
+  def skilled_said(ab) do
+    Enum.map_join(ab, "\n\n", fn s ->
+      head =
+        "#{s.suite}, with the skill #{s.skill} #{s.with}/#{s.of}, without #{s.without}/#{s.of}: " <>
+          "it helped on #{plural(s.helped, "case")}, hurt on #{s.hurt}"
+
+      rows =
+        for c <- s.cases do
+          diff = c.with - c.without
+          diff = if diff > 0, do: "+#{diff}", else: "#{diff}"
+          none = if c.unsuited, do: "  (no part of the skill suited it)", else: ""
+          "  #{String.pad_trailing(c.name, 22)} without #{c.without}/#{c.attempts}, with #{c.with}/#{c.attempts}  #{diff}#{none}"
+        end
+
+      unsuited =
+        if s.unsuited > 0,
+          do: [
+            "#{plural(s.unsuited, "case")} got none of the skill, so asked the same both ways: no part of it was close enough to what they asked."
+          ],
+          else: []
+
+      Enum.join([head <> "." | rows] ++ unsuited, "\n")
+    end) <> "\nA case counts as passed when most of its attempts passed."
+  end
+
+  defp plural(1, word), do: "1 #{word}"
+  defp plural(n, word), do: "#{n} #{word}s"
+
   ## Text
 
   @doc "A case as it's done, for while it runs."
+  def case_line(%{suite: suite, with_skill: true} = c),
+    do: "  #{String.pad_trailing(suite, 6)} #{line(%{c | name: c.name <> " +skill"})}"
+
   def case_line(%{suite: suite} = c), do: "  #{String.pad_trailing(suite, 6)} #{line(c)}"
 
   defp line(%{suite: "speed"} = c) do
@@ -116,7 +185,8 @@ defmodule Whittle.Eval.Report do
         Enum.join([head | Enum.map(suite.cases, &("  " <> line(&1)))], "\n")
       end
 
-    Enum.join([about(s) | suites] ++ ["Compare with another: whittle eval compare #{s.model} OTHER"], "\n\n")
+    ab = if s.opts["skill"], do: [skilled_said(skilled(s))], else: []
+    Enum.join([about(s) | suites] ++ ab ++ ["Compare with another: whittle eval compare #{s.model} OTHER"], "\n\n")
   end
 
   defp about(s) do
@@ -124,6 +194,7 @@ defmodule Whittle.Eval.Report do
 
     "#{s.model}, run #{s.id}: #{s.engine["said"]}\n" <>
       "On #{device(s.device)}, with Whittle #{s.whittle}. Each case #{s.opts["repeat"]} times, #{sampled}." <>
+      if(s.opts["skill"], do: "\nEach case asked without the skill #{s.opts["skill"]}, then with it.", else: "") <>
       if(s.finished, do: "", else: "\nIt was stopped before it finished.")
   end
 
@@ -198,7 +269,7 @@ defmodule Whittle.Eval.Report do
           for c <- suite.cases do
             tried =
               for r <- run.results,
-                  r.suite == suite.name and r.name == c.name,
+                  r.suite == suite.of and r.name == c.name and r[:with_skill] == true == suite.with_skill,
                   do: Map.take(r, [:attempt, :pass, :detail, :metrics])
 
             Map.put(c, :tried, tried)

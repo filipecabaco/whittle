@@ -8,8 +8,9 @@ defmodule Whittle.Eval.Store do
       (JSON: suites, repeat, temperature), `started` and `finished` (Unix
       seconds; no `finished` if it was stopped)
     * `results`: each attempt at a case, by `run`: `suite`, `name`, `attempt`,
-      `pass`, `metrics` (JSON) and `detail`, what went wrong, short, with keys
-      hidden (`Whittle.Cleaner.secrets/1`)
+      `pass`, `metrics` (JSON), `detail`, what went wrong, short, with keys
+      hidden (`Whittle.Cleaner.secrets/1`), and `with_skill`, 1 if the run's
+      skill (`opts`' `skill`) was added to what it was asked
   """
   alias Whittle.{Cleaner, Models, SQLite}
 
@@ -40,7 +41,8 @@ defmodule Whittle.Eval.Store do
        detail text
      );
      create index results_run on results(run);
-     """}
+     """},
+    {2, "alter table results add column with_skill integer not null default 0;"}
   ]
 
   @select "select id, model, engine, device, whittle, opts, started, finished from runs"
@@ -64,15 +66,28 @@ defmodule Whittle.Eval.Store do
     end)
   end
 
-  @doc "Notes how an attempt at a case came out: `result` has `suite`, `name`, `attempt`, `pass`, `metrics` and `detail`."
+  @doc """
+  Notes how an attempt at a case came out: `result` has `suite`, `name`,
+  `attempt`, `pass`, `metrics` and `detail`, and `with_skill`, true if the
+  run's skill was added.
+  """
   def result(run, r) do
     detail = if r[:detail], do: r.detail |> Cleaner.secrets() |> elem(0) |> String.slice(0, @most_detail)
 
     open(fn db ->
       SQLite.all(
         db,
-        "insert into results (run, suite, name, attempt, pass, metrics, detail) values (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        [run, r.suite, r.name, r.attempt, if(r.pass, do: 1, else: 0), JSON.encode!(r[:metrics] || %{}), detail]
+        "insert into results (run, suite, name, attempt, pass, metrics, detail, with_skill) values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        [
+          run,
+          r.suite,
+          r.name,
+          r.attempt,
+          if(r.pass, do: 1, else: 0),
+          JSON.encode!(r[:metrics] || %{}),
+          detail,
+          if(r[:with_skill], do: 1, else: 0)
+        ]
       )
     end)
 
@@ -138,9 +153,18 @@ defmodule Whittle.Eval.Store do
   defp with_results(db, run), do: Map.put(run, :results, results(db, run.id))
 
   defp results(db, id) do
-    for [suite, name, attempt, pass, metrics, detail] <-
-          SQLite.all(db, "select suite, name, attempt, pass, metrics, detail from results where run = ?1 order by id", [id]) do
-      %{suite: suite, name: name, attempt: attempt, pass: pass == 1, metrics: JSON.decode!(metrics), detail: detail}
+    sql = "select suite, name, attempt, pass, metrics, detail, with_skill from results where run = ?1 order by id"
+
+    for [suite, name, attempt, pass, metrics, detail, skill] <- SQLite.all(db, sql, [id]) do
+      %{
+        suite: suite,
+        name: name,
+        attempt: attempt,
+        pass: pass == 1,
+        metrics: JSON.decode!(metrics),
+        detail: detail,
+        with_skill: skill == 1
+      }
     end
   end
 

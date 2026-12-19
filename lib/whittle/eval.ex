@@ -13,8 +13,8 @@ defmodule Whittle.Eval do
   model is loaded in its place. With `cold`, one Whittle started is stopped
   first, so how long it takes to load is measured.
   """
-  alias Whittle.{Engine, Engine.Lease, Engine.OpenAI, Engine.Served, Refs, Teacher}
-  alias Whittle.Eval.{Check, Report, Speed, Store, Suite}
+  alias Whittle.{Engine, Engine.Lease, Engine.OpenAI, Engine.Served, Refs, Skills, Teacher, Writer}
+  alias Whittle.Eval.{Check, Make, Report, Speed, Store, Suite}
 
   @repeat 3
   @most_repeat 20
@@ -24,24 +24,28 @@ defmodule Whittle.Eval do
 
   @doc """
   Runs the suites on the large model called `name`. Options: `suites` (names;
-  all if not given), `repeat`, `temperature`, `cold` and `said`, given each
-  case's summary once its attempts are done. `{:ok, run}`, as
-  `Whittle.Eval.Store.get/1` gives it, or `{:error, why}`.
+  Whittle's own if not given), `repeat`, `temperature`, `cold`, `skill` (a
+  skill's name or folder: each case is asked without it, then with it, as
+  `skilled/2` adds it) and `said`, given each case's summary once its attempts
+  are done. `{:ok, run}`, as `Whittle.Eval.Store.get/1` gives it, or
+  `{:error, why}`.
   """
   def run(name, opts \\ []) do
     repeat = opts[:repeat] || @repeat
 
     with {:ok, suites} <- suites(opts[:suites]),
+         {:ok, skill} <- skill(opts[:skill]),
          :ok <- if(repeat in 1..@most_repeat, do: :ok, else: {:error, "Give --repeat from 1 to #{@most_repeat}."}),
          :ok <- temperature(opts[:temperature]),
          # Teacher.up says why there's none.
          %{} = engine <- Teacher.engine(name) || Teacher.up(name) do
       if opts[:cold], do: Served.stop(engine, "whittle eval --cold")
-      Lease.hold(engine, "whittle eval", fn -> evaluated(name, engine, suites, Keyword.put(opts, :repeat, repeat)) end)
+      opts = Keyword.merge(opts, repeat: repeat, skill: skill)
+      Lease.hold(engine, "whittle eval", fn -> evaluated(name, engine, suites, opts) end)
     end
   end
 
-  defp suites(nil), do: suites(Suite.names())
+  defp suites(nil), do: suites(Suite.builtin())
 
   defp suites(names) do
     Enum.reduce_while(names, {:ok, []}, fn name, {:ok, acc} ->
@@ -50,6 +54,72 @@ defmodule Whittle.Eval do
         error -> {:halt, error}
       end
     end)
+  end
+
+  defp skill(nil), do: {:ok, nil}
+
+  defp skill(given) do
+    with {:ok, s} <- skill_at(given) do
+      case s.notes do
+        [] -> {:error, "#{s.name} has nothing a model could be given: no section long enough."}
+        _ -> {:ok, s}
+      end
+    end
+  end
+
+  @doc """
+  A skill, by the name of one Whittle has (`whittle skills`), or the folder
+  it's in, or its SKILL.md: `{:ok, %{name, dir, text, notes}}`, `text` being
+  its SKILL.md and `notes` its sections, as `Whittle.Skills.notes/2` gives
+  them. Or `{:error, why}`.
+  """
+  def skill_at(given) do
+    given = to_string(given)
+
+    dir =
+      cond do
+        String.contains?(given, "/") or File.exists?(given) ->
+          path = Path.expand(given)
+          if Path.basename(path) == "SKILL.md", do: Path.dirname(path), else: path
+
+        Skills.name?(given) and given in Skills.names() ->
+          Path.join(Skills.dir(), given)
+
+        true ->
+          nil
+      end
+
+    case dir && File.read(Path.join(dir, "SKILL.md")) do
+      {:ok, text} ->
+        name = Skills.about(text)["name"] || Path.basename(dir)
+        {:ok, %{name: name, dir: dir, text: text, notes: Skills.notes_in(dir)}}
+
+      _ ->
+        {:error,
+         "There's no skill #{String.slice(given, 0, 60)}. Give the name of one in whittle skills, or the folder with its SKILL.md."}
+    end
+  end
+
+  @doc """
+  A case, ready to ask (`Whittle.Eval.Suite.prepare/3`), with a skill added as
+  Whittle adds one to a model's prompt (`Whittle.Writer.instructions/2`): the
+  section of it closest to what was last asked, if one is close enough, after
+  the system message. `{kase, title}`: the title of the section added, or nil
+  if none was.
+  """
+  def skilled(kase, notes) do
+    asked = for %{"role" => "user", "content" => c} when is_binary(c) <- kase["messages"], do: c
+
+    case Writer.suited(notes, List.last(asked) || "") do
+      [] ->
+        {kase, nil}
+
+      [note | _] = suited ->
+        {system, rest} = Enum.split_with(kase["messages"], &(&1["role"] == "system"))
+        told = Enum.map_join(system, "\n\n", & &1["content"])
+        said = %{"instructions" => told} |> Writer.instructions(suited) |> String.trim()
+        {%{kase | "messages" => [%{"role" => "system", "content" => said} | rest]}, note["title"]}
+    end
   end
 
   defp temperature(nil), do: :ok
@@ -66,12 +136,19 @@ defmodule Whittle.Eval do
       load_ms = now() - started
       names = Enum.map(suites, & &1["name"])
       run_opts = %{suites: names, repeat: opts[:repeat], temperature: opts[:temperature], cold: opts[:cold] == true}
+      run_opts = if s = opts[:skill], do: Map.put(run_opts, :skill, s.name), else: run_opts
       run = Store.start(name, described(engine, ctx.model), device(), run_opts)
       watcher = Speed.watch(engine)
       refs = Path.join(System.tmp_dir!(), "whittle-eval-#{System.unique_integer([:positive])}")
 
       ctx =
-        Map.merge(ctx, %{run: run, repeat: opts[:repeat], said: opts[:said] || fn _ -> :ok end, refs: Path.join(refs, "refs.db")})
+        Map.merge(ctx, %{
+          run: run,
+          repeat: opts[:repeat],
+          said: opts[:said] || fn _ -> :ok end,
+          refs: Path.join(refs, "refs.db"),
+          skill: opts[:skill]
+        })
 
       try do
         for suite <- suites, do: suite(ctx, suite, %{load_ms: load_ms, cold: not loaded})
@@ -86,6 +163,34 @@ defmodule Whittle.Eval do
 
       Store.finish(run)
       {:ok, Store.get(run)}
+    end
+  end
+
+  @doc """
+  Has the large model called `name` ready, held while `fun` runs, and gives
+  `fun` what `attempt/2` needs to ask it: `fun.(ctx)`'s result, or `{:error,
+  why}` if it couldn't be readied. `what` says who for. Nothing's kept in
+  evals.db.
+  """
+  def using(name, what, fun) do
+    with %{} = engine <- Teacher.engine(name) || Teacher.up(name) do
+      Lease.hold(engine, what, fn ->
+        refs = Path.join(System.tmp_dir!(), "whittle-eval-#{System.unique_integer([:positive])}")
+
+        with {:ok, url, engine} <- Teacher.up(name) do
+          try do
+            fun.(%{
+              url: url,
+              engine: engine,
+              model: Teacher.name(url, engine),
+              temperature: nil,
+              refs: Path.join(refs, "refs.db")
+            })
+          after
+            File.rm_rf(refs)
+          end
+        end
+      end)
     end
   end
 
@@ -162,14 +267,33 @@ defmodule Whittle.Eval do
 
     for kase <- s["cases"] do
       kase = Suite.prepare(s, kase, docs)
-      noted(ctx, s["name"], kase["id"], for(n <- 1..ctx.repeat, do: Map.put(attempt(ctx, kase), :attempt, n)))
+
+      case ctx[:skill] do
+        nil ->
+          noted(ctx, s["name"], kase["id"], for(n <- 1..ctx.repeat, do: Map.put(attempt(ctx, kase), :attempt, n)))
+
+        # Without it, then with it, each time, so both are asked as alike as can be.
+        skill ->
+          {with, title} = skilled(kase, skill.notes)
+
+          tried =
+            for n <- 1..ctx.repeat do
+              without = attempt(ctx, kase)
+              added = attempt(ctx, with)
+              {Map.put(without, :attempt, n), Map.merge(added, %{attempt: n, metrics: Map.put(added.metrics, "skill", title)})}
+            end
+
+          noted(ctx, s["name"], kase["id"], Enum.map(tried, &elem(&1, 0)))
+          noted(ctx, s["name"], kase["id"], Enum.map(tried, &Map.put(elem(&1, 1), :with_skill, true)))
+      end
     end
   end
 
   # Keeps each attempt at a case, and says how the case went.
   defp noted(ctx, suite, name, tried) do
     for t <- tried, do: Store.result(ctx.run, Map.merge(t, %{suite: suite, name: name}))
-    ctx.said.(Report.case_summary(suite, name, Enum.map(tried, &Map.merge(&1, %{suite: suite, name: name}))))
+    said = Report.case_summary(suite, name, Enum.map(tried, &Map.merge(&1, %{suite: suite, name: name})))
+    ctx.said.(if tried != [] and hd(tried)[:with_skill], do: Map.put(said, :with_skill, true), else: said)
   end
 
   @doc false
@@ -276,8 +400,22 @@ defmodule Whittle.Eval do
   ## The command
 
   @doc "`whittle eval ARGS`: `{:ok, said}` or `{:error, why}`."
+  def command(["make" | args]), do: Make.command(args)
+
+  def command(["suites" | args]) when args in [[], ["--json"]] do
+    listed =
+      for name <- Suite.names(), {:ok, s} = Suite.load(name) do
+        made = s["made"] || %{}
+        %{name: name, cases: length(s["cases"]), from: s["from"], about: s["about"], made_from: made["from"], by: made["by"]}
+      end
+
+    {:ok, if(args == ["--json"], do: JSON.encode!(%{suites: listed}), else: suites_said(listed))}
+  end
+
   def command(args) do
-    case OptionParser.parse(args, strict: [suite: :string, repeat: :integer, json: :boolean, cold: :boolean, temperature: :float]) do
+    strict = [suite: :string, repeat: :integer, json: :boolean, cold: :boolean, temperature: :float, skill: :string]
+
+    case OptionParser.parse(args, strict: strict) do
       {opts, [], []} when length(opts) <= 1 and opts in [[], [json: true]] ->
         runs = Store.runs()
         {:ok, if(opts[:json], do: JSON.encode!(%{runs: Report.listed(runs)}), else: Report.list(runs))}
@@ -290,17 +428,43 @@ defmodule Whittle.Eval do
         json? = opts[:json] == true
         said = if json?, do: fn _ -> :ok end, else: &IO.puts(Report.case_line(&1))
 
-        unless json?, do: IO.puts("Evaluating #{name}, each case #{opts[:repeat] || @repeat} times. It can take a while.")
+        skill = if opts[:skill], do: ", without the skill #{opts[:skill]} and with it", else: ""
+        unless json?, do: IO.puts("Evaluating #{name}, each case #{opts[:repeat] || @repeat} times#{skill}. It can take a while.")
 
-        case run(name, suites: suites, repeat: opts[:repeat], temperature: opts[:temperature], cold: opts[:cold], said: said) do
+        run_opts = [
+          suites: suites,
+          repeat: opts[:repeat],
+          temperature: opts[:temperature],
+          cold: opts[:cold],
+          skill: opts[:skill],
+          said: said
+        ]
+
+        case run(name, run_opts) do
           {:ok, run} -> {:ok, if(json?, do: JSON.encode!(Report.summary(run)), else: Report.said(run))}
           error -> error
         end
 
       _ ->
         {:error,
-         "Try: whittle eval NAME [--suite speed,tools,refs,json] [--repeat N] [--cold] [--json], whittle eval, or whittle eval compare A B"}
+         "Try: whittle eval NAME [--suite speed,tools,refs,json] [--repeat N] [--cold] [--skill SKILL] [--json], whittle eval, whittle eval suites, whittle eval make, or whittle eval compare A B"}
     end
+  end
+
+  defp suites_said(listed) do
+    lines =
+      for s <- listed do
+        from =
+          case s do
+            %{from: "whittle"} -> "Whittle's"
+            %{made_from: %{"kind" => kind, "name" => name}, by: by} -> "yours, written by #{by} for the #{kind} #{name}"
+            _ -> "yours"
+          end
+
+        "  #{String.pad_trailing(s.name, 22)} #{String.pad_leading("#{s.cases}", 3)} cases  #{from}"
+      end
+
+    Enum.join(["Suites. Yours are in #{Suite.user_dir()}; make one with whittle eval make." | lines], "\n")
   end
 
   defp compare(a, b, json?) do

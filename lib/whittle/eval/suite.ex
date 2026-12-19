@@ -8,6 +8,9 @@ defmodule Whittle.Eval.Suite do
   by name, which a case offers by naming them. `expand` is always Whittle's
   own (`Whittle.Service.Kept.tool/0`).
 
+  Your own, that `whittle eval make` wrote, are in `~/.whittle/evals`, in the
+  same format, and are looked in first.
+
   The refs suite has `documents`, each made here (`make/1`) and kept as a ref
   would be (`Whittle.Refs.keep/2`), in a refs.db of the run's own. Its cases
   say `{{ref NAME}}` where the ref's description goes, as an agent would get
@@ -18,24 +21,59 @@ defmodule Whittle.Eval.Suite do
   # Measured first, so the rest don't wait on loading.
   @order ~w(speed tools refs json)
 
-  @doc "The suites there are, by name."
-  def names do
+  @doc "Whittle's own suites, by name, in the order they're run."
+  def builtin do
     found = for f <- Path.wildcard(Path.join(dir(), "*.json")), do: Path.basename(f, ".json")
     Enum.filter(@order, &(&1 in found)) ++ Enum.sort(found -- @order)
   end
 
-  @doc "The suite called `name`: `{:ok, suite}` or `{:error, why}`."
+  @doc "Your own suites, by name: those `whittle eval make` saved, in `~/.whittle/evals`."
+  def yours do
+    for(f <- Path.wildcard(Path.join(user_dir(), "*.json")), do: Path.basename(f, ".json"))
+    |> Enum.filter(&name?/1)
+    |> Enum.sort()
+  end
+
+  @doc "The suites there are, by name: Whittle's own, then yours."
+  def names, do: Enum.uniq(builtin() ++ yours())
+
+  @doc "Whether `name` can be a suite's: lowercase letters, digits and dashes."
+  def name?(name), do: is_binary(name) and name =~ ~r/\A[a-z0-9][a-z0-9-]{0,47}\z/
+
+  @doc """
+  The suite called `name`: `{:ok, suite}` or `{:error, why}`. Yours are looked
+  in first, then Whittle's own. Its `from` says which: `"yours"` or `"whittle"`.
+  """
   def load(name) do
-    with true <- name in names(),
-         {:ok, text} <- File.read(Path.join(dir(), "#{name}.json")),
-         {:ok, %{"cases" => [_ | _]} = suite} <- JSON.decode(text) do
-      {:ok, Map.put(suite, "name", name)}
+    found =
+      cond do
+        not name?(name) -> nil
+        name in yours() -> {Path.join(user_dir(), "#{name}.json"), "yours"}
+        name in builtin() -> {Path.join(dir(), "#{name}.json"), "whittle"}
+        true -> nil
+      end
+
+    with {file, from} <- found,
+         {:ok, text} <- File.read(file),
+         {:ok, suite} <- decode(text, name) do
+      {:ok, Map.put(suite, "from", from)}
     else
       _ -> {:error, "There's no suite called #{String.slice(to_string(name), 0, 40)}. There are: #{Enum.join(names(), ", ")}"}
     end
   end
 
+  @doc "A suite from its JSON, named `name`: `{:ok, suite}`, or `:error` if it has no cases."
+  def decode(text, name) do
+    case JSON.decode(text) do
+      {:ok, %{"cases" => [_ | _]} = suite} -> {:ok, Map.put(suite, "name", name)}
+      _ -> :error
+    end
+  end
+
   defp dir, do: Path.join(Models.priv(), "evals")
+
+  @doc "Where your own suites are kept."
+  def user_dir, do: Path.join(Models.home(), "evals")
 
   @doc """
   A case ready to ask: its messages and what's expected with every `{{…}}`

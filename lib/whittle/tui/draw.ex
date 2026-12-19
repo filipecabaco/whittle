@@ -888,12 +888,15 @@ defmodule Whittle.TUI.Draw do
         f -> [[{"writes ", :muted}, {f.said, :plain}, {"  ", :plain}]]
       end
 
-    head = [
-      mark,
-      box,
-      {pad(cut(run.model, 15), 16), if(picked?, do: :picked, else: :plain)},
-      {Report.started(run.started) <> "  ", :muted}
-    ]
+    head =
+      [
+        mark,
+        box,
+        {pad(cut(run.model, 15), 16), if(picked?, do: :picked, else: :plain)},
+        run.opts["skill"] && {"with #{cut(run.opts["skill"], 20)}  ", :muted},
+        {Report.started(run.started) <> "  ", :muted}
+      ]
+      |> Enum.filter(& &1)
 
     # Only what fits whole, in order: a number cut off says nothing.
     {rest, _} =
@@ -1239,7 +1242,13 @@ defmodule Whittle.TUI.Draw do
   """
   def cases(run, w) do
     about =
-      [Report.started(run.started), Report.device(run.device), run.engine["said"], "each case #{run.opts["repeat"]} times"]
+      [
+        Report.started(run.started),
+        Report.device(run.device),
+        run.engine["said"],
+        "each case #{run.opts["repeat"]} times",
+        run.opts["skill"] && "without the skill #{run.opts["skill"]}, then with it"
+      ]
       |> Enum.reject(&is_nil/1)
       |> Enum.join(" · ")
 

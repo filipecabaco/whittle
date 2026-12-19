@@ -68,13 +68,11 @@ defmodule Whittle.Skills do
 
   @doc "What's in some skills, section by section, as a model's notes are. A model's own come first."
   def notes(skills, model \\ nil) do
-    for skill <- skills,
-        name?(skill),
-        at(skill, model),
-        file <- files(at(skill, model)),
-        note <- file |> File.read!() |> sections(),
-        do: note
+    for skill <- skills, name?(skill), at(skill, model), note <- notes_in(at(skill, model)), do: note
   end
+
+  @doc "What's in the skill in folder `dir`, section by section, as `notes/2` gives it."
+  def notes_in(dir), do: for(file <- files(dir), note <- file |> File.read!() |> sections(), do: note)
 
   # READMEs and the like are for people, or are all the rest again.
   defp files(at) do

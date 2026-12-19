@@ -182,6 +182,14 @@ Whittle starts `mlx` (`mlx_lm.server`), `llama.cpp` and `splash` itself when the
 
 The suites are in `priv/evals/`, and each case is checked by rule, never by another model. `speed` measures how long it takes to load (with `--cold`, which stops it first if Whittle started it), reading about 2K, 8K and 32K tokens of Whittle's own files, writing 400 tokens, the time to the first token, and the most memory its server took. llama.cpp's own `timings` are used where it gives them, and it's told not to cache what it read; otherwise the stream is timed. `tools` has 14 cases: the right tool with the right arguments, none when none is needed, asking when something it needs isn't known, a second step after a result, and two calls at once. `refs` gives results as Whittle's refs, with the real `expand` tool, and checks that it expands to find what only the result has, answers from the ref when the ref says enough, and, in a loop that answers its `expand` calls, gets the fact right. `json` asks for JSON of a given shape. Each case is asked as its server samples by default (`--temperature T` to set it), with thinking off, as Whittle asks. Runs are kept in `~/.whittle/evals.db`, with the Mac's chip, memory and macOS version; `--json` on any of them is for other programs.
 
+`whittle eval make` has a large model write a suite of your own, for a skill, a small model or something you describe, so the tests aren't written by whoever wrote the skill:
+
+    whittle eval make --skill iso-dates --writer glimmer   # 8 cases, checked and tried first
+    whittle eval qwen --suite iso-dates --skill iso-dates  # each case without the skill, then with it
+    whittle eval suites                                    # Whittle's suites and yours
+
+Before you're asked to keep it, the suite must load, each call it expects must be to a tool the case offers with arguments that tool has, and no answer may be one a reply could copy from the question. The writer is told what's wrong and tries twice more. Then the reference large model (the writer, unless `--reference` says) is asked each case once, given the skill if it's a skill's: a case it fails is dropped, and each case says whether it passed without the skill too. The smallest other large model is asked as well, and a case it also passes is marked as telling you little. Yours are kept in `~/.whittle/evals/`, and `--suite` finds them there first. Each one kept adds a line to `~/.whittle/evals/made.jsonl`, with the writer's prompt, the suite and how the checks went, which a medium model will be taught to write suites from.
+
 ## What asks first
 
 A person agrees to changes, going online and connecting. Another model can't agree for them.

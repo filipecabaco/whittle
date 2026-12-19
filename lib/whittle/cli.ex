@@ -141,13 +141,25 @@ defmodule Whittle.CLI do
   Comparing large models
     whittle eval NAME             score a large model on this Mac and keep how it went: speed, tool calls,
                                   refs and JSON, each case checked by rule
-        --suite S[,S]             only these suites: speed, tools, refs, json
+        --suite S[,S]             only these suites: speed, tools, refs, json, or yours (whittle eval suites)
         --repeat N                ask each case N times (3 at first)
         --cold                    stop it first, if Whittle started it, so how long it takes to load is measured
         --temperature T           sample at T, not as its server does by default
+        --skill SKILL             ask each case without a skill and with it, and say where it helped
         --json                    for other programs
     whittle eval                  the latest runs (--json)
     whittle eval compare A B      the latest run of each of two models, side by side (--json)
+    whittle eval suites           the suites there are, Whittle's and yours, and how many cases each has (--json)
+    whittle eval make             have a large model write a suite, checked and tried before it's kept
+        --skill NAME|FOLDER       for a skill: whittle skills lists those Whittle has
+        --model NAME              for a small model, from its model.json and tests
+        --about "TEXT"            for what you describe
+        --writer LARGE            the large model that writes it (the default if not said)
+        --cases N                 how many cases to ask for (8)
+        --reference LARGE         the one that must pass each case kept (the writer if not said)
+        --out FILE                save it here, not in ~/.whittle/evals
+        --yes                     save it without asking
+        --json                    for other programs
 
   Settings
     whittle settings              every setting, what it is now and the command to change it (--json)

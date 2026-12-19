@@ -18,7 +18,38 @@ defmodule Whittle.Eval.Check do
   A value matches as `fits?/2` says.
   """
 
-  @order ~w(call calls expand no_call no_expand question answer json)
+  # Each rule, in the order they're checked, and what it wants, as a suite's
+  # writer is told (`Whittle.Eval.Make`), so what it's told can't drift from this.
+  @rules [
+    {"call", ~s(one call, {"name": TOOL, "args": {...}}: its arguments must match args; keys not in args aren't checked)},
+    {"calls", ~s(these calls, a list of {"name", "args"}, made at once, in any order, and no others)},
+    {"expand", "a call to expand with this ref, for Whittle's own refs suite"},
+    {"no_call", "true: no call at all"},
+    {"no_expand", "true: no call to expand, for Whittle's own refs suite"},
+    {"question", "true: it asks something back, as when what it needs to know wasn't said"},
+    {"answer", "a list of values its words must each match, as text"},
+    {"json",
+     ~s(what it says is a JSON object, nothing else: "required" keys, their "types" \(string, integer, number, boolean, array, object\), "values" to match and "count", the length a list must have)}
+  ]
+  @order Enum.map(@rules, &elem(&1, 0))
+
+  # How a value can match, other than being equal: see `fits?/2`.
+  @matchers [
+    {"any_of", "a list: any of these matches"},
+    {"all_of", "a list: all of these match"},
+    {"contains", "text that has this in it, in any case"},
+    {"pattern", "text a regular expression is found in, in any case"},
+    {"set", "a list with these items, in any order, and no others"}
+  ]
+
+  @doc "The rules a case can expect, as `{name, what it wants}`, in the order they're checked."
+  def rules, do: @rules
+
+  @doc "The ways a value can match, other than being equal, as `{name, what it wants}`."
+  def matchers, do: @matchers
+
+  @doc "The types `json` can ask for."
+  def types, do: ~w(string integer number boolean array object)
 
   @doc "`:ok`, or `{:fail, what_went_wrong}`."
   def check(expect, reply) do
