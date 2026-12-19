@@ -472,6 +472,38 @@ defmodule Whittle.EvalTest do
     assert compared =~ "Both on Apple M3 Max, 64 GB, macOS 26.1."
   end
 
+  test "the latest of each model at each effort, each suite from the newest finished run that has it" do
+    run = fn model, opts, suites ->
+      id = Store.start(model, %{}, %{}, opts)
+      for suite <- suites, do: Store.result(id, %{suite: suite, name: "a", attempt: 1, pass: true, metrics: %{}})
+      Store.finish(id)
+      id
+    end
+
+    assert Store.latest_each() == []
+    old = run.("qwen", %{suites: ["tools", "json"]}, ["tools", "json"])
+    low = run.("qwen", %{suites: ["tools", "json"], effort: "low"}, ["tools", "json"])
+    high = run.("qwen", %{suites: ["tools"], effort: "high"}, ["tools"])
+    json = run.("qwen", %{suites: ["json"], effort: "low"}, ["json"])
+    # Stopped: not counted.
+    Store.start("qwen", %{}, %{}, %{suites: ["tools"], effort: "low"})
+    glimmer = run.("glimmer", %{suites: ["tools"], effort: "low"}, ["tools"])
+
+    assert [g, l, h, o] = Store.latest_each()
+    assert %{id: ^glimmer, model: "glimmer", runs: [^glimmer]} = g
+    # The newest low run had json alone: tools is from the one before.
+    assert %{id: ^json, runs: [^json, ^low], from: %{"json" => ^json, "tools" => ^low}} = l
+    assert l.opts["effort"] == "low" and l.opts["suites"] == ["json", "tools"]
+    assert Enum.map(l.results, &{&1.suite, &1.name}) == [{"json", "a"}, {"tools", "a"}]
+    assert %{id: ^high, runs: [^high]} = h
+    assert %{id: ^old, runs: [^old]} = o
+    refute is_map_key(o.opts, "effort")
+
+    assert Report.efforts_note(l.opts, h.opts) =~ "different efforts (effort low and effort high)"
+    assert Report.efforts_note(l.opts, o.opts) =~ "(effort low and not kept)"
+    assert Report.efforts_note(o.opts, o.opts) == nil
+  end
+
   describe "whittle eval" do
     test "runs, lists and compares, as text and JSON", %{answer: answer} do
       answering(answer, fn _ -> %{content: ~s({"planets": ["Mars", "Venus", "Earth"]})} end)

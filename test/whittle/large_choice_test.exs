@@ -107,6 +107,31 @@ defmodule Whittle.LargeChoiceTest do
     assert Choice.offered() == [mine, qwen]
   end
 
+  test "the numbers taken at the effort a model answers at come first; else the newest, and the effort they were at" do
+    run = fn effort, results ->
+      %{
+        model: "glimmer",
+        opts: %{"effort" => effort},
+        results: for({s, p} <- results, do: %{suite: s, name: "a", pass: p, with_skill: false})
+      }
+    end
+
+    # Newest first: xhigh did better, but it answers at low.
+    runs = [run.("xhigh", [{"tools", true}]), run.("low", [{"tools", false}, {"json", true}]), run.(nil, [{"refs", true}])]
+    levels = %{"thinking" => %{"levels" => ["low", "medium", "high"]}}
+
+    assert Choice.evals("glimmer", runs, Map.put(levels, "effort", "low")) == %{"tools" => {0, 1}, "json" => {1, 1}}
+    # Set to medium: none at it, so the newest of each, and what they were at.
+    medium = Choice.evals("glimmer", runs, Map.put(levels, "effort", "medium"))
+    assert medium == %{"tools" => {1, 1}, "json" => {1, 1}, "refs" => {1, 1}, "effort" => "xhigh, low"}
+    assert Choice.said(%{name: "glimmer", evals: medium}) == "glimmer: tool calls 1/1, JSON 1/1, refs 1/1 (at xhigh, low)"
+    # xhigh is sent to it as high, so it counts as high.
+    assert Choice.evals("glimmer", Enum.take(runs, 1), Map.put(levels, "effort", "high")) == %{"tools" => {1, 1}}
+    # Without its engine, or with only runs that didn't keep it, nothing's said of the effort.
+    assert Choice.evals("glimmer", runs) == %{"tools" => {1, 1}, "json" => {1, 1}, "refs" => {1, 1}}
+    assert Choice.evals("glimmer", Enum.drop(runs, 2), levels) == %{"refs" => {1, 1}}
+  end
+
   test "a recipe is kept for a model installed from it, so what it's for is known offline" do
     dir = Large.dir("glimmer")
     File.mkdir_p!(dir)

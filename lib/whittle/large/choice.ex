@@ -7,7 +7,10 @@ defmodule Whittle.Large.Choice do
     * what its recipe says it's for, if it came from one (`Whittle.Large.about/1`)
     * its latest eval numbers, if it has any (`whittle eval`, in evals.db): how
       many attempts passed in each of Whittle's suites, the median tok/s it
-      read and wrote at, and the most memory its server took
+      read and wrote at, and the most memory its server took. Those taken at
+      the effort it answers at (`Whittle.Large.Effort.default/1`) count
+      first; with none, the newest, and the effort they were taken at, as
+      "(at xhigh)"
 
   Such as "glimmer: tool calls 42/42, JSON 18/18, refs 24/33, reads ~320
   tok/s, writes ~29 tok/s, 19 GB". What isn't known is left out.
@@ -22,6 +25,7 @@ defmodule Whittle.Large.Choice do
   calls; `"quick"`, a quick rewrite or short answer, to the faster reader.
   """
   alias Whittle.{Large, Teacher}
+  alias Whittle.Large.Effort
   alias Whittle.Eval.{Report, Store}
 
   @suites [{"tools", "tool calls"}, {"json", "JSON"}, {"refs", "refs"}]
@@ -29,7 +33,7 @@ defmodule Whittle.Large.Choice do
 
   @doc """
   The large models offered, each `%{name, default, about, evals, said}`, by
-  name: none unless there are two or more. `evals` is as `evals/1` gives it.
+  name: none unless there are two or more. `evals` is as `evals/3` gives it.
   Options: `:all`, as `Whittle.Teacher.all/0` gives them, `:default`, and
   `:runs`, the eval runs, as `Whittle.Eval.Store.runs/1` gives them, for tests.
   """
@@ -44,7 +48,7 @@ defmodule Whittle.Large.Choice do
       runs = Keyword.get_lazy(opts, :runs, &runs/0)
 
       for name <- names do
-        m = %{name: name, default: name == default, about: Large.about(name), evals: evals(name, runs)}
+        m = %{name: name, default: name == default, about: Large.about(name), evals: evals(name, runs, all[name])}
         Map.put(m, :said, said(m))
       end
     end
@@ -63,19 +67,32 @@ defmodule Whittle.Large.Choice do
   `{passed, attempts}`, without a skill, and `"read"` and `"write"`, the
   median tok/s of its reading and writing cases, and `"memory_mb"`, the most
   memory its server took, from the newest run that measured speed.
+
+  Given its `engine`, only the runs at the effort it answers at count, if
+  there are any. If not, all do, and `"effort"` says the efforts those used
+  were at, as far as they were kept.
   """
-  def evals(name, runs) do
+  def evals(name, runs, engine \\ nil) do
     mine = Enum.filter(runs, &(&1.model == name))
+    level = engine && Effort.default(engine)
+    at = if level, do: Enum.filter(mine, &Effort.same?(engine, &1.opts["effort"], level)), else: []
+    from = if at == [], do: mine, else: at
+
+    picked = for {suite, _} <- @suites, run <- [Enum.find(from, &has?(&1, suite))], run != nil, do: {suite, run}
 
     suites =
-      for {suite, _} <- @suites, run <- [Enum.find(mine, &has?(&1, suite))], run != nil, into: %{} do
+      Map.new(picked, fn {suite, run} ->
         results = Enum.filter(run.results, &(&1.suite == suite and not &1[:with_skill]))
         {suite, {Enum.count(results, & &1.pass), length(results)}}
-      end
+      end)
 
-    case Enum.find(mine, &has?(&1, "speed")) do
-      nil -> suites
-      run -> Map.merge(suites, speed(run))
+    measured = Enum.find(from, &has?(&1, "speed"))
+    numbers = if measured, do: Map.merge(suites, speed(measured)), else: suites
+    used = Enum.map(picked, &elem(&1, 1)) ++ List.wrap(measured)
+
+    case used |> Enum.map(& &1.opts["effort"]) |> Enum.reject(&is_nil/1) |> Enum.uniq() do
+      efforts when level != nil and at == [] and efforts != [] -> Map.put(numbers, "effort", Enum.join(efforts, ", "))
+      _ -> numbers
     end
   end
 
@@ -117,7 +134,9 @@ defmodule Whittle.Large.Choice do
           e["memory_mb"] && "#{max(round(e["memory_mb"] / 1024), 1)} GB"
         ]
 
-    parts = Enum.reject([m[:about], Enum.join(Enum.reject(numbers, &is_nil/1), ", ")], &(&1 in [nil, ""]))
+    numbers = Enum.join(Enum.reject(numbers, &is_nil/1), ", ")
+    numbers = if numbers != "" and e["effort"], do: "#{numbers} (at #{e["effort"]})", else: numbers
+    parts = Enum.reject([m[:about], numbers], &(&1 in [nil, ""]))
     default = if m[:default], do: " (the default)", else: ""
 
     case parts do

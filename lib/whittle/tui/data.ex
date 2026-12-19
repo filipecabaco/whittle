@@ -5,6 +5,7 @@ defmodule Whittle.TUI.Data do
   only shape what they're given, which are tested without any of it.
   """
   alias Whittle.{Decide, Missed, Models}
+  alias Whittle.Large.Effort
   alias Whittle.Reads.Adapter
 
   ## Models
@@ -344,22 +345,51 @@ defmodule Whittle.TUI.Data do
   ## Evals
 
   @doc """
-  The latest finished run of each large model evaluated on this Mac, the
-  newest first, as `Whittle.Eval.Report.detailed/1` sums it up. Only read:
+  The latest numbers of each large model evaluated on this Mac at each effort,
+  a row each, the newest first (see `Whittle.Eval.Store.latest_each/0`), as
+  `Whittle.Eval.Report.detailed/1` sums them up, with `now` true on the row
+  at the effort the model answers at now (`Whittle.Large.Effort.default/1`),
+  for those of `large`, as `Whittle.Teacher.all/0` gives them. Only read:
   with no evals.db, none.
   """
-  def evals, do: Enum.map(Whittle.Eval.Store.latest_each(), &Whittle.Eval.Report.detailed/1)
+  def evals(large \\ Whittle.Teacher.all()) do
+    for run <- Whittle.Eval.Store.latest_each() do
+      engine = large[run.model]
+      now = engine != nil and Effort.same?(engine, run.opts["effort"], Effort.default(engine))
+      run |> Whittle.Eval.Report.detailed() |> Map.put(:now, now)
+    end
+  end
+
+  @doc "What tells an Evals row from another: its model and effort, nil for one that wasn't kept."
+  def eval_key(run), do: {run.model, run.opts["effort"]}
+
+  @doc "A row's effort, as it's shown: such as \"low\", or \"effort not kept\" for a run from before it was."
+  def effort(run), do: run.opts["effort"] || "effort not kept"
+
+  @doc "A row's name: its model and effort, such as \"glimmer · low\"."
+  def eval_name(run), do: "#{run.model} · #{effort(run)}"
+
+  @doc "The runs a row's numbers come from, such as \"run 12\" or \"runs 12, 9\"."
+  def eval_runs(%{runs: [_, _ | _] = ids}), do: "runs " <> Enum.join(ids, ", ")
+  def eval_runs(run), do: "run #{run.id}"
 
   @doc """
-  The two runs the Evals screen sets side by side, from `evals`, newest first:
-  the two `marked` (model names), one marked and the newest other, or else the
-  newest two. One, or none, if that's all there is.
+  The two rows the Evals screen sets side by side, from `evals`, newest first:
+  the two `marked` (as `eval_key/1` gives them), one marked and the newest
+  other, or else the newest two. One, or none, if that's all there is.
   """
   def pair(evals, marked) do
-    chosen = Enum.filter(evals, &(&1.model in marked))
-    others = Enum.reject(evals, &(&1.model in marked))
+    chosen = Enum.filter(evals, &(eval_key(&1) in marked))
+    others = Enum.reject(evals, &(eval_key(&1) in marked))
     Enum.take(chosen ++ others, 2)
   end
+
+  @doc """
+  What a pair is called: \"glimmer · low beside qwen · medium\", or, for one
+  model at two efforts, \"glimmer, two efforts: low beside xhigh\".
+  """
+  def pair_title([%{model: m} = a, %{model: m} = b]), do: "#{m}, two efforts: #{effort(a)} beside #{effort(b)}"
+  def pair_title(pair), do: Enum.map_join(pair, " beside ", &eval_name/1)
 
   ## Words and numbers
 

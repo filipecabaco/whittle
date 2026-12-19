@@ -107,6 +107,14 @@ defmodule Whittle.Large.Effort do
     end
   end
 
+  @doc """
+  Whether `engine` is asked the same way at levels `a` and `b`, as a model
+  with levels is at two that are sent as the same one. Never for nil, a level
+  that wasn't kept.
+  """
+  def same?(engine, a, b) when is_binary(a) and is_binary(b), do: fields(engine, a) == fields(engine, b)
+  def same?(_, _, _), do: false
+
   @doc "`level`, said for `engine`: as it's sent, if that's another level, such as \"none (sent as low)\"."
   def said(engine, level) do
     case way(engine) do

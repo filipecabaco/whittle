@@ -378,11 +378,7 @@ defmodule Whittle.Eval.Report do
         Enum.join([head | lines], "\n")
       end
 
-    efforts =
-      if effort_tag(a.opts) != effort_tag(b.opts),
-        do:
-          " They thought first at different efforts (#{effort_tag(a.opts) || "not kept"} and #{effort_tag(b.opts) || "not kept"}), so their numbers aren't like for like.",
-        else: ""
+    efforts = if note = efforts_note(a.opts, b.opts), do: " " <> note, else: ""
 
     same =
       if a.device == b.device,
@@ -396,6 +392,13 @@ defmodule Whittle.Eval.Report do
         [same <> efforts <> " Each case's numbers are the median of its attempts that passed."],
       "\n"
     )
+  end
+
+  @doc "What to say when two runs, by their `opts`, thought first at different efforts, or nil when they didn't."
+  def efforts_note(a, b) do
+    if effort_tag(a) != effort_tag(b),
+      do:
+        "They thought first at different efforts (#{effort_tag(a) || "not kept"} and #{effort_tag(b) || "not kept"}), so their numbers aren't like for like."
   end
 
   defp efforts_row(row, a, b) do

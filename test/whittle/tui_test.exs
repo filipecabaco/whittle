@@ -1311,9 +1311,11 @@ defmodule Whittle.TUITest do
 
   # A finished run of `model`, kept through the eval store, as whittle eval keeps one:
   # `tools` each `{case, attempt, passed, what went wrong}`, `speed` each `{case, metrics}`, measured twice.
-  defp evaluated(model, tools, speed, device \\ %{chip: "Apple M3 Max", memory_gb: 64, macos: "26.1"}) do
+  # `opts` are more of the run's, such as its effort.
+  defp evaluated(model, tools, speed, device \\ %{chip: "Apple M3 Max", memory_gb: 64, macos: "26.1"}, opts \\ %{}) do
     engine = %{"kind" => "llama.cpp", "said" => "llama.cpp, #{model}.gguf"}
-    run = Store.start(model, engine, device, %{suites: ["speed", "tools"], repeat: 2})
+    suites = Enum.reject(["speed", "tools"], &((&1 == "speed" and speed == []) or (&1 == "tools" and tools == [])))
+    run = Store.start(model, engine, device, Map.merge(%{suites: suites, repeat: 2}, opts))
 
     for {name, metrics} <- speed,
         attempt <- 1..2,
@@ -1411,8 +1413,11 @@ defmodule Whittle.TUITest do
 
       text = drawn(s, {120, 30})
       assert text =~ ~r/┌─ Evaluated on this Mac ─+┐/u
-      assert text =~ ~r/▍ ○ qwen\s+\d{4}-\d\d-\d\d \d\d:\d\d  tools 25%  writes 38.2 tok\/s  Apple M3 Max, 64 GB, macOS 26.1/u
-      assert text =~ ~r/┌─ qwen ─+┐/u
+
+      assert text =~
+               ~r/▍ ○ qwen · effort not kept\s+\d{4}-\d\d-\d\d \d\d:\d\d  tools 25%  writes 38.2 tok\/s  Apple M3 Max, 64 GB, macOS 26.1/u
+
+      assert text =~ ~r/┌─ qwen · effort not kept ─+┐/u
       assert text =~ ~r/tools\s+1\/4 \(25%\)/
       assert text =~ ~r/read-8k\s+480.5 tok\/s/
       assert text =~ ~r/first token\s+0.3 s/
@@ -1429,8 +1434,8 @@ defmodule Whittle.TUITest do
 
       # The newest first, so it's on the left.
       text = drawn(s, {120, 34})
-      assert text =~ ~r/┌─ glimmer beside qwen ─+┐/u
-      assert text =~ ~r/glimmer, run \d+\s+qwen, run \d+/
+      assert text =~ ~r/┌─ glimmer · effort not kept beside qwen · effort not kept ─+┐/u
+      assert text =~ ~r/glimmer · effort not kept, run \d+\s+qwen · effort not kept, run \d+/
       assert text =~ ~r/Apple M4 Pro, 48 GB, macOS 26.2\s+Apple M3 Max, 64 GB, macOS 26.1/
       assert text =~ ~r/tools\s+● 3\/4 \(75%\)\s+1\/4 \(25%\)/u
       assert text =~ ~r/read-2k\s+● 702.3 tok\/s\s+610.0 tok\/s/u
@@ -1454,34 +1459,35 @@ defmodule Whittle.TUITest do
       evaluated("art", @glimmer_tools, [])
       {:evals, runs} = Effects.run({:load, :evals})
       s = on_evals(runs)
-      assert drawn(s, {120, 34}) =~ "art beside glimmer"
+      assert drawn(s, {120, 34}) =~ "art · effort not kept beside glimmer"
       {s, []} = keys(s, ["G", " "])
-      assert s.pair == ["qwen"]
-      assert drawn(s, {120, 34}) =~ "qwen beside art"
+      assert s.pair == [{"qwen", nil}]
+      assert drawn(s, {120, 34}) =~ "qwen · effort not kept beside art"
       assert drawn(s, {120, 34}) =~ ~r/1 marked ─┐/u
       {s, []} = keys(s, ["k", " "])
-      assert drawn(s, {120, 34}) =~ "glimmer beside qwen"
+      assert drawn(s, {120, 34}) =~ "glimmer · effort not kept beside qwen"
       assert Draw.keys(s) |> Enum.take(3) == [{"enter", "cases"}, {"space", "unmark"}, {"c", "clear marks"}]
       # A third marked lets the first go.
       {s, []} = keys(s, ["k", " "])
-      assert s.pair == ["glimmer", "art"]
+      assert s.pair == [{"glimmer", nil}, {"art", nil}]
       assert {%{pair: [], flash: "The newest two are side by side."}, []} = State.key(s, "c")
       # Read again without one marked, its mark goes.
-      assert {%{pair: ["art"]}, []} = State.got(s, {:evals, Enum.reject(runs, &(&1.model == "glimmer"))})
+      assert {%{pair: [{"art", nil}]}, []} = State.got(s, {:evals, Enum.reject(runs, &(&1.model == "glimmer"))})
     end
 
     test "Enter shows each case, attempt by attempt, and what went wrong" do
       evaluated("qwen", @qwen_tools, @qwen_speed)
       {:evals, runs} = Effects.run({:load, :evals})
       {s, []} = State.key(on_evals(runs), "Enter")
-      assert {:cases, %{model: "qwen", scroll: 0}} = s.mode
+      assert {:cases, %{key: {"qwen", nil}, scroll: 0}} = s.mode
       assert Draw.keys(s) == [{"▴▾", "scroll"}, {"esc", "back"}]
 
       frame = Draw.frame(s, {120, 40})
-      assert frame.dialog.title == "qwen: each case"
+      assert frame.dialog.title == "qwen · effort not kept: each case"
       text = said(frame)
       # Where it wraps depends on how wide each symbol's measured, which isn't the same on Linux.
       assert String.replace(text, ~r/\s+/u, " ") =~ "llama.cpp, qwen.gguf · each case 2 times"
+      assert String.replace(text, ~r/\s+/u, " ") =~ "effort not kept · "
       assert text =~ "tools  1 of 4 passed (25%)"
       assert text =~ ~r/one-call\s+✓ ✗  1\/2/u
       assert text =~ ~s(2: called get_weather with {"city":"Lisbon"}, not {"city":"Porto"})
@@ -1494,10 +1500,71 @@ defmodule Whittle.TUITest do
 
       # Too long for a small window: it scrolls, and Esc goes back.
       small = Draw.frame(s, {80, 20})
-      assert small.dialog.title =~ ~r/qwen: each case   1-10 of \d+/
+      assert small.dialog.title =~ ~r/qwen · effort not kept: each case   1-10 of \d+/
       {down, []} = keys(s, ["j", "j"])
       assert Draw.frame(down, {80, 20}).dialog.title =~ ~r/3-12 of/
       assert {%{mode: :list}, []} = State.key(down, "Escape")
+    end
+
+    test "a row for each model and effort, each suite from the newest run that has it, and the effort it runs at now marked" do
+      old = evaluated("glimmer", @glimmer_tools, @glimmer_speed)
+      xhigh = evaluated("glimmer", @glimmer_tools, @glimmer_speed, %{chip: "Apple M4 Pro"}, %{effort: "xhigh"})
+      low = evaluated("glimmer", @qwen_tools, @qwen_speed, %{chip: "Apple M4 Pro"}, %{effort: "low"})
+      # A later run of tools alone doesn't hide speed, from the run before.
+      tools = evaluated("glimmer", Enum.take(@glimmer_tools, 2), [], %{chip: "Apple M4 Pro"}, %{effort: "low"})
+      Store.start("glimmer", %{}, %{}, %{suites: ["tools"], repeat: 1, effort: "low"})
+
+      # Its levels are low and high: it answers at low, medium being as far from both.
+      runs = Data.evals(%{"glimmer" => %{"thinking" => %{"levels" => ["low", "high"]}}})
+      assert Enum.map(runs, &Data.eval_key/1) == [{"glimmer", "low"}, {"glimmer", "xhigh"}, {"glimmer", nil}]
+      assert Enum.map(runs, & &1.now) == [true, false, false]
+      assert [%{id: ^tools, runs: [^tools, ^low], from: %{"tools" => ^tools, "speed" => ^low}} | _] = runs
+      assert [%{suites: [%{name: "tools", passed: 2, attempts: 2}, %{name: "speed"}]} | _] = runs
+      assert Enum.map(runs, & &1.id) == [tools, xhigh, old]
+      # Read as the screen reads them, nothing is marked as running now: there's no large model here.
+      assert {:evals, read} = Effects.run({:load, :evals})
+      refute Enum.any?(read, & &1.now)
+
+      s = on_evals(runs)
+      text = drawn(s, {140, 40})
+      assert text =~ ~r/▍ ○ glimmer · low\s+now  \d{4}-\d\d-\d\d \d\d:\d\d  runs #{tools}, #{low}  tools 100%/u
+      assert text =~ ~r/○ glimmer · xhigh\s+\d{4}/u
+      assert text =~ ~r/○ glimmer · effort not kept\s+\d{4}/u
+
+      # The newest two are one model at two efforts.
+      assert text =~ ~r/┌─ glimmer, two efforts: low beside xhigh ─+┐/u
+      assert text =~ ~r/glimmer · low, runs #{tools}, #{low}\s+glimmer · xhigh, run #{xhigh}/u
+      assert text =~ ~r/as it runs now/
+      flat = String.replace(text, ~r/[\s│]+/u, " ")
+
+      assert flat =~
+               "They thought first at different efforts (effort low and effort xhigh), so their numbers aren't like for like."
+
+      # Marked: the oldest, beside the newest.
+      {s, []} = keys(s, ["G", " "])
+      assert s.pair == [{"glimmer", nil}]
+      text = drawn(s, {140, 40})
+      assert text =~ "glimmer, two efforts: effort not kept beside low"
+      assert String.replace(text, ~r/[\s│]+/u, " ") =~ "different efforts (not kept and effort low)"
+
+      # Each case of the row, with its effort and the runs it's from.
+      {s, []} = keys(s, ["g", "Enter"])
+      assert {:cases, %{key: {"glimmer", "low"}}} = s.mode
+      frame = Draw.frame(s, {120, 40})
+      assert frame.dialog.title == "glimmer · low: each case"
+      dialog = String.replace(said(frame), ~r/\s+/u, " ")
+      assert dialog =~ "effort low · as it runs now · runs #{tools}, #{low} ·"
+      assert dialog =~ "tools 2 of 2 passed (100%), run #{tools}"
+      assert dialog =~ "speed measured, not passed or failed, run #{low}"
+
+      for {w, _} = size <- [{40, 10}, {60, 16}, {100, 30}], state <- [on_evals(runs), s] do
+        frame = Draw.frame(state, size)
+        for l <- Draw.screen_lines(frame.rows), do: assert(line_width(l) == w)
+        if d = frame.dialog, do: for(l <- d.lines, do: assert(line_width(l) == d.width - 6))
+      end
+
+      # Two models: each by its name and effort.
+      assert Data.pair_title([hd(runs), %{model: "qwen", opts: %{}}]) == "glimmer · low beside qwen · effort not kept"
     end
 
     test "every line fits, however narrow the window" do
@@ -1539,9 +1606,9 @@ defmodule Whittle.TUITest do
 
       Breeze.Test.input(session, "5")
       assert text(session) =~ ~r/▍ ○ qwen/u
-      assert text(session) =~ ~r/┌─ qwen ─+┐/u
+      assert text(session) =~ ~r/┌─ qwen\s\S?\s?effort not kept ─+┐/u
       Breeze.Test.input(session, "Enter")
-      assert text(session) =~ "qwen: each case"
+      assert text(session) =~ "effort not kept: each case"
     end
   end
 end
