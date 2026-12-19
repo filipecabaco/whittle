@@ -1,5 +1,7 @@
 defmodule Whittle.CLI do
   @moduledoc "The `whittle` command."
+  alias Whittle.Large.Effort
+
   alias Whittle.{
     ACP,
     Capabilities,
@@ -36,6 +38,7 @@ defmodule Whittle.CLI do
   }
 
   @settled [:command, :target, :repo, :count]
+  @efforts Whittle.Large.Effort.scale()
 
   # The commands that answer requests, and so note them in `Whittle.Stats`.
   @answering ~w(run acp mcp serve)
@@ -79,6 +82,8 @@ defmodule Whittle.CLI do
         --file FILE               what the request is about. JSON goes to the jq model (--file - reads it from stdin)
         --why                     say which model would take it, and why, without running it. With the orchestrator
                                   on, what it looked into, step by step (it only looks)
+        --effort LEVEL            how much the large model thinks first, if it takes it: none, low, medium, high
+                                  or xhigh. Without it, the orchestrator may choose, else the model's default
         --yes                     run a command that changes something without asking first
         --command NAME            which of the model's commands (and --target, --repo, --count N for what on)
         --json                    for other programs
@@ -146,6 +151,8 @@ defmodule Whittle.CLI do
         --cold                    stop it first, if Whittle started it, so how long it takes to load is measured
         --temperature T           sample at T, not as its server does by default
         --skill SKILL             ask each case without a skill and with it, and say where it helped
+        --effort LEVEL            how much it thinks first: none, low, medium, high or xhigh (its default if
+                                  not said). Kept with the run, and shown beside it
         --json                    for other programs
     whittle eval                  the latest runs (--json)
     whittle eval compare A B      the latest run of each of two models, side by side (--json)
@@ -195,6 +202,10 @@ defmodule Whittle.CLI do
                                   KIND is mlx, llama.cpp, splash or openai, such as:
                                   whittle large add qwen mlx mlx-community/Qwen3.5-9B-MLX-4bit
     whittle large default NAME    the one used unless another is picked (remove NAME to drop one)
+    whittle large effort NAME LEVEL
+                                  how much it thinks first when it answers you or an agent: none, low, medium,
+                                  high or xhigh, or default (medium for a model with levels, else none).
+                                  Whittle's own work always asks for the least
     whittle websearch             where the agent searches the web
     whittle websearch URL         have it search with your SearXNG (--key-from FILE), not DuckDuckGo
                                   (whittle websearch duckduckgo to go back)
@@ -346,12 +357,13 @@ defmodule Whittle.CLI do
              command: :string,
              target: :string,
              repo: :string,
-             count: :integer
+             count: :integer,
+             effort: :string
            ]
          ) do
       {opts, [request], []} ->
         # Stdin is only read when it's asked for: what starts Whittle may leave it open.
-        with {:ok, text} <- given(opts[:file]) do
+        with :ok <- effort_given(opts[:effort]), {:ok, text} <- given(opts[:file]) do
           # Noted as one request, whatever answers it (see `Whittle.Stats`). --why only looks.
           picks = if json?(text), do: Capabilities.name("jq")
           # Only a model named with --model is "named": JSON going to the one that picks from it is a rule.
@@ -515,7 +527,13 @@ defmodule Whittle.CLI do
           ""
       end
 
-    {:ok, Teacher.said() <> recipes}
+    effort =
+      if Teacher.all() != %{},
+        do:
+          "\nHow much one thinks first when it answers you or an agent: whittle large effort NAME #{Enum.join(@efforts, "|")}|default",
+        else: ""
+
+    {:ok, Teacher.said() <> effort <> recipes}
   end
 
   # One argument: from its recipe. More: a model you have, run on KIND.
@@ -527,6 +545,11 @@ defmodule Whittle.CLI do
   end
 
   defp run(["large", "default", name]), do: Teacher.make_default(name)
+  defp run(["large", "effort", name, level]), do: Teacher.effort(name, level)
+
+  defp run(["large", "effort" | _]),
+    do: {:error, "Try: whittle large effort NAME LEVEL, where LEVEL is #{Enum.join(@efforts, ", ")}, or default"}
+
   defp run(["large", "remove", name]), do: Teacher.remove(name)
 
   defp run(["large" | _]),
@@ -1380,22 +1403,26 @@ defmodule Whittle.CLI do
   defp orchestrated(request, text, opts) do
     with {:ok, data} <- sample(opts[:file], text) do
       Runner.started()
-      o = Orchestrator.run(request, entry: :run, data: data)
+      o = Orchestrator.run(request, [entry: :run, data: data] ++ if(opts[:effort], do: [effort: false], else: []))
       facts = Enum.map(o.facts, &Orchestrator.Tools.fact/1)
-      {by, said} = if o.kind == :answer, do: {"orchestrator", {:ok, o.text}}, else: {"large", large(request, o)}
+      {by, said} = if o.kind == :answer, do: {"orchestrator", {:ok, o.text}}, else: {"large", large(request, o, opts[:effort])}
+      thought = if o.kind == :hand, do: thought(o, opts[:effort])
 
       shown =
         cond do
           o.composed -> "orchestrator: put together from the specialists' answers, with no model"
-          o.large -> "large: #{o.large}, which the orchestrator chose"
-          true -> by
+          o.large -> "large: #{o.large}, which the orchestrator chose" <> thought_said(thought)
+          true -> by <> thought_said(thought)
         end
 
       json = opts[:json] == true
 
       case said do
         {:ok, answer} when json ->
-          {:ok, JSON.encode!(%{model: by, large: o.large, answer: answer, facts: facts, composed: o.composed})}
+          {:ok,
+           JSON.encode!(
+             Map.merge(%{model: by, large: o.large, answer: answer, facts: facts, composed: o.composed}, thought_json(thought))
+           )}
 
         {:ok, answer} ->
           tap({:ok, answer}, fn _ -> IO.puts(:stderr, shown) end)
@@ -1409,7 +1436,37 @@ defmodule Whittle.CLI do
   @large_said "Answer the person's request. They're asking on their own Mac, running macOS, where Whittle runs: " <>
                 "answer for macOS only, never Windows or Linux."
 
-  defp large(request, o) do
+  # How much the large model thinks first, and who said: `%{effort, effort_by}`, with the level as
+  # it's sent. --effort is the person's; else the orchestrator's choice; else the model's default.
+  defp thought(o, given) do
+    engine = Teacher.engine(o.large)
+
+    {level, by} =
+      cond do
+        given -> {given, "you"}
+        o.effort -> {o.effort, "orchestrator"}
+        engine && Effort.set(engine) -> {Effort.set(engine), "model default"}
+        true -> {engine && Effort.default(engine), "whittle default"}
+      end
+
+    if level, do: %{effort: level, effort_by: by, said: Effort.said(engine, level)}
+  end
+
+  defp thought_said(nil), do: ""
+  defp thought_said(%{said: said, effort_by: by}), do: ", effort #{said}, #{by_said(by)}"
+
+  defp by_said("you"), do: "as you said"
+  defp by_said("orchestrator"), do: "which the orchestrator chose"
+  defp by_said("model default"), do: "its default (whittle large effort)"
+  defp by_said(_), do: "Whittle's default"
+
+  defp thought_json(nil), do: %{}
+  defp thought_json(t), do: Map.take(t, [:effort, :effort_by])
+
+  defp effort_given(level) when level in [nil | @efforts], do: :ok
+  defp effort_given(_), do: {:error, "Say how much the large model thinks first with --effort: #{Enum.join(@efforts, ", ")}."}
+
+  defp large(request, o, effort) do
     note = Orchestrator.note(o)
 
     cond do
@@ -1421,7 +1478,12 @@ defmodule Whittle.CLI do
         system = Enum.join([@large_said | List.wrap(note)], "\n\n")
 
         # The large model the orchestrator chose, if it chose one; else the default.
-        case Teacher.ask([%{role: "system", content: system}, %{role: "user", content: request}], most: 2000, model: o.large) do
+        # As much thinking first as was said, or the orchestrator chose, else the model's default for a person.
+        engine = Teacher.engine(o.large)
+        effort = effort || o.effort || Effort.default(engine)
+        asked = [%{role: "system", content: system}, %{role: "user", content: request}]
+
+        case Teacher.ask(asked, most: 2000, model: o.large, effort: effort) do
           text when is_binary(text) -> {:ok, String.trim(text)}
           _ -> {:error, "The large model didn't say anything."}
         end
@@ -1456,7 +1518,7 @@ defmodule Whittle.CLI do
 
       Teacher.all() != %{} ->
         unless opts[:json], do: IO.puts(:stderr, "#{name} had no command for it, so the large model took it")
-        said = large(request, %Orchestrator.Outcome{request: request})
+        said = large(request, %Orchestrator.Outcome{request: request}, opts[:effort])
         if opts[:json], do: with({:ok, a} <- said, do: {:ok, JSON.encode!(%{model: "large", answer: a})}), else: said
 
       true ->
@@ -1529,14 +1591,22 @@ defmodule Whittle.CLI do
   defp looked(request, text, d, opts) do
     with {:ok, data} <- sample(opts[:file], text) do
       Runner.started()
-      o = Orchestrator.run(request, entry: :run, data: data, stats: false)
+      o = Orchestrator.run(request, [entry: :run, data: data, stats: false] ++ if(opts[:effort], do: [effort: false], else: []))
+      thought = if o.kind == :hand and not o.composed, do: thought(o, opts[:effort])
 
       ends =
         cond do
-          o.composed -> "Every part was answered, so Whittle puts the answers together, with no model:\n#{o.text}"
-          o.kind == :answer -> "It answers: #{o.text}"
-          o.large -> "It hands it to the large model #{o.large}, which the orchestrator chose: #{o.why}"
-          true -> "It hands it to the large model#{if Whittle.Large.Choice.offered() != [], do: " it uses by default"}: #{o.why}"
+          o.composed ->
+            "Every part was answered, so Whittle puts the answers together, with no model:\n#{o.text}"
+
+          o.kind == :answer ->
+            "It answers: #{o.text}"
+
+          o.large ->
+            "It hands it to the large model #{o.large}, which the orchestrator chose#{thought_said(thought)}: #{o.why}"
+
+          true ->
+            "It hands it to the large model#{if Whittle.Large.Choice.offered() != [], do: " it uses by default"}#{thought_said(thought)}: #{o.why}"
         end
 
       facts = Enum.map(o.facts, &Orchestrator.Tools.fact/1)
@@ -1545,10 +1615,9 @@ defmodule Whittle.CLI do
         steps =
           for s <- o.steps,
               do:
-                Map.merge(
-                  %{step: Orchestrator.title(s), ms: s.ms},
-                  if(s[:large], do: %{large: s.large, chosen_by: "orchestrator"}, else: %{})
-                )
+                %{step: Orchestrator.title(s), ms: s.ms}
+                |> Map.merge(if(s[:large], do: %{large: s.large, chosen_by: "orchestrator"}, else: %{}))
+                |> Map.merge(if(s[:effort], do: %{effort: s.effort, effort_chosen_by: "orchestrator"}, else: %{}))
 
         # `model` is only ever one model, from `whittle list`, as apps look it up: here no one
         # model takes it, so it's nil, and `by` and `asked` say who looked and which were asked.
@@ -1563,6 +1632,8 @@ defmodule Whittle.CLI do
            composed: o.composed,
            large: o.large,
            large_chosen_by: if(o.large, do: "orchestrator"),
+           effort: thought && thought.effort,
+           effort_by: thought && thought.effort_by,
            steps: steps,
            facts: facts
          })}

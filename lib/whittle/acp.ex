@@ -11,8 +11,10 @@ defmodule Whittle.ACP do
   What no small model does, and anything after `/large`, goes to the session's
   large model (`Whittle.Teacher`), which Whittle starts when it's wanted: the
   default, unless another is picked with the session's `model` option, or
-  `/large:NAME` for one prompt. It's given what was said earlier in the
-  session. Sessions are kept, and can be opened again: see `Whittle.ACP.Sessions`. It works through what
+  `/large:NAME` for one prompt. How much it thinks first is the session's
+  `effort` option (`Whittle.Large.Effort`); left at default, the orchestrator
+  may choose, else it's the model's default. It's given what was said earlier
+  in the session. Sessions are kept, and can be opened again: see `Whittle.ACP.Sessions`. It works through what
   the app lends it: its files, its terminal and its MCP servers, in the
   session's folders, and the app asks the person before anything changes. See
   `Whittle.ACP.Tools`. `/NAME` asks the small model called that.
@@ -41,6 +43,8 @@ defmodule Whittle.ACP do
     Runner,
     Teacher
   }
+
+  alias Whittle.Large.Effort
 
   @version 1
   # Turns of a session the large model is given, the latest, and those kept.
@@ -329,6 +333,7 @@ defmodule Whittle.ACP do
            open(s, kept["id"], params, %{
              history: kept["turns"],
              model: kept["model"],
+             effort: if(Effort.level?(kept["effort"]), do: kept["effort"]),
              title: kept["title"],
              earlier: if(is_binary(kept["earlier"]), do: kept["earlier"])
            }) do
@@ -357,7 +362,23 @@ defmodule Whittle.ACP do
     end
   end
 
-  defp request("session/set_config_option", _, id, s), do: error(s, id, -32602, "The only option is model.")
+  # How much the large model thinks first, all session long: a level, or default for the model's own.
+  defp request("session/set_config_option", %{"sessionId" => session, "configId" => "effort", "value" => level}, id, s) do
+    cond do
+      s.sessions[session] == nil ->
+        error(s, id, -32602, "There's no session called that.")
+
+      Teacher.all() == %{} or level not in ["default" | Effort.scale()] ->
+        error(s, id, -32602, "Say how much it thinks first: default, #{Enum.join(Effort.scale(), ", ")}.")
+
+      true ->
+        s = put_in(s.sessions[session][:effort], if(level != "default", do: level))
+        Sessions.save(session, s.sessions[session])
+        result(s, id, %{configOptions: options(s, session)})
+    end
+  end
+
+  defp request("session/set_config_option", _, id, s), do: error(s, id, -32602, "The options are model and effort.")
 
   defp request("session/prompt", %{"sessionId" => session} = params, id, s) do
     case s.sessions[session] do
@@ -385,6 +406,8 @@ defmodule Whittle.ACP do
                 # The orchestrator may choose the large model only where the default would be
                 # used, and only on a session's first turn, so it doesn't switch model partway.
                 choose_large: not is_map_key(Teacher.all(), here[:model]) and here.history == [],
+                # And how much it thinks first, unless that was picked for the session.
+                choose_effort: here[:effort] == nil,
                 attached: attached
               }
 
@@ -456,7 +479,8 @@ defmodule Whittle.ACP do
       earlier: here[:earlier],
       history: history,
       tools: lent(s, here),
-      model: name || model(here)
+      model: name || model(here),
+      effort: here[:effort]
     }
   end
 
@@ -548,13 +572,16 @@ defmodule Whittle.ACP do
   # The large model a session uses: the one picked, while it's there, or the default.
   defp model(here), do: if(is_map_key(Teacher.all(), here[:model]), do: here.model, else: Teacher.default())
 
-  # The large models to pick from.
+  # The large models to pick from, and how much the one used thinks first.
   defp options(s, session) do
     case Teacher.all() |> Map.keys() |> Enum.sort() do
       [] ->
         []
 
       names ->
+        here = s.sessions[session]
+        default = with(%{} = e <- Teacher.engine(model(here)), do: Effort.default(e), else: (_ -> "none"))
+
         [
           %{
             id: "model",
@@ -564,6 +591,15 @@ defmodule Whittle.ACP do
             # With no default, the first, as one is always shown chosen.
             currentValue: model(s.sessions[session]) || hd(names),
             options: for(n <- names, do: %{value: n, name: n})
+          },
+          %{
+            id: "effort",
+            name: "Effort",
+            description: "How much the large model thinks first",
+            category: "thought_level",
+            type: "select",
+            currentValue: here[:effort] || "default",
+            options: [%{value: "default", name: "Its default (#{default})"} | for(l <- Effort.scale(), do: %{value: l, name: l})]
           }
         ]
     end

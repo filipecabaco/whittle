@@ -57,11 +57,13 @@ defmodule Whittle.Large do
   Keeps each of `recipes` that a large model here was installed from, by its
   name and folder, so what it's for can be said offline (`about/1`). A model
   installed before recipes were kept gets it the next time `whittle large`
-  reads the index.
+  reads the index. So do the effort levels its recipe says it has, on its
+  entry (`Whittle.Large.Effort`).
   """
   def keep(recipes) do
     for r <- recipes, e = Teacher.all()[r["name"]], from?(e, r["name"]) do
       Models.write_json(Path.join(dir(r["name"]), "recipe.json"), r)
+      if e["thinking"] != r["effort"] and Recipe.effort_wrong(r["effort"]) == nil, do: Teacher.thinking(r["name"], r["effort"])
     end
 
     :ok
@@ -103,6 +105,7 @@ defmodule Whittle.Large do
           context: r["context"],
           speculative: r["speculative"],
           sampling: r["sampling"],
+          thinking: r["effort"],
           runtime: LlamaCpp.server(pin),
           port: opts[:port]
         ]

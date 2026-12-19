@@ -264,6 +264,7 @@ defmodule Whittle.TUI.Data do
           options: Enum.map(large, &{&1, &1})
         }
       end,
+      large_effort(all.large),
       %{
         key: :websearch,
         name: "websearch",
@@ -311,9 +312,31 @@ defmodule Whittle.TUI.Data do
         command: "whittle folders FOLDER"
       }
     ]
+    |> Enum.reject(&is_nil/1)
     # With no large model, its row is only changed in a terminal, so it goes with those.
     |> Enum.sort_by(&%{toggle: 0, choose: 1, fixed: 2}[&1.kind])
   end
+
+  # How much the default large model thinks first, when it answers you or an agent. None without one.
+  defp large_effort(%{default: name} = large) when is_binary(name) do
+    e = (large[:models] || %{})[name] || %{}
+    default = Whittle.Large.Effort.default(Map.delete(e, "effort"))
+    set = Whittle.Large.Effort.set(e)
+
+    %{
+      key: :large_effort,
+      name: "large effort",
+      kind: :choose,
+      current: set || "default",
+      value: if(set, do: set, else: "#{default}, its default"),
+      about:
+        "How much #{name} thinks first when it answers you or an agent: more is slower, and better at long code and agent work. The orchestrator may choose when it's left at default. Whittle's own work asks for the least.",
+      command: "whittle large effort #{name} LEVEL",
+      options: [{"its default (#{default})", "default"} | Enum.map(Whittle.Large.Effort.scale(), &{&1, &1})]
+    }
+  end
+
+  defp large_effort(_), do: nil
 
   defp on_off(true), do: "on"
   defp on_off(_), do: "off"

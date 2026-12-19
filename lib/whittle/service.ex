@@ -23,9 +23,12 @@ defmodule Whittle.Service do
   its answer (see `Whittle.Service.Specialists`). Its `model` is that one's,
   such as `whittle/timezone`, and so is the `x-whittle-model` header.
 
-  Qwen models are told not to think first, as Whittle asks them, unless the
-  request says otherwise (`chat_template_kwargs`, `enable_thinking` or
-  `reasoning_effort`).
+  How much the large model thinks first (`Whittle.Large.Effort`) is the
+  client's, if it says (`reasoning_effort`, or `enable_thinking`, as the
+  request's own field or in `chat_template_kwargs`), sent as that model
+  takes it. If it doesn't, the orchestrator may choose, and else it's the
+  model's default: for Qwen on MLX, not to think first, as Whittle has always
+  asked it. The level sent is in the `x-whittle-effort` header.
 
   It hands back text and never runs it. Web pages are refused.
 
@@ -36,6 +39,7 @@ defmodule Whittle.Service do
   """
   import Plug.Conn
   alias Whittle.{Engine, Engine.Lease, Service.Kept, Service.Specialists, Teacher}
+  alias Whittle.Large.Effort
 
   # An agent sends the whole conversation each time, with its tools.
   @most_asked 32_000_000
@@ -307,7 +311,10 @@ defmodule Whittle.Service do
         Whittle.Stats.client_here(Whittle.Stats.agent(List.first(get_req_header(conn, "user-agent"))))
 
         case Whittle.Stats.request(:v1, last_said(asked), [only_seen: true, outcome: &specialists/1], fn ->
-               Specialists.answer(asked, [choose_large: name == nil] ++ (conn.private[__MODULE__] || []))
+               Specialists.answer(
+                 asked,
+                 [choose_large: name == nil, choose_effort: not Effort.asked?(asked)] ++ (conn.private[__MODULE__] || [])
+               )
              end) do
           {:ok, model, text} ->
             specialist(conn, asked, model, text)
@@ -320,10 +327,12 @@ defmodule Whittle.Service do
             asked = Specialists.told(asked, note)
             Lease.hold(Teacher.engine(name), "a /v1 request", fn -> passed(conn, asked, name) end)
 
-          # The orchestrator chose the large model, as only it may where the default would be used.
+          # The orchestrator chose the large model, as only it may where the default would be used,
+          # or how much it thinks first, as only it may where the client didn't say.
           {:facts, note, chosen} ->
             asked = if note, do: Specialists.told(asked, note), else: asked
-            Lease.hold(Teacher.engine(chosen), "a /v1 request", fn -> passed(conn, asked, chosen) end)
+            model = chosen.large || name
+            Lease.hold(Teacher.engine(model), "a /v1 request", fn -> passed(conn, asked, model, chosen.effort) end)
         end
     end
   end
@@ -367,10 +376,12 @@ defmodule Whittle.Service do
   end
 
   # Readied for each request, so it counts as a use and stays loaded.
-  defp passed(conn, asked, name) do
+  defp passed(conn, asked, name, effort \\ nil) do
     case Teacher.up(name) do
       {:ok, url, engine} ->
-        {body, expand?} = asked |> Map.put("model", Teacher.name(url, engine)) |> thinking() |> Kept.prepare()
+        {body, level, _} = asked |> Map.put("model", Teacher.name(url, engine)) |> thinking(engine, effort)
+        conn = if level, do: put_resp_header(conn, "x-whittle-effort", level), else: conn
+        {body, expand?} = Kept.prepare(body)
 
         req =
           [url: url <> "/chat/completions", json: body, retry: false, redirect: false, compressed: false] ++
@@ -389,21 +400,9 @@ defmodule Whittle.Service do
   end
 
   @doc false
-  # Qwen thinks first unless told not to, as Whittle tells it. A client that says otherwise is listened to.
-  def thinking(body) do
-    kwargs = if is_map(body["chat_template_kwargs"]), do: body["chat_template_kwargs"], else: %{}
-
-    cond do
-      is_map_key(kwargs, "enable_thinking") or is_map_key(body, "enable_thinking") ->
-        body
-
-      body["reasoning_effort"] not in [nil, "none"] ->
-        Map.put(body, "chat_template_kwargs", Map.put(kwargs, "enable_thinking", true))
-
-      true ->
-        Map.put(body, "chat_template_kwargs", Map.put(kwargs, "enable_thinking", false))
-    end
-  end
+  # How much it thinks first: the client's, if it said, else what the orchestrator chose, else the model's default.
+  # `{body, level, by}`, as `Whittle.Large.Effort.request/3` gives it.
+  def thinking(body, engine, effort \\ nil), do: Effort.request(body, engine, effort || Effort.default(engine))
 
   defp whole(conn, req) do
     case Req.post(req) do

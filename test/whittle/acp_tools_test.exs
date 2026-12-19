@@ -1724,13 +1724,16 @@ defmodule Whittle.ACPToolsTest do
     {:ok, _} = Teacher.add("other", "openai", at: Teacher.engine("big")["at"], model: "other-model")
     s = say(acp(), %{id: 0, method: "initialize", params: %{protocolVersion: 1, clientCapabilities: @all}})
     s = say(s, %{id: 1, method: "session/new", params: %{cwd: dir, mcpServers: []}})
-    assert_receive {:sent, %{"id" => 1, "result" => %{"sessionId" => id, "configOptions" => [picker]}}}
+    assert_receive {:sent, %{"id" => 1, "result" => %{"sessionId" => id, "configOptions" => [picker, effort]}}}
 
     assert %{"id" => "model", "type" => "select", "category" => "model", "currentValue" => "big"} = picker
     assert [%{"value" => "big", "name" => "big"}, %{"value" => "other"}] = picker["options"]
+    # And how much it thinks first: its default, unless one's picked.
+    assert %{"id" => "effort", "category" => "thought_level", "currentValue" => "default"} = effort
+    assert Enum.map(effort["options"], & &1["value"]) == ~w(default none low medium high xhigh)
 
     s = say(s, %{id: 2, method: "session/set_config_option", params: %{sessionId: id, configId: "model", value: "other"}})
-    assert_receive {:sent, %{"id" => 2, "result" => %{"configOptions" => [%{"currentValue" => "other"}]}}}
+    assert_receive {:sent, %{"id" => 2, "result" => %{"configOptions" => [%{"currentValue" => "other"}, _]}}}
     s = say(s, %{id: 3, method: "session/set_config_option", params: %{sessionId: id, configId: "model", value: "nope"}})
     assert_receive {:sent, %{"id" => 3, "error" => _}}
 
@@ -1749,7 +1752,7 @@ defmodule Whittle.ACPToolsTest do
 
     # Opened again, it's the one picked.
     say(s, %{id: 7, method: "session/load", params: %{sessionId: id, cwd: dir, mcpServers: []}})
-    assert_receive {:sent, %{"id" => 7, "result" => %{"configOptions" => [%{"id" => "model", "currentValue" => "other"}]}}}
+    assert_receive {:sent, %{"id" => 7, "result" => %{"configOptions" => [%{"id" => "model", "currentValue" => "other"}, _]}}}
   end
 
   test "with no large model, no model is offered to pick", %{dir: dir} do
@@ -1767,7 +1770,7 @@ defmodule Whittle.ACPToolsTest do
     assert Teacher.default() == nil
     s = say(acp(), %{id: 0, method: "initialize", params: %{protocolVersion: 1, clientCapabilities: %{}}})
     say(s, %{id: 1, method: "session/new", params: %{cwd: dir, mcpServers: []}})
-    assert_receive {:sent, %{"id" => 1, "result" => %{"configOptions" => [%{"currentValue" => current}]}}}
+    assert_receive {:sent, %{"id" => 1, "result" => %{"configOptions" => [%{"currentValue" => current}, _]}}}
     assert current == "alpha"
   end
 

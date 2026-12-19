@@ -15,6 +15,7 @@ defmodule Whittle.Eval do
   """
   alias Whittle.{Engine, Engine.Lease, Engine.OpenAI, Engine.Served, Refs, Skills, Teacher, Writer}
   alias Whittle.Eval.{Added, Check, Make, Report, Speed, Store, Suite}
+  alias Whittle.Large.Effort
 
   @repeat 3
   @most_repeat 20
@@ -26,8 +27,10 @@ defmodule Whittle.Eval do
   Runs the suites on the large model called `name`. Options: `suites` (names;
   Whittle's own if not given), `repeat`, `temperature`, `cold`, `skill` (a
   skill's name or folder: each case is asked without it, then with it, as
-  `skilled/2` adds it) and `said`, given each case's summary once its attempts
-  are done. `{:ok, run}`, as `Whittle.Eval.Store.get/1` gives it, or
+  `skilled/2` adds it), `effort` (how much it thinks first, on
+  `Whittle.Large.Effort`'s scale: the model's default if not given, and kept
+  with the run either way) and `said`, given each case's summary once its
+  attempts are done. `{:ok, run}`, as `Whittle.Eval.Store.get/1` gives it, or
   `{:error, why}`.
   """
   def run(name, opts \\ []) do
@@ -37,6 +40,7 @@ defmodule Whittle.Eval do
          {:ok, skill} <- skill(opts[:skill]),
          :ok <- if(repeat in 1..@most_repeat, do: :ok, else: {:error, "Give --repeat from 1 to #{@most_repeat}."}),
          :ok <- temperature(opts[:temperature]),
+         :ok <- level(opts[:effort]),
          # Teacher.up says why there's none.
          %{} = engine <- Teacher.engine(name) || Teacher.up(name) do
       if opts[:cold], do: Served.stop(engine, "whittle eval --cold")
@@ -122,6 +126,11 @@ defmodule Whittle.Eval do
     end
   end
 
+  defp level(nil), do: :ok
+
+  defp level(level),
+    do: if(Effort.level?(level), do: :ok, else: {:error, "Give --effort as one of: #{Enum.join(Effort.scale(), ", ")}."})
+
   defp temperature(nil), do: :ok
   defp temperature(t) when is_number(t) and t >= 0 and t <= 2, do: :ok
   defp temperature(_), do: {:error, "Give --temperature from 0 to 2."}
@@ -131,11 +140,20 @@ defmodule Whittle.Eval do
     started = now()
 
     with {:ok, url, engine} <- Teacher.up(name),
-         ctx = %{url: url, engine: engine, model: Teacher.name(url, engine), temperature: opts[:temperature]},
+         effort = opts[:effort] || Effort.default(engine),
+         ctx = %{url: url, engine: engine, model: Teacher.name(url, engine), temperature: opts[:temperature], effort: effort},
          {:ok, _} <- first(ctx) do
       load_ms = now() - started
       names = Enum.map(suites, & &1["name"])
-      run_opts = %{suites: names, repeat: opts[:repeat], temperature: opts[:temperature], cold: opts[:cold] == true}
+
+      run_opts = %{
+        suites: names,
+        repeat: opts[:repeat],
+        temperature: opts[:temperature],
+        cold: opts[:cold] == true,
+        effort: effort
+      }
+
       run_opts = if s = opts[:skill], do: Map.put(run_opts, :skill, s.name), else: run_opts
       run = Store.start(name, described(engine, ctx.model), device(), run_opts)
       watcher = Speed.watch(engine)
@@ -361,7 +379,9 @@ defmodule Whittle.Eval do
     body = %{model: ctx.model, messages: messages, temperature: ctx[:temperature], max_tokens: most}
     body = if tools == [], do: body, else: Map.put(body, :tools, tools)
 
-    case OpenAI.chat(ctx.url, body, Engine.auth(ctx.engine) ++ [receive_timeout: 900_000]) do
+    req = [receive_timeout: 900_000, thinking: Effort.fields(ctx.engine, effort(ctx))] ++ Engine.auth(ctx.engine)
+
+    case OpenAI.chat(ctx.url, body, req) do
       {:ok, %{"choices" => [%{"message" => %{} = m} | _]} = reply} ->
         raw =
           for {c, i} <- Enum.with_index(List.wrap(m["tool_calls"])), is_map(c) do
@@ -381,6 +401,9 @@ defmodule Whittle.Eval do
         error
     end
   end
+
+  @doc "How much a run asks the model to think first: as said, else its default."
+  def effort(ctx), do: ctx[:effort] || Effort.default(ctx.engine)
 
   defp arguments(text) do
     case String.trim(text) do
@@ -433,7 +456,15 @@ defmodule Whittle.Eval do
   end
 
   def command(args) do
-    strict = [suite: :string, repeat: :integer, json: :boolean, cold: :boolean, temperature: :float, skill: :string]
+    strict = [
+      suite: :string,
+      repeat: :integer,
+      json: :boolean,
+      cold: :boolean,
+      temperature: :float,
+      skill: :string,
+      effort: :string
+    ]
 
     case OptionParser.parse(args, strict: strict) do
       {opts, [], []} when length(opts) <= 1 and opts in [[], [json: true]] ->
@@ -457,6 +488,7 @@ defmodule Whittle.Eval do
           temperature: opts[:temperature],
           cold: opts[:cold],
           skill: opts[:skill],
+          effort: opts[:effort],
           said: said
         ]
 
@@ -467,7 +499,7 @@ defmodule Whittle.Eval do
 
       _ ->
         {:error,
-         "Try: whittle eval NAME [--suite speed,tools,refs,json] [--repeat N] [--cold] [--skill SKILL] [--json], whittle eval, whittle eval suites, whittle eval make, whittle eval add FILE|NAME, whittle eval remove NAME, whittle eval search, or whittle eval compare A B"}
+         "Try: whittle eval NAME [--suite speed,tools,refs,json] [--repeat N] [--cold] [--skill SKILL] [--effort LEVEL] [--json], whittle eval, whittle eval suites, whittle eval make, whittle eval add FILE|NAME, whittle eval remove NAME, whittle eval search, or whittle eval compare A B"}
     end
   end
 

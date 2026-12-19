@@ -73,7 +73,7 @@ defmodule Whittle.ACP.Answer do
         system = Enum.join([Tools.system(tools)] ++ List.wrap(work[:earlier]) ++ List.wrap(work[:system]), "\n\n")
         messages = [%{role: "system", content: system} | work[:history] || []] ++ [%{role: "user", content: message}]
 
-        opts = %{model: model, steps: @steps, said: streamed(main)}
+        opts = %{model: model, effort: work[:effort], steps: @steps, said: streamed(main)}
 
         case Lease.hold(Teacher.engine(model), "an ACP turn", fn -> loop(messages, [], tools, opts, 1) end) do
           {:ok, new, _} ->
@@ -133,7 +133,7 @@ defmodule Whittle.ACP.Answer do
     gap = Enum.any?(new, &(&1.role == "assistant" and (&1.content || "") =~ ~r/\S/))
     Process.put({__MODULE__, :gap}, gap)
 
-    case Teacher.stream(messages ++ new, opts.said, Tools.offered(tools), opts.model) do
+    case Teacher.stream(messages ++ new, opts.said, Tools.offered(tools), opts.model, opts[:effort]) do
       {:ok, %{calls: [_ | _], text: text}} when n >= opts.steps ->
         {:stopped, new ++ [%{role: "assistant", content: text}], tools}
 
@@ -264,13 +264,14 @@ defmodule Whittle.ACP.Answer do
 
     ctx =
       [task: work[:task], entry: :acp, data: data(files), coordinator: coordinator, on_step: &step(main, &1)] ++
-        if(work[:choose_large], do: [], else: [large: []]) ++ (coordinator[:orchestrator] || [])
+        if(work[:choose_large], do: [], else: [large: []]) ++
+        if(work[:choose_effort] == false, do: [effort: false], else: []) ++ (coordinator[:orchestrator] || [])
 
     case Orchestrator.run(words, ctx) do
       # Put together, each line is kept as it is.
       %{kind: :answer, composed: true, text: text} -> say(main, text |> plain() |> String.replace(~r/\n(?!\n)/, "  \n"))
       %{kind: :answer, text: text} -> say(main, plain(text))
-      o -> escalate(chosen_large(work, o.large), o.why, main, Orchestrator.note(o))
+      o -> escalate(work |> chosen_large(o.large) |> chosen_effort(o.effort), o.why, main, Orchestrator.note(o))
     end
   end
 
@@ -279,6 +280,12 @@ defmodule Whittle.ACP.Answer do
     do: %{work | escalate: {large, %{big | model: name}}}
 
   defp chosen_large(work, _), do: work
+
+  # And how much it thinks first, if the orchestrator said, where the session didn't.
+  defp chosen_effort(%{escalate: {large, big}} = work, level) when is_binary(level),
+    do: %{work | escalate: {large, Map.put_new(big, :effort, nil) |> Map.update!(:effort, &(&1 || level))}}
+
+  defp chosen_effort(work, _), do: work
 
   defp step(main, s) do
     id = "orchestrator-" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)

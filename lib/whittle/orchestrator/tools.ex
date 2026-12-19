@@ -14,8 +14,11 @@ defmodule Whittle.Orchestrator.Tools do
     * `memory_search`, what agents on this Mac remembered
     * `hand_to_large`, the task for the large model, with the facts found,
       and, when there are two or more large models, which one, by name
-      (`Whittle.Large.Choice`). With one, it's as it always was, so an
-      adapter taught then still fits
+      (`Whittle.Large.Choice`), and, when the large model can be told how
+      much to think first, `effort`, on `Whittle.Large.Effort`'s scale. Both
+      are left out of `tools/1`, which the adapter's fingerprint is made from
+      (`Whittle.Orchestrator.Teach.fingerprint/1`), so an adapter taught
+      without them still fits: it leaves them out, which means the default
 
   A call's `arguments` are an object, not a JSON string: `mlx_lm.server` takes
   either, and Qwen's chat template, which training uses, only an object.
@@ -41,15 +44,16 @@ defmodule Whittle.Orchestrator.Tools do
   The messages and tools sent for `request`, as `%{"messages" => [system, user],
   "tools" => tools}`. Options: `:specialists`, as `specialists/0` gives them,
   `:large`, the large models it may choose between, as
-  `Whittle.Large.Choice.offered/1` gives them (none, unless said), and
-  `:data`, what the request is about.
+  `Whittle.Large.Choice.offered/1` gives them (none, unless said), `:effort`,
+  true to offer how much the large model thinks first, and `:data`, what the
+  request is about.
   """
   def render(request, opts \\ []) do
     specialists = Keyword.get_lazy(opts, :specialists, &specialists/0)
 
     %{
       "messages" => [%{"role" => "system", "content" => @system}, user(request, opts[:data])],
-      "tools" => tools(specialists, opts[:large] || [])
+      "tools" => tools(specialists, opts[:large] || [], opts[:effort] == true)
     }
   end
 
@@ -60,9 +64,10 @@ defmodule Whittle.Orchestrator.Tools do
   @doc """
   The tools, OpenAI-style: the specialists', then `memory_search` and
   `hand_to_large`, which has a `model` to choose by only when `large` has two
-  or more.
+  or more, and an `effort` only with `effort` true.
   """
-  def tools(specialists, large \\ []), do: Enum.map(specialists, &specialist/1) ++ [memory(), hand(large)]
+  def tools(specialists, large \\ [], effort \\ false),
+    do: Enum.map(specialists, &specialist/1) ++ [memory(), hand(large, effort)]
 
   @doc "The schema each tool's arguments are checked against, by name."
   def schemas(tools), do: Map.new(tools, &{&1["function"]["name"], &1["function"]["parameters"]})
@@ -101,9 +106,16 @@ defmodule Whittle.Orchestrator.Tools do
     )
   end
 
+  @effort %{
+    "type" => "string",
+    "enum" => Whittle.Large.Effort.scale(),
+    "description" =>
+      "How much the large model thinks first: high or xhigh for long multi-step code or agent work, none or low for a short answer or rewrite. Leave it out for its default."
+  }
+
   @handed "Hands the task to the large model, with the facts you found, each with who said it and whether it was checked."
 
-  defp hand(large) do
+  defp hand(large, effort) do
     properties = %{
       "task" => %{"type" => "string", "maxLength" => 2000, "description" => "What the large model is to do."},
       "facts" => %{
@@ -112,6 +124,8 @@ defmodule Whittle.Orchestrator.Tools do
         "description" => ~s[Such as "Helsinki: Europe/Helsinki, now 13:30 (timezone, checked)".]
       }
     }
+
+    properties = if effort, do: Map.put(properties, "effort", @effort), else: properties
 
     case large do
       [_, _ | _] ->

@@ -20,5 +20,6 @@
   },
   "context": 65536,
   "speculative": {"type": "draft-dflash", "max": 7},
-  "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 64}
+  "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 64},
+  "effort": {"levels": ["low", "medium", "high", "xhigh"], "default": "xhigh", "send": "reasoning_effort"}
 }

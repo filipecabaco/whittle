@@ -5,6 +5,7 @@ defmodule Whittle.Settings do
   only puts them on one screen. Nothing here changes anything.
   """
   alias Whittle.{ACP.Web, Decider, Engine, Orchestrator, Repos, Service, Stats, Teacher}
+  alias Whittle.Large.Effort
 
   @doc "Every setting, as data, for `whittle settings --json`."
   def all do
@@ -14,7 +15,15 @@ defmodule Whittle.Settings do
     %{
       engine: Map.new(["tiny", "medium"], fn size -> {size, Engine.all()[size] || %{"kind" => "mlx"}} end),
       engine_idle_minutes: Engine.idle(),
-      large: %{default: Teacher.default(), models: Teacher.all()},
+      large: %{
+        default: Teacher.default(),
+        models: Teacher.all(),
+        # How much each thinks first when it answers a person or an agent, and who set it.
+        effort:
+          Map.new(Teacher.all(), fn {name, e} ->
+            {name, %{level: Effort.default(e), set: Effort.set(e) != nil, levels: levels(e)}}
+          end)
+      },
       websearch: Web.searxng() || %{"searxng" => nil},
       folders: Repos.folders(),
       decider: %{
@@ -28,6 +37,14 @@ defmodule Whittle.Settings do
       serve_specialists: Service.Specialists.on?(),
       stats: %{on: stats.on, keep_days: stats.days}
     }
+  end
+
+  defp levels(e) do
+    case Effort.way(e) do
+      {:levels, levels} -> levels
+      :switch -> ["none", "on"]
+      :unknown -> nil
+    end
   end
 
   # The orchestrator's adapter in use: shared, taught here, or none.
@@ -44,7 +61,7 @@ defmodule Whittle.Settings do
       {"engine", Enum.map_join(["tiny", "medium"], ". ", &"#{&1}: #{engine(s.engine[&1])}"), "whittle engine SIZE KIND [MODEL]"},
       {"engine idle", "a model server stops after #{s.engine_idle_minutes} unused minutes",
        "whittle settings idle MINUTES, or whittle stop now"},
-      {"large", large(s.large), "whittle large add NAME KIND MODEL, default NAME, remove NAME"},
+      {"large", large(s.large), "whittle large add NAME KIND MODEL, default NAME, effort NAME LEVEL, remove NAME"},
       {"websearch", if(url = s.websearch["searxng"], do: url, else: "DuckDuckGo"), "whittle websearch URL (or duckduckgo)"},
       {"folders", if(s.folders == [], do: "none yet", else: Enum.join(s.folders, ", ")), "whittle folders FOLDER"},
       {"decider", s.decider.said, s.decider.next || "whittle decider laya, systemone --at URL, or off"},
@@ -66,8 +83,19 @@ defmodule Whittle.Settings do
   @doc "The large models, the default marked, as `said/1` shows them."
   def large(%{models: models}) when models == %{}, do: "none yet"
 
-  def large(%{default: default, models: models}),
-    do: models |> Map.keys() |> Enum.sort() |> Enum.map_join(", ", &if(&1 == default, do: "#{&1} (default)", else: &1))
+  def large(%{default: default, models: models} = l) do
+    models
+    |> Map.keys()
+    |> Enum.sort()
+    |> Enum.map_join(", ", fn name ->
+      marks = [name == default && "default", effort(l[:effort][name])] |> Enum.filter(& &1)
+      if marks == [], do: name, else: "#{name} (#{Enum.join(marks, ", ")})"
+    end)
+  end
+
+  # How much it thinks first, when that's known or was set.
+  defp effort(%{level: level, set: set, levels: levels}) when set or levels != nil, do: "effort #{level}"
+  defp effort(_), do: nil
 
   @doc "Whether the orchestrator's on, and with which adapter, as `said/1` shows it."
   def orchestrator(%{on: on, adapter: adapter}) do

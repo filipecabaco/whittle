@@ -7,6 +7,8 @@ defmodule Whittle.Engine.OpenAI do
   """
 
   @letters Enum.map(?A..?Z, &<<&1>>)
+  # What's asked unless said otherwise: not to think first.
+  @unthinking %{"chat_template_kwargs" => %{"enable_thinking" => false}}
 
   @doc "Takes the same fields as the worker, and answers as it does."
   def call(url, engine, "generate", fields, on_event) do
@@ -119,11 +121,14 @@ defmodule Whittle.Engine.OpenAI do
   Asks a server's `/chat/completions`, for the likeliest word unless `body`
   says otherwise, and without thinking first. Models that can think needn't;
   others pay no attention to it. A field that's nil in `body` isn't sent, so
-  `temperature: nil` leaves it to the server. `req` is more for Req.
+  `temperature: nil` leaves it to the server. `req` is more for Req, and
+  `thinking:` in it, the fields that say how much to think first, in place of
+  `enable_thinking` false: as `Whittle.Large.Effort.fields/2` gives them,
+  which a model with effort levels needs, as it ignores `enable_thinking`.
   """
   def chat(url, body, req \\ []) do
-    body =
-      %{temperature: 0, chat_template_kwargs: %{enable_thinking: false}} |> Map.merge(body) |> Map.reject(&is_nil(elem(&1, 1)))
+    {thinking, req} = Keyword.pop(req, :thinking, @unthinking)
+    body = %{temperature: 0} |> Map.merge(thinking) |> Map.merge(body) |> Map.reject(&is_nil(elem(&1, 1)))
 
     case Req.post(
            url <> "/chat/completions",
@@ -136,7 +141,8 @@ defmodule Whittle.Engine.OpenAI do
   end
 
   @doc """
-  The same, for an answer as it's written, also without thinking first. `said`
+  The same, for an answer as it's written, also without thinking first unless
+  `req` says (`thinking:`, as for `chat/3`). `said`
   is given each part, as `{:text, words}`, or `{:thought, words}` from a model
   that thinks all the same.
   Returns `{:ok, %{text: all_it_wrote, calls: tool_calls, usage:, timings:}}`,
@@ -145,7 +151,8 @@ defmodule Whittle.Engine.OpenAI do
   nil, or `{:error, why}`.
   """
   def stream(url, body, req, said) do
-    body = Map.merge(%{chat_template_kwargs: %{enable_thinking: false}}, body)
+    {thinking, req} = Keyword.pop(req, :thinking, @unthinking)
+    body = Map.merge(thinking, body)
 
     into = fn {:data, data}, {r, resp} ->
       if resp.status == 200 do

@@ -64,11 +64,14 @@ defmodule Whittle.Service.Specialists do
   @doc """
   A checked answer to `asked`, an OpenAI chat request, as `{:ok, model, text}`;
   `{:facts, note}`, what the orchestrator found, for the large model's system
-  prompt; `{:facts, note, large}` when the orchestrator also chose which large
-  model takes it (`note` may be nil); or `:pass` for the large model to answer
+  prompt; `{:facts, note, %{large: name, effort: level}}` when the
+  orchestrator also chose which large model takes it, or how much it thinks
+  first, either nil if it didn't (`note` may be nil); or `:pass` for the large model to answer
   it as it is. The orchestrator is only offered the choice with
   `choose_large: true`, which the client asks for by not naming a model, and
   on a conversation's first message, so it never switches model partway.
+  It chooses the effort unless `choose_effort: false`, as when the client
+  said how much itself.
   `opts` also takes `:decide` and `:answer`, in place of those in
   `Whittle.Coordinator`, and `:orchestrator`, options for
   `Whittle.Orchestrator.run/2`, for tests.
@@ -120,15 +123,16 @@ defmodule Whittle.Service.Specialists do
          d = decide.(request, entry: :serve),
          {false, _} <- {Orchestrator.sure?(d), d} do
       choose = opts[:choose_large] == true and not Enum.any?(asked["messages"], &(&1["role"] == "assistant"))
-      o = Orchestrator.run(request, [entry: :serve] ++ if(choose, do: [], else: [large: []]) ++ (opts[:orchestrator] || []))
+      offered = if(choose, do: [], else: [large: []]) ++ if(opts[:choose_effort] == false, do: [effort: false], else: [])
+      o = Orchestrator.run(request, [entry: :serve] ++ offered ++ (opts[:orchestrator] || []))
 
       cond do
         o.kind == :answer and on?() and not follow_up? and not Decide.too_long?(request) and
             (o.composed or Enum.all?(o.facts, & &1.verified)) ->
           {:ok, "orchestrator", o.text}
 
-        o.kind == :hand and is_binary(o.large) ->
-          {:facts, Orchestrator.note(o), o.large}
+        o.kind == :hand and (is_binary(o.large) or is_binary(o.effort)) ->
+          {:facts, Orchestrator.note(o), %{large: o.large, effort: o.effort}}
 
         note = Orchestrator.note(o) ->
           {:facts, note}
