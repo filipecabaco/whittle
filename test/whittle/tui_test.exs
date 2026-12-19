@@ -1477,11 +1477,11 @@ defmodule Whittle.TUITest do
       assert {:cases, %{model: "qwen", scroll: 0}} = s.mode
       assert Draw.keys(s) == [{"▴▾", "scroll"}, {"esc", "back"}]
 
-      # Wide enough that the line saying what ran it is whole wherever text is measured.
-      frame = Draw.frame(s, {160, 40})
+      frame = Draw.frame(s, {120, 40})
       assert frame.dialog.title == "qwen: each case"
       text = said(frame)
-      assert text =~ "llama.cpp, qwen.gguf · each case 2 times", inspect(Enum.take(frame.dialog.lines, 4))
+      # Where it wraps depends on how wide each symbol's measured, which isn't the same on Linux.
+      assert String.replace(text, ~r/\s+/u, " ") =~ "llama.cpp, qwen.gguf · each case 2 times"
       assert text =~ "tools  1 of 4 passed (25%)"
       assert text =~ ~r/one-call\s+✓ ✗  1\/2/u
       assert text =~ ~s(2: called get_weather with {"city":"Lisbon"}, not {"city":"Porto"})
