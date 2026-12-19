@@ -157,14 +157,17 @@ defmodule Whittle.ServiceOpenAITest do
   end
 
   test "lets a client that asks for thinking have it" do
-    assert Service.thinking(%{})["chat_template_kwargs"] == %{"enable_thinking" => false}
+    # A server you run: as Whittle has always sent it.
+    e = %{"kind" => "openai"}
+    thinking = fn body -> body |> Service.thinking(e) |> elem(0) end
+    assert thinking.(%{})["chat_template_kwargs"] == %{"enable_thinking" => false}
 
-    assert Service.thinking(%{"chat_template_kwargs" => %{"enable_thinking" => true}})["chat_template_kwargs"] == %{
+    assert thinking.(%{"chat_template_kwargs" => %{"enable_thinking" => true}})["chat_template_kwargs"] == %{
              "enable_thinking" => true
            }
 
-    assert Service.thinking(%{"reasoning_effort" => "high"})["chat_template_kwargs"] == %{"enable_thinking" => true}
-    assert Service.thinking(%{"enable_thinking" => true}) == %{"enable_thinking" => true}
-    assert Service.thinking(%{"reasoning_effort" => "none"})["chat_template_kwargs"] == %{"enable_thinking" => false}
+    assert thinking.(%{"reasoning_effort" => "high"})["chat_template_kwargs"] == %{"enable_thinking" => true}
+    assert thinking.(%{"enable_thinking" => true}) == %{"enable_thinking" => true}
+    assert thinking.(%{"reasoning_effort" => "none"})["chat_template_kwargs"] == %{"enable_thinking" => false}
   end
 end

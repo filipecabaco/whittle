@@ -41,7 +41,11 @@ defmodule Whittle.Orchestrator.Data do
       short answer (`large_tasks/0`), handed on with `model`, the one that's
       right for it by the eval numbers (`Whittle.Large.Choice.pick/2`). Only
       those whose right one is known. Every other row hands on without
-      `model`, as the default is right when nothing says otherwise
+      `model`, as the default is right when nothing says otherwise. When
+      the large model can be told how much to think first, the same
+      requests are taught with `effort` too, as their kind says (`efforts/0`):
+      high for the long tool-heavy ones, none for the quick ones, even with
+      one large model. Every other row leaves `effort` out, for the default
 
   A specialist is asked only as the orchestrator asks it, through
   `Whittle.Coordinator.answer/2`, which never runs a change: that comes back
@@ -54,7 +58,7 @@ defmodule Whittle.Orchestrator.Data do
   alias Whittle.Decider
   alias Whittle.Decider.Generate
   alias Whittle.Orchestrator.{Score, Tools}
-  alias Whittle.Large.Choice
+  alias Whittle.Large.{Choice, Effort}
 
   # Each specialist's own requests, at most, so one with many doesn't crowd out the rest.
   @per 24
@@ -170,6 +174,11 @@ defmodule Whittle.Orchestrator.Data do
   """
   def large_tasks, do: @large_tasks
 
+  @efforts %{"tools" => "high", "quick" => "none"}
+
+  @doc "How much the large model's told to think first for each kind of task it's taught with: `%{needs => level}`."
+  def efforts, do: @efforts
+
   @doc """
   The large model right for each kind of task among `offered`, as
   `%{"offered" => names, "tools" => name, "quick" => name}`, what the rows
@@ -206,7 +215,8 @@ defmodule Whittle.Orchestrator.Data do
     * `:ask`, the large model, as `Whittle.Decider.Generate` asks it, or nil
     * `:none`, the requests for none, and `:held`, what's never taught
     * `:large`, the large models offered, as `Whittle.Large.Choice.offered/1`
-      gives them
+      gives them, and `:effort`, whether `hand_to_large` takes an effort, as
+      `Whittle.Large.Effort.offered?/1` says
     * `:casual`, everyday ways to ask each specialist, as `casual/0` gives them
     * `:say`, for progress
   """
@@ -215,6 +225,7 @@ defmodule Whittle.Orchestrator.Data do
     specialists = Keyword.get_lazy(opts, :specialists, &Tools.specialists/0)
     held = Keyword.get_lazy(opts, :held, &held_out/0)
     offered = opts[:large] || Choice.offered()
+    effort = Keyword.get_lazy(opts, :effort, fn -> Effort.offered?(offered) end)
     plan = plan(specialists, held, opts)
 
     say.("Asking each specialist its #{length(plan.singles)} requests, as the orchestrator would…")
@@ -228,13 +239,19 @@ defmodule Whittle.Orchestrator.Data do
         compounds(singles, plan.none, held) ++
         mixed(singles, held) ++
         Enum.map(plan.none, &{:none, &1, [], true}) ++
-        large_rows(offered, held)
+        large_rows(offered, held, effort)
 
     rows =
       for convo <- convos,
-          {kind, request, calls, large, model} = with_model(convo),
+          {kind, request, calls, large, model, level} = with_model(convo),
           {row, composed} <- [
-            conversation(request, calls, large, ran, specialists, with: :composed, large: offered, model: model)
+            conversation(request, calls, large, ran, specialists,
+              with: :composed,
+              large: offered,
+              model: model,
+              effort: effort,
+              level: level
+            )
           ],
           row != nil,
           do: %{row: row, kind: kind, valid: valid?(request), composed: composed}
@@ -243,7 +260,7 @@ defmodule Whittle.Orchestrator.Data do
 
     chain_rows =
       for c <- chains,
-          {row, composed} <- [chain(c, ran, specialists, offered)],
+          {row, composed} <- [chain(c, ran, specialists, offered, effort)],
           row != nil,
           do: %{row: row, kind: :chained, valid: valid?(c.text), composed: composed}
 
@@ -575,19 +592,19 @@ defmodule Whittle.Orchestrator.Data do
   defp lower(<<c::utf8, rest::binary>>), do: String.downcase(<<c::utf8>>) <> rest
   defp lower(text), do: text
 
-  # The large rows say which large model takes them; the rest leave it to the default.
-  defp with_model({kind, request, calls, large}), do: {kind, request, calls, large, nil}
+  # The large rows say which large model takes them, and how much it thinks first; the rest leave both to the default.
+  defp with_model({kind, request, calls, large}), do: {kind, request, calls, large, nil, nil}
   defp with_model(convo), do: convo
 
-  # Those whose right large model is known, handed straight to it.
-  defp large_rows(offered, held) do
+  # Those whose right large model is known, handed straight to it, or whose effort is, when it's offered.
+  defp large_rows(offered, held, effort) do
     picks = choices(offered)
 
     for {needs, text} <- @large_tasks,
-        model = picks[needs],
-        model != nil,
+        {model, level} = {picks[needs], if(effort, do: @efforts[needs])},
+        model != nil or level != nil,
         taught?(text, held),
-        do: {:large, text, [], true, model}
+        do: {:large, text, [], true, model, level}
   end
 
   ## One conversation
@@ -603,25 +620,30 @@ defmodule Whittle.Orchestrator.Data do
   row ends at the medium model's calls. `:large` in `opts` is the large
   models offered (none, unless said), and `:model` the one it's handed to,
   when that's known; else it's handed on without saying, to the default.
+  `:effort` says whether `hand_to_large` takes an effort, and `:level` the
+  one it's handed on with, if any.
   """
   def conversation(request, calls, large, ran, specialists, opts \\ []) do
     calls = Enum.map(calls, &Map.put_new(&1, :ask, &1.text))
     results = Enum.map(calls, &ran[{&1.model, &1.ask}])
     expected = if Enum.any?(results, &is_nil/1), do: nil, else: expected(request, calls, results, large, specialists)
     model = Choice.chosen(opts[:model], opts[:large] || [])
-    row = if expected, do: conversed(request, calls, results, expected, ran, specialists, opts[:large] || [], model)
+    level = if opts[:effort] == true and Effort.level?(opts[:level]), do: opts[:level]
+    how = %{offered: opts[:large] || [], model: model, effort: opts[:effort] == true, level: level}
+    row = if expected, do: conversed(request, calls, results, expected, ran, specialists, how)
     if opts[:with] == :composed, do: {row, expected == :composed}, else: row
   end
 
-  defp conversed(request, calls, results, expected, ran, specialists, offered, model) do
+  defp conversed(request, calls, results, expected, ran, specialists, how) do
     first = fn _ -> said(Enum.map(calls, &{&1.tool, %{"request" => &1.ask}})) end
-    last = fn messages -> final(request, results, expected, messages, model) end
-    replies = if(calls == [], do: [fn _ -> hand(request, [], model) end], else: [first, last])
+    last = fn messages -> final(request, results, expected, messages, how) end
+    replies = if(calls == [], do: [fn _ -> hand(request, [], how) end], else: [first, last])
 
     outcome =
       Orchestrator.run(request,
         specialists: specialists,
-        large: offered,
+        large: how.offered,
+        effort: how.effort,
         chat: scripted(replies),
         answer: fn text, ctx -> ran[{ctx[:model], text}] end,
         memory: fn _ -> {:error, "memory isn't taught"} end,
@@ -680,18 +702,22 @@ defmodule Whittle.Orchestrator.Data do
   defp checked?(_), do: false
 
   # Its last turn: the answer, from what was checked, or the task and what was found for the large model.
-  defp final(request, results, expected, messages, model \\ nil) do
+  defp final(request, results, expected, messages, how \\ %{}) do
     if expected == :answer do
       {:ok, %{text: Enum.map_join(results, " ", fn {:ok, r} -> String.trim(r.text) end), calls: []}}
     else
       facts = for %{"role" => "tool", "content" => c} <- messages, not String.starts_with?(c, ["Failed: ", "Not called: "]), do: c
-      hand(request, facts, model)
+      hand(request, facts, how)
     end
   end
 
-  defp hand(task, facts, model) do
-    args = %{"task" => task} |> then(&if(facts == [], do: &1, else: Map.put(&1, "facts", facts)))
-    said([{"hand_to_large", if(model, do: Map.put(args, "model", model), else: args)}])
+  defp hand(task, facts, how) do
+    args =
+      [{"task", task}, {"facts", if(facts != [], do: facts)}, {"model", how[:model]}, {"effort", how[:level]}]
+      |> Enum.reject(&is_nil(elem(&1, 1)))
+      |> Map.new()
+
+    said([{"hand_to_large", args}])
   end
 
   defp said(calls), do: {:ok, %{text: "", calls: Enum.map(calls, fn {name, args} -> %{name: name, arguments: args} end)}}
@@ -733,7 +759,7 @@ defmodule Whittle.Orchestrator.Data do
   end
 
   # Its row: the first specialist called, then maths, then the answer, when both were checked.
-  defp chain(%{text: request, first: first, second: second}, ran, specialists, offered) do
+  defp chain(%{text: request, first: first, second: second}, ran, specialists, offered, effort) do
     results = [ran[{first.model, first.text}], ran[{second.model, second.text}]]
 
     if not Enum.all?(results, &checked?/1) do
@@ -749,6 +775,7 @@ defmodule Whittle.Orchestrator.Data do
         Orchestrator.run(request,
           specialists: specialists,
           large: offered,
+          effort: effort,
           chat: scripted(replies),
           answer: fn text, ctx -> ran[{ctx[:model], text}] end,
           memory: fn _ -> {:error, "memory isn't taught"} end,

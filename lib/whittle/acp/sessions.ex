@@ -1,7 +1,8 @@
 defmodule Whittle.ACP.Sessions do
   @moduledoc """
   ACP sessions kept so they can be opened again: what was said (tool calls
-  too), the folders, a title, when it last changed and the large model chosen.
+  too), the folders, a title, when it last changed, the large model chosen and how
+  much it thinks first.
   Each is a file in `~/.whittle/acp/sessions/` that only you can read, with the
   latest #{200} messages, and what was said before a chat was handed
   over to Whittle. Only what was said is kept: never the app's MCP
@@ -26,6 +27,8 @@ defmodule Whittle.ACP.Sessions do
           title: here[:title] || title(here.history),
           updated: DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601(),
           model: here[:model],
+          # How much the large model thinks first, if it was picked.
+          effort: here[:effort],
           # What was said before Whittle took the chat over, if it was handed over.
           earlier: here[:earlier],
           turns: turns

@@ -12,10 +12,14 @@ defmodule Whittle.Large.Recipe do
        "model": {"file": "….gguf", "size": 15686273440, "sha256": "<64 hex>"},
        "draft": {"file": "….gguf", "size": 1883980192, "sha256": "<64 hex>"},
        "context": 65536, "speculative": {"type": "draft-dflash", "max": 7},
-       "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 64}}
+       "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 64},
+       "effort": {"levels": ["low", "medium", "high", "xhigh"], "default": "xhigh", "send": "reasoning_effort"}}
 
-  `draft`, `speculative`, `sampling`, `context`, `min_build` and `license` may
-  be left out. A `speculative` needs a `draft`. Which llama.cpp runs it is
+  `draft`, `speculative`, `sampling`, `effort`, `context`, `min_build` and
+  `license` may be left out. `effort` says how much the model can be told to
+  think first: its `levels`, from Whittle's scale (`Whittle.Large.Effort`),
+  lowest first, the one it uses when told nothing, and how it's told, which
+  is only `reasoning_effort` for now. A `speculative` needs a `draft`. Which llama.cpp runs it is
   Whittle's to say (`Whittle.Large.LlamaCpp`): a recipe can only ask for a
   newer one than Whittle has, and then Whittle says to update.
 
@@ -23,13 +27,16 @@ defmodule Whittle.Large.Recipe do
   (see `Whittle.Index.large/1`), each from its `large/NAME.json`.
   """
 
-  @keys ~w(name title for license runtime min_build memory_gb repo revision model draft context speculative sampling)
+  @keys ~w(name title for license runtime min_build memory_gb repo revision model draft context speculative sampling effort)
   @needed ~w(name title for runtime memory_gb repo revision model)
   @file_keys ~w(file sha256 size)
   @runtimes ~w(llama.cpp)
   # Ways of drafting the llama.cpp Whittle pins was measured with.
   @speculative ~w(draft-dflash)
   @sampling ~w(temperature top_p top_k)
+  @effort_keys ~w(default levels send)
+  # How a model is told how much to think first.
+  @sends ~w(reasoning_effort)
   @name ~r/\A[a-z0-9][a-z0-9._-]{0,31}\z/
   @repo ~r|\A[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\z|
   @biggest_file 500 * 1024 * 1024 * 1024
@@ -108,6 +115,9 @@ defmodule Whittle.Large.Recipe do
       why = sampling_wrong(r["sampling"]) ->
         why
 
+      why = effort_wrong(r["effort"]) ->
+        why
+
       true ->
         nil
     end
@@ -175,6 +185,36 @@ defmodule Whittle.Large.Recipe do
   end
 
   defp sampling_wrong(_), do: "has a sampling that isn't temperature, top_p or top_k."
+
+  @doc "What's wrong with a recipe's `effort`, or nil."
+  def effort_wrong(nil), do: nil
+
+  def effort_wrong(%{} = e) do
+    scale = Whittle.Large.Effort.scale()
+    levels = e["levels"]
+
+    cond do
+      Enum.sort(Map.keys(e)) != @effort_keys ->
+        "has an effort that isn't only levels, default and send."
+
+      not (is_list(levels) and levels != [] and Enum.all?(levels, &(&1 in scale))) ->
+        "has effort levels that aren't from Whittle's scale: #{Enum.join(scale, ", ")}."
+
+      levels != Enum.uniq(levels) or levels != Enum.sort_by(levels, &Whittle.Large.Effort.rank/1) ->
+        "has effort levels that aren't each once, lowest first."
+
+      e["default"] not in levels ->
+        "has an effort default that isn't one of its levels."
+
+      e["send"] not in @sends ->
+        "has an effort sent as #{inspect(e["send"])}. Whittle sends: #{Enum.join(@sends, ", ")}."
+
+      true ->
+        nil
+    end
+  end
+
+  def effort_wrong(_), do: "has an effort that isn't levels, default and send."
 
   @doc "Its files, model first, each `%{\"file\", \"size\", \"sha256\"}`."
   def files(r), do: [r["model"] | List.wrap(r["draft"])]

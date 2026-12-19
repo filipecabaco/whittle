@@ -25,7 +25,7 @@ defmodule Whittle.Orchestrator.Teach do
   """
   alias Whittle.{Coordinator, Models, Orchestrator, Preflight, Runner, Setup, Teacher, Worker}
   alias Whittle.Decider.Generate
-  alias Whittle.Large.Choice
+  alias Whittle.Large.{Choice, Effort}
   alias Whittle.Orchestrator.{Data, Score, Server, Tools}
 
   @most_minutes 90
@@ -290,21 +290,23 @@ defmodule Whittle.Orchestrator.Teach do
   ## What it's taught from
 
   # Made once for these specialists, and kept, as asking each one takes a while.
-  # Made again too once the large models to choose between, or which is right for what, change.
+  # Made again too once the large models to choose between, or which is right for what, change,
+  # or whether it may say how much the large model thinks first.
   defp data(specialists, opts, say) do
     fingerprint = fingerprint(specialists)
     large = Keyword.get_lazy(opts, :large, fn -> Choice.offered() end)
     choices = Data.choices(large)
+    effort = Keyword.get_lazy(opts, :effort, fn -> Effort.offered?(large) end)
     built = Models.read_json(Path.join(data_dir(), "built.json"), %{})
     files = for f <- ["train.jsonl", "valid.jsonl"], do: Path.join(data_dir(), f)
 
     if !opts[:write] and built["fingerprint"] == fingerprint and (built["large"] || %{}) == choices and
-         Enum.all?(files, &File.regular?/1) do
+         (built["effort"] || false) == effort and Enum.all?(files, &File.regular?/1) do
       say.("Using what it was taught from before, made #{built["date"]}. To make it again: --write")
       {:ok, Map.merge(built, %{"train" => hd(files), "valid" => List.last(files)})}
     else
       say.("Making what it's taught from…")
-      build = opts[:build] || (&build(specialists, Keyword.put(&1, :large, large)))
+      build = opts[:build] || (&build(specialists, Keyword.merge(&1, large: large, effort: effort)))
 
       case build.(say: say) do
         {:ok, %{rows: [_ | _] = rows, counts: counts}} ->
@@ -319,13 +321,14 @@ defmodule Whittle.Orchestrator.Teach do
             "fingerprint" => fingerprint,
             "date" => Date.to_iso8601(Date.utc_today()),
             "counts" => counts,
-            "large" => choices
+            "large" => choices,
+            "effort" => effort
           }
 
           Models.write_json(Path.join(data_dir(), "built.json"), built)
 
           say.(
-            "Made #{counts["single"]} single, #{counts["compound"]} compound, #{counts["mixed"]} asking different specialists at once and #{counts["none"]} for the large model alone#{if (counts["large"] || 0) > 0, do: " (and #{counts["large"]} that say which large model)"}; #{counts["composed"] || 0} end at the calls, as Whittle puts the answers together itself, #{counts["answered"]} with the medium model's answer, and the rest handed on."
+            "Made #{counts["single"]} single, #{counts["compound"]} compound, #{counts["mixed"]} asking different specialists at once and #{counts["none"]} for the large model alone#{if (counts["large"] || 0) > 0, do: " (and #{counts["large"]} that say which large model, or how much it thinks first)"}; #{counts["composed"] || 0} end at the calls, as Whittle puts the answers together itself, #{counts["answered"]} with the medium model's answer, and the rest handed on."
           )
 
           {:ok, Map.merge(built, %{"train" => hd(files), "valid" => List.last(files)})}
@@ -346,6 +349,7 @@ defmodule Whittle.Orchestrator.Teach do
     Data.build(
       specialists: specialists,
       large: opts[:large],
+      effort: opts[:effort],
       ask: ask,
       say: opts[:say],
       decide: fn r -> Coordinator.decide(r, entry: :run, sort: &Runner.sort/1) end

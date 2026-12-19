@@ -166,7 +166,7 @@ defmodule Whittle.CLITest do
 
     assert json["engine"] == %{"tiny" => %{"kind" => "mlx"}, "medium" => %{"kind" => "mlx"}}
     assert json["engine_idle_minutes"] == 60
-    assert json["large"] == %{"default" => nil, "models" => %{}}
+    assert json["large"] == %{"default" => nil, "models" => %{}, "effort" => %{}}
     assert json["websearch"] == %{"searxng" => nil}
     assert json["orchestrator"] == %{"on" => false, "adapter" => nil}
     assert json["serve_specialists"] == true

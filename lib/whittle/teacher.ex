@@ -11,6 +11,7 @@ defmodule Whittle.Teacher do
   default's name under `default`.
   """
   alias Whittle.{Engine, Engine.OpenAI, Engine.Served, Models}
+  alias Whittle.Large.Effort
 
   @set "whittle large add NAME mlx MODEL"
   @first 8093
@@ -90,6 +91,41 @@ defmodule Whittle.Teacher do
     end
   end
 
+  @doc """
+  Sets how much `name` thinks first when it answers a person or an agent,
+  unless they say: a level on `Whittle.Large.Effort`'s scale, or `default`
+  for Whittle's own default.
+  """
+  def effort(name, level) do
+    all = all()
+    scale = Effort.scale()
+
+    cond do
+      not is_map_key(all, name) ->
+        {:error, unknown(name)}
+
+      level not in ["default" | scale] ->
+        {:error, "Say how much it thinks first: #{Enum.join(scale, ", ")}, or default."}
+
+      true ->
+        e = if level == "default", do: Map.delete(all[name], "effort"), else: Map.put(all[name], "effort", level)
+        Engine.store(Map.put(Engine.stored(), "large", Map.put(all, name, e)))
+        {:ok, "#{name} thinks first at #{Effort.said(e, Effort.default(e))}#{if level == "default", do: ", Whittle's default"}."}
+    end
+  end
+
+  @doc "Keeps the effort levels `name`'s recipe says it has (see `Whittle.Large.Effort`), or none with nil."
+  def thinking(name, levels) do
+    all = all()
+
+    if e = all[name] do
+      e = if levels, do: Map.put(e, "thinking", levels), else: Map.delete(e, "thinking")
+      Engine.store(Map.put(Engine.stored(), "large", Map.put(all, name, e)))
+    end
+
+    :ok
+  end
+
   @doc "Makes `name` the default."
   def make_default(name) do
     if is_map_key(all(), name) do
@@ -136,8 +172,17 @@ defmodule Whittle.Teacher do
 
         Enum.map_join(all, "\n", fn {name, e} ->
           marks = [name == default() && "default", Engine.running?(e, running) && "running"] |> Enum.filter(& &1)
-          "#{name}: #{Engine.describe(e)}#{if marks != [], do: " (#{Enum.join(marks, ", ")})", else: ""}"
+          "#{name}: #{Engine.describe(e)}#{if marks != [], do: " (#{Enum.join(marks, ", ")})", else: ""}#{effort_said(e)}"
         end)
+    end
+  end
+
+  @doc "How much it thinks first, as `whittle large` says it, or nothing when that isn't known."
+  def effort_said(e) do
+    case Effort.way(e) do
+      {:levels, levels} -> ". Effort #{Effort.said(e, Effort.default(e))}, of #{Enum.join(levels, ", ")}"
+      :switch -> ". Effort #{Effort.said(e, Effort.default(e))}"
+      :unknown -> if level = Effort.set(e), do: ". Effort #{level}", else: ""
     end
   end
 
@@ -175,11 +220,16 @@ defmodule Whittle.Teacher do
   # The most an answer that streams may be, in tokens: a long one, with tool calls.
   @stream_most 8192
 
-  @doc "Its answer to `messages`. Options: `:model`, `:temperature`, `:most` and `:wait`."
+  @doc """
+  Its answer to `messages`. Options: `:model`, `:temperature`, `:most`,
+  `:wait` and `:effort`, how much it thinks first (`Whittle.Large.Effort`):
+  the lowest unless said, as this is how Whittle asks for its own work.
+  """
   def ask(messages, opts \\ []) do
     {:ok, url, engine} = up(opts[:model])
     body = %{model: name(url, engine), messages: messages, temperature: opts[:temperature] || 0, max_tokens: opts[:most] || 3500}
-    {:ok, reply} = OpenAI.chat(url, body, [receive_timeout: opts[:wait] || 180_000] ++ Engine.auth(engine))
+    thinking = Effort.fields(engine, opts[:effort] || Effort.lowest(engine))
+    {:ok, reply} = OpenAI.chat(url, body, [receive_timeout: opts[:wait] || 180_000, thinking: thinking] ++ Engine.auth(engine))
     get_in(reply, ["choices", Access.at(0), "message", "content"])
   end
 
@@ -187,17 +237,20 @@ defmodule Whittle.Teacher do
   Has it answer as it writes, offered `tools` (OpenAI-style): see
   `Whittle.Engine.OpenAI.stream/4`. A server that turns tools away is asked
   again without them, and, once that works, isn't offered them again while
-  Whittle runs. `model` names a large model; nil is the default.
+  Whittle runs. `model` names a large model; nil is the default. `effort` is
+  how much it thinks first (`Whittle.Large.Effort`); nil is the model's
+  default, as this answers a person or an agent.
   """
-  def stream(messages, said, tools \\ [], model \\ nil) do
+  def stream(messages, said, tools \\ [], model \\ nil, effort \\ nil) do
     with {:ok, url, engine} <- up(model) do
       # Servers stop at a few hundred words unless told more: mlx_lm.server at 512.
       body = %{model: name(url, engine), messages: messages, max_tokens: @stream_most}
       tools = if tools?(model), do: tools, else: []
+      req = [thinking: Effort.fields(engine, effort || Effort.default(engine))] ++ Engine.auth(engine)
 
-      case OpenAI.stream(url, if(tools == [], do: body, else: Map.put(body, :tools, tools)), Engine.auth(engine), said) do
+      case OpenAI.stream(url, if(tools == [], do: body, else: Map.put(body, :tools, tools)), req, said) do
         {:error, "the model server said 400" <> _} = error when tools != [] ->
-          case OpenAI.stream(url, body, Engine.auth(engine), said) do
+          case OpenAI.stream(url, body, req, said) do
             {:ok, _} = ok ->
               :persistent_term.put({__MODULE__, :no_tools, Map.delete(engine, "name")}, true)
               ok

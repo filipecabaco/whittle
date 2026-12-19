@@ -120,7 +120,8 @@ defmodule Whittle.Eval.Speed do
       Agent.update(clock, fn c -> %{first: c.first || t, last: t, parts: c.parts + 1} end)
     end
 
-    reply = OpenAI.stream(ctx.url, body, Engine.auth(ctx.engine) ++ [receive_timeout: 900_000], said)
+    req = [receive_timeout: 900_000, thinking: Whittle.Large.Effort.fields(ctx.engine, Whittle.Eval.effort(ctx))]
+    reply = OpenAI.stream(ctx.url, body, req ++ Engine.auth(ctx.engine), said)
     clocked = Agent.get(clock, & &1)
     Agent.stop(clock)
 

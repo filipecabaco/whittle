@@ -42,11 +42,17 @@ defmodule Whittle.Orchestrator do
   offers the choice where the default would have been used: never over a
   model someone named, nor partway through a conversation.
 
+  When the large model can be told how much to think first, `hand_to_large`
+  also takes `effort`, on `Whittle.Large.Effort`'s scale: the outcome's
+  `effort`, sent as the model takes it. Left out, or not on the scale, it's
+  the model's default. It isn't offered where someone said how much already,
+  such as a `/v1` client's `reasoning_effort` or `whittle run --effort`.
+
   The model, its tools and what it's told are in `Whittle.Orchestrator.Tools`,
   and its server in `Whittle.Orchestrator.Server`.
   """
   alias Whittle.{Asks, Capabilities, Coordinator, Identify, MCP, Models, Stats}
-  alias Whittle.Large.Choice
+  alias Whittle.Large.{Choice, Effort}
   alias Whittle.Coordinator.{Result, Trail}
   alias Whittle.Orchestrator.{Schema, Server, Tools}
 
@@ -68,7 +74,8 @@ defmodule Whittle.Orchestrator do
     `skipped` is each specialist identified for a part that wasn't asked
     first, as `{model, part, why}` (see `Whittle.Identify.prefetch/3`).
     `large` is the large model the medium model chose to hand it to, by name,
-    or nil for the default.
+    or nil for the default, and `effort` how much it said that model should
+    think first, or nil for its default.
     """
     defstruct kind: :hand,
               request: nil,
@@ -81,7 +88,8 @@ defmodule Whittle.Orchestrator do
               messages: [],
               tools: [],
               skipped: [],
-              large: nil
+              large: nil,
+              effort: nil
   end
 
   ## The setting
@@ -136,6 +144,9 @@ defmodule Whittle.Orchestrator do
     * `:large`, the large models it may choose between, as
       `Whittle.Large.Choice.offered/1` gives them: those installed, when
       there are two or more, unless said. `[]` offers no choice
+    * `:effort`, whether it may say how much the large model thinks first:
+      unless said, when any it may hand to can be told
+      (`Whittle.Large.Effort.offered?/1`)
     * `:chat`, `:answer`, `:memory` and `:specialists`, in place of the medium
       model, `Whittle.Coordinator.answer/2`, the memory and those offered,
       and `:budget`, in ms, for tests
@@ -185,7 +196,10 @@ defmodule Whittle.Orchestrator do
   defp running(request, ctx) do
     specialists = Keyword.get_lazy(ctx, :specialists, &Tools.specialists/0)
     large = Keyword.get_lazy(ctx, :large, fn -> Choice.offered() end)
-    %{"messages" => messages, "tools" => tools} = Tools.render(request, specialists: specialists, data: ctx[:data], large: large)
+    effort = Keyword.get_lazy(ctx, :effort, fn -> Effort.offered?(large) end)
+
+    %{"messages" => messages, "tools" => tools} =
+      Tools.render(request, specialists: specialists, data: ctx[:data], large: large, effort: effort)
 
     s = %{
       request: request,
@@ -193,6 +207,7 @@ defmodule Whittle.Orchestrator do
       started: now(),
       tools: tools,
       large: large,
+      effort: effort,
       schemas: Tools.schemas(tools),
       models: Map.new(specialists, &{&1.tool, &1.model}),
       looks: for(%{tool: t} = sp <- specialists, looks?(sp), into: MapSet.new(), do: t),
@@ -324,14 +339,16 @@ defmodule Whittle.Orchestrator do
 
   defp called(s, [%{name: "hand_to_large"} = c | _]) do
     {c, unknown} = unchosen(c, s.large)
+    c = unthought(c, s.effort)
 
     case args(c, s) do
       {:ok, args} ->
         large = Choice.chosen(args["model"], s.large)
+        effort = args["effort"]
 
         s
-        |> step(%{tool: "hand_to_large", args: args, outcome: :handed, ms: 0, large: large, unknown: unknown})
-        |> hand(args["task"], nil, large)
+        |> step(%{tool: "hand_to_large", args: args, outcome: :handed, ms: 0, large: large, unknown: unknown, effort: effort})
+        |> hand(args["task"], nil, large, effort)
 
       {:error, why} ->
         s |> step(%{tool: "hand_to_large", outcome: :error, said: why, ms: 0}) |> hand(nil, why)
@@ -352,6 +369,13 @@ defmodule Whittle.Orchestrator do
   end
 
   defp unchosen(c, _), do: {c, nil}
+
+  # An effort that isn't on the scale, or wasn't offered, is left out, so it's the model's default.
+  defp unthought(%{arguments: %{"effort" => level} = args} = c, offered) do
+    if offered and Effort.level?(level), do: c, else: %{c | arguments: Map.delete(args, "effort")}
+  end
+
+  defp unthought(c, _), do: c
 
   defp twice(s, c, rest) do
     why = "#{c.name} failed twice already, so it isn't asked again"
@@ -490,12 +514,12 @@ defmodule Whittle.Orchestrator do
   end
 
   # What every part was answered by is composed, even when the medium model would hand it on.
-  defp hand(s, task, why, large \\ nil) do
+  defp hand(s, task, why, large \\ nil, effort \\ nil) do
     case composed(s) do
       nil ->
         s = if why, do: step(s, %{tool: nil, outcome: :handed, said: why, ms: 0}), else: s
         task = if is_binary(task) and String.trim(task) != "", do: task, else: s.request
-        done(s, %Outcome{kind: :hand, task: task, why: why || "the medium model handed it on", large: large})
+        done(s, %Outcome{kind: :hand, task: task, why: why || "the medium model handed it on", large: large, effort: effort})
 
       s ->
         s
@@ -613,6 +637,9 @@ defmodule Whittle.Orchestrator do
   def title(%{tool: nil, outcome: :answered}), do: "answered from what was checked"
   def title(%{tool: nil, outcome: :composed}), do: "every part was answered, so Whittle put the answers together itself"
   def title(%{tool: nil, said: said}), do: "handed it on: #{said}"
+
+  def title(%{tool: "hand_to_large", outcome: :handed, effort: effort} = s) when is_binary(effort),
+    do: title(Map.delete(s, :effort)) <> ", at effort #{effort}, which it chose"
 
   def title(%{tool: "hand_to_large", outcome: :handed, large: large}) when is_binary(large),
     do: "handed it to the large model #{large}, which the orchestrator chose"

@@ -116,7 +116,8 @@ defmodule Whittle.Engine do
   @doc """
   An engine from what was said, checked: `{:ok, engine}` or `{:error, why}`.
   For llama.cpp, `:file`, `:draft`, `:context`, `:speculative`, `:sampling`
-  and `:runtime` are as a recipe has them: see `Whittle.Large`.
+  and `:runtime` are as a recipe has them: see `Whittle.Large`. `:thinking`
+  is a recipe's `effort`, for any kind: see `Whittle.Large.Effort`.
   """
   def build(kind, opts) do
     key_from = if opts[:key_from] && kind == "openai", do: Path.expand(opts[:key_from])
@@ -124,6 +125,8 @@ defmodule Whittle.Engine do
     engine =
       %{"kind" => kind, "model" => opts[:model], "at" => opts[:at], "port" => opts[:port], "key_from" => key_from}
       |> Map.merge(Map.new(@files, &{&1, opts[String.to_atom(&1)]}))
+      # How much it can be told to think first, from its recipe. See `Whittle.Large.Effort`.
+      |> Map.put("thinking", opts[:thinking])
       # Where it was downloaded to, as Whittle may later be started with another cache.
       |> Map.put("hub", if(kind == "mlx", do: hub(opts[:model])))
       |> Map.reject(fn {_, v} -> v in [nil, ""] end)
@@ -150,6 +153,9 @@ defmodule Whittle.Engine do
 
       why = files_wrong(engine) ->
         {:error, why}
+
+      why = Whittle.Large.Recipe.effort_wrong(engine["thinking"]) ->
+        {:error, "It #{why}"}
 
       true ->
         {:ok, engine}

@@ -193,10 +193,21 @@ defmodule Whittle.Eval.Report do
     sampled = if t = s.opts["temperature"], do: "at temperature #{t}", else: "as the server samples by default"
 
     "#{s.model}, run #{s.id}: #{s.engine["said"]}\n" <>
-      "On #{device(s.device)}, with Whittle #{s.whittle}. Each case #{s.opts["repeat"]} times, #{sampled}." <>
+      "On #{device(s.device)}, with Whittle #{s.whittle}. Each case #{s.opts["repeat"]} times, #{sampled}#{effort(s.opts)}." <>
       if(s.opts["skill"], do: "\nEach case asked without the skill #{s.opts["skill"]}, then with it.", else: "") <>
       if(s.finished, do: "", else: "\nIt was stopped before it finished.")
   end
+
+  # How much it was asked to think first. Runs from before it was kept don't say.
+  defp effort(%{"effort" => level}) when is_binary(level), do: ", thinking first at effort #{level}"
+  defp effort(_), do: ""
+
+  @doc """
+  A run's effort, short, as `list/1` and `compare/2` show it: \"effort low\", or nil
+  for a run from before it was kept.
+  """
+  def effort_tag(%{"effort" => level}) when is_binary(level), do: "effort #{level}"
+  def effort_tag(_), do: nil
 
   @doc "The Mac a run was on, in words: its chip, memory and macOS version, as far as they're known."
   def device(d) do
@@ -242,7 +253,9 @@ defmodule Whittle.Eval.Report do
           end)
 
         stopped = if s.finished, do: "", else: " (stopped)"
-        "  #{String.pad_leading("#{s.id}", 4)}  #{String.pad_trailing(s.model, 12)} #{started(s.started)}  #{suites}#{stopped}"
+        tag = if t = effort_tag(s.opts), do: " (#{t})", else: ""
+
+        "  #{String.pad_leading("#{s.id}", 4)}  #{String.pad_trailing(s.model, 12)} #{started(s.started)}  #{suites}#{tag}#{stopped}"
       end
 
     Enum.join(["Latest runs. whittle eval compare A B puts two models side by side." | lines], "\n")
@@ -365,16 +378,31 @@ defmodule Whittle.Eval.Report do
         Enum.join([head | lines], "\n")
       end
 
+    efforts =
+      if effort_tag(a.opts) != effort_tag(b.opts),
+        do:
+          " They thought first at different efforts (#{effort_tag(a.opts) || "not kept"} and #{effort_tag(b.opts) || "not kept"}), so their numbers aren't like for like.",
+        else: ""
+
     same =
       if a.device == b.device,
         do: "Both on #{device(a.device)}.",
         else: "#{a.model} on #{device(a.device)}; #{b.model} on #{device(b.device)}."
 
     Enum.join(
-      [row.("", "#{a.model} (run #{a.id})", "#{b.model} (run #{b.id})") | rows] ++
-        [same <> " Each case's numbers are the median of its attempts that passed."],
+      [row.("", "#{a.model} (run #{a.id})", "#{b.model} (run #{b.id})")] ++
+        efforts_row(row, a, b) ++
+        rows ++
+        [same <> efforts <> " Each case's numbers are the median of its attempts that passed."],
       "\n"
     )
+  end
+
+  defp efforts_row(row, a, b) do
+    case {effort_tag(a.opts), effort_tag(b.opts)} do
+      {nil, nil} -> []
+      {x, y} -> [row.("", x || "effort not kept", y || "effort not kept")]
+    end
   end
 
   defp total(nil), do: "-"
