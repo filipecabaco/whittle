@@ -45,15 +45,16 @@ defmodule Whittle.Orchestrator.Tools do
   "tools" => tools}`. Options: `:specialists`, as `specialists/0` gives them,
   `:large`, the large models it may choose between, as
   `Whittle.Large.Choice.offered/1` gives them (none, unless said), `:effort`,
-  true to offer how much the large model thinks first, and `:data`, what the
-  request is about.
+  true to offer how much the large model thinks first, `:effort_said`, what
+  it's told of that, from the evals (`Whittle.Large.EffortPick.said/1`), nil
+  for the usual wording, and `:data`, what the request is about.
   """
   def render(request, opts \\ []) do
     specialists = Keyword.get_lazy(opts, :specialists, &specialists/0)
 
     %{
       "messages" => [%{"role" => "system", "content" => @system}, user(request, opts[:data])],
-      "tools" => tools(specialists, opts[:large] || [], opts[:effort] == true)
+      "tools" => tools(specialists, opts[:large] || [], opts[:effort] == true && (opts[:effort_said] || true))
     }
   end
 
@@ -64,7 +65,7 @@ defmodule Whittle.Orchestrator.Tools do
   @doc """
   The tools, OpenAI-style: the specialists', then `memory_search` and
   `hand_to_large`, which has a `model` to choose by only when `large` has two
-  or more, and an `effort` only with `effort` true.
+  or more, and an `effort` only with `effort` true, or what it says of it.
   """
   def tools(specialists, large \\ [], effort \\ false),
     do: Enum.map(specialists, &specialist/1) ++ [memory(), hand(large, effort)]
@@ -125,7 +126,12 @@ defmodule Whittle.Orchestrator.Tools do
       }
     }
 
-    properties = if effort, do: Map.put(properties, "effort", @effort), else: properties
+    properties =
+      case effort do
+        said when is_binary(said) -> Map.put(properties, "effort", %{@effort | "description" => said})
+        true -> Map.put(properties, "effort", @effort)
+        _ -> properties
+      end
 
     case large do
       [_, _ | _] ->

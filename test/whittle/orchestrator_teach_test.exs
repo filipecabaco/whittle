@@ -508,6 +508,29 @@ defmodule Whittle.OrchestratorTeachTest do
     assert_received {:said, "made"}
   end
 
+  test "what it's taught from is made again once the effort labels change, as a new eval run may change them" do
+    say = fn line -> send(self(), {:said, line}) end
+    guess = Whittle.Large.EffortPick.labels([], runs: [], default: nil)
+    learned = guess |> put_in(["tools", "effort"], "low") |> put_in(["tools", "from"], "evals")
+
+    assert {:ok, _} = teach(specialists: @specialists, say: say, effort: true, labels: guess)
+    assert_received {:said, "made"}
+    assert_received {:said, "How much the large model thinks first, as taught: high for long tool work (a fixed guess)" <> _}
+    assert Models.read_json(Path.join([Teach.dir(), "data", "built.json"]), %{})["labels"] == guess
+
+    assert {:ok, _} = teach(specialists: @specialists, say: say, effort: true, labels: guess)
+    refute_received {:said, "made"}
+
+    assert {:ok, _} = teach(specialists: @specialists, say: say, effort: true, labels: learned)
+    assert_received {:said, "made"}
+
+    # Without an effort offered, the labels aren't taught, so they don't count.
+    assert {:ok, _} = teach(specialists: @specialists, say: say, effort: false, labels: learned)
+    assert_received {:said, "made"}
+    assert {:ok, _} = teach(specialists: @specialists, say: say, effort: false, labels: guess)
+    refute_received {:said, "made"}
+  end
+
   test "one that would take too long isn't started" do
     dir = Path.join(Teach.dir(), "big")
 
