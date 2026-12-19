@@ -123,18 +123,56 @@ defmodule Whittle.Eval.Store do
   end
 
   @doc """
-  The latest finished run of each large model that has one, with its results,
-  the newest first. With no evals.db yet, none, and it isn't made.
+  The latest numbers of each large model at each effort it was evaluated at,
+  the newest first, a run each. A run from before the effort was kept is an
+  effort of its own. Each suite comes from the newest finished run of that
+  model and effort that has it, so a run of one suite doesn't hide the
+  others: the run is the newest of those, with the results of each suite from
+  its own, `opts`' `suites` all of them, and `runs`, the ids they came from,
+  newest first, and `from`, each suite's run id. With no evals.db yet, none,
+  and it isn't made.
   """
   def latest_each do
     if File.exists?(file()) do
       open(fn db ->
-        sql = "#{@select} where id in (select max(id) from runs where finished is not null group by model) order by id desc"
-        for row <- SQLite.all(db, sql), do: with_results(db, run(row))
+        sql = """
+        select runs.model, json_extract(runs.opts, '$.effort'), results.suite, max(runs.id)
+        from runs join results on results.run = runs.id
+        where runs.finished is not null
+        group by 1, 2, 3
+        """
+
+        db
+        |> SQLite.all(sql)
+        |> Enum.group_by(fn [model, effort, _, _] -> {model, effort} end, fn [_, _, suite, id] -> {suite, id} end)
+        |> Enum.map(fn {_, from} -> merged(db, Map.new(from)) end)
+        |> Enum.sort_by(& &1.id, :desc)
       end)
     else
       []
     end
+  end
+
+  # One run of the newest of those `from` (suite to run id), with each suite's results from its run.
+  defp merged(db, from) do
+    ids = from |> Map.values() |> Enum.uniq() |> Enum.sort(:desc)
+    runs = for id <- ids, [row] <- [SQLite.all(db, "#{@select} where id = ?1", [id])], do: run(row)
+    [newest | _] = runs
+    # The suites in the order each run has them, the newest run's first.
+    suites = runs |> Enum.flat_map(&(&1.opts["suites"] || [])) |> Enum.concat(Map.keys(from) |> Enum.sort()) |> Enum.uniq()
+    suites = Enum.filter(suites, &is_map_key(from, &1))
+
+    results =
+      Enum.flat_map(suites, fn suite ->
+        sql =
+          "select suite, name, attempt, pass, metrics, detail, with_skill from results where run = ?1 and suite = ?2 order by id"
+
+        SQLite.all(db, sql, [from[suite], suite]) |> Enum.map(&result/1)
+      end)
+
+    skill = Enum.find_value(runs, & &1.opts["skill"])
+    opts = newest.opts |> Map.put("suites", suites) |> then(&if(skill, do: Map.put(&1, "skill", skill), else: &1))
+    %{newest | opts: opts} |> Map.merge(%{results: results, runs: ids, from: from})
   end
 
   defp run([id, model, engine, device, whittle, opts, started, finished]) do
@@ -155,17 +193,19 @@ defmodule Whittle.Eval.Store do
   defp results(db, id) do
     sql = "select suite, name, attempt, pass, metrics, detail, with_skill from results where run = ?1 order by id"
 
-    for [suite, name, attempt, pass, metrics, detail, skill] <- SQLite.all(db, sql, [id]) do
-      %{
-        suite: suite,
-        name: name,
-        attempt: attempt,
-        pass: pass == 1,
-        metrics: JSON.decode!(metrics),
-        detail: detail,
-        with_skill: skill == 1
-      }
-    end
+    for row <- SQLite.all(db, sql, [id]), do: result(row)
+  end
+
+  defp result([suite, name, attempt, pass, metrics, detail, skill]) do
+    %{
+      suite: suite,
+      name: name,
+      attempt: attempt,
+      pass: pass == 1,
+      metrics: JSON.decode!(metrics),
+      detail: detail,
+      with_skill: skill == 1
+    }
   end
 
   defp open(fun), do: SQLite.open(file(), @migrations, fun)

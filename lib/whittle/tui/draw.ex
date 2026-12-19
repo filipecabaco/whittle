@@ -227,7 +227,7 @@ defmodule Whittle.TUI.Draw do
     acts =
       case State.picked(s) do
         nil -> []
-        %{model: name} -> [{"enter", "cases"}, {"space", if(name in s.pair, do: "unmark", else: "mark to compare")}]
+        run -> [{"enter", "cases"}, {"space", if(Data.eval_key(run) in s.pair, do: "unmark", else: "mark to compare")}]
       end
 
     clear = if s.pair != [], do: [{"c", "clear marks"}], else: []
@@ -856,23 +856,35 @@ defmodule Whittle.TUI.Draw do
     list_h = min(length(runs) + 2, max(div(h, 3), 4))
     list_h = if h - list_h < 6, do: h, else: list_h
     aside = if s.pair == [], do: nil, else: "#{length(s.pair)} marked"
-    lines = runs |> Enum.with_index() |> Enum.map(fn {run, i} -> eval_line(run, w - 4, i == s.at.evals, run.model in s.pair) end)
+    # The names lined up, as wide as the longest, up to a third of the row.
+    layout = %{
+      name: min(Enum.max(Enum.map(runs, &(width(Data.eval_name(&1)) + 2))), max(div(w - 4, 3), 16)),
+      now: Enum.any?(runs, & &1[:now])
+    }
+
+    lines =
+      runs
+      |> Enum.with_index()
+      |> Enum.map(fn {run, i} -> eval_line(run, w - 4, i == s.at.evals, Data.eval_key(run) in s.pair, layout) end)
+
     list = panel("Evaluated on this Mac", w, list_h, window(lines, s.at.evals, list_h - 2), aside: aside)
 
     if list_h == h do
       [[list]]
     else
       pair = State.pair(s)
-      title = pair |> Enum.map(& &1.model) |> Enum.join(" beside ")
-      [[list], [panel(title, w, h - list_h, compared(pair, w - 4))]]
+      [[list], [panel(Data.pair_title(pair), w, h - list_h, compared(pair, w - 4))]]
     end
   end
 
   @doc """
-  A model's row on the Evals list, `w` wide: whether it's marked, its name, when
-  its latest run started, each suite's pass rate, how fast it writes, and the Mac.
+  A row on the Evals list, a model at an effort, `w` wide: whether it's marked,
+  its name and effort, `now` if that's the effort it answers at now, when its
+  latest run started, and the runs its numbers come from if more than one, each
+  suite's pass rate, how fast it writes, and the Mac. `layout` has the width
+  of the names, `name`, and `now`, whether any row has that mark.
   """
-  def eval_line(run, w, picked? \\ false, marked? \\ false) do
+  def eval_line(run, w, picked? \\ false, marked? \\ false, layout \\ %{name: 16, now: false}) do
     mark = if picked?, do: {"▍ ", :accent}, else: {"  ", :plain}
     box = if marked?, do: {"◉ ", :bold}, else: {"○ ", :muted}
     figures = Report.figures(run)
@@ -892,9 +904,11 @@ defmodule Whittle.TUI.Draw do
       [
         mark,
         box,
-        {pad(cut(run.model, 15), 16), if(picked?, do: :picked, else: :plain)},
+        {pad(cut(Data.eval_name(run), layout.name - 1), layout.name), if(picked?, do: :picked, else: :plain)},
+        layout.now && if(run[:now], do: {"now  ", :success}, else: {"     ", :plain}),
         run.opts["skill"] && {"with #{cut(run.opts["skill"], 20)}  ", :muted},
-        {Report.started(run.started) <> "  ", :muted}
+        {Report.started(run.started) <> "  ", :muted},
+        match?([_, _ | _], run[:runs]) && {Data.eval_runs(run) <> "  ", :muted}
       ]
       |> Enum.filter(& &1)
 
@@ -922,11 +936,17 @@ defmodule Whittle.TUI.Draw do
     cell = fn text, tone -> {pad(cut(text, col - 3), col - 2), tone} end
     over = fn said -> [{pad("", label_w), :plain} | Enum.flat_map(pair, &[{"  ", :plain}, said.(&1)])] end
 
-    head = [
-      over.(&cell.("#{&1.model}, run #{&1.id}", :bold)),
-      over.(&cell.(Report.started(&1.started), :muted)),
-      over.(&cell.(Report.device(&1.device), :muted))
-    ]
+    now =
+      if Enum.any?(pair, & &1[:now]),
+        do: [over.(&if(&1[:now], do: cell.("as it runs now", :success), else: cell.("", :plain)))],
+        else: []
+
+    head =
+      [
+        over.(&cell.("#{Data.eval_name(&1)}, #{Data.eval_runs(&1)}", :bold)),
+        over.(&cell.(Report.started(&1.started), :muted)),
+        over.(&cell.(Report.device(&1.device), :muted))
+      ] ++ now
 
     rows =
       keys
@@ -953,9 +973,22 @@ defmodule Whittle.TUI.Draw do
       end)
 
     note =
-      if length(pair) == 1,
-        do: "To set another beside it, evaluate it in a terminal: whittle eval NAME.",
-        else: "● marks the better of the two. Each number is the median of the attempts that passed."
+      case pair do
+        [_] ->
+          "To set another beside it, evaluate it in a terminal: whittle eval NAME."
+
+        [a, b] ->
+          Enum.join(
+            Enum.reject(
+              [
+                Report.efforts_note(a.opts, b.opts),
+                "● marks the better of the two. Each number is the median of the attempts that passed."
+              ],
+              &is_nil/1
+            ),
+            " "
+          )
+      end
 
     head ++ rows ++ [[] | Enum.map(wrap(note, w), &[{&1, :muted}])]
   end
@@ -1082,15 +1115,13 @@ defmodule Whittle.TUI.Draw do
   defp dialog(%{mode: {:cases, c}} = s, w, h) do
     inner = min(w - 10, 92)
 
-    text =
-      case Enum.find(State.evals(s), &(&1.model == c.model)) do
-        nil -> [[{"It isn't there any more.", :muted}]]
-        run -> cases(run, inner)
-      end
+    run = Enum.find(State.evals(s), &(Data.eval_key(&1) == c.key))
+    text = if run, do: cases(run, inner), else: [[{"It isn't there any more.", :muted}]]
+    {model, effort} = c.key
 
     room = min(max(h - 10, 1), length(text))
     scroll = c.scroll |> min(max(length(text) - room, 0))
-    title = "#{c.model}: each case"
+    title = "#{Data.eval_name(%{model: model, opts: %{"effort" => effort}})}: each case"
     title = if length(text) > room, do: "#{title}   #{scroll + 1}-#{scroll + room} of #{length(text)}", else: title
     box(title, text |> Enum.drop(scroll) |> Enum.take(room), w, h, 92, 64)
   end
@@ -1195,9 +1226,10 @@ defmodule Whittle.TUI.Draw do
         :evals ->
           section.("Evals", [
             {"enter", "each case, attempt by attempt, and what went wrong"},
-            {"space", "mark a model; the two marked are side by side"},
+            {"space", "mark a row, a model at an effort; the two marked are side by side"},
             {"c  esc", "clear the marks: the newest two are side by side"},
-            {"", "evals run in a terminal: whittle eval NAME"}
+            {"now", "the row at the effort the model answers at now"},
+            {"", "evals run in a terminal: whittle eval NAME [--effort LEVEL]"}
           ])
 
         :retro ->
@@ -1243,14 +1275,20 @@ defmodule Whittle.TUI.Draw do
   def cases(run, w) do
     about =
       [
+        Report.effort_tag(run.opts) || "effort not kept",
+        if(run[:now], do: "as it runs now"),
+        match?([_, _ | _], run[:runs]) && Data.eval_runs(run),
         Report.started(run.started),
         Report.device(run.device),
         run.engine["said"],
         "each case #{run.opts["repeat"]} times",
         run.opts["skill"] && "without the skill #{run.opts["skill"]}, then with it"
       ]
-      |> Enum.reject(&is_nil/1)
+      |> Enum.reject(&(&1 in [nil, false]))
       |> Enum.join(" · ")
+
+    # Which run each suite is from, when they're from more than one.
+    from = if match?([_, _ | _], run[:runs]), do: run.from, else: %{}
 
     suites =
       Enum.flat_map(run.suites, fn suite ->
@@ -1260,6 +1298,7 @@ defmodule Whittle.TUI.Draw do
             else:
               "#{suite.passed} of #{suite.attempts} passed (#{Data.pct(if suite.attempts > 0, do: suite.passed / suite.attempts)})"
 
+        said = if id = from[suite.of], do: "#{said}, run #{id}", else: said
         [[], [{suite.name, :bold}, {"  " <> said, :muted}]] ++ Enum.flat_map(suite.cases, &case_lines(suite.name, &1, w))
       end)
 

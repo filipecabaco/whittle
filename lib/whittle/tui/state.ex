@@ -18,8 +18,9 @@ defmodule Whittle.TUI.State do
   command says comes back as `{:set, key, value, result}`, and the screen is read again.
 
   The Evals screen only reads what `whittle eval` kept: an eval loads a model
-  and takes minutes, so it's run in a terminal. Space marks two models to set
-  side by side, and Enter shows how each case went, attempt by attempt.
+  and takes minutes, so it's run in a terminal. It has a row for each model
+  and effort. Space marks two rows to set side by side, such as one model at
+  two efforts, and Enter shows how each case went, attempt by attempt.
 
   Long work, a job, shows how far it's got in a dialog (`progress/2` takes
   what it reports). Esc hides it, and it carries on, with how far it's got
@@ -479,7 +480,7 @@ defmodule Whittle.TUI.State do
     end
   end
 
-  # Only reading: Enter shows a run's cases, space marks two models to set side by side, c clears the marks.
+  # Only reading: Enter shows a row's cases, space marks two rows to set side by side, c clears the marks.
   defp act(%{screen: :evals} = s, k) do
     case {k, picked(s)} do
       {k, _} when k in ["c", "Escape"] and s.pair != [] ->
@@ -489,10 +490,11 @@ defmodule Whittle.TUI.State do
         {s, []}
 
       {"Enter", run} ->
-        {%{s | mode: {:cases, %{model: run.model, scroll: 0}}}, []}
+        {%{s | mode: {:cases, %{key: Data.eval_key(run), scroll: 0}}}, []}
 
-      {" ", %{model: name}} ->
-        pair = if name in s.pair, do: List.delete(s.pair, name), else: Enum.take(s.pair ++ [name], -2)
+      {" ", run} ->
+        key = Data.eval_key(run)
+        pair = if key in s.pair, do: List.delete(s.pair, key), else: Enum.take(s.pair ++ [key], -2)
         {%{s | pair: pair, flash: nil}, []}
 
       _ ->
@@ -742,11 +744,11 @@ defmodule Whittle.TUI.State do
   def got(s, {:stats, result, at}), do: {%{s | stats: result, updated: at}, []}
   def got(s, {:settings, result}), do: {clamp(%{s | settings: result}), []}
 
-  # Marks on models no longer there are dropped.
+  # Marks on rows no longer there are dropped.
   def got(s, {:evals, result}) do
     s = clamp(%{s | evals: result})
-    names = Enum.map(evals(s), & &1.model)
-    {%{s | pair: Enum.filter(s.pair, &(&1 in names))}, []}
+    keys = Enum.map(evals(s), &Data.eval_key/1)
+    {%{s | pair: Enum.filter(s.pair, &(&1 in keys))}, []}
   end
 
   # A setting changed, or not, said so; read again either way, and Stats with what it notes.

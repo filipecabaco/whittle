@@ -88,6 +88,14 @@ defmodule Whittle.LargeEffortTest do
 
     assert Effort.said(@levels, "none") == "none (sent as low)"
     assert Effort.said(@levels, "high") == "high"
+
+    # Two levels are the same to a model when it's asked the same way at both.
+    assert Effort.same?(@levels, "none", "low")
+    refute Effort.same?(@levels, "low", "high")
+    assert Effort.same?(%{"kind" => "mlx"}, "low", "xhigh")
+    refute Effort.same?(%{"kind" => "mlx"}, "none", "low")
+    refute Effort.same?(%{}, "low", "high")
+    refute Effort.same?(@levels, nil, "low")
   end
 
   test "the lowest for Whittle's own work; for a person, the one set, else medium with levels, else none" do
