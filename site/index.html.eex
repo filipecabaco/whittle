@@ -107,7 +107,7 @@
           </li>
           <li>
             <h3>Otherwise, the large model</h3>
-            <p>A wrong small model costs more than a slow answer. Whittle downloads no large model: you name one you have with <code>whittle large add</code>. You can add several. One is loaded at a time, when it's wanted, and stays loaded until it's unused for an hour.</p>
+            <p>A wrong small model costs more than a slow answer. <code>whittle large add glimmer</code> installs Muse Glimmer 1.5 30B from its recipe: it checks the Mac, asks once, and downloads llama.cpp and the model's files, each checked by SHA-256. Or name one you have with <code>whittle large add NAME KIND MODEL</code>. You can add several. One is loaded at a time, when it's wanted, and stays loaded until it's unused for an hour.</p>
           </li>
         </ol>
       </div>

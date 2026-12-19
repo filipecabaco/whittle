@@ -16,7 +16,8 @@ defmodule Whittle.Index do
   The list says which `"format"` it's in, as a model can: see `version/0`. A
   listing can carry an `"adapter"`, the pin of an adapter shared with its
   model, and the list an `"orchestrator"`, the orchestrator's: see
-  `Whittle.Shared`. Neither changes the format, as a Whittle that doesn't know
+  `Whittle.Shared`, and `"large"`, recipes for large models (see
+  `large/1`). None changes the format, as a Whittle that doesn't know
   them reads the list as it always did, and one that does checks each pin
   before it uses it.
   """
@@ -107,6 +108,27 @@ defmodule Whittle.Index do
       {:ok, %{"orchestrator" => %{} = pin}} -> pin
       _ -> nil
     end
+  end
+
+  @doc """
+  The recipes for large models in the list, under `"large"` (see
+  `Whittle.Large.Recipe`): `{:ok, recipes}`, none if it has none. Each is
+  checked, and one that isn't right is left out, so the rest can be used.
+  """
+  def large(get \\ getter()) do
+    with {:ok, text} <- list_text(get), {:ok, _} <- parse(text), do: {:ok, recipes(text)}
+  end
+
+  @doc "The recipes in a list's text, each checked. A Whittle from before them reads the list as it always did."
+  def recipes(text) do
+    case JSON.decode(text) do
+      {:ok, %{"large" => list}} when is_list(list) ->
+        for r <- list, {:ok, r} <- [Whittle.Large.Recipe.check(r)], uniq: true, do: r
+
+      _ ->
+        []
+    end
+    |> Enum.uniq_by(& &1["name"])
   end
 
   # The old list, only while the new one isn't there, and only if no other was asked for.

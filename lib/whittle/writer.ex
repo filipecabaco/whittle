@@ -81,7 +81,11 @@ defmodule Whittle.Writer do
   def suited(notes, request) do
     # What a note's about counts for more than what else it says.
     texts = Enum.map(notes, &"#{&1["title"]} #{&1["words"]} #{&1["title"]} #{&1["words"]} #{&1["text"]}")
-    for i <- Router.closest(texts, request, @few), do: Enum.at(notes, i)
+    # Words are weighed by how few notes have them. With one note, every word
+    # is in all of them and weighs nothing, so it would never suit: an empty
+    # one beside it keeps its words rare, and is never given.
+    texts = if length(texts) == 1, do: texts ++ [""], else: texts
+    for i <- Router.closest(texts, request, @few), i < length(notes), do: Enum.at(notes, i)
   end
 
   @doc "A model's notes. A shared one has them in its model.json."

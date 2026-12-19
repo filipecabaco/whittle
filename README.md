@@ -37,11 +37,11 @@ Then:
     whittle run "which docker containers are running"         # runs a command with a model that has one, such as docker
     whittle list                                              # every model, by what it's for
     whittle show to-json                                      # one model: examples, checks and score
-    whittle                                                   # in a terminal: models, stats, retro and settings (or whittle tui)
+    whittle                                                   # in a terminal: models, stats, retro, settings and evals (or whittle tui)
 
 `whittle help` lists only the everyday commands:
 
-    whittle                       open the TUI: your models, what Whittle did, what it missed, and settings
+    whittle                       open the TUI: your models, what Whittle did, what it missed, settings and evals
     whittle run "REQUEST"         ask (--model NAME, --file FILE, --json; whittle help run for more)
     whittle setup                 download what's missing, and add the starter models
     whittle check                 what's ready, and what to do next
@@ -158,15 +158,37 @@ Small models run on MLX, through Whittle's own Python, unless you say otherwise.
     whittle engine tiny openai qwen3.5:0.8b --at http://localhost:11434/v1
     whittle engine tiny mlx
 
-Large models take what no small model does, in `whittle acp`, `local_agent` and `whittle serve`, and write practice examples, build models and run the `large` ones. There are none until you add one, and Whittle downloads none: name a model you have. The first you add is the default.
+Large models take what no small model does, in `whittle acp`, `local_agent` and `whittle serve`, and write practice examples, build models and run the `large` ones. There are none until you add one. The first you add is the default.
 
-    whittle large                                                  # the large models, and which is the default
+`whittle large add glimmer` installs one from a recipe in the shared index, here Muse Glimmer 1.5 30B. It checks the Mac has the memory, the disk space and Apple silicon, says what it will download and asks once (`--yes` agrees). Then it downloads Whittle's own llama.cpp (build b13468, pinned in Whittle with its SHA-256, into `~/.whittle/llama.cpp/`) and the model's files from Hugging Face, pinned to a commit, into `~/.whittle/large/NAME/`. Each file is checked by size and SHA-256 before it's used, and one that isn't right is deleted. A download that stops carries on from where it was. A recipe is only data: its files, its context, its drafter and its sampling, which Whittle turns into llama-server's flags itself. Or name a model you have:
+
+    whittle large                                                  # the large models, which is the default, and the recipes
+    whittle large add glimmer                                      # from its recipe: about 16.4 GiB, needs 32 GB of memory
     whittle large add qwen mlx mlx-community/Qwen3.5-9B-MLX-4bit   # or llama.cpp, splash or openai; --port N
     whittle large add mine openai MODEL --at http://localhost:8080/v1 --key-from FILE
     whittle large default qwen
     whittle large remove mine
 
 Whittle starts `mlx` (`mlx_lm.server`), `llama.cpp` and `splash` itself when they're wanted, offline, in a sandbox that lets them listen on this Mac and reach nothing, and leaves them loaded for any later Whittle of yours to use, past the one that started them, until nobody has used one for an hour (`whittle engine idle MINUTES` changes that; `whittle engine stop` stops them now; `whittle check` shows which are loaded and for how long). Each judges that itself, by its own log, so it needs no Whittle running, and nothing keeps it past a restart. You can add several, and only one large model it starts runs at a time: starting another stops the last once it's finished answering and nobody holds it, as an ACP turn, a sub-agent's task or a `/v1` request does while it runs. If that takes more than two minutes, the new one isn't started, and Whittle says why. Anyone on this Mac can listen on its own addresses, so llama.cpp and splash get a key from `~/.whittle/engine-key`, which only you can read, passed in the server's environment, never its command line, where `ps` would show it. If something at that port answers without the key, someone else got there first: Whittle sends it nothing and says so. `mlx_lm.server` takes no key, so Whittle only uses one that a Whittle of yours started. `openai` is any server you run behind an OpenAI-style address on this Mac, such as Ollama, LM Studio or vLLM, and Whittle never stops it; if it wants a key, `--key-from FILE` says where it is. A trained model, and a model made from something else, always runs on MLX, the only one that trains (training is switched off for now). A server that won't say how likely each answer is, as splash won't, still sorts, but sure of nothing.
+
+### Comparing large models
+
+`whittle eval NAME` scores a large model on this Mac, so two can be compared on the same cases:
+
+    whittle eval qwen --cold                # every suite, each case 3 times
+    whittle eval glimmer --suite tools,refs --repeat 5
+    whittle eval compare qwen glimmer       # the latest run of each, side by side
+    whittle eval                            # the latest runs
+
+The suites are in `priv/evals/`, and each case is checked by rule, never by another model. `speed` measures how long it takes to load (with `--cold`, which stops it first if Whittle started it), reading about 2K, 8K and 32K tokens of Whittle's own files, writing 400 tokens, the time to the first token, and the most memory its server took. llama.cpp's own `timings` are used where it gives them, and it's told not to cache what it read; otherwise the stream is timed. `tools` has 14 cases: the right tool with the right arguments, none when none is needed, asking when something it needs isn't known, a second step after a result, and two calls at once. `refs` gives results as Whittle's refs, with the real `expand` tool, and checks that it expands to find what only the result has, answers from the ref when the ref says enough, and, in a loop that answers its `expand` calls, gets the fact right. `json` asks for JSON of a given shape. Each case is asked as its server samples by default (`--temperature T` to set it), with thinking off, as Whittle asks. Runs are kept in `~/.whittle/evals.db`, with the Mac's chip, memory and macOS version; `--json` on any of them is for other programs.
+
+`whittle eval make` has a large model write a suite of your own, for a skill, a small model or something you describe, so the tests aren't written by whoever wrote the skill:
+
+    whittle eval make --skill iso-dates --writer glimmer   # 8 cases, checked and tried first
+    whittle eval qwen --suite iso-dates --skill iso-dates  # each case without the skill, then with it
+    whittle eval suites                                    # Whittle's suites and yours
+
+Before you're asked to keep it, the suite must load, each call it expects must be to a tool the case offers with arguments that tool has, and no answer may be one a reply could copy from the question. The writer is told what's wrong and tries twice more. Then the reference large model (the writer, unless `--reference` says) is asked each case once, given the skill if it's a skill's: a case it fails is dropped, and each case says whether it passed without the skill too. The smallest other large model is asked as well, and a case it also passes is marked as telling you little. Yours are kept in `~/.whittle/evals/`, and `--suite` finds them there first. Each one kept adds a line to `~/.whittle/evals/made.jsonl`, with the writer's prompt, the suite and how the checks went, which a medium model will be taught to write suites from.
 
 ## What asks first
 
@@ -192,12 +214,13 @@ Only words change, kept in `~/.whittle/tuned`, never a model's checks. Nothing i
 
 ### In the terminal
 
-`whittle tui`, or `whittle` on its own in a terminal, shows four screens, switched with 1 to 4 or Tab; `?` lists the keys, and q or Ctrl+C quits and puts the terminal back as it was. Run from a script, a pipe or CI, `whittle` on its own prints the help, as `whittle help` does.
+`whittle tui`, or `whittle` on its own in a terminal, shows five screens, switched with 1 to 5 or Tab; `?` lists the keys, and q or Ctrl+C quits and puts the terminal back as it was. Run from a script, a pipe or CI, `whittle` on its own prints the help, as `whittle help` does.
 
 - Models: every model added here and every one in the shared index, each with what it's for, its kind, the size it needs, its score and its reader's adapter (shared, taught here, or none). Enter shows what `whittle show` does, and what it can run. `a` adds a shared one, `d` removes one, each the way `whittle add` and `whittle remove` do, after you've read what it does and said yes. One with a lab shows all `whittle add` shows about what its lab runs, to scroll through with the arrows before saying yes, and a chain whose steps aren't added shows and asks about them with it.
 - Stats: what `whittle stats` shows for the last 7 days, read again every 5 seconds. It only reads.
 - Retro: the requests no model was right for, by the model that might take them, and the models whose answers failed their checks. `t` has a model take one, `n` starts a new model from it, and `f` forgets it, as `whittle retro teach`, `new` and `forget` do, each after a yes.
 - Settings: every setting `whittle settings` shows, what it is now and what it does. Enter or space turns the orchestrator, `serve specialists` and stats on or off, at once; Enter on how long stats are kept, how long an idle model server stays loaded, the default large model, web search or the decider opens a small chooser, with typed digits for a number and a typed address for SearXNG or a SystemOne server. Each change is its command's, checked the same way, and what it says shows at the bottom. The engine, adding a large model and your folders, which download or need more than a key, show their command instead, and `T` teaches the decider or the orchestrator.
+- Evals: the latest finished run of each large model `whittle eval` scored on this Mac: when, on which Mac, each suite's pass rate and how fast it writes. Under them, two are side by side, as `whittle eval compare` sets them, with the better number marked: the newest two, or two marked with space. Enter shows each case, attempt by attempt, and what went wrong. It only reads `evals.db`: an eval loads the model and takes minutes, so it's run in a terminal, with `whittle eval NAME`.
 
 Once something's done, what it leaves to do is offered there, a question at a time, and only done with `y`:
 

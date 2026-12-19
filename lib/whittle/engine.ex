@@ -11,6 +11,10 @@ defmodule Whittle.Engine do
       started it: any Whittle of yours uses it, and it stops itself once it's
       been unused for an hour (`whittle engine idle MINUTES`), or with
       `whittle engine stop`. `model` is what the server is told to load.
+      A large model installed from a recipe (`Whittle.Large`) runs on
+      llama.cpp from its own files instead: `file`, its weights, and maybe
+      `draft`, a drafter, with `context`, `speculative` and `sampling`, and
+      `runtime`, the `llama-server` Whittle downloaded for it.
     * `openai`: any server already running behind an OpenAI-style address on
       this Mac, such as Ollama, LM Studio or vLLM. If it wants a key, `--key-from
       FILE` says where it's kept.
@@ -35,6 +39,8 @@ defmodule Whittle.Engine do
   alias Whittle.{Engine.OpenAI, Engine.Served, Models}
 
   @kinds ~w(mlx llama.cpp splash openai)
+  # What a llama.cpp from a recipe has. See `Whittle.Large.Recipe`.
+  @files ~w(file draft context speculative sampling runtime)
   @ports %{"tiny" => 8091, "medium" => 8092}
   # How long a server Whittle starts stays loaded with nobody using it.
   @idle_minutes 60
@@ -107,12 +113,17 @@ defmodule Whittle.Engine do
   defp port(%{"port" => port}) when is_integer(port), do: port
   defp port(_), do: nil
 
-  @doc "An engine from what was said, checked: `{:ok, engine}` or `{:error, why}`."
+  @doc """
+  An engine from what was said, checked: `{:ok, engine}` or `{:error, why}`.
+  For llama.cpp, `:file`, `:draft`, `:context`, `:speculative`, `:sampling`
+  and `:runtime` are as a recipe has them: see `Whittle.Large`.
+  """
   def build(kind, opts) do
     key_from = if opts[:key_from] && kind == "openai", do: Path.expand(opts[:key_from])
 
     engine =
       %{"kind" => kind, "model" => opts[:model], "at" => opts[:at], "port" => opts[:port], "key_from" => key_from}
+      |> Map.merge(Map.new(@files, &{&1, opts[String.to_atom(&1)]}))
       # Where it was downloaded to, as Whittle may later be started with another cache.
       |> Map.put("hub", if(kind == "mlx", do: hub(opts[:model])))
       |> Map.reject(fn {_, v} -> v in [nil, ""] end)
@@ -137,10 +148,63 @@ defmodule Whittle.Engine do
       key_from != nil and not File.regular?(key_from) ->
         {:error, "There's no file at #{key_from}."}
 
+      why = files_wrong(engine) ->
+        {:error, why}
+
       true ->
         {:ok, engine}
     end
   end
+
+  defp files_wrong(engine) do
+    given = Enum.filter(@files, &is_map_key(engine, &1))
+
+    cond do
+      given == [] ->
+        nil
+
+      engine["kind"] != "llama.cpp" ->
+        "Only llama.cpp runs a model from its files."
+
+      not Enum.all?(["file", "runtime"], &is_map_key(engine, &1)) ->
+        "A model from its files needs the file and the llama-server that runs it."
+
+      (gone = Enum.find([engine["file"], engine["draft"], engine["runtime"]], &(&1 && not absolute_file?(&1)))) != nil ->
+        "There's no file at #{gone}."
+
+      why = Whittle.Large.Recipe.check(recipe_like(engine)) |> elem_why() ->
+        "It #{why}"
+
+      true ->
+        nil
+    end
+  end
+
+  defp absolute_file?(path), do: is_binary(path) and Path.type(path) == :absolute and File.regular?(path)
+
+  # Its numbers, checked as a recipe's are.
+  defp recipe_like(engine) do
+    file = fn path, as -> path && %{"file" => as, "size" => 1, "sha256" => String.duplicate("0", 64)} end
+
+    %{
+      "name" => "x",
+      "title" => "x",
+      "for" => "x",
+      "runtime" => "llama.cpp",
+      "memory_gb" => 1,
+      "repo" => "x/x",
+      "revision" => String.duplicate("0", 40),
+      "model" => file.(engine["file"], "model.gguf"),
+      "draft" => file.(engine["draft"], "draft.gguf"),
+      "context" => engine["context"],
+      "speculative" => engine["speculative"],
+      "sampling" => engine["sampling"]
+    }
+    |> Map.reject(fn {_, v} -> is_nil(v) end)
+  end
+
+  defp elem_why({:error, why}), do: why
+  defp elem_why(_), do: nil
 
   defp save(all, said) do
     store(all)
@@ -202,6 +266,11 @@ defmodule Whittle.Engine do
   @doc "What runs it, in words."
   def describe(%{"kind" => "openai", "key_from" => file} = e), do: "the server at #{e["at"]}, with the key in #{file}"
   def describe(%{"kind" => "openai"} = e), do: "the server at #{e["at"]}"
+
+  def describe(%{"kind" => "llama.cpp", "file" => file} = e),
+    do:
+      "llama.cpp with #{e["model"]} (#{Path.basename(file)}#{if e["draft"], do: ", drafted by #{Path.basename(e["draft"])}"}), at #{at(e)}"
+
   def describe(e), do: "#{e["kind"]} with #{e["model"]}, at #{at(e)}"
 
   @doc """
@@ -229,6 +298,32 @@ defmodule Whittle.Engine do
   def at(%{"port" => port}), do: "http://127.0.0.1:#{port}/v1"
 
   @doc "What starts it, if Whittle does: the program and its arguments."
+  def start(%{"kind" => "llama.cpp", "file" => file, "runtime" => server, "port" => port} = e) do
+    draft =
+      if d = e["draft"] do
+        ["--model-draft", d, "-ngld", "999"] ++
+          case e["speculative"] do
+            %{"type" => type, "max" => max} -> ["--spec-type", type, "--spec-draft-n-max", "#{max}"]
+            _ -> []
+          end
+      else
+        []
+      end
+
+    sampling =
+      for {key, flag} <- [{"temperature", "--temp"}, {"top_p", "--top-p"}, {"top_k", "--top-k"}],
+          v = (e["sampling"] || %{})[key],
+          v != nil,
+          arg <- [flag, "#{v}"],
+          do: arg
+
+    [server, "-m", file] ++
+      draft ++
+      ["-ngl", "999", "-fa", "on"] ++
+      if(e["context"], do: ["-c", "#{e["context"]}"], else: []) ++
+      sampling ++ ["--host", "127.0.0.1", "--port", "#{port}", "--offline", "--jinja"]
+  end
+
   def start(%{"kind" => "llama.cpp", "model" => model, "port" => port}),
     do: ["llama-server", "-hf", model, "--host", "127.0.0.1", "--port", "#{port}", "--offline", "--jinja"]
 

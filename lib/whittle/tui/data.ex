@@ -1,8 +1,8 @@
 defmodule Whittle.TUI.Data do
   @moduledoc """
   What `whittle tui` shows, put in shape. The functions that read from this
-  Mac (`installed/0`, `retro/0`, `settings/0`) are kept apart from those that only shape
-  what they're given, which are tested without any of it.
+  Mac (`installed/0`, `retro/0`, `settings/0`, `evals/0`) are kept apart from those that
+  only shape what they're given, which are tested without any of it.
   """
   alias Whittle.{Decide, Missed, Models}
   alias Whittle.Reads.Adapter
@@ -317,6 +317,26 @@ defmodule Whittle.TUI.Data do
 
   defp on_off(true), do: "on"
   defp on_off(_), do: "off"
+
+  ## Evals
+
+  @doc """
+  The latest finished run of each large model evaluated on this Mac, the
+  newest first, as `Whittle.Eval.Report.detailed/1` sums it up. Only read:
+  with no evals.db, none.
+  """
+  def evals, do: Enum.map(Whittle.Eval.Store.latest_each(), &Whittle.Eval.Report.detailed/1)
+
+  @doc """
+  The two runs the Evals screen sets side by side, from `evals`, newest first:
+  the two `marked` (model names), one marked and the newest other, or else the
+  newest two. One, or none, if that's all there is.
+  """
+  def pair(evals, marked) do
+    chosen = Enum.filter(evals, &(&1.model in marked))
+    others = Enum.reject(evals, &(&1.model in marked))
+    Enum.take(chosen ++ others, 2)
+  end
 
   ## Words and numbers
 

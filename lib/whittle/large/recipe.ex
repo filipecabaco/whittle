@@ -1,0 +1,196 @@
+defmodule Whittle.Large.Recipe do
+  @moduledoc """
+  How to install a large model with one command: `whittle large add NAME`.
+  A recipe is data, never code or arguments: which files to download from
+  Hugging Face, each pinned to a commit, its size and SHA-256, and what
+  Whittle needs to run them. Whittle turns the fields it knows into flags
+  itself, and refuses a recipe with anything else in it.
+
+      {"name": "glimmer", "title": "Muse Glimmer 1.5 30B", "for": "…", "license": "apache-2.0",
+       "runtime": "llama.cpp", "min_build": 13468, "memory_gb": 32,
+       "repo": "meta-models/Muse-Glimmer-1.5-30B-GGUF", "revision": "<40 hex>",
+       "model": {"file": "….gguf", "size": 15686273440, "sha256": "<64 hex>"},
+       "draft": {"file": "….gguf", "size": 1883980192, "sha256": "<64 hex>"},
+       "context": 65536, "speculative": {"type": "draft-dflash", "max": 7},
+       "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 64}}
+
+  `draft`, `speculative`, `sampling`, `context`, `min_build` and `license` may
+  be left out. A `speculative` needs a `draft`. Which llama.cpp runs it is
+  Whittle's to say (`Whittle.Large.LlamaCpp`): a recipe can only ask for a
+  newer one than Whittle has, and then Whittle says to update.
+
+  The shared ones are in the index whittle-models publishes, under `"large"`
+  (see `Whittle.Index.large/1`), each from its `large/NAME.json`.
+  """
+
+  @keys ~w(name title for license runtime min_build memory_gb repo revision model draft context speculative sampling)
+  @needed ~w(name title for runtime memory_gb repo revision model)
+  @file_keys ~w(file sha256 size)
+  @runtimes ~w(llama.cpp)
+  # Ways of drafting the llama.cpp Whittle pins was measured with.
+  @speculative ~w(draft-dflash)
+  @sampling ~w(temperature top_p top_k)
+  @name ~r/\A[a-z0-9][a-z0-9._-]{0,31}\z/
+  @repo ~r|\A[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\z|
+  @biggest_file 500 * 1024 * 1024 * 1024
+
+  @doc "The fields a recipe may have."
+  def keys, do: @keys
+
+  @doc "A recipe from its JSON text, checked: `{:ok, recipe}` or `{:error, why}`."
+  def parse(text) do
+    case JSON.decode(text) do
+      {:ok, %{} = r} -> check(r)
+      _ -> {:error, "isn't a JSON object."}
+    end
+  end
+
+  @doc "A recipe, checked: `{:ok, recipe}` or `{:error, why}`, the first thing wrong."
+  def check(%{} = r) do
+    case wrong(r) do
+      nil -> {:ok, r}
+      why -> {:error, why}
+    end
+  end
+
+  def check(_), do: {:error, "isn't a JSON object."}
+
+  defp wrong(r) do
+    cond do
+      (odd = Map.keys(r) -- @keys) != [] ->
+        "has #{Enum.join(Enum.sort(odd), ", ")}, which a recipe doesn't. It may have: #{Enum.join(@keys, ", ")}."
+
+      (missing = Enum.reject(@needed, &is_map_key(r, &1))) != [] ->
+        "needs #{Enum.join(missing, ", ")}."
+
+      not (is_binary(r["name"]) and r["name"] =~ @name) ->
+        "needs a short name, up to 32 lowercase letters, digits, dots and dashes."
+
+      not text?(r["title"], 80) ->
+        "needs a title of up to 80 characters."
+
+      not text?(r["for"], 200) ->
+        "needs to say what it's for, in up to 200 characters."
+
+      not (is_nil(r["license"]) or (is_binary(r["license"]) and r["license"] =~ ~r/\A[a-z0-9][a-z0-9.+-]{0,39}\z/)) ->
+        "has a license that isn't a short name such as apache-2.0."
+
+      r["runtime"] not in @runtimes ->
+        "runs on #{inspect(r["runtime"])}. Whittle runs: #{Enum.join(@runtimes, ", ")}."
+
+      not (is_nil(r["min_build"]) or (is_integer(r["min_build"]) and r["min_build"] in 1..1_000_000)) ->
+        "has a min_build that isn't a llama.cpp build number, such as 13468."
+
+      not (is_integer(r["memory_gb"]) and r["memory_gb"] in 1..1024) ->
+        "needs memory_gb, the memory it needs, from 1 to 1024."
+
+      not (is_binary(r["repo"]) and r["repo"] =~ @repo and not String.contains?(r["repo"], "..")) ->
+        "needs the Hugging Face repository as owner/name."
+
+      not (is_binary(r["revision"]) and r["revision"] =~ ~r/\A[0-9a-f]{40}\z/) ->
+        "needs the repository's commit, as 40 hex digits, so what's downloaded is what was pinned."
+
+      why = file_wrong(r["model"]) ->
+        "has a model that #{why}"
+
+      why = r["draft"] && file_wrong(r["draft"]) ->
+        "has a draft that #{why}"
+
+      is_map(r["draft"]) and r["draft"]["file"] == r["model"]["file"] ->
+        "has the same file as its model and its draft."
+
+      not (is_nil(r["context"]) or (is_integer(r["context"]) and r["context"] in 512..1_048_576)) ->
+        "has a context that isn't from 512 to 1048576 tokens."
+
+      why = speculative_wrong(r["speculative"], r["draft"]) ->
+        why
+
+      why = sampling_wrong(r["sampling"]) ->
+        why
+
+      true ->
+        nil
+    end
+  end
+
+  defp text?(t, most), do: is_binary(t) and String.length(t) in 1..most and not String.match?(t, ~r/[\x00-\x1f\x7f]/)
+
+  defp file_wrong(%{} = f) do
+    cond do
+      Enum.sort(Map.keys(f)) != @file_keys ->
+        "isn't only file, size and sha256."
+
+      not plain_file?(f["file"]) ->
+        "isn't a plain file name: no folders, and ending in .gguf."
+
+      not (is_integer(f["size"]) and f["size"] in 1..@biggest_file) ->
+        "has a size that isn't a number of bytes."
+
+      not (is_binary(f["sha256"]) and f["sha256"] =~ ~r/\A[0-9a-f]{64}\z/) ->
+        "has a sha256 that isn't 64 hex digits."
+
+      true ->
+        nil
+    end
+  end
+
+  defp file_wrong(_), do: "isn't file, size and sha256."
+
+  defp plain_file?(name) do
+    is_binary(name) and name =~ ~r/\A[A-Za-z0-9][A-Za-z0-9_.-]{0,199}\.gguf\z/ and not String.contains?(name, "..")
+  end
+
+  defp speculative_wrong(nil, _), do: nil
+
+  defp speculative_wrong(%{"type" => type, "max" => max} = s, draft) when map_size(s) == 2 do
+    cond do
+      type not in @speculative -> "has a speculative type Whittle doesn't know. It knows: #{Enum.join(@speculative, ", ")}."
+      not (is_integer(max) and max in 1..32) -> "has a speculative max that isn't from 1 to 32."
+      is_nil(draft) -> "drafts with no draft file."
+      true -> nil
+    end
+  end
+
+  defp speculative_wrong(_, _), do: "has a speculative that isn't only type and max."
+
+  defp sampling_wrong(nil), do: nil
+
+  defp sampling_wrong(%{} = s) when map_size(s) > 0 do
+    cond do
+      (odd = Map.keys(s) -- @sampling) != [] ->
+        "has #{Enum.join(Enum.sort(odd), ", ")} in sampling. It may have: #{Enum.join(@sampling, ", ")}."
+
+      not (is_nil(s["temperature"]) or (is_number(s["temperature"]) and s["temperature"] >= 0 and s["temperature"] <= 2)) ->
+        "has a temperature that isn't from 0 to 2."
+
+      not (is_nil(s["top_p"]) or (is_number(s["top_p"]) and s["top_p"] > 0 and s["top_p"] <= 1)) ->
+        "has a top_p that isn't above 0 and up to 1."
+
+      not (is_nil(s["top_k"]) or (is_integer(s["top_k"]) and s["top_k"] in 0..1000)) ->
+        "has a top_k that isn't from 0 to 1000."
+
+      true ->
+        nil
+    end
+  end
+
+  defp sampling_wrong(_), do: "has a sampling that isn't temperature, top_p or top_k."
+
+  @doc "Its files, model first, each `%{\"file\", \"size\", \"sha256\"}`."
+  def files(r), do: [r["model"] | List.wrap(r["draft"])]
+
+  @doc "How many bytes its files are."
+  def bytes(r), do: Enum.sum_by(files(r), & &1["size"])
+
+  @doc "Where a file of it is on Hugging Face, at the commit it's pinned to."
+  def url(r, %{"file" => file}), do: "https://huggingface.co/#{r["repo"]}/resolve/#{r["revision"]}/#{file}"
+
+  @doc "Bytes, as people say them: 16.4 GiB, 18 MB."
+  def size(bytes) when bytes >= 1024 * 1024 * 1024, do: "#{Float.round(bytes / (1024 * 1024 * 1024), 1)} GiB"
+  def size(bytes), do: "#{max(round(bytes / 1_000_000), 1)} MB"
+
+  @doc "One line about it, for `whittle large`."
+  def line(r),
+    do:
+      "#{String.pad_trailing(r["name"], 12)}#{r["title"]}: #{size(bytes(r))} to download, needs #{r["memory_gb"]} GB of memory. #{r["for"]}"
+end

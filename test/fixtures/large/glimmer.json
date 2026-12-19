@@ -1,0 +1,24 @@
+{
+  "name": "glimmer",
+  "title": "Muse Glimmer 1.5 30B",
+  "for": "Meta's 30B model for agents and coding. It runs with a drafter that guesses ahead, so it writes faster.",
+  "license": "apache-2.0",
+  "runtime": "llama.cpp",
+  "min_build": 13468,
+  "memory_gb": 32,
+  "repo": "meta-models/Muse-Glimmer-1.5-30B-GGUF",
+  "revision": "916bf4e6737f6e99751310a7d4c569f21da516aa",
+  "model": {
+    "file": "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+    "size": 15686273440,
+    "sha256": "ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91"
+  },
+  "draft": {
+    "file": "dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+    "size": 1883980192,
+    "sha256": "f60ab6dee1087d830cea161e8b9aa0190fe4e1dd857a78caa892aa2664f461d2"
+  },
+  "context": 65536,
+  "speculative": {"type": "draft-dflash", "max": 7},
+  "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 64}
+}
