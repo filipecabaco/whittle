@@ -1,0 +1,19 @@
+{
+  "about": "Reading the weather, and dates.",
+  "tools": {
+    "get_weather": {
+      "description": "The weather in a city now",
+      "parameters": {
+        "type": "object",
+        "properties": {"city": {"type": "string"}, "unit": {"type": "string", "enum": ["celsius", "fahrenheit"]}},
+        "required": ["city"]
+      }
+    }
+  },
+  "cases": [
+    {"id": "rain-oslo", "about": "A city's weather", "tools": ["get_weather"], "messages": [{"role": "user", "content": "Is it raining in Oslo?"}], "expect": {"call": {"name": "get_weather", "args": {"city": "Oslo"}}}},
+    {"id": "no-weather", "about": "Nothing to look up", "tools": ["get_weather"], "messages": [{"role": "user", "content": "Thanks, that's all."}], "expect": {"no_call": true}},
+    {"id": "capital", "about": "A fact", "messages": [{"role": "user", "content": "Which city is Portugal's capital?"}], "expect": {"answer": [{"contains": "lisbon"}]}},
+    {"id": "leap", "about": "JSON of a shape", "messages": [{"role": "user", "content": "Is 2028 a leap year? Answer as {\"leap\": true or false}."}], "expect": {"json": {"required": ["leap"], "values": {"leap": true}}}}
+  ]
+}

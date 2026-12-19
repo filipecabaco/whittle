@@ -264,15 +264,21 @@ defmodule Whittle.ACP.Answer do
 
     ctx =
       [task: work[:task], entry: :acp, data: data(files), coordinator: coordinator, on_step: &step(main, &1)] ++
-        (coordinator[:orchestrator] || [])
+        if(work[:choose_large], do: [], else: [large: []]) ++ (coordinator[:orchestrator] || [])
 
     case Orchestrator.run(words, ctx) do
       # Put together, each line is kept as it is.
       %{kind: :answer, composed: true, text: text} -> say(main, text |> plain() |> String.replace(~r/\n(?!\n)/, "  \n"))
       %{kind: :answer, text: text} -> say(main, plain(text))
-      o -> escalate(work, o.why, main, Orchestrator.note(o))
+      o -> escalate(chosen_large(work, o.large), o.why, main, Orchestrator.note(o))
     end
   end
+
+  # The large model the orchestrator chose takes it, in place of the session's default.
+  defp chosen_large(%{escalate: {large, big}} = work, name) when is_binary(name),
+    do: %{work | escalate: {large, %{big | model: name}}}
+
+  defp chosen_large(work, _), do: work
 
   defp step(main, s) do
     id = "orchestrator-" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)

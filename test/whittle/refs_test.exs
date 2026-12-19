@@ -61,7 +61,7 @@ defmodule Whittle.RefsTest do
 
     assert ref.kind == "json"
     assert Refs.described(ref) =~ "Shape: {items: 200 × {id: number, name: text, open: true/false}, total: number}"
-    assert Refs.described(ref) =~ ~s{jq: ".items | length"}
+    assert Refs.described(ref) =~ ~s{jq: ".items[] | select(.id == 42)"}
     assert {:ok, "100"} = Refs.expand(ref.id, %{"jq" => "[.items[] | select(.open)] | length"})
     assert {:error, "That jq filter does more" <> _} = Refs.expand(ref.id, %{"jq" => "env"})
 

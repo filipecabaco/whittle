@@ -26,6 +26,16 @@ defmodule Whittle.Orchestrator.Score do
   first (`Whittle.Identify.of/2`), which may leave a decision unsure, and the
   orchestrator is given what was found, to ask those specialists first.
 
+  And, with two or more large models, which one it hands a task to, on
+  `priv/orchestrator/large.json`: requests only a large model does, in pairs,
+  one a long tool-heavy coding or agent task, the other a quick rewrite or
+  short answer. The right model for each is the one installed that did best
+  on tool calls, or that reads fastest, by their latest `whittle eval`
+  numbers (`Whittle.Large.Choice.pick/2`); without those, it isn't scored, and
+  that's said. Each is asked of the orchestrator directly, and it's right
+  when it hands it to that model. It's set against always using the default.
+  It doesn't change whether the orchestrator is turned on.
+
   Each reports how many were right, the median and 90th percentile of how
   long it took, and, on the compound sets, the precision and recall of the
   specialists that answered against those wanted, and how many answered that
@@ -41,9 +51,13 @@ defmodule Whittle.Orchestrator.Score do
   scores are kept in `~/.whittle/orchestrator/score.json`.
 
   It runs the real models, so it isn't run in tests: `:decide`, `:run`,
-  `:identify`, `:first`, `:routing`, `:compound` and `:parts` replace them.
+  `:identify`, `:first`, `:routing`, `:compound` and `:parts` replace them,
+  and `:large` (the large models offered, as `Whittle.Large.Choice.offered/1`
+  gives them), `:large_cases` and `:run_large` (given a request and those
+  offered, gives what `Whittle.Orchestrator.run/2` does).
   """
   alias Whittle.{Coordinator, Decide, Decider, Identify, Models, Orchestrator, Runner}
+  alias Whittle.Large.Choice
 
   @compound ["compound", "parts"]
 
@@ -76,6 +90,8 @@ defmodule Whittle.Orchestrator.Score do
     scores = scores(sets, paths)
     found = if identify, do: found(sets), else: %{}
 
+    choice = choice(opts, say)
+
     better = better?(scores)
     identify_better = identify != false and better?(scores, "identify", "orchestrator")
     if opts[:apply] == true and better, do: Orchestrator.set(true)
@@ -88,13 +104,84 @@ defmodule Whittle.Orchestrator.Score do
         "date" => Date.to_iso8601(Date.utc_today()),
         "better" => better,
         "identify_better" => identify_better,
-        "found" => found
+        "found" => found,
+        "large" => choice
       })
 
     # Laya was only started to vote here, unless identifying is on.
     if not Keyword.has_key?(opts, :identify) and not Identify.on?(), do: stop_voter()
     Models.write_json(file(), record)
-    {:ok, said(scores, found, better, identify_better, opts[:apply] == true)}
+    {:ok, said(scores, found, better, identify_better, opts[:apply] == true) <> "\n\n" <> choice_said(choice)}
+  end
+
+  @doc "The requests for a large model, as `%{request, needs, pair}`, from `priv/orchestrator/large.json`."
+  def large_cases do
+    %{"requests" => rows} = [Models.priv(), "orchestrator", "large.json"] |> Path.join() |> File.read!() |> JSON.decode!()
+    for %{"request" => request, "needs" => needs} = row <- rows, do: %{request: request, needs: needs, pair: row["pair"]}
+  end
+
+  defp choice(opts, say) do
+    offered = Keyword.get_lazy(opts, :large, fn -> Choice.offered() end)
+    cases = Keyword.get_lazy(opts, :large_cases, &large_cases/0)
+    run = opts[:run_large] || fn r, large -> Orchestrator.run(r, entry: :run, identified: false, large: large, stats: false) end
+    if offered != [], do: say.("Asking which large model #{length(cases)} requests go to…")
+    choice(cases, offered, run)
+  end
+
+  @doc """
+  How the orchestrator chose between the large models `offered` on `cases`,
+  each asked of `run`, against always the default: `%{"skipped" => why}` when
+  there's nothing to choose between, or no eval numbers to tell which is
+  right, else `%{"orchestrator" => [right, of], "default" => [right, of],
+  "tools" => ..., "quick" => ..., "wanted" => %{needs => name}}`, `tools` and
+  `quick` the orchestrator's on each half.
+  """
+  def choice(cases, offered, run) do
+    wanted = Map.new(["tools", "quick"], &{&1, Choice.pick(&1, offered)})
+    default = Enum.find_value(offered, &(&1[:default] && &1.name))
+    cases = Enum.filter(cases, &wanted[&1.needs])
+
+    cond do
+      offered == [] ->
+        %{"skipped" => "There's one large model or none here, so there's no choice to score."}
+
+      cases == [] ->
+        %{
+          "skipped" =>
+            "No two large models have the eval numbers to tell which is right, so choosing one wasn't scored. Try: whittle eval NAME"
+        }
+
+      true ->
+        rows =
+          for c <- cases do
+            o = run.(c.request, offered)
+            %{needs: c.needs, want: wanted[c.needs], got: (o.kind == :hand && (o.large || default)) || nil}
+          end
+
+        count = fn rows, got -> [Enum.count(rows, &(got.(&1) == &1.want)), length(rows)] end
+        half = fn needs -> Enum.filter(rows, &(&1.needs == needs)) end
+
+        %{
+          "orchestrator" => count.(rows, & &1.got),
+          "default" => count.(rows, fn _ -> default end),
+          "tools" => count.(half.("tools"), & &1.got),
+          "quick" => count.(half.("quick"), & &1.got),
+          "wanted" => Map.reject(wanted, fn {_, v} -> is_nil(v) end),
+          "default_model" => default
+        }
+    end
+  end
+
+  @doc "What `choice/3` found, for people."
+  def choice_said(%{"skipped" => why}), do: "Choosing the large model: " <> why
+
+  def choice_said(c) do
+    wanted = Enum.map_join(c["wanted"], ", ", fn {needs, name} -> "#{name} for #{needs}" end)
+    of = fn [right, n] -> "#{right} of #{n}" end
+
+    "Choosing the large model (#{wanted}, by their eval numbers):\n" <>
+      "  orchestrator #{of.(c["orchestrator"])} right (tools #{of.(c["tools"])}, quick #{of.(c["quick"])})\n" <>
+      "  always the default#{if c["default_model"], do: " (#{c["default_model"]})"} #{of.(c["default"])} right"
   end
 
   # Identifying as in use, with the Laya that votes, which has a port of its own for it.

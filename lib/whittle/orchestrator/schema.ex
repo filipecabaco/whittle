@@ -3,7 +3,7 @@ defmodule Whittle.Orchestrator.Schema do
   Checks a tool call's arguments against the tool's JSON schema before anything
   uses them. Only what Whittle's own tool schemas say is checked: an object,
   its `required` fields, each property's `type` (string, integer, number,
-  boolean, array or object), a string's `maxLength`, an array's `items` type,
+  boolean, array or object), its `enum`, a string's `maxLength`, an array's `items` type,
   and, unless `additionalProperties` is true, no fields it doesn't name.
   """
 
@@ -47,6 +47,9 @@ defmodule Whittle.Orchestrator.Schema do
     cond do
       not type?(value, prop["type"]) ->
         {:error, "#{key} should be #{a(prop["type"])}"}
+
+      is_list(prop["enum"]) and value not in prop["enum"] ->
+        {:error, "#{key} should be one of #{Enum.join(prop["enum"], ", ")}"}
 
       is_binary(value) and is_integer(prop["maxLength"]) and String.length(value) > prop["maxLength"] ->
         {:error, "#{key} is too long"}

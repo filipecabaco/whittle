@@ -151,7 +151,7 @@ defmodule Whittle.ACP.Tools.Told do
          question: %{type: "string", description: "What you want from it, to get only the parts about that"},
          section: %{type: "string", description: "A section's name, or part of it"},
          lines: %{type: "string", description: "A range of lines, such as 120-180"},
-         jq: %{type: "string", description: "For JSON: a jq filter that picks things out, such as .items | length"}
+         jq: %{type: "string", description: "For JSON: a jq filter that picks things out, such as .items[] | select(.id == 42)"}
        }, ["ref"]}
 
   defp about("skill"),

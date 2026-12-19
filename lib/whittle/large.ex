@@ -37,6 +37,40 @@ defmodule Whittle.Large do
   def dir(name), do: Path.join([Models.home(), "large", name])
 
   @doc """
+  What the large model called `name` is for, as its recipe says, short: the
+  first sentence of its `for`. Nil when it didn't come from a recipe, or its
+  recipe wasn't kept (`keep/1`).
+  """
+  def about(name) do
+    case Models.read_json(Path.join(dir(name), "recipe.json"), %{}) do
+      %{"for" => text} when is_binary(text) -> short(text)
+      _ -> nil
+    end
+  end
+
+  defp short(text) do
+    first = text |> String.replace(~r/\s+/, " ") |> String.trim() |> String.split(~r/(?<=[.!?])\s/, parts: 2) |> hd()
+    if String.length(first) > 100, do: String.slice(first, 0, 99) <> "…", else: first
+  end
+
+  @doc """
+  Keeps each of `recipes` that a large model here was installed from, by its
+  name and folder, so what it's for can be said offline (`about/1`). A model
+  installed before recipes were kept gets it the next time `whittle large`
+  reads the index.
+  """
+  def keep(recipes) do
+    for r <- recipes, e = Teacher.all()[r["name"]], from?(e, r["name"]) do
+      Models.write_json(Path.join(dir(r["name"]), "recipe.json"), r)
+    end
+
+    :ok
+  end
+
+  defp from?(%{"file" => file}, name) when is_binary(file), do: Path.dirname(file) == dir(name)
+  defp from?(_, _), do: false
+
+  @doc """
   Installs the recipe called `name`. Options:
 
     * `:yes`, agreed already, as `--yes`;
@@ -75,6 +109,8 @@ defmodule Whittle.Large do
         |> Enum.reject(fn {_, v} -> is_nil(v) end)
 
       with {:ok, said} <- Teacher.add(name, "llama.cpp", engine) do
+        keep([r])
+
         {:ok,
          "#{r["title"]} is installed. #{said} Whittle starts it when it's wanted. Try: whittle run --model #{name} \"hello\""}
       end

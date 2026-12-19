@@ -36,6 +36,12 @@ defmodule Whittle.Orchestrator.Data do
     * worded: other ways to say a single, written by the large model. One is
       kept only when Whittle's own decision picks the same specialist, and
       then it's run as the rest are. What the writer says is never a label.
+    * large: with two or more large models, requests only a large model
+      does, each a long tool-heavy coding or agent task or a quick rewrite or
+      short answer (`large_tasks/0`), handed on with `model`, the one that's
+      right for it by the eval numbers (`Whittle.Large.Choice.pick/2`). Only
+      those whose right one is known. Every other row hands on without
+      `model`, as the default is right when nothing says otherwise
 
   A specialist is asked only as the orchestrator asks it, through
   `Whittle.Coordinator.answer/2`, which never runs a change: that comes back
@@ -48,6 +54,7 @@ defmodule Whittle.Orchestrator.Data do
   alias Whittle.Decider
   alias Whittle.Decider.Generate
   alias Whittle.Orchestrator.{Score, Tools}
+  alias Whittle.Large.Choice
 
   # Each specialist's own requests, at most, so one with many doesn't crowd out the rest.
   @per 24
@@ -125,6 +132,58 @@ defmodule Whittle.Orchestrator.Data do
                n <- ["5", "8", "10", "12", "15", "20"],
                do: {String.replace(request, "{n}", n), model, ask, n}
 
+  # Requests only a large model does, by what they need, for teaching which one to choose.
+  # None is in `priv/orchestrator/large.json`, which is scored on.
+  @large_tasks [
+    {"tools", "clone the repo, find where the login session expires too early, fix it and add a test that shows it"},
+    {"tools",
+     "write a migration that splits the users table's name column in two, update every query that uses it, and run the tests"},
+    {"tools", "go through the open pull requests, check out each one, run its tests and comment on the ones that fail"},
+    {"tools", "convert the test suite from mocha to vitest, file by file, and fix the tests that break"},
+    {"tools", "add rate limiting to every public endpoint, with tests, and update the API docs"},
+    {"tools", "find why the nightly backup job fails, read its logs, patch the script and run it once to check"},
+    {"tools", "scaffold a REST API for todos with a database, tests and a Dockerfile, then run it and call each route"},
+    {"tools", "audit the codebase for SQL built from strings, rewrite each to use parameters, and test each one"},
+    {"tools", "replace the hand-rolled logger with the standard one across the project and keep every test passing"},
+    {"tools", "write a crawler for our docs site that checks every link, run it, and fix the broken ones in the markdown"},
+    {"tools", "split the monolith's billing code into its own service, move its tests, and wire the calls between them"},
+    {"tools", "set up linting and formatting for the repo, fix everything it flags, and add it to CI"},
+    {"quick", "rewrite this so it sounds less stiff: please be advised that the meeting is moved"},
+    {"quick", "give me a one-line summary of what a reverse proxy does"},
+    {"quick", "shorten this tweet: we are so excited to announce that our new release is finally out today"},
+    {"quick", "what's a good word for something that happens every two weeks"},
+    {"quick", "make this commit message clearer: fixed stuff in the parser"},
+    {"quick", "explain recursion to a ten year old in two sentences"},
+    {"quick", "say this more politely: send me the report now"},
+    {"quick", "what does idempotent mean, briefly"},
+    {"quick", "turn this into a bullet: we moved the deploy to friday because of the holiday"},
+    {"quick", "suggest a title for a blog post about our move to a new database"},
+    {"quick", "is it affect or effect in: the change will ___ every user"},
+    {"quick", "reword this error so a person understands it: ECONNREFUSED"}
+  ]
+
+  @doc """
+  Requests only a large model does, each `{needs, request}`: `"tools"`, a long
+  tool-heavy coding or agent task, or `"quick"`, a quick rewrite or short
+  answer. Taught with the large model that's right for each, when there are
+  two or more (see `Whittle.Large.Choice.pick/2`).
+  """
+  def large_tasks, do: @large_tasks
+
+  @doc """
+  The large model right for each kind of task among `offered`, as
+  `%{"offered" => names, "tools" => name, "quick" => name}`, what the rows
+  taught with them depend on. Empty with fewer than two.
+  """
+  def choices([]), do: %{}
+
+  def choices(offered),
+    do: %{
+      "offered" => Enum.map(offered, & &1.name),
+      "tools" => Choice.pick("tools", offered),
+      "quick" => Choice.pick("quick", offered)
+    }
+
   @doc """
   The chained requests, each `{request, model, ask, n}`: `ask` is asked of
   `model`, and the percentage it gives divided by `n` is asked of maths.
@@ -146,6 +205,8 @@ defmodule Whittle.Orchestrator.Data do
     * `:decide`, which takes a request and gives a `Whittle.Coordinator.Decision`
     * `:ask`, the large model, as `Whittle.Decider.Generate` asks it, or nil
     * `:none`, the requests for none, and `:held`, what's never taught
+    * `:large`, the large models offered, as `Whittle.Large.Choice.offered/1`
+      gives them
     * `:casual`, everyday ways to ask each specialist, as `casual/0` gives them
     * `:say`, for progress
   """
@@ -153,6 +214,7 @@ defmodule Whittle.Orchestrator.Data do
     say = opts[:say] || fn _ -> :ok end
     specialists = Keyword.get_lazy(opts, :specialists, &Tools.specialists/0)
     held = Keyword.get_lazy(opts, :held, &held_out/0)
+    offered = opts[:large] || Choice.offered()
     plan = plan(specialists, held, opts)
 
     say.("Asking each specialist its #{length(plan.singles)} requests, as the orchestrator would…")
@@ -165,11 +227,15 @@ defmodule Whittle.Orchestrator.Data do
       Enum.map(singles, &{:single, &1.text, [&1], false}) ++
         compounds(singles, plan.none, held) ++
         mixed(singles, held) ++
-        Enum.map(plan.none, &{:none, &1, [], true})
+        Enum.map(plan.none, &{:none, &1, [], true}) ++
+        large_rows(offered, held)
 
     rows =
-      for {kind, request, calls, large} <- convos,
-          {row, composed} <- [conversation(request, calls, large, ran, specialists, with: :composed)],
+      for convo <- convos,
+          {kind, request, calls, large, model} = with_model(convo),
+          {row, composed} <- [
+            conversation(request, calls, large, ran, specialists, with: :composed, large: offered, model: model)
+          ],
           row != nil,
           do: %{row: row, kind: kind, valid: valid?(request), composed: composed}
 
@@ -177,7 +243,7 @@ defmodule Whittle.Orchestrator.Data do
 
     chain_rows =
       for c <- chains,
-          {row, composed} <- [chain(c, ran, specialists)],
+          {row, composed} <- [chain(c, ran, specialists, offered)],
           row != nil,
           do: %{row: row, kind: :chained, valid: valid?(c.text), composed: composed}
 
@@ -306,7 +372,7 @@ defmodule Whittle.Orchestrator.Data do
   @doc """
   What's never taught, as `Whittle.Decider.Generate.normal/1` compares it:
   every request the routing set is scored on (`Score.routing/0`) and every one
-  in `priv/orchestrator/compound.json` and `parts.json`, whichever models are added.
+  in `priv/orchestrator/compound.json`, `parts.json` and `large.json`, whichever models are added.
   """
   def held_out do
     routing = for {text, _} <- Score.routing(), do: text
@@ -314,7 +380,7 @@ defmodule Whittle.Orchestrator.Data do
   end
 
   defp compound_requests do
-    for file <- ["compound.json", "parts.json"],
+    for file <- ["compound.json", "parts.json", "large.json"],
         row <- [Models.priv(), "orchestrator", file] |> Path.join() |> File.read!() |> JSON.decode!() |> Map.fetch!("requests"),
         do: row["request"]
   end
@@ -509,6 +575,21 @@ defmodule Whittle.Orchestrator.Data do
   defp lower(<<c::utf8, rest::binary>>), do: String.downcase(<<c::utf8>>) <> rest
   defp lower(text), do: text
 
+  # The large rows say which large model takes them; the rest leave it to the default.
+  defp with_model({kind, request, calls, large}), do: {kind, request, calls, large, nil}
+  defp with_model(convo), do: convo
+
+  # Those whose right large model is known, handed straight to it.
+  defp large_rows(offered, held) do
+    picks = choices(offered)
+
+    for {needs, text} <- @large_tasks,
+        model = picks[needs],
+        model != nil,
+        taught?(text, held),
+        do: {:large, text, [], true, model}
+  end
+
   ## One conversation
 
   @doc """
@@ -519,24 +600,28 @@ defmodule Whittle.Orchestrator.Data do
   specialist said in `ran`, by model and request. Nil when it doesn't end as
   its rules say it should. With `with: :composed` in `opts`, it's
   `{row, composed}`: whether Whittle put the answer together itself, so the
-  row ends at the medium model's calls.
+  row ends at the medium model's calls. `:large` in `opts` is the large
+  models offered (none, unless said), and `:model` the one it's handed to,
+  when that's known; else it's handed on without saying, to the default.
   """
   def conversation(request, calls, large, ran, specialists, opts \\ []) do
     calls = Enum.map(calls, &Map.put_new(&1, :ask, &1.text))
     results = Enum.map(calls, &ran[{&1.model, &1.ask}])
     expected = if Enum.any?(results, &is_nil/1), do: nil, else: expected(request, calls, results, large, specialists)
-    row = if expected, do: conversed(request, calls, results, expected, ran, specialists)
+    model = Choice.chosen(opts[:model], opts[:large] || [])
+    row = if expected, do: conversed(request, calls, results, expected, ran, specialists, opts[:large] || [], model)
     if opts[:with] == :composed, do: {row, expected == :composed}, else: row
   end
 
-  defp conversed(request, calls, results, expected, ran, specialists) do
+  defp conversed(request, calls, results, expected, ran, specialists, offered, model) do
     first = fn _ -> said(Enum.map(calls, &{&1.tool, %{"request" => &1.ask}})) end
-    last = fn messages -> final(request, results, expected, messages) end
-    replies = if(calls == [], do: [fn _ -> hand(request, []) end], else: [first, last])
+    last = fn messages -> final(request, results, expected, messages, model) end
+    replies = if(calls == [], do: [fn _ -> hand(request, [], model) end], else: [first, last])
 
     outcome =
       Orchestrator.run(request,
         specialists: specialists,
+        large: offered,
         chat: scripted(replies),
         answer: fn text, ctx -> ran[{ctx[:model], text}] end,
         memory: fn _ -> {:error, "memory isn't taught"} end,
@@ -595,17 +680,19 @@ defmodule Whittle.Orchestrator.Data do
   defp checked?(_), do: false
 
   # Its last turn: the answer, from what was checked, or the task and what was found for the large model.
-  defp final(request, results, expected, messages) do
+  defp final(request, results, expected, messages, model \\ nil) do
     if expected == :answer do
       {:ok, %{text: Enum.map_join(results, " ", fn {:ok, r} -> String.trim(r.text) end), calls: []}}
     else
       facts = for %{"role" => "tool", "content" => c} <- messages, not String.starts_with?(c, ["Failed: ", "Not called: "]), do: c
-      hand(request, facts)
+      hand(request, facts, model)
     end
   end
 
-  defp hand(task, []), do: said([{"hand_to_large", %{"task" => task}}])
-  defp hand(task, facts), do: said([{"hand_to_large", %{"task" => task, "facts" => facts}}])
+  defp hand(task, facts, model) do
+    args = %{"task" => task} |> then(&if(facts == [], do: &1, else: Map.put(&1, "facts", facts)))
+    said([{"hand_to_large", if(model, do: Map.put(args, "model", model), else: args)}])
+  end
 
   defp said(calls), do: {:ok, %{text: "", calls: Enum.map(calls, fn {name, args} -> %{name: name, arguments: args} end)}}
 
@@ -646,7 +733,7 @@ defmodule Whittle.Orchestrator.Data do
   end
 
   # Its row: the first specialist called, then maths, then the answer, when both were checked.
-  defp chain(%{text: request, first: first, second: second}, ran, specialists) do
+  defp chain(%{text: request, first: first, second: second}, ran, specialists, offered) do
     results = [ran[{first.model, first.text}], ran[{second.model, second.text}]]
 
     if not Enum.all?(results, &checked?/1) do
@@ -661,6 +748,7 @@ defmodule Whittle.Orchestrator.Data do
       outcome =
         Orchestrator.run(request,
           specialists: specialists,
+          large: offered,
           chat: scripted(replies),
           answer: fn text, ctx -> ran[{ctx[:model], text}] end,
           memory: fn _ -> {:error, "memory isn't taught"} end,
@@ -685,6 +773,7 @@ defmodule Whittle.Orchestrator.Data do
       "compound" => by[:compound] || 0,
       "mixed" => by[:mixed] || 0,
       "none" => by[:none] || 0,
+      "large" => by[:large] || 0,
       "answered" => Enum.count(rows, &(List.last(&1.row["messages"])["tool_calls"] == nil)),
       "composed" => Enum.count(rows, &(&1[:composed] == true)),
       "valid" => Enum.count(rows, & &1.valid),

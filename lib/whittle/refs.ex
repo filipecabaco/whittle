@@ -338,10 +338,11 @@ defmodule Whittle.Refs do
   end
 
   defp how(%{id: id, kind: kind}) do
-    jq = if kind == "json", do: ", or jq: \".items | length\" to pick out of it", else: ""
+    jq = if kind == "json", do: ~s{, or jq: ".items[] | select(.id == 42)" to pick out of it}, else: ""
 
-    "To read more of it, call expand with ref \"#{id}\" and question: \"…\" for the parts about something, " <>
-      "section: \"…\", or lines: \"120-180\"#{jq}. Don't guess what's in it."
+    "What's above is exact. If it answers the question, answer from it, without calling anything. " <>
+      "For what isn't shown, call expand with ref \"#{id}\" and question: \"…\" for the parts about something, " <>
+      "section: \"…\", or lines: \"120-180\"#{jq}. Don't guess what isn't shown."
   end
 
   @doc """
@@ -354,7 +355,7 @@ defmodule Whittle.Refs do
       description:
         "A result too big to give in full is kept by Whittle and given as a ref, such as [ref r1a2b3c4d5 · …], with its outline and how it starts. " <>
           "This reads more of it, in its own words: the parts about a question, a section by name, some lines, or, for JSON, what a jq filter picks out. Give one of them. " <>
-          "Use it rather than guessing what a ref holds.",
+          "Use it for what the ref doesn't show, rather than guessing; what the ref does show, such as its error lines or its shape's counts, is exact and needs no call.",
       parameters: %{
         type: "object",
         properties: %{
@@ -362,7 +363,7 @@ defmodule Whittle.Refs do
           question: %{type: "string", description: "What you want from it, to get only the parts about that"},
           section: %{type: "string", description: "A section's name, or part of it"},
           lines: %{type: "string", description: "A range of lines, such as 120-180"},
-          jq: %{type: "string", description: "For JSON: a jq filter that picks things out, such as .items | length"}
+          jq: %{type: "string", description: "For JSON: a jq filter that picks things out, such as .items[] | select(.id == 42)"}
         },
         required: ["ref"]
       }

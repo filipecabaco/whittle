@@ -17,7 +17,7 @@ defmodule Whittle.Index do
   listing can carry an `"adapter"`, the pin of an adapter shared with its
   model, and the list an `"orchestrator"`, the orchestrator's: see
   `Whittle.Shared`, and `"large"`, recipes for large models (see
-  `large/1`). None changes the format, as a Whittle that doesn't know
+  `large/1`), and `"evals"`, eval suites people shared (see `evals/1`). None changes the format, as a Whittle that doesn't know
   them reads the list as it always did, and one that does checks each pin
   before it uses it.
   """
@@ -129,6 +129,67 @@ defmodule Whittle.Index do
         []
     end
     |> Enum.uniq_by(& &1["name"])
+  end
+
+  @doc """
+  The eval suites shared in the list, under `"evals"`: `{:ok, entries}`, none
+  if it has none. Each is pinned as a model is, to a commit and the SHA-256 of
+  its file, and one whose listing isn't right is left out.
+  """
+  def evals(get \\ getter()) do
+    with {:ok, text} <- list_text(get), {:ok, _} <- parse(text), do: {:ok, eval_entries(text)}
+  end
+
+  @doc "The eval suites listed in a list's text, each listing checked. A Whittle from before them reads the list as it always did."
+  def eval_entries(text) do
+    case JSON.decode(text) do
+      {:ok, %{"evals" => list}} when is_list(list) -> list |> Enum.filter(&eval_valid?/1) |> Enum.uniq_by(& &1["name"])
+      _ -> []
+    end
+  end
+
+  @doc "Whether an eval suite's listing has everything, and nothing that could lead anywhere else."
+  def eval_valid?(%{} = e) do
+    Map.keys(e) -- ~w(name about cases repo path commit sha256 author) == [] and
+      Whittle.Eval.Suite.name?(e["name"]) and
+      is_binary(e["about"]) and String.length(e["about"]) in 1..200 and
+      is_integer(e["cases"]) and e["cases"] > 0 and
+      is_binary(e["repo"]) and e["repo"] =~ ~r|\A[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\z| and
+      not String.contains?(e["repo"], "..") and
+      e["path"] == "evals/#{e["name"]}.json" and
+      is_binary(e["commit"]) and e["commit"] =~ ~r/\A[0-9a-f]{40}\z/ and
+      is_binary(e["sha256"]) and e["sha256"] =~ ~r/\A[0-9a-f]{64}\z/ and
+      is_binary(e["author"]) and e["author"] =~ ~r/\A[A-Za-z0-9][A-Za-z0-9-]{0,38}\z/
+  end
+
+  def eval_valid?(_), do: false
+
+  @doc "A listing for an eval suite's text, kept in a repository at a commit, as `evals/NAME.json`."
+  def eval_entry(text, name, repo, commit, author) do
+    suite = JSON.decode!(text)
+
+    %{
+      "name" => name,
+      "about" => String.slice(to_string(suite["about"]), 0, 200),
+      "cases" => length(suite["cases"]),
+      "repo" => repo,
+      "path" => "evals/#{name}.json",
+      "commit" => commit,
+      "sha256" => sha256(text),
+      "author" => author
+    }
+  end
+
+  @doc "A listed eval suite's text, if it's what was listed, and its listing: `{:ok, text, entry}` or `{:error, why}`."
+  def fetch_eval(name, get \\ getter()) do
+    with {:ok, list} <- evals(get),
+         %{} = e <-
+           Enum.find(list, &(&1["name"] == name)) ||
+             {:error, "There's no shared suite called #{String.slice(to_string(name), 0, 40)}. Try: whittle eval search"},
+         {:ok, text} <- get.(address(e)),
+         true <- sha256(text) == e["sha256"] || {:error, "#{name} isn't what was listed, so it wasn't added."} do
+      {:ok, text, e}
+    end
   end
 
   # The old list, only while the new one isn't there, and only if no other was asked for.
