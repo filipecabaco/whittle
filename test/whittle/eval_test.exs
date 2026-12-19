@@ -195,6 +195,11 @@ defmodule Whittle.EvalTest do
     "ref-error-count" => {[], "Three lines say error."},
     "ref-error-lines" => {[], "Lines 120, 233 and 341."},
     "ref-item-count" => {[], "It lists 300 items."},
+    "ref-lint-line" => {[], "Line 233."},
+    "ref-item-fields" => {[], "Each has a sku, a name and a count."},
+    "ref-deploy-failed" => {[], "Yes, on node 3."},
+    "expand-warehouse" => {:expand, "inventory", "warehouse"},
+    "loop-updated" => {:expand, "inventory", "when it was last updated"},
     "loop-gate" => {:expand, "depots", "gate code depot 52"},
     "loop-log" => {:expand, "build-log", "deploy id"},
     "loop-json" => {:expand, "inventory", "N-0288"},
@@ -259,7 +264,7 @@ defmodule Whittle.EvalTest do
 
     for suite <- s.suites, c <- suite.cases, do: assert(c.passed == 2, "#{suite.name}/#{c.name}: #{c.detail}")
     assert Enum.map(s.suites, & &1.name) == ~w(tools refs json)
-    assert Enum.map(s.suites, &length(&1.cases)) == [14, 11, 6]
+    assert Enum.map(s.suites, &length(&1.cases)) == [14, 16, 6]
     assert_received {:case, %{suite: "tools", name: "one-call", passed: 2, attempts: 2}}
 
     # The loop read the ref from the run's own refs.db, as many times as it asked.
@@ -271,7 +276,7 @@ defmodule Whittle.EvalTest do
     assert run.engine["kind"] == "openai"
     assert run.finished
     assert Store.latest("big").id == run.id
-    assert length(run.results) == 31 * 2
+    assert length(run.results) == 36 * 2
   end
 
   test "each way of being wrong is caught", %{answer: answer} do
