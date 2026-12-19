@@ -59,6 +59,25 @@ defmodule Whittle.ACPTest do
     assert s.sessions == %{}
   end
 
+  test "says once a session when a newer Whittle was installed since it started" do
+    test = self()
+    write = fn line -> send(test, {:sent, JSON.decode!(line)}) end
+    s = ACP.new(write, fn _, _ -> :ok end, sort: fn _ -> "timezone" end, installed: fn -> "9.9.9" end)
+    {s, id} = session(s)
+    s = s |> prompt(id, "x") |> settle()
+    assert_receive {:sent, %{"params" => %{"update" => %{"content" => %{"text" => "Whittle 9.9.9 is installed" <> _}}}}}
+    assert_receive {:sent, %{"id" => 2, "result" => %{"stopReason" => "end_turn"}}}
+    s |> prompt(id, "y", 3) |> settle()
+    assert_receive {:sent, %{"id" => 3, "result" => _}}
+    refute_received {:sent, %{"params" => %{"update" => %{"content" => %{"text" => "Whittle 9.9.9" <> _}}}}}
+
+    # With none newer, nothing's said.
+    {s, id} = session(start())
+    s |> prompt(id, "x") |> settle()
+    assert_receive {:sent, %{"id" => 2, "result" => _}}
+    refute_received {:sent, %{"params" => %{"update" => %{"content" => %{"text" => "Whittle " <> _}}}}}
+  end
+
   test "answers, and says when it broke" do
     {s, id} = session(start(fn %{cwd: "/tmp"}, main -> send(main, {:update, self(), ACP.text("café “hi”")}) end))
     s = s |> prompt(id, "x") |> settle()

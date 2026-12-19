@@ -98,6 +98,8 @@ defmodule Whittle.ACP do
       sort: opts[:sort],
       decider: opts[:decider],
       coordinator: opts[:coordinator] || [],
+      # The version installed since this Whittle started, if any (`Whittle.Installed`).
+      installed: opts[:installed] || fn -> Whittle.Installed.newer() end,
       caps: %{},
       sessions: %{},
       turns: %{},
@@ -389,7 +391,7 @@ defmodule Whittle.ACP do
         if Enum.any?(s.turns, fn {_, t} -> t.session == session end) do
           error(s, id, -32600, "Whittle is still answering in that session.")
         else
-          s = heard(s, session, params["prompt"])
+          s = heard(s, session, params["prompt"]) |> outdated(session)
           here = s.sessions[session]
           # Files it links to are read through the app as the turn starts (`Whittle.ACP.Attached`).
           attached = Attached.reader(params["prompt"], lent(s, here))
@@ -452,6 +454,18 @@ defmodule Whittle.ACP do
   # large model, this turn and later ones: what was said before it was handed
   # over, which a newer hand-off replaces, and instructions, which are added to
   # what the app adds to the system prompt, as yaah's would have been.
+  # Once a session, if a newer Whittle was installed since this one started: what this one
+  # does may be out of date, such as how it starts a large model added since.
+  defp outdated(s, session) do
+    with false <- s.sessions[session][:outdated] == true,
+         v when is_binary(v) <- s.installed.() do
+      update(s, session, text(Whittle.Installed.restart(v, Whittle.Installed.own())))
+      put_in(s.sessions[session][:outdated], true)
+    else
+      _ -> s
+    end
+  end
+
   defp heard(s, session, blocks) do
     p = Prompt.split(blocks)
 
