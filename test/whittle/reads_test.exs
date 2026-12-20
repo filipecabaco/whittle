@@ -184,7 +184,7 @@ defmodule Whittle.ReadsTest do
     test "what the words only partly understood is the model's to read, and never a guess" do
       request = "on the 20th at 9am remind me to pay rent"
       said = %{"day" => 20, "time" => "09:00", "text" => "pay rent"}
-      assert {:ask, plan} = Kit.plan(request, model: "schedule", run: &run/2, read: reads(said))
+      assert {:ask, plan} = Kit.plan(request, model: "schedule", run: &run/2, read: reads(said), now: @now)
       assert_received {:read, ^request}
       assert Kit.shown(plan) == "Remind you: pay rent\nOnce, Sun 20 Dec at 09:00."
 

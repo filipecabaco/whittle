@@ -2,21 +2,22 @@ defmodule Whittle.Large do
   @moduledoc """
   Installs a large model from its recipe (`Whittle.Large.Recipe`) with one
   command, `whittle large add NAME`: checks the Mac can run it, asks once,
-  downloads Whittle's llama.cpp (`Whittle.Large.LlamaCpp`) and the model's
-  files from Hugging Face, each checked by size and SHA-256, and adds it as a
-  large model (`Whittle.Teacher.add/3`) that Whittle starts with the flags
-  the recipe's fields map to.
+  downloads what runs it, Whittle's llama.cpp (`Whittle.Large.LlamaCpp`) or
+  splash (`Whittle.Large.Splash`), as the recipe's `runtime` says, and the
+  model's files from Hugging Face, each checked by size and SHA-256, and adds
+  it as a large model (`Whittle.Teacher.add/3`) that Whittle starts with the
+  flags the recipe's fields map to.
 
   The files go in `~/.whittle/large/NAME/`. One already there with the right
   size and SHA-256 isn't downloaded again, and one cut short is carried on
   from where it stopped.
   """
   alias Whittle.{Index, Models, Teacher}
-  alias Whittle.Large.{LlamaCpp, Recipe}
+  alias Whittle.Large.{LlamaCpp, Recipe, Splash}
 
   # Room left on the disk after everything's downloaded.
   @margin 2 * 1024 * 1024 * 1024
-  # llama.cpp takes about this much more room unpacked than downloaded.
+  # llama.cpp and splash take about this much more room unpacked than downloaded.
   @unpacked 3
 
   @doc "The recipes in the shared index: `{:ok, list}` or `{:error, why}`."
@@ -81,21 +82,21 @@ defmodule Whittle.Large do
     * `:port`, as for `Whittle.Teacher.add/3`;
     * `:get`, how the index is read, `:fetch`, how a file is downloaded
       (`fetch.(url, path)`, as `fetch/2`), `:machine`, what this Mac has (as
-      `machine/1`), and `:llama_cpp`, the pin: for tests.
+      `machine/1`), and `:llama_cpp` and `:splash`, the pins: for tests.
 
   Gives `{:ok, said}` or `{:error, why}`.
   """
   def install(name, opts \\ []) do
-    pin = opts[:llama_cpp] || LlamaCpp.pin()
     fetch = opts[:fetch] || (&fetch/2)
 
     with {:ok, r} <- recipe(name, opts[:get] || Index.getter()),
          :ok <- unclaimed(name),
+         pin = pin(r, opts),
          :ok <- new_enough(r, pin),
          plan = plan(r, pin),
          :ok <- fits(r, plan, opts[:machine] || machine(dir(name))),
          :ok <- agreed(r, plan, opts),
-         :ok <- runtime(plan, fetch, pin),
+         :ok <- runtime(r, plan, fetch, pin),
          {:ok, paths} <- weights(r, fetch) do
       engine =
         [
@@ -106,12 +107,12 @@ defmodule Whittle.Large do
           speculative: r["speculative"],
           sampling: r["sampling"],
           thinking: r["effort"],
-          runtime: LlamaCpp.server(pin),
+          runtime: if(r["runtime"] == "splash", do: Splash.dir(pin), else: LlamaCpp.server(pin)),
           port: opts[:port]
         ]
         |> Enum.reject(fn {_, v} -> is_nil(v) end)
 
-      with {:ok, said} <- Teacher.add(name, "llama.cpp", engine) do
+      with {:ok, said} <- Teacher.add(name, r["runtime"], engine) do
         keep([r])
 
         {:ok,
@@ -128,7 +129,14 @@ defmodule Whittle.Large do
     end
   end
 
-  defp new_enough(%{"min_build" => min} = r, pin) when is_integer(min) and min > pin.build,
+  # Which llama.cpp or splash runs it.
+  defp pin(%{"runtime" => "splash"}, opts), do: opts[:splash] || Splash.pin()
+  defp pin(_, opts), do: opts[:llama_cpp] || LlamaCpp.pin()
+
+  defp module(%{"runtime" => "splash"}), do: Splash
+  defp module(_), do: LlamaCpp
+
+  defp new_enough(%{"min_build" => min} = r, %{build: build} = pin) when is_integer(min) and min > build,
     do: {:error, "#{r["title"]} needs llama.cpp b#{min}, and this Whittle runs b#{pin.build}. #{Index.update_hint()}"}
 
   defp new_enough(_, _), do: :ok
@@ -138,11 +146,12 @@ defmodule Whittle.Large do
   A file of the recipe that's there with the right size is taken as there;
   its SHA-256 is checked before it's used.
   """
-  def plan(r, pin \\ LlamaCpp.pin()) do
+  def plan(r, pin \\ nil) do
+    pin = pin || pin(r, [])
     missing = Enum.reject(Recipe.files(r), &(File.stat(Path.join(dir(r["name"]), &1["file"])) |> sized?(&1["size"])))
     # Part of one may be there already.
     left = Enum.sum_by(missing, &(&1["size"] - partial(r, &1)))
-    runtime = if LlamaCpp.installed?(pin), do: 0, else: pin.size
+    runtime = if module(r).installed?(pin), do: 0, else: pin.size
     %{runtime: runtime, files: missing, bytes: left}
   end
 
@@ -237,39 +246,51 @@ defmodule Whittle.Large do
 
   @doc "What it asks before it downloads anything."
   def question(r, plan) do
-    weights = if plan.files != [], do: ["#{Recipe.size(plan.bytes)} from Hugging Face (#{r["repo"]})"], else: []
-    runtime = if plan.runtime > 0, do: ["llama.cpp b#{LlamaCpp.build()} (#{Recipe.size(plan.runtime)}) from GitHub"], else: []
+    repos = plan.files |> Enum.map(&repo_of(&1["url"])) |> Enum.uniq() |> Enum.join(", ")
+    weights = if plan.files != [], do: ["#{Recipe.size(plan.bytes)} from Hugging Face (#{repos})"], else: []
+    runtime = if plan.runtime > 0, do: ["#{module(r).named(pin(r, []))} (#{Recipe.size(plan.runtime)}) from GitHub"], else: []
 
     "#{r["title"]}: #{r["for"]}#{if r["license"], do: " License: #{r["license"]}."}\n" <>
       "This downloads #{Enum.join(weights ++ runtime, " and ")}, into #{Path.join(Models.home(), "")}. Go ahead? [y/N] "
   end
 
-  defp runtime(%{runtime: 0}, _, _), do: :ok
+  # owner/name, from https://huggingface.co/owner/name/resolve/…
+  defp repo_of(url), do: url |> URI.parse() |> Map.get(:path) |> String.split("/", trim: true) |> Enum.take(2) |> Enum.join("/")
 
-  defp runtime(_, fetch, pin) do
-    IO.puts(:stderr, "Downloading llama.cpp b#{pin.build}")
-    LlamaCpp.install(fetch, pin)
+  defp runtime(_, %{runtime: 0}, _, _), do: :ok
+
+  defp runtime(r, _, fetch, pin) do
+    IO.puts(:stderr, "Downloading #{module(r).named(pin)}")
+    module(r).install(fetch, pin)
   end
 
   # Each file, downloaded unless it's there, then checked. One that isn't what was pinned is deleted.
+  # A splash draft is the folder its files are in.
   defp weights(r, fetch) do
     File.mkdir_p!(dir(r["name"]))
+    [model | drafts] = Recipe.files(r)
 
-    Enum.reduce_while([{"model", r["model"]}, {"draft", r["draft"]}], {:ok, %{}}, fn
-      {_, nil}, acc ->
-        {:cont, acc}
-
-      {role, f}, {:ok, paths} ->
+    done =
+      Enum.reduce_while([{"model", model} | Enum.map(drafts, &{"draft", &1})], {:ok, %{}}, fn {role, f}, {:ok, paths} ->
         case one(r, f, fetch) do
           {:ok, path} -> {:cont, {:ok, Map.put(paths, role, path)}}
           error -> {:halt, error}
         end
-    end)
+      end)
+
+    case {r["runtime"], done} do
+      {"splash", {:ok, %{"draft" => _} = paths}} ->
+        {:ok, %{paths | "draft" => Path.join(dir(r["name"]), Recipe.draft_dir())}}
+
+      {_, done} ->
+        done
+    end
   end
 
   defp one(r, f, fetch) do
     path = Path.join(dir(r["name"]), f["file"])
     part = part(r, f)
+    File.mkdir_p!(Path.dirname(path))
 
     cond do
       sized?(File.stat(path), f["size"]) and sha256(path) == f["sha256"] ->
@@ -292,7 +313,7 @@ defmodule Whittle.Large do
             :ok
           else
             IO.puts(:stderr, "Downloading #{f["file"]} (#{Recipe.size(f["size"])})")
-            fetch.(Recipe.url(r, f), part)
+            fetch.(f["url"], part)
           end
 
         with :ok <- done do

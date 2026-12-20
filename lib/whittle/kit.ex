@@ -55,6 +55,7 @@ defmodule Whittle.Kit do
           count: opts[:count],
           repo: opts[:repo],
           read: opts[:read],
+          now: opts[:now],
           said: read
         },
         opts[:run] || (&run/2)
@@ -448,7 +449,7 @@ defmodule Whittle.Kit do
   defp fill(%{command: %{"own" => own, "name" => name}} = plan, run) do
     module = Capabilities.module(own)
 
-    case module.plan(name, plan.request, plan.target, run) do
+    case timed(plan, module, :plan, [name, plan.request, plan.target, run]) do
       {:unsure, why} -> read(plan, module, why, run) |> owned(plan, module)
       said -> owned(said, plan, module)
     end
@@ -532,11 +533,21 @@ defmodule Whittle.Kit do
   defp read(plan, module, why, run) do
     with %{} <- Reads.of(plan.kit),
          {:ok, said} <- (plan[:read] || (&Reads.ask/2)).(plan.kit, module.reading(plan.request)) do
-      if module == Curl, do: {:ok, said}, else: module.planned(plan.command["name"], said, plan.request, run)
+      if module == Curl, do: {:ok, said}, else: timed(plan, module, :planned, [plan.command["name"], said, plan.request, run])
     else
       _ -> {:error, why}
     end
   end
+
+  # A planner that works out times (the scheduler) can be given the time it is, so a
+  # test doesn't depend on today's date. Without `now:` it uses the clock.
+  defp timed(%{now: %NaiveDateTime{} = now}, module, fun, args) do
+    if Code.ensure_loaded?(module) and function_exported?(module, fun, length(args) + 1),
+      do: apply(module, fun, args ++ [now]),
+      else: apply(module, fun, args)
+  end
+
+  defp timed(_, module, fun, args), do: apply(module, fun, args)
 
   defp web(plan, argv, more) do
     {if(plan.command["change"], do: :ask, else: :ok),

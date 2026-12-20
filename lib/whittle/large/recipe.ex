@@ -19,9 +19,19 @@ defmodule Whittle.Large.Recipe do
   `license` may be left out. `effort` says how much the model can be told to
   think first: its `levels`, from Whittle's scale (`Whittle.Large.Effort`),
   lowest first, the one it uses when told nothing, and how it's told, which
-  is only `reasoning_effort` for now. A `speculative` needs a `draft`. Which llama.cpp runs it is
-  Whittle's to say (`Whittle.Large.LlamaCpp`): a recipe can only ask for a
-  newer one than Whittle has, and then Whittle says to update.
+  is only `reasoning_effort` for now. A `speculative` needs a `draft`. Which
+  llama.cpp or splash runs it is Whittle's to say (`Whittle.Large.LlamaCpp`,
+  `Whittle.Large.Splash`): a llama.cpp recipe can only ask for a newer build
+  than Whittle has, and then Whittle says to update.
+
+  `runtime` is `llama.cpp` or `splash`. Splash drafts on its own, with a
+  DFlash2 draft, which is a folder of BF16 weights and often in another
+  repository, so a splash recipe's `draft` names its repository, commit and
+  files, and it has no `speculative` or `min_build`:
+
+      "runtime": "splash",
+      "draft": {"repo": "meta-models/Muse-Glimmer-1.5-30B-assistant", "revision": "<40 hex>",
+                "files": [{"file": "config.json", "size": 1173, "sha256": "<64 hex>"}, …]}
 
   The shared ones are in the index whittle-models publishes, under `"large"`
   (see `Whittle.Index.large/1`), each from its `large/NAME.json`.
@@ -30,7 +40,7 @@ defmodule Whittle.Large.Recipe do
   @keys ~w(name title for license runtime min_build memory_gb repo revision model draft context speculative sampling effort)
   @needed ~w(name title for runtime memory_gb repo revision model)
   @file_keys ~w(file sha256 size)
-  @runtimes ~w(llama.cpp)
+  @runtimes ~w(llama.cpp splash)
   # Ways of drafting the llama.cpp Whittle pins was measured with.
   @speculative ~w(draft-dflash)
   @sampling ~w(temperature top_p top_k)
@@ -85,6 +95,12 @@ defmodule Whittle.Large.Recipe do
       r["runtime"] not in @runtimes ->
         "runs on #{inspect(r["runtime"])}. Whittle runs: #{Enum.join(@runtimes, ", ")}."
 
+      r["runtime"] == "splash" and is_map_key(r, "min_build") ->
+        "has a min_build, which is for llama.cpp. Whittle says which splash runs it."
+
+      r["runtime"] == "splash" and is_map_key(r, "speculative") ->
+        "has a speculative, which is for llama.cpp. Splash drafts on its own, with its draft."
+
       not (is_nil(r["min_build"]) or (is_integer(r["min_build"]) and r["min_build"] in 1..1_000_000)) ->
         "has a min_build that isn't a llama.cpp build number, such as 13468."
 
@@ -100,10 +116,13 @@ defmodule Whittle.Large.Recipe do
       why = file_wrong(r["model"]) ->
         "has a model that #{why}"
 
-      why = r["draft"] && file_wrong(r["draft"]) ->
+      why = r["draft"] && r["runtime"] == "splash" && folder_wrong(r["draft"]) ->
         "has a draft that #{why}"
 
-      is_map(r["draft"]) and r["draft"]["file"] == r["model"]["file"] ->
+      why = r["draft"] && r["runtime"] != "splash" && file_wrong(r["draft"]) ->
+        "has a draft that #{why}"
+
+      r["runtime"] != "splash" and is_map(r["draft"]) and r["draft"]["file"] == r["model"]["file"] ->
         "has the same file as its model and its draft."
 
       not (is_nil(r["context"]) or (is_integer(r["context"]) and r["context"] in 512..1_048_576)) ->
@@ -145,6 +164,44 @@ defmodule Whittle.Large.Recipe do
   end
 
   defp file_wrong(_), do: "isn't file, size and sha256."
+
+  # A splash draft: its own repository and commit, and its files, each pinned.
+  defp folder_wrong(%{} = d) do
+    files = d["files"]
+
+    cond do
+      Enum.sort(Map.keys(d)) != ~w(files repo revision) ->
+        "isn't only repo, revision and files."
+
+      not (is_binary(d["repo"]) and d["repo"] =~ @repo and not String.contains?(d["repo"], "..")) ->
+        "needs its Hugging Face repository as owner/name."
+
+      not (is_binary(d["revision"]) and d["revision"] =~ ~r/\A[0-9a-f]{40}\z/) ->
+        "needs its repository's commit, as 40 hex digits."
+
+      not (is_list(files) and files != [] and length(files) <= 32) ->
+        "needs its files, from 1 to 32."
+
+      why = Enum.find_value(files, &(draft_name_wrong(&1) || &1 |> Map.put("file", "x.gguf") |> file_wrong())) ->
+        "has a file that #{why}"
+
+      length(Enum.uniq_by(files, & &1["file"])) != length(files) ->
+        "has the same file twice."
+
+      true ->
+        nil
+    end
+  end
+
+  defp folder_wrong(_), do: "isn't repo, revision and files."
+
+  defp draft_name_wrong(%{"file" => name}) when is_binary(name) do
+    if name =~ ~r/\A[A-Za-z0-9][A-Za-z0-9_.-]{0,199}\.(json|safetensors)\z/ and not String.contains?(name, ".."),
+      do: nil,
+      else: "isn't a plain file name: no folders, and ending in .json or .safetensors."
+  end
+
+  defp draft_name_wrong(_), do: "isn't file, size and sha256."
 
   defp plain_file?(name) do
     is_binary(name) and name =~ ~r/\A[A-Za-z0-9][A-Za-z0-9_.-]{0,199}\.gguf\z/ and not String.contains?(name, "..")
@@ -216,14 +273,40 @@ defmodule Whittle.Large.Recipe do
 
   def effort_wrong(_), do: "has an effort that isn't levels, default and send."
 
-  @doc "Its files, model first, each `%{\"file\", \"size\", \"sha256\"}`."
-  def files(r), do: [r["model"] | List.wrap(r["draft"])]
+  @doc """
+  What's downloaded for it, model first, each `%{\"file\", \"size\",
+  \"sha256\", \"url\"}`, where `file` is where it goes in the model's folder: a
+  splash draft's files go in `draft/`.
+  """
+  def files(r) do
+    model = Map.put(r["model"], "url", url(r, r["model"]))
+
+    drafts =
+      case r["draft"] do
+        nil ->
+          []
+
+        %{"files" => files} = d ->
+          for f <- files,
+              do: %{f | "file" => "draft/" <> f["file"]} |> Map.put("url", hub_url(d["repo"], d["revision"], f["file"]))
+
+        d ->
+          [Map.put(d, "url", url(r, d))]
+      end
+
+    [model | drafts]
+  end
+
+  @doc "Where a splash draft's files go, in the model's folder."
+  def draft_dir, do: "draft"
 
   @doc "How many bytes its files are."
   def bytes(r), do: Enum.sum_by(files(r), & &1["size"])
 
   @doc "Where a file of it is on Hugging Face, at the commit it's pinned to."
-  def url(r, %{"file" => file}), do: "https://huggingface.co/#{r["repo"]}/resolve/#{r["revision"]}/#{file}"
+  def url(r, %{"file" => file}), do: hub_url(r["repo"], r["revision"], file)
+
+  defp hub_url(repo, revision, file), do: "https://huggingface.co/#{repo}/resolve/#{revision}/#{file}"
 
   @doc "Bytes, as people say them: 16.4 GiB, 18 MB."
   def size(bytes) when bytes >= 1024 * 1024 * 1024, do: "#{Float.round(bytes / (1024 * 1024 * 1024), 1)} GiB"

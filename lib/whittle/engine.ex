@@ -12,9 +12,10 @@ defmodule Whittle.Engine do
       been unused for an hour (`whittle engine idle MINUTES`), or with
       `whittle engine stop`. `model` is what the server is told to load.
       A large model installed from a recipe (`Whittle.Large`) runs on
-      llama.cpp from its own files instead: `file`, its weights, and maybe
-      `draft`, a drafter, with `context`, `speculative` and `sampling`, and
-      `runtime`, the `llama-server` Whittle downloaded for it.
+      llama.cpp or splash from its own files instead: `file`, its weights,
+      and maybe `draft`, a drafter (for splash, the folder it's in), with
+      `context`, `speculative` (llama.cpp only) and `sampling`, and
+      `runtime`, the `llama-server` or splash folder Whittle downloaded for it.
     * `openai`: any server already running behind an OpenAI-style address on
       this Mac, such as Ollama, LM Studio or vLLM. If it wants a key, `--key-from
       FILE` says where it's kept.
@@ -39,7 +40,7 @@ defmodule Whittle.Engine do
   alias Whittle.{Engine.OpenAI, Engine.Served, Models}
 
   @kinds ~w(mlx llama.cpp splash openai)
-  # What a llama.cpp from a recipe has. See `Whittle.Large.Recipe`.
+  # What a llama.cpp or splash from a recipe has. See `Whittle.Large.Recipe`.
   @files ~w(file draft context speculative sampling runtime)
   @ports %{"tiny" => 8091, "medium" => 8092}
   # How long a server Whittle starts stays loaded with nobody using it.
@@ -115,8 +116,8 @@ defmodule Whittle.Engine do
 
   @doc """
   An engine from what was said, checked: `{:ok, engine}` or `{:error, why}`.
-  For llama.cpp, `:file`, `:draft`, `:context`, `:speculative`, `:sampling`
-  and `:runtime` are as a recipe has them: see `Whittle.Large`. `:thinking`
+  For llama.cpp and splash, `:file`, `:draft`, `:context`, `:speculative`,
+  `:sampling` and `:runtime` are as a recipe has them: see `Whittle.Large`. `:thinking`
   is a recipe's `effort`, for any kind: see `Whittle.Large.Effort`.
   """
   def build(kind, opts) do
@@ -169,13 +170,23 @@ defmodule Whittle.Engine do
       given == [] ->
         nil
 
-      engine["kind"] != "llama.cpp" ->
-        "Only llama.cpp runs a model from its files."
+      engine["kind"] not in ~w(llama.cpp splash) ->
+        "Only llama.cpp and splash run a model from its files."
 
       not Enum.all?(["file", "runtime"], &is_map_key(engine, &1)) ->
-        "A model from its files needs the file and the llama-server that runs it."
+        "A model from its files needs the file and the #{if engine["kind"] == "splash", do: "splash", else: "llama-server"} that runs it."
 
-      (gone = Enum.find([engine["file"], engine["draft"], engine["runtime"]], &(&1 && not absolute_file?(&1)))) != nil ->
+      engine["kind"] == "splash" and is_map_key(engine, "speculative") ->
+        "Splash drafts on its own: leave out speculative."
+
+      why = engine["kind"] == "splash" && splash_wrong(engine) ->
+        why
+
+      (gone =
+         Enum.find(
+           if(engine["kind"] == "splash", do: [engine["file"]], else: [engine["file"], engine["draft"], engine["runtime"]]),
+           &(&1 && not absolute_file?(&1))
+         )) != nil ->
         "There's no file at #{gone}."
 
       why = Whittle.Large.Recipe.check(recipe_like(engine)) |> elem_why() ->
@@ -187,8 +198,23 @@ defmodule Whittle.Engine do
   end
 
   defp absolute_file?(path), do: is_binary(path) and Path.type(path) == :absolute and File.regular?(path)
+  defp absolute_dir?(path), do: is_binary(path) and Path.type(path) == :absolute and File.dir?(path)
 
-  # Its numbers, checked as a recipe's are.
+  # Its draft and its splash are folders, and the splash has its launcher.
+  defp splash_wrong(engine) do
+    cond do
+      gone = Enum.find([engine["draft"], engine["runtime"]], &(&1 && not absolute_dir?(&1))) ->
+        "There's no folder at #{gone}."
+
+      not File.regular?(Whittle.Large.Splash.launcher(engine["runtime"])) ->
+        "There's no splash in #{engine["runtime"]}."
+
+      true ->
+        nil
+    end
+  end
+
+  # Its numbers, checked as a recipe's are. A splash draft is a folder, checked above.
   defp recipe_like(engine) do
     file = fn path, as -> path && %{"file" => as, "size" => 1, "sha256" => String.duplicate("0", 64)} end
 
@@ -196,17 +222,17 @@ defmodule Whittle.Engine do
       "name" => "x",
       "title" => "x",
       "for" => "x",
-      "runtime" => "llama.cpp",
+      "runtime" => engine["kind"],
       "memory_gb" => 1,
       "repo" => "x/x",
       "revision" => String.duplicate("0", 40),
       "model" => file.(engine["file"], "model.gguf"),
-      "draft" => file.(engine["draft"], "draft.gguf"),
+      "draft" => engine["kind"] == "llama.cpp" && file.(engine["draft"], "draft.gguf"),
       "context" => engine["context"],
       "speculative" => engine["speculative"],
       "sampling" => engine["sampling"]
     }
-    |> Map.reject(fn {_, v} -> is_nil(v) end)
+    |> Map.reject(fn {_, v} -> v in [nil, false] end)
   end
 
   defp elem_why({:error, why}), do: why
@@ -277,6 +303,9 @@ defmodule Whittle.Engine do
     do:
       "llama.cpp with #{e["model"]} (#{Path.basename(file)}#{if e["draft"], do: ", drafted by #{Path.basename(e["draft"])}"}), at #{at(e)}"
 
+  def describe(%{"kind" => "splash", "file" => file} = e),
+    do: "splash with #{e["model"]} (#{Path.basename(file)}#{if e["draft"], do: ", drafted by its draft"}), at #{at(e)}"
+
   def describe(e), do: "#{e["kind"]} with #{e["model"]}, at #{at(e)}"
 
   @doc """
@@ -333,6 +362,24 @@ defmodule Whittle.Engine do
   def start(%{"kind" => "llama.cpp", "model" => model, "port" => port}),
     do: ["llama-server", "-hf", model, "--host", "127.0.0.1", "--port", "#{port}", "--offline", "--jinja"]
 
+  # Whittle's own splash, from its files: text only, as there's no vision projector.
+  # The context and sampling are a recipe's; how much it thinks is sent with each request.
+  def start(%{"kind" => "splash", "file" => file, "runtime" => dir, "port" => port} = e) do
+    sampling =
+      for key <- ~w(temperature top_p top_k),
+          v = (e["sampling"] || %{})[key],
+          v != nil,
+          arg <- ["--sampling-default", "#{key}=#{v}"],
+          do: arg
+
+    [Whittle.Large.Splash.python(dir), "-s", "-u", Whittle.Large.Splash.launcher(dir), "serve"] ++
+      ["--model", e["model"], "--model-dir", file] ++
+      if(e["draft"], do: ["--draft-model", e["draft"]], else: []) ++
+      ["--language-only"] ++
+      if(e["context"], do: ["--max-context", "#{e["context"]}"], else: []) ++
+      sampling ++ ["--host", "127.0.0.1", "--port", "#{port}", "--offline", "--no-webui"]
+  end
+
   def start(%{"kind" => "splash", "model" => model, "port" => port}),
     do: ["splash", "serve", "--model", model, "--host", "127.0.0.1", "--port", "#{port}", "--offline", "--no-webui"]
 
@@ -367,7 +414,11 @@ defmodule Whittle.Engine do
   load every checkpoint it comes with, and serve one Whittle didn't teach.
   """
   def env(%{"kind" => "llama.cpp"}), do: [{~c"LLAMA_API_KEY", String.to_charlist(key())}]
-  def env(%{"kind" => "splash"}), do: [{~c"SPLASH_API_KEY", String.to_charlist(key())}]
+  # Whittle's own splash runs from a folder of yours, which its Python isn't to write to.
+  def env(%{"kind" => "splash"} = e),
+    do:
+      [{~c"SPLASH_API_KEY", String.to_charlist(key())}] ++
+        if(e["runtime"], do: [{~c"PYTHONDONTWRITEBYTECODE", ~c"1"}], else: [])
 
   def env(%{"kind" => "laya", "model" => dir, "port" => port} = e) do
     for {k, v} <- [

@@ -3,7 +3,7 @@ defmodule Whittle.LargeTest do
   use ExUnit.Case, async: false
   import ExUnit.CaptureIO
   alias Whittle.{CLI, Collection, Engine, Index, Large, Teacher}
-  alias Whittle.Large.{LlamaCpp, Recipe}
+  alias Whittle.Large.{LlamaCpp, Recipe, Splash}
 
   @glimmer Path.expand("../fixtures/large/glimmer.json", __DIR__)
   @gb 1024 * 1024 * 1024
@@ -37,6 +37,37 @@ defmodule Whittle.LargeTest do
       |> Map.merge(changes)
 
     {r, %{"tiny.gguf" => model, "draft.gguf" => draft}}
+  end
+
+  # The same for splash, whose draft is a folder of files from another repository.
+  defp tiny_splash(changes \\ %{}) do
+    {r, files} = tiny()
+    config = ~s({"model_type": "draft"})
+    weights = "the draft's weights"
+    file = fn name, text -> %{"file" => name, "size" => byte_size(text), "sha256" => Index.sha256(text)} end
+
+    r =
+      r
+      |> Map.drop(~w(speculative))
+      |> Map.merge(%{
+        "runtime" => "splash",
+        "draft" => %{
+          "repo" => "someone/tiny-assistant",
+          "revision" => String.duplicate("b", 40),
+          "files" => [file.("config.json", config), file.("model.safetensors", weights)]
+        }
+      })
+      |> Map.merge(changes)
+
+    {r, %{"tiny.gguf" => files["tiny.gguf"], "config.json" => config, "model.safetensors" => weights}}
+  end
+
+  # As if splash were downloaded already.
+  defp splash_installed do
+    for f <- [Splash.python(Splash.dir()), Splash.launcher(Splash.dir())] do
+      File.mkdir_p!(Path.dirname(f))
+      File.write!(f, "")
+    end
   end
 
   # An index with these recipes, and no models.
@@ -133,6 +164,45 @@ defmodule Whittle.LargeTest do
       # The optional parts can go.
       assert {:ok, _} = g |> Map.drop(~w(draft speculative sampling context min_build license)) |> Recipe.check()
     end
+
+    test "for splash has its draft as a folder from its own repository, and no llama.cpp flags" do
+      {r, _} = tiny_splash()
+      assert {:ok, ^r} = Recipe.check(r)
+
+      assert Enum.map(Recipe.files(r), &{&1["file"], &1["url"]}) == [
+               {"tiny.gguf", "https://huggingface.co/someone/tiny-GGUF/resolve/#{String.duplicate("a", 40)}/tiny.gguf"},
+               {"draft/config.json",
+                "https://huggingface.co/someone/tiny-assistant/resolve/#{String.duplicate("b", 40)}/config.json"},
+               {"draft/model.safetensors",
+                "https://huggingface.co/someone/tiny-assistant/resolve/#{String.duplicate("b", 40)}/model.safetensors"}
+             ]
+
+      draft = fn changes -> Map.put(r, "draft", Map.merge(r["draft"], changes)) end
+      [config, weights] = r["draft"]["files"]
+
+      bad = [
+        {Map.put(r, "speculative", %{"type" => "draft-dflash", "max" => 7}), "speculative, which is for llama.cpp"},
+        {Map.put(r, "min_build", 13468), "min_build, which is for llama.cpp"},
+        {Map.put(r, "draft", r["model"]), "only repo, revision and files"},
+        {draft.(%{"repo" => "../x"}), "owner/name"},
+        {draft.(%{"revision" => "main"}), "40 hex"},
+        {draft.(%{"files" => []}), "from 1 to 32"},
+        {draft.(%{"files" => [%{config | "file" => "../config.json"}]}), "plain file name"},
+        {draft.(%{"files" => [%{config | "file" => "sub/config.json"}]}), "plain file name"},
+        {draft.(%{"files" => [%{config | "file" => "run.sh"}]}), "plain file name"},
+        {draft.(%{"files" => [%{weights | "sha256" => "abc"}]}), "sha256"},
+        {draft.(%{"files" => [Map.put(weights, "url", "https://evil.example")]}), "only file, size and sha256"},
+        {draft.(%{"files" => [config, config]}), "same file twice"},
+        {draft.(%{"extra" => "x"}), "only repo, revision and files"}
+      ]
+
+      for {r, said} <- bad do
+        assert {:error, why} = Recipe.check(r), "#{said} was let through"
+        assert why =~ said
+      end
+
+      assert {:ok, _} = r |> Map.delete("draft") |> Recipe.check()
+    end
   end
 
   describe "the index" do
@@ -225,7 +295,8 @@ defmodule Whittle.LargeTest do
       assert {:error, "There's no file at " <> _} = Engine.build("llama.cpp", Keyword.put(base, :file, "/nowhere.gguf"))
       assert {:error, "There's no file at relative" <> _} = Engine.build("llama.cpp", Keyword.put(base, :draft, "relative.gguf"))
       assert {:error, "A model from its files needs" <> _} = Engine.build("llama.cpp", Keyword.delete(base, :runtime))
-      assert {:error, "Only llama.cpp" <> _} = Engine.build("splash", base)
+      assert {:error, "Only llama.cpp and splash" <> _} = Engine.build("mlx", base)
+      assert {:error, "There's no folder at " <> _} = Engine.build("splash", base)
       assert {:error, "It has a context" <> _} = Engine.build("llama.cpp", Keyword.put(base, :context, 1))
 
       assert {:error, "It has a temperature" <> _} =
@@ -235,6 +306,71 @@ defmodule Whittle.LargeTest do
                Engine.build("llama.cpp", Keyword.put(base, :speculative, %{"type" => "draft-dflash", "max" => 3}))
 
       assert {:ok, _} = Engine.build("llama.cpp", base)
+    end
+
+    test "starts Whittle's splash from a recipe's files, with its flags", %{home: home} do
+      model = Path.join(home, "m.gguf")
+      draft = Path.join(home, "draft")
+      dir = Path.join(home, "splash")
+      File.write!(model, "")
+      File.mkdir_p!(draft)
+      base = [model: "meta-models/Muse-Glimmer-1.5-30B-GGUF", file: model, runtime: dir, port: 8095]
+
+      # Its splash must be there, with its launcher, and its draft a folder.
+      assert {:error, "There's no folder at " <> _} = Engine.build("splash", base)
+      File.mkdir_p!(Path.join(dir, "install"))
+      assert {:error, "There's no splash in " <> _} = Engine.build("splash", base)
+      File.write!(Splash.launcher(dir), "")
+      assert {:error, "There's no folder at " <> _} = Engine.build("splash", Keyword.put(base, :draft, model))
+
+      assert {:error, "Splash drafts on its own" <> _} =
+               Engine.build("splash", base ++ [draft: draft, speculative: %{"type" => "draft-dflash", "max" => 7}])
+
+      {:ok, e} =
+        Engine.build(
+          "splash",
+          base ++ [draft: draft, context: 65536, sampling: %{"temperature" => 1.0, "top_p" => 0.95, "top_k" => 64}]
+        )
+
+      assert Engine.start(e) == [
+               Path.join(dir, "python/bin/python3"),
+               "-s",
+               "-u",
+               Path.join(dir, "install/launcher.py"),
+               "serve",
+               "--model",
+               "meta-models/Muse-Glimmer-1.5-30B-GGUF",
+               "--model-dir",
+               model,
+               "--draft-model",
+               draft,
+               "--language-only",
+               "--max-context",
+               "65536",
+               "--sampling-default",
+               "temperature=1.0",
+               "--sampling-default",
+               "top_p=0.95",
+               "--sampling-default",
+               "top_k=64",
+               "--host",
+               "127.0.0.1",
+               "--port",
+               "8095",
+               "--offline",
+               "--no-webui"
+             ]
+
+      assert [{~c"SPLASH_API_KEY", _}, {~c"PYTHONDONTWRITEBYTECODE", ~c"1"}] = Engine.env(e)
+      refute Enum.any?(Engine.start(e), &(&1 =~ Engine.key()))
+
+      assert Engine.describe(e) ==
+               "splash with meta-models/Muse-Glimmer-1.5-30B-GGUF (m.gguf, drafted by its draft), at http://127.0.0.1:8095/v1"
+
+      # Without them, it's the splash on the PATH, as it was.
+      {:ok, old} = Engine.build("splash", model: "org/m-GGUF:Q4_K_M", port: 8095)
+      assert ["splash", "serve", "--model", "org/m-GGUF:Q4_K_M" | _] = Engine.start(old)
+      assert [{~c"SPLASH_API_KEY", _}] = Engine.env(old)
     end
   end
 
@@ -264,6 +400,46 @@ defmodule Whittle.LargeTest do
       # Again, nothing's downloaded, and nothing's asked.
       assert {:ok, _} = install(r, get: listing([r]), fetch: fetcher(files), machine: @roomy)
       refute_received {:fetched, _}
+    end
+
+    test "a splash recipe downloads its draft's files into draft/, and runs on Whittle's splash", %{home: home} do
+      splash_installed()
+      {r, files} = tiny_splash()
+      dir = Path.join([home, "large", "tiny-big"])
+
+      assert {:ok, said} = install(r, get: listing([r]), fetch: fetcher(files), machine: @roomy, yes: true)
+      assert said =~ "Tiny Big is installed. tiny-big runs on splash with someone/tiny-GGUF (tiny.gguf, drafted by its draft)"
+
+      assert_received {:fetched, "https://huggingface.co/someone/tiny-GGUF/resolve/" <> _}
+      assert_received {:fetched, "https://huggingface.co/someone/tiny-assistant/resolve/" <> config}
+      assert config =~ "/config.json"
+      assert_received {:fetched, "https://huggingface.co/someone/tiny-assistant/resolve/" <> _}
+      assert File.read!(Path.join(dir, "draft/model.safetensors")) == files["model.safetensors"]
+
+      e = Teacher.all()["tiny-big"]
+      assert e["kind"] == "splash" and e["runtime"] == Splash.dir() and e["draft"] == Path.join(dir, "draft")
+      refute is_map_key(e, "speculative")
+      assert hd(Engine.start(e)) == Splash.python(Splash.dir())
+
+      # Again, nothing's downloaded.
+      assert {:ok, _} = install(r, get: listing([r]), fetch: fetcher(files), machine: @roomy)
+      refute_received {:fetched, _}
+    end
+
+    test "a splash recipe asks with splash and both repositories" do
+      {r, files} = tiny_splash()
+      test = self()
+
+      ask = fn q ->
+        send(test, {:asked, q})
+        false
+      end
+
+      assert {:error, "Nothing was downloaded."} = install(r, get: listing([r]), fetch: fetcher(files), machine: @roomy, ask: ask)
+      assert_received {:asked, question}
+
+      assert question =~
+               "This downloads 1 MB from Hugging Face (someone/tiny-GGUF, someone/tiny-assistant) and splash #{Splash.version()} (126 MB) from GitHub"
     end
 
     test "a file that isn't what was pinned is deleted", %{home: home} do
@@ -374,6 +550,30 @@ defmodule Whittle.LargeTest do
       assert File.read!(LlamaCpp.server(pin)) == "server"
       assert File.exists?(Path.join(LlamaCpp.dir(pin), "libllama.dylib"))
       assert LlamaCpp.server(pin) == Path.join([home, "llama.cpp", "b1", "llama-server"])
+    end
+  end
+
+  describe "splash" do
+    test "is only kept if it's what Whittle pinned" do
+      fetch = fn _, path -> File.write!(path, "not splash") end
+      assert {:error, "splash 1.9.0 isn't what Whittle pinned, so it wasn't kept."} = Splash.install(fetch)
+      refute Splash.installed?()
+      assert Splash.pin().url == "https://github.com/incoai/splash/releases/download/1.9.0/splash-1.9.0-arm64-macos26.tar.gz"
+    end
+
+    test "is unpacked with its Python and launcher", %{home: home} do
+      src = Path.join(home, "src")
+      release = Path.join(src, "splash-1-arm64-macos26")
+      for f <- ~w(install/launcher.py python/bin/python3 engine/splash), do: File.mkdir_p!(Path.dirname(Path.join(release, f)))
+      for f <- ~w(install/launcher.py python/bin/python3 engine/splash), do: File.write!(Path.join(release, f), f)
+      tarball = Path.join(home, "s.tar.gz")
+      {_, 0} = System.cmd("/usr/bin/tar", ["-czf", tarball, "-C", src, "splash-1-arm64-macos26"])
+      pin = %{version: "1", url: "https://example.com/s.tar.gz", size: File.stat!(tarball).size, sha256: Large.sha256(tarball)}
+
+      assert :ok = Splash.install(fn _, path -> File.cp(tarball, path) end, pin)
+      assert Splash.installed?(pin)
+      assert Splash.dir(pin) == Path.join([home, "splash", "1"])
+      assert File.read!(Path.join(Splash.dir(pin), "engine/splash")) == "engine/splash"
     end
   end
 

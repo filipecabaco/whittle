@@ -24,6 +24,9 @@ defmodule Whittle.Large.LlamaCpp do
   @doc "Its build number, such as 13468."
   def build, do: @pin.build
 
+  @doc "What it's called, with its build, as people are told."
+  def named(pin \\ @pin), do: "llama.cpp b#{pin.build}"
+
   @doc "Where it's unpacked."
   def dir(pin \\ @pin), do: Path.join([Models.home(), "llama.cpp", "b#{pin.build}"])
 
