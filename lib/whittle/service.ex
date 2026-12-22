@@ -310,40 +310,42 @@ defmodule Whittle.Service do
       true ->
         Whittle.Stats.client_here(Whittle.Stats.agent(List.first(get_req_header(conn, "user-agent"))))
 
-        case Whittle.Stats.request(:v1, last_said(asked), [only_seen: true, outcome: &specialists/1], fn ->
-               Specialists.answer(
-                 asked,
-                 [choose_large: name == nil, choose_effort: not Effort.asked?(asked)] ++ (conn.private[__MODULE__] || [])
-               )
-             end) do
-          {:ok, model, text} ->
-            specialist(conn, asked, model, text)
-
-          :pass ->
-            # Held while it answers, so another isn't loaded in its place.
-            Lease.hold(Teacher.engine(name), "a /v1 request", fn -> passed(conn, asked, name) end)
-
-          {:facts, note} ->
-            asked = Specialists.told(asked, note)
-            Lease.hold(Teacher.engine(name), "a /v1 request", fn -> passed(conn, asked, name) end)
-
-          # The orchestrator chose the large model, as only it may where the default would be used,
-          # or how much it thinks first, as only it may where the client didn't say.
-          {:facts, note, chosen} ->
-            asked = if note, do: Specialists.told(asked, note), else: asked
-            model = chosen.large || name
-            Lease.hold(Teacher.engine(model), "a /v1 request", fn -> passed(conn, asked, model, chosen.effort) end)
-        end
+        # One request, up to the end of the large model's answer, noted only if something was decided of it.
+        Whittle.Stats.request(:v1, last_said(asked), [only_seen: true], fn -> completing(conn, asked, name) end)
     end
+  end
+
+  defp completing(conn, asked, name) do
+    opts = [choose_large: name == nil, choose_effort: not Effort.asked?(asked)] ++ (conn.private[__MODULE__] || [])
+
+    case Specialists.answer(asked, opts) do
+      {:ok, model, text} ->
+        Whittle.Stats.saw(:answered, model: model)
+        specialist(conn, asked, model, text)
+
+      other ->
+        Whittle.Stats.saw(:handed, force: true)
+        large(conn, asked, name, other)
+    end
+  end
+
+  # Held while it answers, so another isn't loaded in its place.
+  defp large(conn, asked, name, :pass),
+    do: Lease.hold(Teacher.engine(name), "a /v1 request", fn -> passed(conn, asked, name) end)
+
+  defp large(conn, asked, name, {:facts, note}), do: large(conn, Specialists.told(asked, note), name, :pass)
+
+  # The orchestrator chose the large model, as only it may where the default would be used,
+  # or how much it thinks first, as only it may where the client didn't say.
+  defp large(conn, asked, name, {:facts, note, chosen}) do
+    asked = if note, do: Specialists.told(asked, note), else: asked
+    model = chosen.large || name
+    Lease.hold(Teacher.engine(model), "a /v1 request", fn -> passed(conn, asked, model, chosen.effort) end)
   end
 
   # What answered, as the runner says.
   defp asked({:ok, %{model: model}}), do: %{outcome: "answered", model: model}
   defp asked(_), do: nil
-
-  # Noted only once Whittle decided something of it: a small model answered, or the large model was asked after all.
-  defp specialists({:ok, model, _}), do: %{outcome: "answered", model: model}
-  defp specialists(_), do: %{outcome: "handed", force: true}
 
   defp last_said(asked) do
     case asked["messages"] do
@@ -387,12 +389,14 @@ defmodule Whittle.Service do
           [url: url <> "/chat/completions", json: body, retry: false, redirect: false, compressed: false] ++
             [receive_timeout: 600_000, decode_body: false] ++ Engine.auth(engine)
 
-        cond do
-          expand? and body["stream"] == true -> Kept.relay(conn, req, body)
-          expand? -> looped(conn, req, body)
-          body["stream"] == true -> streamed(conn, req)
-          true -> whole(conn, req)
-        end
+        Whittle.Stats.large(engine["name"], fn first ->
+          cond do
+            expand? and body["stream"] == true -> Kept.relay(conn, req, body)
+            expand? -> looped(conn, req, body)
+            body["stream"] == true -> streamed(conn, req, first)
+            true -> whole(conn, req)
+          end
+        end)
 
       {:error, why} ->
         failed(conn, 503, why)
@@ -443,11 +447,12 @@ defmodule Whittle.Service do
 
   # Each part is passed on as it comes. Once the agent has gone, the model is stopped writing.
   # The connection, once it's streaming, is kept aside: an answer cut off part way has no response.
-  defp streamed(conn, req) do
+  defp streamed(conn, req, first) do
     Process.put(__MODULE__, conn)
 
     into = fn {:data, data}, {r, resp} ->
       if resp.status == 200 do
+        first.()
         c = started(Process.get(__MODULE__))
         Process.put(__MODULE__, c)
 

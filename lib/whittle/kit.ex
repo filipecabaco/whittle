@@ -430,7 +430,10 @@ defmodule Whittle.Kit do
       examples: kit["examples"]
     }
 
-    case Harness.run(h, request, Harness.asking(port, fields), names: Enum.map(kit["commands"], & &1["name"])) do
+    names = Enum.map(kit["commands"], & &1["name"])
+    run = fn -> Harness.run(h, request, Harness.asking(port, fields), names: names) end
+
+    case Whittle.Stats.span("run", fn _ -> [model: kit["name"], size: "tiny"] end, run) do
       {:ok, name, _} -> {:ok, name}
       {:wrong, _, _, _} -> {:ok, "none"}
       error -> error

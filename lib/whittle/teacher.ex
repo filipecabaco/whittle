@@ -210,7 +210,7 @@ defmodule Whittle.Teacher do
         {:error, unknown(name)}
 
       engine ->
-        case Served.ready(engine) do
+        case Whittle.Stats.span("load", fn _ -> [model: engine["name"], size: "large"] end, fn -> Served.ready(engine) end) do
           {:ok, url} -> {:ok, url, engine}
           {:error, why} -> {:error, "The large model isn't ready. #{why}"}
         end
@@ -229,7 +229,8 @@ defmodule Whittle.Teacher do
     {:ok, url, engine} = up(opts[:model])
     body = %{model: name(url, engine), messages: messages, temperature: opts[:temperature] || 0, max_tokens: opts[:most] || 3500}
     thinking = Effort.fields(engine, opts[:effort] || Effort.lowest(engine))
-    {:ok, reply} = OpenAI.chat(url, body, [receive_timeout: opts[:wait] || 180_000, thinking: thinking] ++ Engine.auth(engine))
+    req = [receive_timeout: opts[:wait] || 180_000, thinking: thinking] ++ Engine.auth(engine)
+    {:ok, reply} = Whittle.Stats.large(engine["name"], fn _ -> OpenAI.chat(url, body, req) end)
     get_in(reply, ["choices", Access.at(0), "message", "content"])
   end
 
@@ -248,20 +249,27 @@ defmodule Whittle.Teacher do
       tools = if tools?(model), do: tools, else: []
       req = [thinking: Effort.fields(engine, effort || Effort.default(engine))] ++ Engine.auth(engine)
 
-      case OpenAI.stream(url, if(tools == [], do: body, else: Map.put(body, :tools, tools)), req, said) do
-        {:error, "the model server said 400" <> _} = error when tools != [] ->
-          case OpenAI.stream(url, body, req, said) do
-            {:ok, _} = ok ->
-              :persistent_term.put({__MODULE__, :no_tools, Map.delete(engine, "name")}, true)
-              ok
+      Whittle.Stats.large(engine["name"], fn first ->
+        said = fn part ->
+          first.()
+          said.(part)
+        end
 
-            _ ->
-              error
-          end
+        case OpenAI.stream(url, if(tools == [], do: body, else: Map.put(body, :tools, tools)), req, said) do
+          {:error, "the model server said 400" <> _} = error when tools != [] ->
+            case OpenAI.stream(url, body, req, said) do
+              {:ok, _} = ok ->
+                :persistent_term.put({__MODULE__, :no_tools, Map.delete(engine, "name")}, true)
+                ok
 
-        reply ->
-          reply
-      end
+              _ ->
+                error
+            end
+
+          reply ->
+            reply
+        end
+      end)
     end
   end
 

@@ -186,11 +186,14 @@ defmodule Whittle.Orchestrator do
       size: "medium",
       verified: o.kind == :answer and o.facts != [] and Enum.all?(o.facts, & &1.verified),
       why: o.why,
-      steps: Enum.map(o.steps, &noted_step/1)
+      steps: Enum.flat_map(o.steps, &(thought(&1) ++ [noted_step(&1)]))
     }
   end
 
   defp noted(_), do: nil
+
+  defp thought(%{thought: ms}) when ms >= 50, do: [%{kind: "think", model: "orchestrator", size: "medium", outcome: nil, ms: ms}]
+  defp thought(_), do: []
 
   defp noted_step(st) do
     %{
@@ -329,7 +332,7 @@ defmodule Whittle.Orchestrator do
         {:ok, %{calls: [_ | _] = calls} = said} ->
           calls = Enum.with_index(calls, fn c, i -> Map.put(c, :id, c[:id] || "call-#{length(s.steps)}-#{i}") end)
           s = %{s | messages: s.messages ++ [Tools.assistant(said[:text], Enum.map(calls, &shown/1))]}
-          called(s, calls)
+          called(Map.put(s, :thought, now() - at), calls)
 
         {:ok, %{text: text}} ->
           s = %{s | messages: s.messages ++ [Tools.assistant(text, [])]}
@@ -627,6 +630,9 @@ defmodule Whittle.Orchestrator do
   # Noted on the trail, and shown as it happens.
   defp step(s, step) do
     step = Map.merge(%{n: length(s.steps) + 1, args: nil, model: nil, said: nil}, step)
+    # The time the medium model took to choose what to call goes with the first thing it called.
+    {thought, s} = Map.pop(s, :thought)
+    step = if thought, do: Map.put(step, :thought, thought), else: step
 
     Trail.note(s.ctx[:task], %{
       request: s.request,

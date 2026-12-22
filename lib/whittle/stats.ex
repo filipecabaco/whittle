@@ -207,7 +207,8 @@ defmodule Whittle.Stats do
       outcome: nil,
       verified: nil,
       why: nil,
-      steps: []
+      steps: [],
+      before: 0
     })
 
     try do
@@ -264,17 +265,23 @@ defmodule Whittle.Stats do
       if outcome do
         row =
           r
-          |> Map.take([:via, :client, :text, :at, :model, :size, :source, :verified, :steps])
+          |> Map.take([:via, :client, :text, :at, :model, :size, :source, :verified])
+          |> Map.put(:steps, once(r.steps))
           |> Map.merge(%{
             outcome: outcome,
             why: why,
-            ms: System.monotonic_time(:millisecond) - r.started,
+            ms: System.monotonic_time(:millisecond) - r.started + r.before,
             terminal: if(r.via == :run, do: terminal())
           })
 
         Writer.add(file(), :request, row)
       end
     end)
+  end
+
+  # What the coordinator tried is timed there, so the runs inside it aren't counted again.
+  defp once(steps) do
+    if Enum.any?(steps, &(&1.kind == "try")), do: Enum.reject(steps, &(&1.kind == "run")), else: steps
   end
 
   @doc """
@@ -294,9 +301,16 @@ defmodule Whittle.Stats do
   def saw(:decision, %{} = d) do
     safely(fn ->
       with %{decided: false} = r <- Process.get(@key) do
+        # Deciding that took a while, as when the medium model was asked, is a step: the first. When it
+        # was decided before the request was noted, as for ACP, it's part of the request's time all the same.
+        ms = Map.get(d, :ms)
+        decide = %{kind: "decide", ms: ms, model: d.model, size: nil, outcome: nil}
+
         Process.put(@key, %{
           r
           | decided: true,
+            steps: if(ms, do: [decide | r.steps], else: r.steps),
+            before: if(ms && d.decided_at <= r.started, do: ms, else: r.before),
             model: r.model || d.model,
             size: r.size || (d.model && Map.get(d, :needs)),
             source: r.source || d.source
@@ -327,6 +341,70 @@ defmodule Whittle.Stats do
         |> Map.put(:decided, r.decided or m[:model] != nil)
         |> Map.put(:steps, steps)
       )
+    end
+  end
+
+  # What takes less than this isn't a step of its own: a rule, a server already up.
+  @worth_noting 50
+
+  @doc """
+  Adds a timed step to the request open in this process, answered or not: the
+  time deciding, the medium model thinking, a small model run, the large model
+  loading or answering. `info` has `model` and `size`.
+  """
+  def step(kind, ms, info \\ []) do
+    safely(fn ->
+      with %{steps: steps} = r <- Process.get(@key) do
+        step = Map.merge(%{kind: kind, ms: ms, model: nil, size: nil, outcome: nil}, Map.new(info))
+        Process.put(@key, %{r | steps: steps ++ [step]})
+      end
+    end)
+  end
+
+  @doc """
+  Runs `fun` and notes how long it took as a `kind` step, however it ends.
+  `info`, given what `fun` returned (nil when it raised), says whose it was.
+  """
+  def span(kind, info, fun) do
+    at = System.monotonic_time(:millisecond)
+    result = make_ref()
+
+    try do
+      got = fun.()
+      Process.put(result, got)
+      got
+    after
+      ms = System.monotonic_time(:millisecond) - at
+      got = Process.delete(result)
+      if ms >= @worth_noting, do: step(kind, ms, info.(got))
+    end
+  end
+
+  @doc """
+  Runs `fun`, the large model `model` answering, and notes how long it took.
+  `fun` is given what to call when the first of the answer comes: with it,
+  the time to the first of it is noted apart from the rest.
+  """
+  def large(model, fun) do
+    at = System.monotonic_time(:millisecond)
+    # One more than the milliseconds to the first of it, so 0 is none yet.
+    first = :atomics.new(1, [])
+    mark = fn -> :atomics.compare_exchange(first, 1, 0, System.monotonic_time(:millisecond) - at + 1) end
+
+    try do
+      fun.(mark)
+    after
+      ms = System.monotonic_time(:millisecond) - at
+      info = [model: model, size: "large"]
+
+      case :atomics.get(first, 1) do
+        0 ->
+          step("large", ms, info)
+
+        n ->
+          step("large_wait", n - 1, info)
+          step("large_answer", ms - (n - 1), info)
+      end
     end
   end
 

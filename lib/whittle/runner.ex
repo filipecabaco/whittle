@@ -12,6 +12,14 @@ defmodule Whittle.Runner do
   The answer is only text; nothing here runs it.
   """
   def ask(request, opts \\ []) do
+    Whittle.Stats.span("run", &ran/1, fn -> asked(request, opts) end)
+  end
+
+  # Whose time it was, as noted for `whittle stats`.
+  defp ran({:ok, %{model: model}}), do: [model: model, size: "tiny"]
+  defp ran(_), do: []
+
+  defp asked(request, opts) do
     cond do
       opts[:model] ->
         GenServer.call(__MODULE__, {:ask, request, opts}, 120_000)
