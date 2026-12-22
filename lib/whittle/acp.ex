@@ -15,7 +15,8 @@ defmodule Whittle.ACP do
   `effort` option (`Whittle.Large.Effort`); left at default, the orchestrator
   may choose, else it's the model's default. It's given what was said earlier
   in the session. Sessions are kept, and can be opened again: see `Whittle.ACP.Sessions`. It works through what
-  the app lends it: its files, its terminal and its MCP servers, in the
+  the app lends it: its files, its terminal and its MCP servers, beside the
+  person's own (`Whittle.MCPServers`), in the
   session's folders, and the app asks the person before anything changes. See
   `Whittle.ACP.Tools`. `/NAME` asks the small model called that.
 
@@ -529,8 +530,17 @@ defmodule Whittle.ACP do
 
       main = self()
 
+      # The person's own servers, then the app's, whose names win. Of the app's, only web ones.
+      theirs =
+        for %{"type" => "http", "name" => name} = server <- List.wrap(params["mcpServers"]),
+            is_binary(name),
+            into: %{},
+            do: {name, server}
+
+      own = for {name, server} <- Whittle.MCPServers.all(), into: %{}, do: {name, Whittle.MCPServers.given(name, server)}
+
       mcp =
-        for %{"type" => "http", "name" => name} = server <- List.wrap(params["mcpServers"]), is_binary(name), into: %{} do
+        for {name, server} <- Map.merge(own, theirs), into: %{} do
           {name, {:connecting, spawn_link(fn -> send(main, {:mcp, session, name, MCPClient.connect(server)}) end)}}
         end
 

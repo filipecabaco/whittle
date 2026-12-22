@@ -262,6 +262,11 @@ defmodule Whittle.CLI do
     whittle connector draft HOST  find out how to get into a new site, such as api.example.com, and draft a connector
     whittle connector add FILE    add a connector, once you've read what it does
     whittle connector remove HOST remove one you added
+    whittle servers               the MCP servers the large model has in whittle acp, such as in an editor
+    whittle servers add NAME ADDRESS
+    whittle servers add NAME -- PROGRAM ARGS
+                                  add one, at a web address or run as a program, once you've read what it is
+    whittle servers test NAME     connect to it and list its tools (servers remove NAME drops it)
   """
 
   def main(argv) do
@@ -475,6 +480,35 @@ defmodule Whittle.CLI do
   defp run(["connector", "remove", site]), do: Whittle.Connectors.remove(Connect.host(site) || site)
 
   defp run(["acp"]), do: ACP.serve()
+  # The MCP servers ACP sessions get. Adding one is read and agreed to first: in
+  # a terminal, or, for an app, shown with --json and then added with --agree.
+  defp run(["servers"]), do: servers()
+
+  defp run(["servers", "--json"]),
+    do:
+      json(
+        for {name, s} <- Enum.sort(Whittle.MCPServers.all()), do: Map.merge(s, %{name: name, shown: Whittle.MCPServers.shown(s)})
+      )
+
+  defp run(["servers", "add", name | rest]), do: add_server(name, rest, %{})
+
+  defp run(["servers", "remove", name]),
+    do: with(:ok <- Whittle.MCPServers.remove(name), do: {:ok, "Removed #{name}."})
+
+  defp run(["servers", "test", name]) do
+    with %{} = server <- Whittle.MCPServers.all()[name] || {:error, "There's no server called #{name}."},
+         {:ok, connected} <- Whittle.ACP.MCPClient.connect(Whittle.MCPServers.given(name, server)) do
+      tools = Enum.map_join(connected.tools, "\n", &"  #{&1["name"]}")
+      Whittle.ACP.MCPClient.close(connected)
+      {:ok, "#{name} answers, with #{length(connected.tools)} tools:\n#{tools}"}
+    end
+  end
+
+  defp run(["servers" | _]),
+    do:
+      {:error,
+       "Try: whittle servers, servers add NAME ADDRESS, servers add NAME -- PROGRAM ARGS, servers test NAME or servers remove NAME"}
+
   defp run(["mcp"]), do: Whittle.MCP.serve()
   # These were switches once. Both tools are always offered now.
   defp run(["mcp", w | _]) when w in ["web", "search"],
@@ -1266,6 +1300,55 @@ defmodule Whittle.CLI do
     do: {:error, "Try: whittle large add glimmer, or whittle large add qwen mlx mlx-community/Qwen3.5-9B-MLX-4bit"}
 
   defp yes?(question), do: match?("y" <> _, IO.gets(question))
+
+  defp servers do
+    case Enum.sort(Whittle.MCPServers.all()) do
+      [] ->
+        {:ok, "No MCP servers. Add one with: whittle servers add NAME ADDRESS, or whittle servers add NAME -- PROGRAM ARGS"}
+
+      all ->
+        {:ok, Enum.map_join(all, "\n", fn {name, s} -> "#{String.pad_trailing(name, 16)} #{Whittle.MCPServers.shown(s)}" end)}
+    end
+  end
+
+  # Options come before "--"; what follows is the program's own.
+  defp add_server(name, ["--json" | rest], opts), do: add_server(name, rest, Map.put(opts, :json, true))
+  defp add_server(name, ["--agree", agree | rest], opts), do: add_server(name, rest, Map.put(opts, :agree, agree))
+  defp add_server(name, ["--" | given], opts), do: add_server(name, given, opts, :given)
+  defp add_server(name, given, opts), do: add_server(name, given, opts, :given)
+
+  defp add_server(name, given, opts, :given) do
+    alias Whittle.MCPServers
+
+    with {:ok, server} <- MCPServers.preview(name, given) do
+      agree = MCPServers.agreement(name, server)
+
+      runs =
+        if server["command"],
+          do: "Whittle will run this, as you, whenever the large model is in a session:",
+          else: "Whittle will connect to:"
+
+      cond do
+        opts[:agree] == agree ->
+          with :ok <- MCPServers.add(name, server), do: {:ok, "Added #{name}."}
+
+        opts[:agree] ->
+          {:error, "That isn't what was shown, so it wasn't added. Look again."}
+
+        opts[:json] ->
+          json(Map.merge(server, %{name: name, shown: MCPServers.shown(server), about: runs, agree: agree}))
+
+        not terminal?() ->
+          {:error, "Add it in a terminal, so you can read what it does first."}
+
+        agree?("#{runs}\n\n  #{MCPServers.shown(server)}\n\nOnly add servers from people you trust. Add #{name}? [y/N] ") ->
+          with :ok <- MCPServers.add(name, server), do: {:ok, "Added #{name}."}
+
+        true ->
+          {:ok, "Not added."}
+      end
+    end
+  end
 
   defp or_say({:ok, _} = ok, _), do: ok
   defp or_say(_, why), do: {:error, why}

@@ -105,7 +105,7 @@ defmodule Whittle.ACP.Tools do
 
   defp safe(name), do: String.replace(name, ~r/[^A-Za-z0-9_-]/, "_")
 
-  # Servers still connecting have a moment to be ready.
+  # Servers still connecting have a moment to be ready: a program takes some seconds to start.
   defp waited([]), do: %{}
 
   defp waited(pending) do
@@ -113,7 +113,7 @@ defmodule Whittle.ACP.Tools do
       {:mcp, name, {:ok, server}} -> Map.put(waited(pending -- [name]), name, server)
       {:mcp, name, _} -> waited(pending -- [name])
     after
-      3000 -> %{}
+      15_000 -> %{}
     end
   end
 

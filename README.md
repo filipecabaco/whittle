@@ -132,9 +132,19 @@ The large model works through what the app lends it. Whittle itself runs nothing
 - `web_fetch` asks once for each site, and `web_search` for each search. Searches go to DuckDuckGo unless `whittle websearch URL` points them at your SearXNG (`--key-from FILE` if it wants a key, `whittle websearch duckduckgo` to go back).
 - `update_plan` shows a plan, `question` asks you something, `specialist` hands a narrow step to one of Whittle's small models, which goes up a size as above and says who answered and whether a program checked it (`small_model` is another name for it), and `task` hands a job to a helper with the same tools.
 - `memory_search` and `memory_recent` read the shared memory and go ahead; `memory_save` and `memory_forget` ask you first. The effort is the session's folder name unless the model names one. A `task` helper can only search. The large model is told when to use it, as MCP agents are.
-- The app's MCP servers' tools, HTTP ones only. Those that don't say they only read ask first.
+- MCP servers' tools: yours (below), and the app's web ones. Those that don't say they only read ask first.
 
 Paths stay in the session's folders.
+
+**Your MCP servers.** Add one once and every `whittle acp` session has its tools, whatever the app:
+
+    whittle servers add docs https://example.com/mcp
+    whittle servers add files -- npx -y @modelcontextprotocol/server-filesystem ~/notes
+    whittle servers
+    whittle servers test files
+    whittle servers remove files
+
+A server given as a program runs on your Mac, as you, while a session uses it. So `add` shows what it would run and asks first, and only your list can make Whittle start one: a program an app or a model names is left out. No keys go in the list, so a command or address with one in it is turned down. A web server that needs signing in can't be added yet.
 
 **yaah** speaks ACP: add `whittle acp` as an agent. What it adds to the system prompt, such as its guide to its UI tools, goes to the large model, and so do its files, terminal and MCP tools, asking you first.
 

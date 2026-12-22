@@ -1,9 +1,13 @@
 defmodule Whittle.ACP.MCPClient do
   @moduledoc """
-  The app's MCP servers, as the large model's tools in an ACP session. Only
-  Streamable HTTP ones (`type: "http"`): Whittle runs no program itself, so
-  stdio servers are left out, as are SSE ones and the unstable `acp` kind.
+  MCP servers, as the large model's tools in an ACP session. An app's are
+  Streamable HTTP only (`type: "http"`): an app can't have Whittle run a
+  program. The person's own (`Whittle.MCPServers`) may also be programs,
+  spoken to through `Whittle.ACP.MCPStdio`. SSE and the unstable `acp` kind
+  are left out.
   """
+
+  alias Whittle.ACP.MCPStdio
 
   @version "2025-06-18"
 
@@ -13,23 +17,40 @@ defmodule Whittle.ACP.MCPClient do
   """
   def connect(%{"name" => name, "url" => url} = given) when is_binary(name) and is_binary(url) do
     headers = for %{"name" => k, "value" => v} <- List.wrap(given["headers"]), is_binary(k) and is_binary(v), do: {k, v}
-    server = %{name: name, url: url, headers: headers, session: nil, version: @version, tools: []}
+    hello(%{name: name, pid: nil, url: url, headers: headers, session: nil, version: @version, tools: []}, 30_000)
+  end
 
+  def connect(%{"type" => "stdio", "name" => name, "command" => [_ | _] = command} = given) do
+    with {:ok, pid} <- MCPStdio.start(command, given["path"]) do
+      server = %{name: name, pid: pid, url: nil, headers: [], session: nil, version: @version, tools: []}
+
+      # A program may be fetched the first time it runs, so it's given longer.
+      with {:ok, server} <- hello(server, 60_000) do
+        {:ok, server}
+      else
+        error ->
+          MCPStdio.stop(pid)
+          error
+      end
+    end
+  end
+
+  def connect(_), do: {:error, "That server has no name or address."}
+
+  defp hello(server, wait) do
     hello = %{
       protocolVersion: @version,
       capabilities: %{},
       clientInfo: %{name: "whittle", version: to_string(Application.spec(:whittle, :vsn))}
     }
 
-    with {:ok, said, session} <- post(server, "initialize", hello) do
+    with {:ok, said, session} <- post(server, "initialize", hello, wait) do
       server = %{server | session: session, version: said["protocolVersion"] || @version}
       post(server, "notifications/initialized", nil)
 
       with {:ok, tools} <- tools(server, nil, [], 10), do: {:ok, %{server | tools: tools}}
     end
   end
-
-  def connect(_), do: {:error, "That server has no name or address."}
 
   defp tools(_, _, got, 0), do: {:ok, got}
 
@@ -68,6 +89,7 @@ defmodule Whittle.ACP.MCPClient do
   defp text(_), do: ""
 
   @doc "Ends its session, if it has one."
+  def close(%{pid: pid}) when is_pid(pid), do: MCPStdio.stop(pid)
   def close(%{session: nil}), do: :ok
 
   def close(server) do
@@ -81,7 +103,23 @@ defmodule Whittle.ACP.MCPClient do
   end
 
   # A request, or with no params a notice. It can be answered in JSON, or as events.
-  defp post(server, method, params, wait \\ 30_000) do
+  defp post(server, method, params, wait \\ 30_000)
+
+  defp post(%{pid: pid} = server, method, params, wait) when is_pid(pid) do
+    if params do
+      case MCPStdio.request(pid, %{jsonrpc: "2.0", id: System.unique_integer([:positive]), method: method, params: params}, wait) do
+        {:ok, %{"result" => result}} -> {:ok, result, nil}
+        {:ok, %{"error" => %{"message" => m}}} -> {:error, "#{server.name} said: #{m}"}
+        {:ok, _} -> {:error, "#{server.name}'s answer made no sense."}
+        {:error, why} -> {:error, "#{server.name}: #{why}"}
+      end
+    else
+      MCPStdio.notify(pid, %{jsonrpc: "2.0", method: method})
+      {:ok, nil, nil}
+    end
+  end
+
+  defp post(server, method, params, wait) do
     id = System.unique_integer([:positive])
     body = if params, do: %{jsonrpc: "2.0", id: id, method: method, params: params}, else: %{jsonrpc: "2.0", method: method}
     opts = [json: body, headers: headers(server), decode_body: false, retry: false, redirect: false, receive_timeout: wait]
