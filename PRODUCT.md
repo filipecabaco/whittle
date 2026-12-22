@@ -36,7 +36,7 @@ It decides per request which size is enough, says why, and checks every answer i
 - macOS on Apple silicon only.
 - Models run with the network off, in a sandbox.
 - A person agrees to anything that changes something, goes online, or connects an account. Another model can't agree for them.
-- Training is switched off for now.
+- Training is narrow. A model's words are never trained. `whittle train NAME` teaches the tiny model that reads a request for `schedule`, `timezone` or `curl`, and `whittle decider teach` and `whittle orchestrator teach` teach the deciders, all on this Mac.
 - Installed with `docs/install.sh`, which downloads the latest GitHub release and checks its SHA-256.
 - The repository is public. The site is served by GitHub Pages from `docs/` at https://filipecabaco.github.io/whittle/.
 

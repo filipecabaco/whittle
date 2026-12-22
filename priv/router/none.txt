@@ -1,4 +1,4 @@
-# Requests no micro model should take, to compare against. None are in router_tests.txt.
+# Requests no small model should take, to compare against. None are in router_tests.txt.
 Write a short story about a dragon
 Fix the failing spec in user_test.exs
 Who wrote Don Quixote?

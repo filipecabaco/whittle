@@ -5,7 +5,7 @@ main = "Whittle.CLI.main"
 # Whittle's own start script is in priv/, which needs no entry here.
 # It starts the model process. open is for signing in, in lib/whittle/login.ex and connect.ex.
 # The rest is what widgets read, in lib/whittle/readings.ex, and what models
-# may run, in priv/models/*/model.json.
+# may run, in models/NAME/model.json.
 [process]
 allow = ["/usr/bin/perl", "/usr/bin/pmset", "/usr/bin/memory_pressure", "/usr/sbin/sysctl", "/usr/bin/open", "uv", "/usr/bin/env", "/bin/cat",
   "/usr/sbin/lsof", "/bin/ps", "/bin/df", "/usr/local/bin/docker", "/usr/bin/osascript", "/usr/sbin/system_profiler",
