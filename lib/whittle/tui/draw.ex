@@ -19,7 +19,7 @@ defmodule Whittle.TUI.Draw do
   alias Whittle.Eval.Report
   alias Whittle.TUI.{Data, State}
 
-  @tabs [models: "Models", stats: "Stats", retro: "Retro", settings: "Settings", evals: "Evals"]
+  @tabs [models: "Models", stats: "Stats", retro: "Retro", settings: "Settings", evals: "Evals", memory: "Memory"]
 
   # A window narrower than this has the panels one above the other.
   @split 96
@@ -101,8 +101,8 @@ defmodule Whittle.TUI.Draw do
       [{"  whittle", :bold}, {"   ", :plain}] ++
         Enum.flat_map(Enum.with_index(@tabs, 1), fn {{screen, label}, n} ->
           if screen == s.screen,
-            do: [{" #{n} ", :bold}, {label, :picked}, {"  ", :plain}],
-            else: [{" #{n} ", :muted}, {label, :muted}, {"  ", :plain}]
+            do: [{" #{n} ", :bold}, {label, :picked}, {" ", :plain}],
+            else: [{" #{n} ", :muted}, {label, :muted}, {" ", :plain}]
         end)
 
     right = status(s)
@@ -117,7 +117,7 @@ defmodule Whittle.TUI.Draw do
     {at, wide} =
       Enum.reduce_while(Enum.with_index(@tabs, 1), String.length(@lead), fn {{screen, label}, n}, at ->
         wide = String.length(" #{n} #{label}")
-        if screen == s.screen, do: {:halt, {at, wide}}, else: {:cont, at + wide + 2}
+        if screen == s.screen, do: {:halt, {at, wide}}, else: {:cont, at + wide + 1}
       end)
 
     line(
@@ -157,6 +157,7 @@ defmodule Whittle.TUI.Draw do
   defp busy(%{screen: :retro, retro: :loading}), do: [{"Reading what was missed…", :muted}]
   defp busy(%{screen: :settings, settings: :loading}), do: [{"Reading the settings…", :muted}]
   defp busy(%{screen: :evals, evals: :loading}), do: [{"Reading the evals…", :muted}]
+  defp busy(%{screen: :memory, memory: :loading}), do: [{"Reading the memory…", :muted}]
   defp busy(_), do: nil
 
   # A bar in the accent on a muted track, as the Stats screen's.
@@ -187,6 +188,8 @@ defmodule Whittle.TUI.Draw do
   end
 
   def keys(%{mode: {:cases, _}}), do: [{"▴▾", "scroll"}, {"esc", "back"}]
+
+  def keys(%{mode: {:details, _}, screen: :memory}), do: [{"▴▾", "scroll"}, {"x", "forget"}, {"esc", "back"}]
 
   def keys(%{mode: {:details, _}} = s) do
     act = if match?(%{state: :shared}, State.picked(s)), do: {"a", "add"}, else: {"d", "remove"}
@@ -232,6 +235,11 @@ defmodule Whittle.TUI.Draw do
 
     clear = if s.pair != [], do: [{"c", "clear marks"}], else: []
     acts ++ clear ++ [{"r", "reload"}, {"?", "keys"}, {"q", "quit"}]
+  end
+
+  def keys(%{screen: :memory} = s) do
+    acts = if State.picked(s), do: [{"enter", "read it"}, {"x", "forget"}, {"f", "one effort"}], else: []
+    acts ++ [{"r", "reload"}, {"?", "keys"}, {"q", "quit"}]
   end
 
   def keys(%{screen: :retro} = s) do
@@ -323,6 +331,7 @@ defmodule Whittle.TUI.Draw do
   defp screen(%{screen: :retro} = s, w, h), do: retro(s, w, h)
   defp screen(%{screen: :settings} = s, w, h), do: settings(s, w, h)
   defp screen(%{screen: :evals} = s, w, h), do: evals(s, w, h)
+  defp screen(%{screen: :memory} = s, w, h), do: memory(s, w, h)
 
   ## Models
 
@@ -842,6 +851,93 @@ defmodule Whittle.TUI.Draw do
     |> Enum.map(fn {line, i} -> [{pad(if(i == 0, do: label, else: ""), 10), :muted}, {line, tone}] end)
   end
 
+  ## Memory
+
+  defp memory(%{memory: :loading}, w, h), do: [[panel("Memory", w, h, [[{"Reading the memory…", :muted}]])]]
+
+  defp memory(%{memory: {:error, why}}, w, h),
+    do: [[panel("Memory", w, h, Enum.map(wrap(why, w - 4), &[{&1, :warning}]))]]
+
+  defp memory(%{memory: []}, w, h) do
+    said =
+      "Nothing is kept yet. Agents that use whittle mcp or whittle acp save decisions, progress and facts here, and you can read them."
+
+    [[panel("Memory", w, h, Enum.map(wrap(said, w - 4), &[{&1, :plain}]))]]
+  end
+
+  # Where the memories are, by effort and kind; the list; and the one picked, in full.
+  defp memory(s, w, h) do
+    all = s.memory
+    shown = State.memories(s)
+    picked = State.picked(s)
+    efforts = Data.efforts(all)
+    # The busiest efforts, as many as a quarter of the window holds.
+    top = if h >= 18, do: Enum.take(efforts, max(div(h, 4) - 2, 1)), else: []
+    top_h = if top == [], do: 0, else: length(top) + 3
+    list_h = min(length(shown) + 2, max(div(h - top_h, 2), 4))
+    list_h = if h - top_h - list_h < 4, do: h - top_h, else: list_h
+
+    kinds =
+      all
+      |> Enum.frequencies_by(& &1.kind)
+      |> Enum.sort_by(&(-elem(&1, 1)))
+      |> Enum.flat_map(fn {kind, n} -> [{"#{kind} ", :muted}, {"#{n}   ", :plain}] end)
+
+    name_w = top |> Enum.map(&width(elem(&1, 0))) |> Enum.max(fn -> 0 end) |> min(div(w, 3))
+    most = with [{_, n} | _] <- top, do: n
+    bar = max(min(w - name_w - 14, 40), 8)
+
+    bars =
+      for {name, n} <- top do
+        mark = if name == s.effort, do: {"▍ ", :accent}, else: {"  ", :plain}
+        filled = max(round(n / most * bar), 1)
+
+        [
+          mark,
+          {pad(cut(name, name_w), name_w + 2), if(name == s.effort, do: :picked, else: :plain)},
+          {String.duplicate("█", filled), :accent},
+          {" #{n}", :muted}
+        ]
+      end
+
+    rows =
+      shown
+      |> Enum.with_index()
+      |> Enum.map(fn {m, i} ->
+        here? = i == s.at.memory
+
+        [
+          if(here?, do: {"▍ ", :accent}, else: {"  ", :plain}),
+          {String.slice(m.updated, 0, 10) <> "  ", :muted},
+          {pad(m.kind, 10), :muted},
+          {pad(cut(Enum.join(m.efforts, ","), 14), 16), :muted},
+          {if(m.link, do: "↳ ", else: ""), :accent},
+          {Data.first_line(m.text), if(here?, do: :picked, else: :plain)}
+        ]
+      end)
+
+    over =
+      if top_h == 0,
+        do: [],
+        else: [
+          [
+            panel(if(length(all) == 1, do: "1 memory", else: "#{length(all)} memories"), w, top_h, [kinds | bars],
+              aside: s.effort
+            )
+          ]
+        ]
+
+    list = panel(if(s.effort, do: "Newest in #{s.effort}", else: "Newest"), w, list_h, window(rows, s.at.memory, list_h - 2))
+    rest = h - top_h - list_h
+
+    if rest < 4 or picked == nil do
+      over ++ [[list]]
+    else
+      lines = picked |> Data.memory_lines(all) |> Enum.flat_map(&wrap(&1, w - 4)) |> Enum.map(&[{&1, :plain}])
+      over ++ [[list], [panel("Memory #{picked.id}", w, rest, lines)]]
+    end
+  end
+
   ## Evals
 
   defp evals(%{evals: :loading}, w, h), do: [[panel("Evals", w, h, [[{"Reading the evals…", :muted}]])]]
@@ -1220,6 +1316,14 @@ defmodule Whittle.TUI.Draw do
 
     here =
       case screen do
+        :memory ->
+          section.("Memory", [
+            {"enter", "read it whole, with what it's linked to"},
+            {"f", "one effort at a time, the busiest first"},
+            {"x", "forget it, for every agent on this Mac"},
+            {"", "to search: whittle memory search WORDS"}
+          ])
+
         :models ->
           section.("Models", [
             {"enter", "what it's for, examples, its checks and score"},
@@ -1262,7 +1366,7 @@ defmodule Whittle.TUI.Draw do
       end
 
     section.("Everywhere", [
-      {"1 2 3 4 5", "Models, Stats, Retro, Settings, Evals"},
+      {"1 2 3 4 5 6", "Models, Stats, Retro, Settings, Evals, Memory"},
       {"▴▾  j k", "move; PgUp PgDn, g G: a page, the top, the end"},
       {"r", "read again"},
       {"T", "teach the orchestrator again"},
