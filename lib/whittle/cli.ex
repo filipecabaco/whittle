@@ -317,6 +317,18 @@ defmodule Whittle.CLI do
 
   defp run(["settings"]), do: {:ok, Whittle.Settings.said()}
   defp run(["settings", "--json"]), do: {:ok, JSON.encode!(Whittle.Settings.all())}
+  defp run(["settings", "--rows", "--json"]), do: json(Whittle.App.settings())
+  defp run(["check", "--json"]), do: json(Whittle.App.check())
+  defp run(["large", "--json"]), do: json(Whittle.App.large())
+  defp run(["rules", "--json"]), do: json(Whittle.App.rules())
+  defp run(["search", "--json" | words]), do: with({:ok, found} <- Whittle.App.search(Enum.join(words, " ")), do: json(found))
+  defp run(["memory", "--json"]), do: with({:ok, found} <- Whittle.App.memory(""), do: json(found))
+
+  defp run(["memory", "search", "--json" | words]),
+    do: with({:ok, found} <- Whittle.App.memory(Enum.join(words, " ")), do: json(found))
+
+  defp run(["add", source, "--json"]), do: with({:ok, preview} <- Whittle.App.preview(source), do: json(preview))
+  defp run(["add", source, "--agree", agree]), do: with({:ok, said} <- Whittle.App.add(source, agree), do: {:ok, noted(said)})
   # The commands that change a setting, under settings too: whittle settings engine idle 30.
   defp run(["settings", setting | rest]) when setting in ~w(engine large websearch folders decider orchestrator),
     do: run([setting | rest])
@@ -653,12 +665,7 @@ defmodule Whittle.CLI do
   # launchd runs this, at the time that was asked for.
   defp run(["job", "run", id]), do: Whittle.Jobs.run(id)
 
-  defp run(["list", "--json"]),
-    do:
-      {:ok,
-       (Models.all() ++ Models.drafts())
-       |> Enum.map(&(&1 |> Map.take(["name", "about", "draft", "kind"]) |> Map.put("access", Whittle.Connectors.access(&1))))
-       |> JSON.encode!()}
+  defp run(["list", "--json"]), do: json(Whittle.App.list())
 
   defp run(["practice" | rest]) do
     case OptionParser.parse(rest, strict: [count: :integer]) do
@@ -1262,6 +1269,8 @@ defmodule Whittle.CLI do
 
   defp or_say({:ok, _} = ok, _), do: ok
   defp or_say(_, why), do: {:error, why}
+
+  defp json(data), do: {:ok, JSON.encode!(data)}
 
   # As adding always took it: any y, or Y.
   defp agree?(question) do

@@ -788,9 +788,18 @@ defmodule Whittle.Share do
     end
   end
 
+  @doc "What agreeing to add `model` agrees to: the fingerprint of exactly what `add/2` would keep."
+  def agreement(model) do
+    files = model["files"] || %{}
+    fingerprint(Map.put(files, "model.json", model |> Map.delete("files") |> JSON.encode!()))
+  end
+
   # A model that's only a model.json has the SHA-256 of that, as it always had.
   defp fingerprint(%{"model.json" => text} = files) when map_size(files) == 1, do: Folder.sha256(text)
   defp fingerprint(files), do: Folder.digest(files)
+  @doc "Whether it's a model that was added, so `remove/1` can take it out."
+  def added?(name), do: is_map_key(agreed(), name)
+
   defp agreed, do: Models.read_json(file(), %{})
   defp save(m), do: Models.write_json(file(), m)
 
