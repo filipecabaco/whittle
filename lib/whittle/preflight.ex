@@ -41,7 +41,7 @@ defmodule Whittle.Preflight do
         )
         | optional: true
       }
-    ] ++ [loaded(), serving(), specialists(), orchestrator(), decider(), memory(), stats()] ++ labs() ++ readers()
+    ] ++ [loaded(), serving(), specialists(), orchestrator(), memory(), stats()] ++ labs() ++ readers()
   end
 
   # opencode and pi, once attached, reach the large models through it. A quick look, on this Mac only.
@@ -140,12 +140,6 @@ defmodule Whittle.Preflight do
         part(:stats, "Stats (whittle stats)", false, "Can't be read: #{Exception.message(e)}", "whittle stats forget")
         | optional: true
       }
-  end
-
-  # What decides which helper a request is for, when the rules don't.
-  defp decider do
-    {ok, detail, next} = Whittle.Decider.state()
-    %{part(:decider, "Decider", ok, detail, next) | optional: true}
   end
 
   # Whittle has none of its own, so until some are added there's nothing to run.

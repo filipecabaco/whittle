@@ -75,7 +75,7 @@ defmodule Whittle.ServiceSpecialistsTest do
     end
 
     test "it streams one, as the large model's server would" do
-      conn = ask(Map.put(said(), :stream, true), decide: sure(:laya), answer: checked())
+      conn = ask(Map.put(said(), :stream, true), decide: sure(:sort), answer: checked())
       assert conn.status == 200
       assert conn.state == :chunked
       assert ["text/event-stream" <> _] = Plug.Conn.get_resp_header(conn, "content-type")

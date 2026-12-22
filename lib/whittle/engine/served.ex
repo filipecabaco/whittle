@@ -263,7 +263,6 @@ defmodule Whittle.Engine.Served do
   end
 
   defp installed("mlx"), do: ". Run: whittle setup"
-  defp installed("laya"), do: ". Run: whittle setup decider"
   defp installed(_), do: "."
 
   defp now, do: System.monotonic_time(:millisecond)

@@ -63,8 +63,7 @@ defmodule Whittle.StatsTest do
 
     ctx = [
       entry: :acp,
-      decider: fn _ -> {:ok, "jq"} end,
-      sort: fn _ -> nil end,
+      sort: fn _ -> "jq" end,
       claim: fn _ -> nil end,
       words: fn _ -> nil end,
       learned: [],
@@ -77,7 +76,7 @@ defmodule Whittle.StatsTest do
     assert {:ok, %Result{by: "jq", size: "medium"}} = Coordinator.answer(asked, ctx)
     Stats.flush()
 
-    assert [[id, "acp", "jq", "medium", "laya", "answered", 1, text]] =
+    assert [[id, "acp", "jq", "medium", "sort", "answered", 1, text]] =
              rows(file, "select id, via, model, size, source, outcome, verified, text from requests")
 
     refute text =~ "ghp_"
@@ -92,7 +91,6 @@ defmodule Whittle.StatsTest do
   test "nothing's noted when a request ends with no small model, or when it's a step of another", %{db: file} do
     ctx = [
       entry: :mcp,
-      decider: fn _ -> {:ok, nil} end,
       sort: fn _ -> nil end,
       claim: fn _ -> nil end,
       words: fn _ -> nil end,
@@ -140,8 +138,7 @@ defmodule Whittle.StatsTest do
     jq = %{"name" => "jq", "kind" => "text", "size" => "tiny", "harness" => %{"check" => ["json"]}}
 
     ctx = [
-      decider: fn _ -> {:ok, "jq"} end,
-      sort: fn _ -> nil end,
+      sort: fn _ -> "jq" end,
       claim: fn _ -> nil end,
       words: fn _ -> nil end,
       learned: [],
@@ -159,8 +156,8 @@ defmodule Whittle.StatsTest do
     Stats.flush()
 
     assert rows(file, "select via, text, model, source, outcome from requests order by id") == [
-             ["acp", "more names", "jq", "laya", "answered"],
-             ["acp", "names over 30", "jq", "laya", "answered"]
+             ["acp", "more names", "jq", "sort", "answered"],
+             ["acp", "names over 30", "jq", "sort", "answered"]
            ]
   end
 

@@ -90,10 +90,10 @@ defmodule Whittle.OrchestratorTest do
       %Decision{model: nil, source: :none},
       %Decision{model: "timezone", source: :claim},
       %Decision{model: "timezone", source: :router},
-      %Decision{model: nil, source: :laya}
+      %Decision{model: nil, source: :sort}
     ]
 
-    sure = for source <- [:rule, :learned, :laya, :sort, :named], do: %Decision{model: "timezone", source: source}
+    sure = for source <- [:rule, :learned, :sort, :named], do: %Decision{model: "timezone", source: source}
 
     refute Enum.any?(unsure ++ sure, &Orchestrator.takes?/1)
     Orchestrator.set(true)
@@ -428,7 +428,6 @@ defmodule Whittle.OrchestratorTest do
       end
 
       ACP.new(fn line -> send(test, {:sent, JSON.decode!(line)}) end, &Answer.give/2,
-        decider: fn _ -> :off end,
         sort: fn _ -> nil end,
         large: large,
         coordinator: [claim: fn _ -> nil end, learned: [], orchestrator: orchestrator]
@@ -524,7 +523,7 @@ defmodule Whittle.OrchestratorTest do
 
   describe "over MCP" do
     defp mcp(args, orchestrator) do
-      ctx = [sort: fn _ -> nil end, decider: fn _ -> :off end, claim: fn _ -> nil end, learned: [], orchestrator: orchestrator]
+      ctx = [sort: fn _ -> nil end, claim: fn _ -> nil end, learned: [], orchestrator: orchestrator]
       line = JSON.encode!(%{jsonrpc: "2.0", id: 1, method: "tools/call", params: %{name: "small_model", arguments: args}})
       MCP.handle(line, fn _ -> flunk("no model was to be asked") end, ctx).result
     end
@@ -562,7 +561,7 @@ defmodule Whittle.OrchestratorTest do
           params: %{name: "small_model", arguments: %{request: "what time is it in tokyo and how much battery is left"}}
         })
 
-      ctx = [sort: fn _ -> nil end, decider: fn _ -> :off end, claim: fn _ -> nil end, learned: []]
+      ctx = [sort: fn _ -> nil end, claim: fn _ -> nil end, learned: []]
       r = MCP.handle(line, fn {_, "timezone", _} -> {:ok, "It's 00:58 in Tokyo."} end, ctx).result
 
       assert %{isError: false, content: [%{text: text}], structuredContent: %{model: "timezone", unanswered: note}} = r
@@ -699,7 +698,6 @@ defmodule Whittle.OrchestratorTest do
     assert {:ok, "Hello", %{by: "orchestrator"}} =
              Whittle.MCP.Agent.run(%{"task" => "explain zz wobble Helsinki", "folder" => work}, io,
                sort: fn _ -> nil end,
-               decider: fn _ -> :off end,
                claim: fn _ -> nil end,
                coordinator: [claim: fn _ -> nil end, learned: [], orchestrator: ctx(chat: chat)]
              )

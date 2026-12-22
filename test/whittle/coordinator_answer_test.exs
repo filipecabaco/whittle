@@ -15,8 +15,7 @@ defmodule Whittle.CoordinatorAnswerTest do
   # Nothing's asked or run unless a test says so.
   defp ctx(more) do
     [
-      decider: fn _ -> {:ok, "jq"} end,
-      sort: fn _ -> nil end,
+      sort: fn _ -> "jq" end,
       claim: fn _ -> nil end,
       words: fn _ -> nil end,
       learned: [],
@@ -31,7 +30,7 @@ defmodule Whittle.CoordinatorAnswerTest do
   defp fails(why, size \\ "tiny"), do: fn _, _, _ -> {:wrong, why, %{size: size}} end
 
   test "it stands at the first rung when that's right", %{task: task} do
-    assert {:ok, %Result{text: "[1]", by: "jq", size: "tiny", source: :laya, verified: true, tried: [tried]}} =
+    assert {:ok, %Result{text: "[1]", by: "jq", size: "tiny", source: :sort, verified: true, tried: [tried]}} =
              Coordinator.answer("names over 30", ctx(task: task, small: passes("[1]")))
 
     assert %{model: "jq", size: "tiny", outcome: :passed, request: "names over 30"} = tried
@@ -61,7 +60,7 @@ defmodule Whittle.CoordinatorAnswerTest do
     unchecked = fn _, _, _ -> {:ok, "hello", %{size: "tiny", verified: false}} end
 
     assert {:ok, %Result{text: "hello", verified: false}} =
-             Coordinator.answer("say hi", ctx(task: task, decider: fn _ -> {:ok, "plain"} end, small: unchecked))
+             Coordinator.answer("say hi", ctx(task: task, sort: fn _ -> "plain" end, small: unchecked))
 
     assert [%{outcome: :unverified}] = Coordinator.trail(task)
   end
@@ -69,9 +68,9 @@ defmodule Whittle.CoordinatorAnswerTest do
   test "a model that couldn't answer isn't decided on again for the same task", %{task: task} do
     assert {:escalate, _, _} = Coordinator.answer("names over 30", ctx(task: task, small: fn _, _, _ -> {:error, "no port"} end))
 
-    # The decider still says jq, so it's passed over for what comes next.
+    # The sorting model still says jq, so it's passed over for what comes next.
     assert {:ok, %Result{by: "plain", source: :claim}} =
-             Coordinator.answer("names over 30", ctx(task: task, sort: nil, claim: fn _ -> "plain" end, small: passes("ok")))
+             Coordinator.answer("names over 30", ctx(task: task, claim: fn _ -> "plain" end, small: passes("ok")))
 
     assert Coordinator.summary(task) =~ "jq couldn't run: no port"
     # Another task starts afresh.
@@ -79,7 +78,7 @@ defmodule Whittle.CoordinatorAnswerTest do
   end
 
   test "with no model to take it, it's handed over at once" do
-    assert {:escalate, [], _} = Coordinator.answer("zz wobble", ctx(decider: fn _ -> {:ok, nil} end))
+    assert {:escalate, [], _} = Coordinator.answer("zz wobble", ctx(sort: fn _ -> nil end))
   end
 
   test "without a task, nothing's kept" do
@@ -99,12 +98,12 @@ defmodule Whittle.CoordinatorAnswerTest do
     never = fn r -> flunk("#{r} wasn't to be decided") end
 
     assert {:ok, %Result{by: "plain", source: :named}} =
-             Coordinator.answer("say hi", ctx(task: task, model: "plain", decider: never, small: passes("hi")))
+             Coordinator.answer("say hi", ctx(task: task, model: "plain", sort: never, small: passes("hi")))
 
     d = %Coordinator.Decision{model: "jq", source: :sort}
 
     assert {:ok, %Result{by: "jq", source: :sort}} =
-             Coordinator.answer("names over 30", ctx(task: make_ref(), decision: d, decider: never, small: passes("[1]")))
+             Coordinator.answer("names over 30", ctx(task: make_ref(), decision: d, sort: never, small: passes("[1]")))
   end
 
   describe "a model that runs commands" do
@@ -114,7 +113,7 @@ defmodule Whittle.CoordinatorAnswerTest do
     # Desk runs it as it would, with nothing real behind it.
     defp desk(model, plan, go) do
       [
-        decider: fn _ -> {:ok, model["name"]} end,
+        sort: fn _ -> model["name"] end,
         find: fn _ -> {:ok, model} end,
         small: &Rungs.small/3,
         desk: [get: fn _ -> {:ok, model} end, plan: plan, go: go, needed: fn _ -> nil end]

@@ -17,7 +17,7 @@ defmodule Whittle.MCP.Agent do
   Runs one task. `io` has `:elicit`, given a message and returning whether the
   person agreed, `:progress`, given a line about what's happening, and `:line`,
   given what the client says meanwhile, which returns `:cancel` to stop. Options
-  are for tests: `:sort`, `:decider`, `:claim`, `:answer`, `:large` and
+  are for tests: `:sort`, `:claim`, `:answer`, `:large` and
   `:coordinator`.
   """
   def run(args, io, opts \\ [])
@@ -26,7 +26,7 @@ defmodule Whittle.MCP.Agent do
     sort = Keyword.get(opts, :sort, &Runner.sort/1)
 
     with {:ok, folder} <- place(folder),
-         {:ok, model, left} <- model(args["model"], task, [sort: sort] ++ Keyword.take(opts, [:decider, :claim])) do
+         {:ok, model, left} <- model(args["model"], task, [sort: sort] ++ Keyword.take(opts, [:claim])) do
       # "large" is the default. The others go by name.
       named = if model not in [nil, "large"] and is_map_key(Teacher.all(), model), do: model
       large? = model in [nil, "large"] or named != nil

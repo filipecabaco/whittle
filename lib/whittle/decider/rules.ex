@@ -1,7 +1,7 @@
 defmodule Whittle.Decider.Rules do
   @moduledoc """
   `plainly` rules learned here, the user's own, never shared. While
-  `whittle decider teach` runs, the model that writes requests (see
+  `whittle rules learn` runs, the model that writes requests (see
   `Whittle.Decider.Generate`) proposes rules for each model, in the format of a
   model's own `route.plainly` (see `Whittle.Plainly`), and each is checked as
   one would be.
@@ -77,13 +77,12 @@ defmodule Whittle.Decider.Rules do
         File.rm(file())
 
         {:ok,
-         "Removed #{rules(Enum.sum_by(Map.values(stored), &length(&1["rules"] || [])))}. The next whittle decider teach proposes them again."}
+         "Removed #{rules(Enum.sum_by(Map.values(stored), &length(&1["rules"] || [])))}. whittle rules learn proposes them again."}
 
       match?(%{"rules" => [_ | _]}, stored[name]) ->
         save(Map.delete(stored, name))
 
-        {:ok,
-         "Removed #{rules(length(stored[name]["rules"] || []))} for #{name}. The next whittle decider teach proposes them again."}
+        {:ok, "Removed #{rules(length(stored[name]["rules"] || []))} for #{name}. whittle rules learn proposes them again."}
 
       true ->
         {:error, "There are no learned rules for #{name}."}

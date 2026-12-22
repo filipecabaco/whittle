@@ -16,14 +16,13 @@ defmodule Whittle.TUI.Effects do
   Once models have changed, `offers/3` says what could be done next, each a
   question that's only acted on with a yes: installing what a lab needs, with
   mise or Homebrew, or what it uses, with npm; getting the shared adapters
-  again, if they failed; and teaching the decider, or the orchestrator, which
-  trains on this Mac, so it's only offered with whether the Mac is fit for it
+  again, if they failed; and teaching the orchestrator, which trains on this Mac, so it's only offered with whether the Mac is fit for it
   now, and only starts if it is.
 
   Long work reports how far it's got with `Whittle.Progress`, which
   `Whittle.TUI.View` shows. Each returns what `Whittle.TUI.State.got/2` takes.
   """
-  alias Whittle.{CLI, Decider, Lab, Models, Orchestrator, Preflight, Progress, Share}
+  alias Whittle.{CLI, Lab, Models, Orchestrator, Preflight, Progress, Share}
   alias Whittle.TUI.Data
 
   def run({:load, :installed}), do: {:installed, Data.installed()}
@@ -43,7 +42,7 @@ defmodule Whittle.TUI.Effects do
     e -> {:evals, {:error, "Couldn't read evals.db: #{Exception.message(e)}"}}
   end
 
-  # A setting, changed as its command changes it. `:tui_set` is for tests, as the decider may stop a server.
+  # A setting, changed as its command changes it. `:tui_set` is for tests, as a setting may stop a server.
   def run({:setting, key, value}) do
     set = Application.get_env(:whittle, :tui_set, &set/2)
     {:set, key, value, set.(key, value)}
@@ -104,7 +103,7 @@ defmodule Whittle.TUI.Effects do
 
   def run({:remove, name}), do: {:done, "Removing #{name}", unsaid(CLI.command(["remove", name])), [:installed], offers([])}
 
-  # Whether to teach the decider is asked once teaching's done on Retro (see `Whittle.TUI.State`), not after each.
+  # Whether to teach the orchestrator is asked once teaching's done on Retro (see `Whittle.TUI.State`), not after each.
   def run({:teach, name, ids}) do
     {:done, "Teaching #{name}", unsaid(CLI.command(["retro", "teach", name | Enum.map(ids, &to_string/1)])), [:retro, :installed],
      offers([], [], teach: false)}
@@ -193,11 +192,6 @@ defmodule Whittle.TUI.Effects do
     end
   end
 
-  def run(:teach_decider) do
-    teach = Application.get_env(:whittle, :tui_teach_decider, &Decider.teach/1)
-    {:done, "Teaching the decider", if_fit(fn -> teach.(say: &Progress.line/1) end), [:installed]}
-  end
-
   def run(:teach_orchestrator) do
     teach = Application.get_env(:whittle, :tui_teach_orchestrator, &Orchestrator.Teach.run/1)
 
@@ -216,8 +210,7 @@ defmodule Whittle.TUI.Effects do
   Changes a setting on the Settings screen with what its command calls, so it's
   checked the same way and says the same: `whittle orchestrator on|off`, `mcp
   web`, `serve specialists`, `stats on|off` and `keep DAYS`, `engine idle
-  MINUTES`, `large default NAME`, `large effort NAME LEVEL` (the default's), `websearch URL|duckduckgo` and `decider
-  laya|off|systemone --at URL`.
+  MINUTES`, `large default NAME`, `large effort NAME LEVEL` (the default's) and `websearch URL|duckduckgo`.
   """
   def set(:orchestrator, on) when is_boolean(on), do: Orchestrator.set(on)
   def set(:serve_specialists, on) when is_boolean(on), do: Whittle.Service.Specialists.set(on)
@@ -228,13 +221,9 @@ defmodule Whittle.TUI.Effects do
   def set(:large_effort, level), do: Whittle.Teacher.effort(Whittle.Teacher.default(), level)
   def set(:websearch, :duckduckgo), do: Whittle.ACP.Web.use(nil)
   def set(:websearch, url) when is_binary(url), do: Whittle.ACP.Web.use(url)
-  def set(:decider, "laya"), do: Decider.use_laya()
-  def set(:decider, "off"), do: Decider.off()
-  def set(:decider, {:systemone, at}), do: Decider.use_systemone(at)
   def set(key, _), do: {:error, "That's changed in a terminal: whittle settings says how. (#{key})"}
 
   @teachable [
-    {"decider", "about 5 to 10 minutes", :teach_decider},
     {"orchestrator", "up to 90 minutes", :teach_orchestrator}
   ]
 
@@ -263,11 +252,11 @@ defmodule Whittle.TUI.Effects do
     * what a lab uses isn't installed yet: install it from its lockfile with npm
     * a shared adapter couldn't be got (`adapters`, what `Share.after_adding/1`
       said): try again, as `whittle update` does
-    * the decider, or the orchestrator, is out of date: teach it, saying whether
-      the Mac is fit for it now, and roughly how long it takes; if it isn't fit,
+    * the orchestrator is out of date: teach it, saying whether the Mac is fit
+      for it now, and roughly how long it takes; if it isn't fit,
       only why not
 
-  `teach: false` leaves out teaching the decider and the orchestrator. `:status`, as `Whittle.Lab.status/1`, `:installer`, as `Whittle.Lab.installer/1`,
+  `teach: false` leaves out teaching the orchestrator. `:status`, as `Whittle.Lab.status/1`, `:installer`, as `Whittle.Lab.installer/1`,
   `:unfit`, the Preflight checks that fail, and `:changed`, what
   `Whittle.CLI.changed/0` says, are for tests.
   """
@@ -343,8 +332,7 @@ defmodule Whittle.TUI.Effects do
   end
 
   @doc """
-  Teaching the decider or the orchestrator again, whenever it's asked for: what
-  each would take, whether it's out of date, and whether the Mac is fit now.
+  Teaching the orchestrator again, whenever it's asked for: what it would take, whether it's out of date, and whether the Mac is fit now.
   The same options as `offers/3` for tests.
   """
   def retrain_offers(opts \\ []) do
@@ -437,7 +425,7 @@ defmodule Whittle.TUI.Effects do
   def named("rustc"), do: "Rust"
   def named(need), do: need
 
-  # Without the lines saying the decider or the orchestrator is out of date, as they're offered instead.
+  # Without the line saying the orchestrator is out of date, as it's offered instead.
   defp unsaid({:ok, text}) when is_binary(text) do
     changed = CLI.changed()
     {:ok, text |> String.split("\n") |> Enum.reject(&(&1 in changed)) |> Enum.join("\n") |> String.trim_trailing()}

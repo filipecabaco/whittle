@@ -12,25 +12,24 @@ defmodule Whittle.CoordinatorTest do
   end
 
   # Nothing's asked, nor guessed, unless a test says so.
-  defp off, do: [decider: fn _ -> :off end, sort: fn _ -> nil end, claim: fn _ -> nil end, words: fn _ -> nil end, learned: []]
+  defp off, do: [sort: fn _ -> nil end, claim: fn _ -> nil end, words: fn _ -> nil end, learned: []]
   defp decide(request, ctx \\ []), do: Coordinator.decide(request, Keyword.merge(off(), ctx))
   defp never, do: fn r -> flunk("#{r} wasn't to be asked") end
 
   test "where each answer comes from" do
     assert %Decision{model: "timezone", needs: "none", source: :rule} =
-             decide("what time is it in tokyo", decider: never(), sort: never())
+             decide("what time is it in tokyo", sort: never())
 
     assert %Decision{model: "bluetooth", source: :learned} =
-             decide("zz gadget wobble", learned: [{"bluetooth", [[["gadget"], ["wobble"]]]}], decider: never())
+             decide("zz gadget wobble", learned: [{"bluetooth", [[["gadget"], ["wobble"]]]}], sort: never())
 
-    assert %Decision{model: "docker", source: :laya} = decide("zz gadget wobble", decider: fn _ -> {:ok, "docker"} end)
     assert %Decision{model: "mac", source: :sort} = decide("zz gadget wobble", sort: fn _ -> "mac" end)
     # With nothing to ask, what it's like is guessed.
     assert %Decision{model: "curl", source: :claim} = decide("zz gadget wobble", sort: nil, claim: fn _ -> "curl" end)
     assert %Decision{model: "plain", source: :router} = decide("zz gadget wobble", words: fn _ -> "plain" end)
     assert %Decision{model: nil, needs: "large", source: :none} = decide("zz gadget wobble")
-    # Said to be for none by the decider is still none.
-    assert %Decision{model: nil, source: :none} = decide("zz gadget wobble", decider: fn _ -> {:ok, nil} end)
+    # Said to be for none by the sorting model is still none, whatever it's like.
+    assert %Decision{model: nil, source: :none} = decide("zz gadget wobble", sort: fn _ -> nil end, claim: fn _ -> "curl" end)
   end
 
   test "a guess from what it's like isn't taken where there's a larger model to turn to" do
@@ -51,14 +50,13 @@ defmodule Whittle.CoordinatorTest do
   end
 
   test "an excluded model is passed over for what comes next" do
-    assert %{model: "docker", source: :laya} =
-             decide("what time is it in tokyo", exclude: ["timezone"], decider: fn _ -> {:ok, "docker"} end)
+    assert %{model: "docker", source: :sort} =
+             decide("what time is it in tokyo", exclude: ["timezone"], sort: fn _ -> "docker" end)
 
     assert %{model: "curl", source: :claim} =
              decide("zz gadget wobble",
                exclude: ["docker"],
-               decider: fn _ -> {:ok, "docker"} end,
-               sort: nil,
+               sort: fn _ -> "docker" end,
                claim: fn _ -> "curl" end
              )
 
@@ -69,7 +67,7 @@ defmodule Whittle.CoordinatorTest do
   end
 
   test "JSON to pick from goes to the model that picks from it" do
-    assert %{model: "jq", source: :rule} = decide("names over 30", data: ~s([{"n": 1}]), decider: never(), sort: never())
+    assert %{model: "jq", source: :rule} = decide("names over 30", data: ~s([{"n": 1}]), sort: never())
     assert %{model: "mac"} = decide("names over 30", data: "not json", sort: fn _ -> "mac" end)
     assert %{model: "mac"} = decide("names over 30", data: ~s([1]), exclude: ["jq"], sort: fn _ -> "mac" end)
   end
@@ -89,10 +87,7 @@ defmodule Whittle.CoordinatorTest do
     test = self()
 
     s =
-      ACP.new(fn line -> send(test, {:sent, JSON.decode!(line)}) end, &ACP.Answer.give/2,
-        decider: counted({:ok, "timezone"}),
-        sort: never()
-      )
+      ACP.new(fn line -> send(test, {:sent, JSON.decode!(line)}) end, &ACP.Answer.give/2, sort: counted("timezone"))
 
     s = ACP.handle({:line, JSON.encode!(%{jsonrpc: "2.0", id: 0, method: "initialize", params: %{protocolVersion: 1}})}, s)
     new = %{jsonrpc: "2.0", id: 1, method: "session/new", params: %{cwd: "/tmp", mcpServers: []}}
@@ -124,7 +119,7 @@ defmodule Whittle.CoordinatorTest do
   test "an MCP call is decided once, and the model decided is the one asked" do
     test = self()
     ask = fn {_, model, _} -> tap({:ok, "fine"}, fn _ -> send(test, {:asked, model}) end) end
-    ctx = [decider: counted({:ok, "plain"}), sort: never()]
+    ctx = [sort: counted("plain")]
 
     line = fn name ->
       JSON.encode!(%{jsonrpc: "2.0", id: 1, method: "tools/call", params: %{name: name, arguments: %{request: "zz wobble"}}})
@@ -134,7 +129,7 @@ defmodule Whittle.CoordinatorTest do
     assert_received {:asked, "plain"}
     once("zz wobble")
 
-    assert %{result: %{structuredContent: %{model: "plain", source: :laya}}} = MCP.handle(line.("pick_model"), ask, ctx)
+    assert %{result: %{structuredContent: %{model: "plain", source: :sort}}} = MCP.handle(line.("pick_model"), ask, ctx)
     once("zz wobble")
 
     # Its own tool names the model, so nothing's decided.
@@ -157,8 +152,7 @@ defmodule Whittle.CoordinatorTest do
     io = %{elicit: fn _ -> true end, progress: fn _ -> :ok end, line: fn _ -> :ok end}
 
     Whittle.MCP.Agent.run(%{"task" => "zz wobble", "folder" => work}, io,
-      decider: counted({:ok, "plain"}),
-      sort: never(),
+      sort: counted("plain"),
       answer: answer
     )
 

@@ -149,7 +149,6 @@ defmodule Whittle.CLITest do
           {"large", "whittle large add"},
           {"websearch", "whittle websearch URL"},
           {"folders", "whittle folders FOLDER"},
-          {"decider", "whittle (setup )?decider"},
           {"orchestrator", "whittle orchestrator on"},
           {"specialists", "whittle serve specialists off"},
           {"stats", "whittle stats off"}
@@ -162,7 +161,7 @@ defmodule Whittle.CLITest do
     json = JSON.decode!(said.(["settings", "--json"]))
 
     assert Map.keys(json) |> Enum.sort() ==
-             ~w(decider engine engine_idle_minutes folders large orchestrator serve_specialists stats websearch)
+             ~w(engine engine_idle_minutes folders large orchestrator serve_specialists stats websearch)
 
     assert json["engine"] == %{"tiny" => %{"kind" => "mlx"}, "medium" => %{"kind" => "mlx"}}
     assert json["engine_idle_minutes"] == 60
@@ -171,7 +170,6 @@ defmodule Whittle.CLITest do
     assert json["orchestrator"] == %{"on" => false, "adapter" => nil}
     assert json["serve_specialists"] == true
     assert json["stats"] == %{"on" => true, "keep_days" => 90}
-    assert %{"using" => "off", "taught" => nil, "ready" => false, "said" => _, "next" => _} = json["decider"]
 
     # What they say follows the commands that change them, which work under settings too.
     said.(["settings", "engine", "idle", "30"])

@@ -1,6 +1,6 @@
 defmodule Whittle.Decider.Generate do
   @moduledoc """
-  Requests the decider is taught from, written by a model on this Mac: the
+  Requests that learned rules are checked against, written by a model on this Mac: the
   default large model (`whittle large`), else the medium model. For each model
   `Whittle.Decide.offered/0` offers, it writes:
 
@@ -217,7 +217,7 @@ defmodule Whittle.Decider.Generate do
     end)
   end
 
-  # Asked as the decider is, without what each was written for.
+  # Asked as the sorting model is, without what each was written for.
   defp agreed(batch, offered, ask) do
     options = Enum.map_join(offered, "\n", fn {name, about, _} -> "#{name}: #{about}" end)
     listed = batch |> Enum.with_index(1) |> Enum.map_join("\n", fn {{text, _}, i} -> "#{i}. #{text}" end)

@@ -1,10 +1,10 @@
 defmodule Whittle.Orchestrator.Score do
   @moduledoc """
-  `whittle orchestrator score`: today's decider, which picks one model, against
+  `whittle orchestrator score`: deciding as it is today, which picks one model, against
   the orchestrator, and against the orchestrator once every specialist each
   part needs is found first (`Whittle.Identify`), on three sets:
 
-    * routing: the requests the decider's gate scores on (`Whittle.Decider.sets/1`:
+    * routing: the requests deciding is scored on (`Whittle.Decider.sets/1`:
       the held-out ones, `priv/router/tests.txt` and `none.txt`, and
       `fresh.txt`), each for one model or none. A path is right when what it
       picks, or the first specialist the orchestrator calls, is that one, and
@@ -73,7 +73,7 @@ defmodule Whittle.Orchestrator.Score do
     say = opts[:say] || fn _ -> :ok end
     decide = opts[:decide] || fn r -> Coordinator.decide(r, entry: :run, sort: &Runner.sort/1, identify: false) end
     orchestrate = opts[:run] || (&Orchestrator.run(&1, entry: :run, identified: false))
-    identify = Keyword.get_lazy(opts, :identify, fn -> voting() end)
+    identify = Keyword.get_lazy(opts, :identify, fn -> &Identify.of(&1, sort: fn p -> Runner.sort(p) end) end)
     first = opts[:first] || (&Orchestrator.run(&1, entry: :run, identified: &2))
     routing = Keyword.get_lazy(opts, :routing, &routing/0)
     compound = Keyword.get_lazy(opts, :compound, &compound/0)
@@ -99,7 +99,7 @@ defmodule Whittle.Orchestrator.Score do
     if opts[:apply] == true and better, do: Orchestrator.set(true)
 
     if opts[:apply] == true and identify_better and Orchestrator.on?(),
-      do: Identify.set(true, Identify.thresholds())
+      do: Identify.set(true)
 
     record =
       Map.merge(scores, %{
@@ -111,8 +111,6 @@ defmodule Whittle.Orchestrator.Score do
         "effort" => efforts
       })
 
-    # Laya was only started to vote here, unless identifying is on.
-    if not Keyword.has_key?(opts, :identify) and not Identify.on?(), do: stop_voter()
     Models.write_json(file(), record)
 
     {:ok,
@@ -292,14 +290,6 @@ defmodule Whittle.Orchestrator.Score do
       "  always the default#{if c["default_model"], do: " (#{c["default_model"]})"} #{of.(c["default"])} right"
   end
 
-  # Identifying as in use, with the Laya that votes, which has a port of its own for it.
-  defp voting do
-    if Decider.set_up?(), do: Decider.port!()
-    fn r -> Identify.of(r, sort: &Runner.sort/1) end
-  end
-
-  defp stop_voter, do: if(v = Decider.voter(), do: Whittle.Engine.Served.stop(v))
-
   @doc "Where the last scores are kept."
   def file, do: Path.join([Models.home(), "orchestrator", "score.json"])
 
@@ -464,7 +454,7 @@ defmodule Whittle.Orchestrator.Score do
 
   @doc """
   What identifying alone found, by set, against what each row wants: on the
-  compound sets, `Whittle.Identify.totals/1` of the strong specialists found;
+  compound sets, `Whittle.Identify.totals/1` of the specialists found;
   on routing, the same against the one wanted, or none, as if it were used on
   every request. With how many had several parts, and the median and 90th
   percentile of how long it took.

@@ -11,7 +11,7 @@ defmodule Whittle.Setup do
   The adapters shared with them, and the orchestrator's, come with them (see
   `Whittle.Shared`), so their readers work from the first request.
   """
-  alias Whittle.{Capabilities, Decide, Decider, Engine, Memory, Models, Preflight, Share, Teacher}
+  alias Whittle.{Capabilities, Decide, Engine, Memory, Models, Preflight, Share, Teacher}
 
   @sizes %{uv: "about 20 MB", mlx: "about 400 MB", tiny: "about 1.7 GB", medium: "about 3 GB", memory: "about 350 MB"}
 
@@ -116,39 +116,13 @@ defmodule Whittle.Setup do
     end
   end
 
-  # uv sync removes what it isn't asked for, so the decider is always asked for once it's wanted.
   defp sync(run) do
     File.mkdir_p!(worker())
 
     for f <- ["worker.py", "pyproject.toml", "uv.lock"],
         do: File.cp!(Path.join([Models.priv(), "worker", f]), Path.join(worker(), f))
 
-    run.(["sync", "--quiet", "--project", worker()] ++ extras())
-  end
-
-  @doc """
-  What every uv command on Whittle's own Python is given, so none takes away
-  what was asked for: the decider's extra, once it's wanted.
-  """
-  def extras, do: if(Decider.wanted?(), do: ["--extra", "decide"], else: [])
-
-  @doc """
-  Sets up the decider: Laya and PyTorch in Whittle's own Python, and Laya's
-  English checkpoint, only. See `Whittle.Decider`.
-  """
-  def decider(run \\ &run_uv/1) do
-    Decider.want(true)
-
-    with {_, 0} <- sync(run),
-         {_, 0} <- run.(["run", "--quiet", "--project", worker()] ++ extras() ++ Decider.download_args()) do
-      Decider.downloaded()
-      {:ok, "The decider is set up. To teach it the models you have: whittle decider teach"}
-    else
-      {out, _} ->
-        # Wanted but not installed, every sync would try again, and fail with it.
-        unless Decider.installed?(), do: Decider.want(false)
-        {:error, "Couldn't set up the decider: #{String.slice(out, 0, 500)}"}
-    end
+    run.(["sync", "--quiet", "--project", worker()])
   end
 
   # What's downloaded can't run anything: it's only numbers and words.
@@ -157,7 +131,7 @@ defmodule Whittle.Setup do
     base = base(size)
 
     with true <- mlx?() || {:error, "Install MLX first. Run: whittle setup"},
-         {_, 0} <- run.(["run", "--quiet", "--project", worker()] ++ extras() ++ ["hf", "download", "--quiet", base]) do
+         {_, 0} <- run.(["run", "--quiet", "--project", worker()] ++ ["hf", "download", "--quiet", base]) do
       File.write!(marker(size), base)
       {:ok, ready(size)}
     else
@@ -174,8 +148,8 @@ defmodule Whittle.Setup do
 
     * `:ask`, given a question, says whether it's agreed to. By default nothing is,
       so it never waits for someone who isn't there.
-    * `:yes` agrees to everything but a model's lab and the decider. `:uv`,
-      `:tiny`, `:medium`, `:memory`, `:models` and `:decider` say yes or no to one.
+    * `:yes` agrees to everything but a model's lab. `:uv`,
+      `:tiny`, `:medium`, `:memory` and `:models` say yes or no to one.
     * `:say` prints a line, `:run` runs uv, `:find` finds a program and
       `:fetch` gets a shared model as `Whittle.Share.fetch/1` does, and
       `:shared` the adapters shared with those added, as `Whittle.Shared.sync/1`
@@ -196,7 +170,6 @@ defmodule Whittle.Setup do
       {:memory, memory_question(),
        fn -> said(say, "Downloading the embedding model, #{size(:memory)}…", fn -> download("memory", run) end) end},
       {:models, nil, nil},
-      {:decider, decider_question(), fn -> said(say, "Setting up the decider…", fn -> decider(run) end) end},
       {:large, large_question(), fn -> Teacher.add("qwen", "mlx", model: @large) end}
     ]
 
@@ -210,11 +183,8 @@ defmodule Whittle.Setup do
         :uv in skipped -> {:cont, skipped}
         id == :models -> models(opts, say, skipped)
         id == :large and not (Teacher.all() == %{} and mlx?() and cached?(@large)) -> {:cont, skipped}
-        id == :decider and Decider.set_up?() -> {:cont, skipped}
         # It's optional, so it isn't in what was shown as ready.
         id == :memory and downloaded?("memory") -> {:cont, skipped}
-        # It's optional, so --yes doesn't download it, and it isn't listed as left to do.
-        id == :decider and not decider?(opts, question) -> {:cont, skipped}
         question != nil and not agreed?(opts, id, question) -> {:cont, [id | skipped]}
         true -> with({:ok, done} <- fun.(), do: say.(done)) |> next(skipped)
       end
@@ -237,15 +207,6 @@ defmodule Whittle.Setup do
     cond do
       is_boolean(opts[id]) -> opts[id]
       opts[:yes] -> true
-      true -> (opts[:ask] || fn _ -> false end).(question) == true
-    end
-  end
-
-  # Only if it's asked for, or someone here says yes. --yes is for when nobody is.
-  defp decider?(opts, question) do
-    cond do
-      is_boolean(opts[:decider]) -> opts[:decider]
-      opts[:yes] -> false
       true -> (opts[:ask] || fn _ -> false end).(question) == true
     end
   end
@@ -333,11 +294,6 @@ defmodule Whittle.Setup do
     {:ok, "Added #{length(done)} of #{of}."}
   end
 
-  defp decider_question,
-    do:
-      "Set up the decider? It's Laya, a small decision model that says which helper a request is for, quicker than the 4B model. " <>
-        "It downloads #{Decider.sizes()}, then you teach it your models with: whittle decider teach. It's optional. [y/N] "
-
   defp uv_question,
     do: "uv isn't here, and it's what installs MLX. Get it from uv's GitHub releases (#{size(:uv)}) into #{bin()}? [y/N] "
 
@@ -384,10 +340,6 @@ defmodule Whittle.Setup do
          [
            "",
            "To see what's set up, and what to run next: whittle check",
-           if(not Decider.set_up?(),
-             do:
-               "To have Laya, a small decision model, say which model a request is for, which is optional: whittle setup decider"
-           ),
            "To have a large model take what no small one does, which is optional, name one you have: whittle large add NAME KIND MODEL",
            "  such as: whittle large add qwen mlx #{@large}"
          ])

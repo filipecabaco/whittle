@@ -1220,7 +1220,7 @@ defmodule Whittle.TUI.Draw do
             {"enter  space", "turn a setting that's on or off the other way"},
             {"enter", "on a value: choose another; on a number, or type it"},
             {"", "on one changed in a terminal: the command that does"},
-            {"T", "teach the decider or the orchestrator"}
+            {"T", "teach the orchestrator"}
           ])
 
         :evals ->
@@ -1249,7 +1249,7 @@ defmodule Whittle.TUI.Draw do
       {"1 2 3 4 5", "Models, Stats, Retro, Settings, Evals"},
       {"▴▾  j k", "move; PgUp PgDn, g G: a page, the top, the end"},
       {"r", "read again"},
-      {"T", "teach the decider or the orchestrator again"},
+      {"T", "teach the orchestrator again"},
       {"S", "unload every model now; each loads again when needed"},
       {"q  ctrl+c", "quit"}
     ]) ++
@@ -1263,7 +1263,7 @@ defmodule Whittle.TUI.Draw do
       [
         [],
         [{"Anything that changes something asks first, with y: only a y does it.", :muted}],
-        [{"Teaching the decider trains on this Mac, so only when it's fit for it.", :muted}]
+        [{"Teaching the orchestrator trains on this Mac, so only when it's fit for it.", :muted}]
       ]
   end
 

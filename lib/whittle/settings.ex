@@ -4,12 +4,11 @@ defmodule Whittle.Settings do
   that changes it. Each value is read the way its own command reads it; this
   only puts them on one screen. Nothing here changes anything.
   """
-  alias Whittle.{ACP.Web, Decider, Engine, Orchestrator, Repos, Service, Stats, Teacher}
+  alias Whittle.{ACP.Web, Engine, Orchestrator, Repos, Service, Stats, Teacher}
   alias Whittle.Large.Effort
 
   @doc "Every setting, as data, for `whittle settings --json`."
   def all do
-    {ready, detail, next} = Decider.state()
     stats = Stats.settings()
 
     %{
@@ -26,13 +25,6 @@ defmodule Whittle.Settings do
       },
       websearch: Web.searxng() || %{"searxng" => nil},
       folders: Repos.folders(),
-      decider: %{
-        using: Decider.using(),
-        taught: get_in(Decider.taught() || %{}, ["date"]),
-        ready: ready,
-        said: detail,
-        next: next
-      },
       orchestrator: %{on: Orchestrator.on?(), adapter: adapter()},
       serve_specialists: Service.Specialists.on?(),
       stats: %{on: stats.on, keep_days: stats.days}
@@ -64,7 +56,6 @@ defmodule Whittle.Settings do
       {"large", large(s.large), "whittle large add NAME KIND MODEL, default NAME, effort NAME LEVEL, remove NAME"},
       {"websearch", if(url = s.websearch["searxng"], do: url, else: "DuckDuckGo"), "whittle websearch URL (or duckduckgo)"},
       {"folders", if(s.folders == [], do: "none yet", else: Enum.join(s.folders, ", ")), "whittle folders FOLDER"},
-      {"decider", s.decider.said, s.decider.next || "whittle decider laya, systemone --at URL, or off"},
       {"orchestrator", orchestrator(s.orchestrator), "whittle orchestrator #{on_off(!s.orchestrator.on)}, or teach"},
       {"specialists", "#{on_off(s.serve_specialists)}, for whittle serve's /v1",
        "whittle serve specialists #{on_off(!s.serve_specialists)}"},

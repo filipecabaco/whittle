@@ -421,7 +421,6 @@ defmodule Whittle.LargeEffortTest do
       orchestrator = [specialists: @specialists, chat: chat, answer: fn _, _ -> {:error, "no"} end]
 
       ACP.new(fn line -> send(test, {:sent, JSON.decode!(line)}) end, &Answer.give/2,
-        decider: fn _ -> :off end,
         sort: fn _ -> nil end,
         large: large,
         coordinator: [claim: fn _ -> nil end, learned: [], orchestrator: orchestrator]

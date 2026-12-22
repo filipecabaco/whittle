@@ -27,40 +27,34 @@ defmodule Whittle.DecideTest do
 
   test "a small model is only asked about what isn't plain, and then it's what it says" do
     asked = fn text -> tap("mac", fn _ -> send(self(), {:asked, text}) end) end
-    off = fn _ -> :off end
-    assert %{model: "timezone"} = Decide.pick(@asked, sort: asked, decider: off)
+    assert %{model: "timezone"} = Decide.pick(@asked, sort: asked)
     refute_received {:asked, _}
 
     # What only looks like something, and what looks like work, is the model's to say.
     never = fn r -> flunk("#{r} isn't for a guess") end
 
     assert %{model: "mac", needs: "tiny"} =
-             Decide.pick("is my laptop nearly out of juice", sort: asked, decider: off, claim: never)
+             Decide.pick("is my laptop nearly out of juice", sort: asked, claim: never)
 
     assert_received {:asked, _}
-    assert %{model: "mac"} = Decide.pick("refactor the parser", sort: asked, decider: off, claim: never)
+    assert %{model: "mac"} = Decide.pick("refactor the parser", sort: asked, claim: never)
     assert_received {:asked, "refactor the parser"}
-    assert %{model: nil, needs: "large"} = Decide.pick("tell me a tale", sort: fn _ -> nil end, decider: off, claim: never)
-
-    # The decider in use comes before the sort that's given.
-    assert %{model: "docker"} = Decide.pick("tell me a tale", sort: never, decider: fn _ -> {:ok, "docker"} end, claim: never)
+    assert %{model: nil, needs: "large"} = Decide.pick("tell me a tale", sort: fn _ -> nil end, claim: never)
 
     # Too long, or code, is for a larger one without asking.
-    assert %{model: nil} = Decide.pick("check this `x = 1`", sort: never, decider: off)
-    assert %{model: nil} = Decide.pick(String.duplicate("word ", 41), sort: never, decider: off)
+    assert %{model: nil} = Decide.pick("check this `x = 1`", sort: never)
+    assert %{model: nil} = Decide.pick(String.duplicate("word ", 41), sort: never)
   end
 
   test "with no model to ask, it's a guess from what it's like, and what looks like work is for a larger one" do
-    off = fn _ -> :off end
-
     assert %{model: "docker", why: "It's like what that's for."} =
-             Decide.pick("zz thing", decider: off, claim: fn _ -> "docker" end)
+             Decide.pick("zz thing", claim: fn _ -> "docker" end)
 
-    assert %{model: nil} = Decide.pick("refactor the parser", decider: off, claim: fn _ -> "docker" end)
-    assert %{model: nil} = Decide.pick("hi", decider: off, claim: fn _ -> "docker" end)
+    assert %{model: nil} = Decide.pick("refactor the parser", claim: fn _ -> "docker" end)
+    assert %{model: nil} = Decide.pick("hi", claim: fn _ -> "docker" end)
 
     for said <- ["fix the docker container", "why is my battery draining", "add a timezone column", "git status\nthen that"],
-        do: assert(%{model: nil} = Decide.pick(said, decider: off, claim: fn _ -> "docker" end), said)
+        do: assert(%{model: nil} = Decide.pick(said, claim: fn _ -> "docker" end), said)
 
     for said <- [
           "which docker containers are running",
@@ -68,7 +62,7 @@ defmodule Whittle.DecideTest do
           "git status",
           "any PRs waiting for my review?"
         ],
-        do: assert(%{model: "docker"} = Decide.pick(said, decider: off, claim: fn _ -> "docker" end), said)
+        do: assert(%{model: "docker"} = Decide.pick(said, claim: fn _ -> "docker" end), said)
   end
 
   test "words in a model's own plainly leave no doubt, typos and all, and work never is" do
@@ -85,7 +79,7 @@ defmodule Whittle.DecideTest do
           {"status code of acme.com/login", "curl"},
           {"which continers are running", "docker"}
         ],
-        do: assert({^said, %{model: ^model}} = {said, Decide.pick(said, sort: fn _ -> nil end, decider: fn _ -> :off end)})
+        do: assert({^said, %{model: ^model}} = {said, Decide.pick(said, sort: fn _ -> nil end)})
 
     for said <- [
           "EExplain the time in tokyo",
@@ -96,7 +90,7 @@ defmodule Whittle.DecideTest do
           "How docker works",
           "compare curl with wget"
         ],
-        do: assert({^said, %{model: nil}} = {said, Decide.pick(said, sort: fn _ -> nil end, decider: fn _ -> :off end)})
+        do: assert({^said, %{model: nil}} = {said, Decide.pick(said, sort: fn _ -> nil end)})
   end
 
   test "every model that answers is in one group, with what it needs" do

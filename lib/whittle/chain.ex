@@ -235,7 +235,7 @@ defmodule Whittle.Chain do
     "What the step before gave: #{String.slice(short, 0, @told)}"
   end
 
-  @doc "Whether a model is a chain whose steps are ready, for the decider to offer."
+  @doc "Whether a model is a chain whose steps are ready, so it can be offered."
   def offered?(%{"kind" => "chain"} = m), do: Share.agreed?(m) and ready?(m)
   def offered?(_), do: true
 

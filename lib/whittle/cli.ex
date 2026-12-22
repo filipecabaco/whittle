@@ -92,10 +92,9 @@ defmodule Whittle.CLI do
     whittle setup                 start here: says what's missing and sets it up, asking before each download,
                                   and recommends a starter set of models, from the shared index, which you can change
         --yes                     agree to everything but a lab, for scripts and editors
-                                  (or --uv, --tiny, --medium, --memory, --models, --decider, --no-medium)
+                                  (or --uv, --tiny, --medium, --memory, --models, --no-medium)
     whittle setup medium          download what medium models are made from (also: tiny)
     whittle setup memory          download the embedding model memory is searched by meaning with (about 350 MB)
-    whittle setup decider         set up Laya, which says which small model a request is for (about 1.4 GB)
     whittle setup NAME            install what a model's lab uses, from its lockfile
     whittle check                 what's set up, what to run next, and is the Mac ready for heavy work?
       --on-battery                on any command that teaches or scores: go ahead unplugged (it still
@@ -210,22 +209,16 @@ defmodule Whittle.CLI do
     whittle websearch URL         have it search with your SearXNG (--key-from FILE), not DuckDuckGo
                                   (whittle websearch duckduckgo to go back)
     whittle folders FOLDER        say where your Git repositories are
-    whittle decider               what says which small model a request is for, and how it scored
-    whittle decider teach         teach Laya the models you have. It's used if it scores as well as the medium model,
-                                  alone or in a cascade with it
-    whittle decider score         score the Laya taught here again, without teaching it
-    whittle decider laya          use Laya, once it's taught (or: whittle decider off, for the medium model)
-    whittle decider systemone --at URL [--key-from FILE]
-                                  use a SystemOne-compatible server you run on this Mac, such as Clef
-    whittle decider rules remove [NAME]
-                                  forget the rules teaching learned, all or one model's
+    whittle rules                 rules learned here, which say which small model a request is for before one is asked
+    whittle rules learn           have a model on this Mac propose more. Only those that are never wrong are kept
+    whittle rules remove [NAME]   forget them, all or one model's
     whittle orchestrator          whether the medium model looks into what Whittle isn't sure of, asking several
                                   specialists, then answers or hands the large model what they found
     whittle orchestrator on       turn it on (off to stop). It's off at first
     whittle orchestrator score    compare it with picking one model, and with finding every specialist part by part
-                                  first, on the decider's requests and compound ones
+                                  first, on routing requests and compound ones
         --apply                   and turn on whichever does as well on those and better on compound ones
-    whittle orchestrator identify find the specialists each part of a request needs (rules, Laya, the medium model)
+    whittle orchestrator identify find the specialists each part of a request needs (rules, the medium model)
                                   and ask those that only look before the orchestrator does (on, off)
     whittle orchestrator teach    teach the medium model an adapter for it, from what your specialists say, at most
                                   90 minutes. It's kept only if it then scores as above (--apply turns it on too;
@@ -759,8 +752,7 @@ defmodule Whittle.CLI do
              tiny: :boolean,
              medium: :boolean,
              memory: :boolean,
-             models: :boolean,
-             decider: :boolean
+             models: :boolean
            ]
          ) do
       # Someone who isn't there can't be asked, so it's no.
@@ -787,7 +779,7 @@ defmodule Whittle.CLI do
     Setup.download("memory")
   end
 
-  defp run(["setup", "decider"]), do: Setup.decider()
+  defp run(["setup", "decider"]), do: {:error, Decider.removed()}
 
   # What a lab uses is someone else's, so it's only installed once someone here says so.
   defp run(["setup", name]) do
@@ -814,7 +806,6 @@ defmodule Whittle.CLI do
   defp run(["retro"]) do
     IO.puts(Whittle.Retro.report())
     IO.puts("\n" <> missed())
-    if said = Decider.retro(), do: IO.puts("\n" <> said)
     reteach()
 
     for p <- Whittle.Retro.proposals(), p = shadowed(p) do
@@ -847,7 +838,7 @@ defmodule Whittle.CLI do
           {:ok,
            ("#{name} now takes #{taken} of #{length(requests)}." <>
               if(taken < length(requests), do: " Teach it a few more like the rest.", else: ""))
-           |> decider_note()}
+           |> noted()}
 
         _ ->
           {:ok, "Added to #{name}, which is still being built."}
@@ -860,7 +851,7 @@ defmodule Whittle.CLI do
       {[about: about], [_ | _] = numbers, []} ->
         with {:ok, ids} <- ids(numbers), {:ok, count} <- Missed.start(name, about, ids) do
           {:ok,
-           decider_note(
+           noted(
              "Started #{name} from #{plural(count, "request")}. Next it needs tests and a way to check its answers. Nothing has been trained. First read: whittle guide"
            )}
         end
@@ -886,37 +877,17 @@ defmodule Whittle.CLI do
   defp run(["skill", "add", name]), do: Skills.add(name)
   defp run(["skill", "remove", name]), do: Skills.remove(name)
 
-  defp run(["decider"]), do: {:ok, Decider.said()}
-  defp run(["decider", "laya"]), do: Decider.use_laya()
-  defp run(["decider", "off"]), do: Decider.off()
+  defp run(["rules"]), do: {:ok, Decider.said()}
+  defp run(["rules", "remove"]), do: Rules.clear()
+  defp run(["rules", "remove", name]), do: Rules.clear(name)
 
-  defp run(["decider", "systemone" | rest]) do
-    case OptionParser.parse(rest, strict: [at: :string, key_from: :string, model: :string]) do
-      {[_ | _] = opts, [], []} ->
-        if opts[:at], do: Decider.use_systemone(opts[:at], opts), else: run(["decider", "systemone", "?"])
-
-      _ ->
-        {:error, "Try: whittle decider systemone --at http://127.0.0.1:8000 --key-from FILE"}
-    end
+  defp run(["rules", "learn"]) do
+    IO.puts("Press Ctrl-C to stop.")
+    Decider.learn(say: &IO.puts/1)
   end
 
-  defp run(["decider", "rules", "remove"]), do: Rules.clear()
-  defp run(["decider", "rules", "remove", name]), do: Rules.clear(name)
-
-  defp run(["decider", "teach"]) do
-    IO.puts("Press Ctrl-C to stop; nothing changes until it's scored.")
-    Decider.teach(say: &IO.puts/1)
-  end
-
-  defp run(["decider", "score"]) do
-    IO.puts("Press Ctrl-C to stop; nothing changes until it's scored.")
-    Decider.rescore(say: &IO.puts/1)
-  end
-
-  defp run(["decider" | _]),
-    do:
-      {:error,
-       "Try: whittle decider, decider teach, decider score, decider laya, decider systemone --at URL, decider rules remove [NAME], or decider off"}
+  defp run(["rules" | _]), do: {:error, "Try: whittle rules, rules learn, or rules remove [NAME]"}
+  defp run(["decider" | _]), do: {:error, Decider.removed()}
 
   defp run(["orchestrator"]), do: {:ok, Orchestrator.said()}
   defp run(["orchestrator", on_off]) when on_off in ["on", "off"], do: Orchestrator.set(on_off == "on")
@@ -1061,7 +1032,7 @@ defmodule Whittle.CLI do
     end
   end
 
-  defp run(["remove", name]), do: with({:ok, said} <- Share.remove(name), do: {:ok, decider_note(said)})
+  defp run(["remove", name]), do: with({:ok, said} <- Share.remove(name), do: {:ok, noted(said)})
 
   defp run(["search" | words]) do
     with {:ok, list} <- Whittle.Index.all() do
@@ -1227,25 +1198,14 @@ defmodule Whittle.CLI do
     end
   end
 
-  # Once what the decider, or the orchestrator, chooses between has changed, a line each says so. Only said, never asked.
-  defp decider_note(said), do: Enum.join([said | changed()], "\n")
+  # Once what the orchestrator chooses between has changed, a line says so. Only said, never asked.
+  defp noted(said), do: Enum.join([said | changed()], "\n")
 
-  @doc "A line each for the decider and the orchestrator, if what they choose between has changed. `whittle tui` says them too."
-  def changed, do: Enum.reject([Decider.changed(), Orchestrator.Teach.changed()], &is_nil/1)
+  @doc "A line if the orchestrator is out of date, as what it chooses between has changed. `whittle tui` says it too."
+  def changed, do: Enum.reject([Orchestrator.Teach.changed()], &is_nil/1)
 
-  # Retro offers to teach it again, to whoever's at a terminal.
+  # Teaching it takes most of an hour, so it's only said.
   defp reteach do
-    if said = Decider.changed() do
-      if terminal?() and yes?("\n#{said}\nTeach it now? It takes about 5 to 10 minutes. [y/N] ") do
-        case Decider.teach(say: &IO.puts/1) do
-          {_, said} -> IO.puts(said)
-        end
-      else
-        IO.puts("\n" <> said)
-      end
-    end
-
-    # Teaching it takes most of an hour, so it's only said.
     if said = Orchestrator.Teach.changed(), do: IO.puts("\n" <> said)
   end
 
