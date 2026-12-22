@@ -14,6 +14,7 @@ defmodule Whittle.Stats.Report do
         head,
         totals(s),
         models(s.models),
+        stages(s.stages),
         hours(s.hours),
         retro(s.retro),
         engines(s.engines),
@@ -54,6 +55,14 @@ defmodule Whittle.Stats.Report do
       end
 
     table(["By model", "asked", "ok", "handed", "failed", "median", "p90", "good/bad"], rows)
+  end
+
+  defp stages([]), do: nil
+
+  defp stages(list) do
+    all = list |> Enum.map(& &1.ms) |> Enum.sum()
+    rows = for s <- list, do: [s.stage, time(s.ms), pct(s.ms / max(all, 1)), "#{s.requests}", time(s.median_ms)]
+    table(["Where time goes", "in all", "share", "requests", "median"], rows)
   end
 
   defp hours([]), do: nil
@@ -125,15 +134,29 @@ defmodule Whittle.Stats.Report do
         steps =
           if r.steps == [],
             do: "",
-            else:
-              "\n      " <>
-                Enum.map_join(r.steps, " → ", &"#{&1.model || &1.kind}#{if &1.size, do: " #{&1.size}", else: ""} #{&1.outcome}")
+            else: "\n      " <> Enum.map_join(r.steps, " → ", &step_said/1)
 
         ~s(  ##{r.id}  #{ago(r.at)}  #{r.via}  #{model}  #{r.outcome}#{checked}  #{time(r.ms)}#{said}  "#{short(r.text, 50)}") <>
           steps
       end
 
     Enum.join(["Recent" | lines], "\n")
+  end
+
+  @doc "One step of a request, with how long it took."
+  def step_said(s) do
+    what =
+      case s.kind do
+        "decide" -> "deciding"
+        "think" -> "medium model thinking"
+        "load" -> "#{s.model} loading"
+        "large_wait" -> "#{s.model} to first words"
+        "large_answer" -> "#{s.model} answering"
+        "large" -> "#{s.model} answering"
+        _ -> Enum.join(Enum.reject([s.model || s.kind, s.size, s.outcome], &is_nil/1), " ")
+      end
+
+    if is_integer(s.ms) and s.ms > 0, do: "#{what} #{time(s.ms)}", else: what
   end
 
   defp table(head, rows) do

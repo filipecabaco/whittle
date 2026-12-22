@@ -550,7 +550,23 @@ defmodule Whittle.TUI.Draw do
       [{Data.plural(st.total, "request"), :bold}, {"   ", :plain} | noted],
       outcomes,
       [{"median ", :muted}, {pad(Data.time(st.median_ms), 10), :plain}, {"p90 ", :muted}, {Data.time(st.p90_ms), :plain}]
-    ] ++ share
+    ] ++ share ++ where_time_goes(Map.get(st, :stages, []), w)
+  end
+
+  # The stages that took the most, as many as fit in one line.
+  defp where_time_goes([], _), do: []
+
+  defp where_time_goes(stages, w) do
+    all = max(Enum.sum_by(stages, & &1.ms), 1)
+
+    {said, _} =
+      Enum.reduce_while(stages, {[], 11}, fn s, {said, used} ->
+        text = "#{s.stage} #{Data.pct(s.ms / all)}"
+        used = used + String.length(text) + 3
+        if used <= w, do: {:cont, {[text | said], used}}, else: {:halt, {said, used}}
+      end)
+
+    [[{"time goes  ", :muted}, {said |> Enum.reverse() |> Enum.join("   "), :plain}]]
   end
 
   @doc "A row for each model: a bar as long as its share of the busiest's requests, then its numbers, aligned."

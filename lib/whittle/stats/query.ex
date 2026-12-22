@@ -8,6 +8,7 @@ defmodule Whittle.Stats.Query do
     * `sizes/1`: how many were answered here, at each size, and how many the
       large model took
     * `hours/1`: the busiest hours of the day, on this Mac's clock
+    * `stages/1`: where the time went, by what was being done
     * `recent/1`: the last few requests, each with its steps
     * `retro/1`: missed and failed requests, by the model that might take them
     * `engines/1`: model servers loaded now, and what they did lately
@@ -36,6 +37,7 @@ defmodule Whittle.Stats.Query do
         models: models_of(db, rows),
         sizes: sizes_of(rows),
         hours: hours_of(rows),
+        stages: stages_of(db, rows),
         recent: recent_of(db, opts),
         retro: retro_of(rows, opts),
         engines: engines_of(db, opts),
@@ -47,6 +49,7 @@ defmodule Whittle.Stats.Query do
   def models(opts \\ []), do: read(opts, fn db, opts -> models_of(db, rows(db, opts)) end)
   def sizes(opts \\ []), do: read(opts, fn db, opts -> sizes_of(rows(db, opts)) end)
   def hours(opts \\ []), do: read(opts, fn db, opts -> hours_of(rows(db, opts)) end)
+  def stages(opts \\ []), do: read(opts, fn db, opts -> stages_of(db, rows(db, opts)) end)
   def recent(opts \\ []), do: read(opts, &recent_of/2)
   def retro(opts \\ []), do: read(opts, fn db, opts -> retro_of(rows(db, opts), opts) end)
   def engines(opts \\ []), do: read(opts, &engines_of/2)
@@ -161,6 +164,48 @@ defmodule Whittle.Stats.Query do
     h
   end
 
+  @stages %{
+    "decide" => "deciding",
+    "think" => "medium model",
+    "orchestrator" => "medium model",
+    "try" => "small models",
+    "run" => "small models",
+    "specialist" => "small models",
+    "memory" => "small models",
+    "load" => "large model loading",
+    "large_wait" => "large model, to its first words",
+    "large_answer" => "large model answering",
+    "large" => "large model answering"
+  }
+
+  # What isn't in a step: programs running, waiting for you to agree, and requests noted before steps were timed.
+  @rest "the rest"
+
+  # Where the time went: for each stage, all of it, in how many requests, and the median of those.
+  defp stages_of(db, rows) do
+    steps =
+      rows
+      |> Enum.map(& &1.id)
+      |> Enum.chunk_every(500)
+      |> Enum.reduce(%{}, &Map.merge(steps(db, &1), &2))
+
+    rows
+    |> Enum.flat_map(fn r ->
+      timed =
+        for %{ms: ms} = s <- Map.get(steps, r.id, []), is_integer(ms), ms > 0, stage = s.stage, reduce: %{} do
+          by -> Map.update(by, stage, ms, &(&1 + ms))
+        end
+
+      rest = (r.ms || 0) - Enum.sum(Map.values(timed))
+      if rest > 0, do: [{@rest, rest} | Map.to_list(timed)], else: Map.to_list(timed)
+    end)
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.map(fn {stage, list} ->
+      %{stage: stage, ms: Enum.sum(list), requests: length(list), median_ms: percentile(list, 0.5)}
+    end)
+    |> Enum.sort_by(&{-&1.ms, &1.stage})
+  end
+
   # The newest first, each with its steps and what the person said of it.
   defp recent_of(db, opts) do
     {where, args} = where(opts)
@@ -212,6 +257,7 @@ defmodule Whittle.Stats.Query do
       %{
         n: n,
         kind: kind,
+        stage: @stages[kind],
         model: model,
         size: size,
         outcome: outcome,

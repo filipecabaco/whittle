@@ -37,7 +37,15 @@ defmodule Whittle.Coordinator do
     one part; nil otherwise. A part for another specialist, or for a larger
     model, is in `also` too.
     """
-    defstruct model: nil, needs: "large", why: nil, source: :none, also: [], identified: nil
+    defstruct model: nil,
+              needs: "large",
+              why: nil,
+              source: :none,
+              also: [],
+              identified: nil,
+              # How long deciding took, and when it was done, when it took long enough to note.
+              ms: nil,
+              decided_at: nil
   end
 
   defmodule Result do
@@ -75,6 +83,7 @@ defmodule Whittle.Coordinator do
   """
   def decide(request, ctx \\ []) do
     request = String.trim(request)
+    at = System.monotonic_time(:millisecond)
 
     d =
       case jq(ctx) do
@@ -85,10 +94,16 @@ defmodule Whittle.Coordinator do
           decision(%{model: jq, why: "It's about JSON, which #{jq} picks from.", source: :rule})
       end
 
+    d = took(d, System.monotonic_time(:millisecond), at)
+
     # What's decided is noted in the request it's for, if one's open (see `Whittle.Stats`).
     if ctx[:stats] != false, do: Stats.saw(:decision, d)
     d
   end
+
+  # A rule decides at once. The medium model takes a while, which is noted.
+  defp took(d, now, at) when now - at >= 50, do: %{d | ms: now - at, decided_at: now}
+  defp took(d, _, _), do: d
 
   # What else it asks, when what decided it would otherwise settle it.
   @settles [:rule, :learned, :sort]
