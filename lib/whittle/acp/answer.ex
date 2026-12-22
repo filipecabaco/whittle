@@ -214,22 +214,29 @@ defmodule Whittle.ACP.Answer do
         end
 
       nil ->
-        json = Enum.find(files, &json?/1)
-        d = work[:decision] || Coordinator.decide(words, entry: :acp, data: json && elem(json, 1))
-
-        cond do
-          !json and Orchestrator.takes?(d) ->
-            orchestrate(words, files, work, main)
-
-          Enum.any?(Kit.all(), &(&1["name"] == d.model)) ->
-            words |> Kit.plan(model: d.model) |> planned(words, files, d, work, main)
-
-          json ->
-            pick(words, [json], main, &small_failed(work, words, Capabilities.name("jq"), &2, &1))
-
-          true ->
-            answer(words, d, files, work, main)
+        case Whittle.Own.asked(words) do
+          nil -> decided(words, files, work, main)
+          said -> tap(say(main, said), fn _ -> Whittle.Stats.saw(:answered, model: "whittle") end)
         end
+    end
+  end
+
+  defp decided(words, files, work, main) do
+    json = Enum.find(files, &json?/1)
+    d = work[:decision] || Coordinator.decide(words, entry: :acp, data: json && elem(json, 1))
+
+    cond do
+      !json and Orchestrator.takes?(d) ->
+        orchestrate(words, files, work, main)
+
+      Enum.any?(Kit.all(), &(&1["name"] == d.model)) ->
+        words |> Kit.plan(model: d.model) |> planned(words, files, d, work, main)
+
+      json ->
+        pick(words, [json], main, &small_failed(work, words, Capabilities.name("jq"), &2, &1))
+
+      true ->
+        answer(words, d, files, work, main)
     end
   end
 

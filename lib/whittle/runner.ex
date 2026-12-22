@@ -1,7 +1,7 @@
 defmodule Whittle.Runner do
   @moduledoc "Answers requests with small models. Keeps one model process open once it's needed, and takes requests in turn."
   use GenServer
-  alias Whittle.{Coordinator, Decide, Harness, Look, Missed, Models, Shell, Talk, Worker, Writer}
+  alias Whittle.{Coordinator, Decide, Harness, Look, Missed, Models, Own, Shell, Talk, Worker, Writer}
 
   def start_link(opts \\ []), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 
@@ -18,6 +18,9 @@ defmodule Whittle.Runner do
 
       text = Look.asked(request) ->
         {:ok, %{model: "looks", answer: text}}
+
+      text = Own.asked(request) ->
+        {:ok, %{model: "whittle", answer: text}}
 
       name = decided(request, opts).model ->
         GenServer.call(__MODULE__, {:ask, request, Keyword.put(opts, :model, name)}, 120_000)
