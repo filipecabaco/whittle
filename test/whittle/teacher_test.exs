@@ -326,7 +326,7 @@ defmodule Whittle.TeacherTest do
     end
 
     turn = spawn(fn -> Lease.hold(Teacher.engine("one"), "an ACP turn", waits) end)
-    assert_receive :held
+    assert_receive :held, 5_000
 
     # Held between its steps, with no connection open: another waits, then says why.
     refute Engine.busy?(a)

@@ -123,7 +123,7 @@ defmodule Whittle.App do
   def memory(words) do
     found =
       case words do
-        "" -> Memory.recent(limit: 50)
+        "" -> Memory.all(500)
         _ -> with({:ok, found, _} <- Memory.search(words, limit: 50), do: {:ok, found})
       end
 

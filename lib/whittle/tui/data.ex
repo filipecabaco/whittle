@@ -8,6 +8,30 @@ defmodule Whittle.TUI.Data do
   alias Whittle.Large.Effort
   alias Whittle.Reads.Adapter
 
+  ## Memory
+
+  @doc "Each effort and how many memories are tagged with it, the busiest first."
+  def efforts(memories) do
+    memories |> Enum.flat_map(& &1.efforts) |> Enum.frequencies() |> Enum.sort_by(fn {name, n} -> {-n, name} end)
+  end
+
+  @doc "A memory in full, with the one it follows on from and those that follow it."
+  def memory_lines(m, all) do
+    about =
+      [m.kind, Enum.join(m.efforts, ", "), String.slice(m.updated, 0, 10), m.source]
+      |> Enum.reject(&(&1 in [nil, ""]))
+      |> Enum.join(" · ")
+
+    before = for o <- all, o.id == m.link, do: "Follows on from #{o.id}: #{first_line(o.text)}"
+    later = for o <- Enum.reverse(all), o.link == m.id, do: "Followed by #{o.id}: #{first_line(o.text)}"
+    links = before ++ later
+
+    String.split(m.text, "\n") ++ ["", about] ++ if(links == [], do: [], else: ["" | links])
+  end
+
+  @doc "A text's first line."
+  def first_line(text), do: text |> String.split("\n", parts: 2) |> hd()
+
   ## Models
 
   @doc "A row for each model added here, or being built."

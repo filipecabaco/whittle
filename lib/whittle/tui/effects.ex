@@ -42,6 +42,20 @@ defmodule Whittle.TUI.Effects do
     e -> {:evals, {:error, "Couldn't read evals.db: #{Exception.message(e)}"}}
   end
 
+  def run({:load, :memory}) do
+    case Whittle.Memory.all() do
+      {:ok, memories} -> {:memory, memories}
+      {:error, why} -> {:memory, {:error, why}}
+    end
+  rescue
+    e -> {:memory, {:error, "Couldn't read memory.db: #{Exception.message(e)}"}}
+  end
+
+  def run({:forget_memory, id}) do
+    said = with :ok <- Whittle.Memory.forget(id), do: {:ok, "Forgotten."}
+    {:done, "Forgetting memory #{id}", said, [:memory]}
+  end
+
   # A setting, changed as its command changes it. `:tui_set` is for tests, as a setting may stop a server.
   def run({:setting, key, value}) do
     set = Application.get_env(:whittle, :tui_set, &set/2)

@@ -29,7 +29,7 @@ defmodule Whittle.TUI.State do
   """
   alias Whittle.TUI.Data
 
-  @screens [:models, :stats, :retro, :settings, :evals]
+  @screens [:models, :stats, :retro, :settings, :evals, :memory]
   @page 10
 
   # The keys that start something that changes something, which wait while a job is going.
@@ -46,7 +46,9 @@ defmodule Whittle.TUI.State do
             retro: :loading,
             settings: :loading,
             evals: :loading,
-            at: %{models: 0, retro: 0, settings: 0, evals: 0},
+            memory: :loading,
+            effort: nil,
+            at: %{models: 0, retro: 0, settings: 0, evals: 0, memory: 0},
             pair: [],
             marked: MapSet.new(),
             mode: :list,
@@ -75,7 +77,14 @@ defmodule Whittle.TUI.State do
   def evals(%__MODULE__{evals: runs}) when is_list(runs), do: runs
   def evals(_), do: []
 
-  @doc "The two runs set side by side on the Evals screen (see `Whittle.TUI.Data.pair/2`)."
+  @doc "The memories on the Memory screen: every one, or only those of the effort picked with f."
+  def memories(%__MODULE__{memory: all, effort: effort}) when is_list(all),
+    do: if(effort, do: Enum.filter(all, &(effort in &1.efforts)), else: all)
+
+  def memories(_), do: []
+
+  @doc "The two runs set side by side
+ on the Evals screen (see `Whittle.TUI.Data.pair/2`)."
   def pair(%__MODULE__{} = s), do: Data.pair(evals(s), s.pair)
 
   @doc "The row picked on a screen, or nil."
@@ -83,6 +92,7 @@ defmodule Whittle.TUI.State do
   def picked(%__MODULE__{screen: :retro} = s), do: Enum.at(retro_items(s), s.at.retro)
   def picked(%__MODULE__{screen: :settings} = s), do: Enum.at(settings(s), s.at.settings)
   def picked(%__MODULE__{screen: :evals} = s), do: Enum.at(evals(s), s.at.evals)
+  def picked(%__MODULE__{screen: :memory} = s), do: Enum.at(memories(s), s.at.memory)
   def picked(_), do: nil
 
   ## Keys
@@ -244,7 +254,7 @@ defmodule Whittle.TUI.State do
     case k do
       "q" -> {s, [:quit]}
       "?" -> {%{s | mode: :help}, []}
-      n when n in ["1", "2", "3", "4", "5"] -> go(s, Enum.at(@screens, String.to_integer(n) - 1))
+      n when n in ["1", "2", "3", "4", "5", "6"] -> go(s, Enum.at(@screens, String.to_integer(n) - 1))
       t when t in ["\t", "Tab", "ArrowRight", "l"] -> go(s, next(s.screen, 1))
       t when t in ["ShiftTab", "ArrowLeft", "h"] -> go(s, next(s.screen, -1))
       "r" -> {%{s | flash: "Reading again..."}, reload(s.screen)}
@@ -288,7 +298,7 @@ defmodule Whittle.TUI.State do
 
   # Stats, Settings and Evals are read again each time they're shown.
   defp go(s, screen),
-    do: {%{s | screen: screen, flash: nil}, if(screen in [:stats, :settings, :evals], do: [{:load, screen}], else: [])}
+    do: {%{s | screen: screen, flash: nil}, if(screen in [:stats, :settings, :evals, :memory], do: [{:load, screen}], else: [])}
 
   defp next(screen, by) do
     i = Enum.find_index(@screens, &(&1 == screen))
@@ -298,8 +308,10 @@ defmodule Whittle.TUI.State do
   defp reload(:models), do: [{:load, :installed}, {:load, :index}]
   defp reload(screen), do: [{:load, screen}]
 
-  defp move(%{screen: screen} = s, by) when screen in [:models, :retro, :settings, :evals] do
-    count = length(%{models: &models/1, retro: &retro_items/1, settings: &settings/1, evals: &evals/1}[screen].(s))
+  defp move(%{screen: screen} = s, by) when screen in [:models, :retro, :settings, :evals, :memory] do
+    count =
+      length(%{models: &models/1, retro: &retro_items/1, settings: &settings/1, evals: &evals/1, memory: &memories/1}[screen].(s))
+
     at = (s.at[screen] + by) |> min(count - 1) |> max(0)
     %{s | at: Map.put(s.at, screen, at), flash: nil}
   end
@@ -496,6 +508,39 @@ defmodule Whittle.TUI.State do
         key = Data.eval_key(run)
         pair = if key in s.pair, do: List.delete(s.pair, key), else: Enum.take(s.pair ++ [key], -2)
         {%{s | pair: pair, flash: nil}, []}
+
+      _ ->
+        {s, []}
+    end
+  end
+
+  # f goes through the efforts, the busiest first, then all again. x forgets, once you've said so.
+  defp act(%{screen: :memory} = s, "f") do
+    efforts = [nil | Enum.map(Data.efforts(if(is_list(s.memory), do: s.memory, else: [])), &elem(&1, 0))]
+    i = Enum.find_index(efforts, &(&1 == s.effort)) || 0
+    effort = Enum.at(efforts, rem(i + 1, length(efforts)))
+    said = if effort, do: "Showing #{effort}.", else: "Showing every effort."
+    {%{s | effort: effort, at: %{s.at | memory: 0}, flash: said}, []}
+  end
+
+  defp act(%{screen: :memory} = s, k) do
+    case {k, picked(s)} do
+      {_, nil} ->
+        {s, []}
+
+      {"Enter", m} ->
+        {%{s | mode: {:details, %{title: "Memory #{m.id}", lines: Data.memory_lines(m, s.memory), scroll: 0}}}, []}
+
+      {"x", m} ->
+        confirm = %{
+          title: "Forget memory #{m.id}?",
+          lines: [m.text, "", "Every agent on this Mac shares it, and it can't be brought back."],
+          yes: "forget it",
+          effect: {:forget_memory, m.id},
+          doing: "Forgetting..."
+        }
+
+        {%{s | mode: {:confirm, confirm}}, []}
 
       _ ->
         {s, []}
@@ -747,6 +792,12 @@ defmodule Whittle.TUI.State do
     {%{s | pair: Enum.filter(s.pair, &(&1 in keys))}, []}
   end
 
+  # An effort with nothing left in it goes back to all of them.
+  def got(s, {:memory, result}) do
+    left? = is_list(result) and Enum.any?(result, &(s.effort in &1.efforts))
+    {clamp(%{s | memory: result, effort: if(left?, do: s.effort)}), []}
+  end
+
   # A setting changed, or not, said so; read again either way, and Stats with what it notes.
   # A switch says which way it went; anything else, the first of what its command says.
   def got(s, {:set, key, value, result}) do
@@ -860,7 +911,8 @@ defmodule Whittle.TUI.State do
       models: s.at.models |> min(length(models(s)) - 1) |> max(0),
       retro: s.at.retro |> min(length(retro_items(s)) - 1) |> max(0),
       settings: Map.get(s.at, :settings, 0) |> min(length(settings(s)) - 1) |> max(0),
-      evals: Map.get(s.at, :evals, 0) |> min(length(evals(s)) - 1) |> max(0)
+      evals: Map.get(s.at, :evals, 0) |> min(length(evals(s)) - 1) |> max(0),
+      memory: Map.get(s.at, :memory, 0) |> min(length(memories(s)) - 1) |> max(0)
     }
 
     %{s | at: at}

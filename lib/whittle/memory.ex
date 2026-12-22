@@ -172,6 +172,18 @@ defmodule Whittle.Memory do
     end
   end
 
+  @doc """
+  Every memory, the newest first, for a person to look through, up to `most`.
+  None if nothing was ever kept, and then memory.db isn't made.
+  """
+  def all(most \\ 1000) do
+    if File.exists?(file()) do
+      db(fn db -> {:ok, rows(db, "select #{@columns} from memories m order by updated desc, id desc limit ?", [most])} end)
+    else
+      {:ok, []}
+    end
+  end
+
   @doc "Removes one. What linked to it no longer does."
   def forget(id) do
     with {:ok, id} when id != nil <- id(id, "id") do

@@ -145,7 +145,7 @@ defmodule Whittle.TUITest do
       assert {%{screen: :stats}, [{:load, :stats}]} = State.key(s, "2")
       assert {%{screen: :retro}, []} = State.key(s, "3")
       assert {%{screen: :stats}, _} = State.key(s, "\t")
-      assert {%{screen: :evals}, [{:load, :evals}]} = State.key(s, "ShiftTab")
+      assert {%{screen: :memory}, [{:load, :memory}]} = State.key(s, "ShiftTab")
       assert {_, [:quit]} = State.key(s, "q")
       assert {%{mode: :help}, []} = State.key(s, "?")
       assert {%{mode: :list}, []} = State.key(%{s | mode: :help}, "x")
@@ -1356,7 +1356,7 @@ defmodule Whittle.TUITest do
     test "5 shows them, read each time, and Tab and Shift+Tab get there too" do
       assert {%{screen: :evals}, [{:load, :evals}]} = State.key(loaded(), "5")
       assert {%{screen: :evals}, [{:load, :evals}]} = State.key(loaded(screen: :settings), "\t")
-      assert {%{screen: :models}, []} = State.key(on_evals([]), "\t")
+      assert {%{screen: :memory}, [{:load, :memory}]} = State.key(on_evals([]), "\t")
       assert {%{screen: :settings}, [{:load, :settings}]} = State.key(on_evals([]), "ShiftTab")
       assert {%{flash: "Reading again..."}, [{:load, :evals}]} = State.key(on_evals([]), "r")
       # Nothing to pick, nothing to do.

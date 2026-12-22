@@ -38,7 +38,7 @@ Then:
     whittle run "which docker containers are running"         # runs a command with a model that has one, such as docker
     whittle list                                              # every model, by what it's for
     whittle show to-json                                      # one model: examples, checks and score
-    whittle                                                   # in a terminal: models, stats, retro, settings and evals (or whittle tui)
+    whittle                                                   # in a terminal: models, stats, retro, settings, evals and memory (or whittle tui)
 
 `whittle help` lists only the everyday commands:
 
@@ -257,13 +257,14 @@ Only words change, kept in `~/.whittle/tuned`, never a model's checks. Nothing i
 
 ### In the terminal
 
-`whittle tui`, or `whittle` on its own in a terminal, shows five screens, switched with 1 to 5 or Tab; `?` lists the keys, and q or Ctrl+C quits and puts the terminal back as it was. Run from a script, a pipe or CI, `whittle` on its own prints the help, as `whittle help` does.
+`whittle tui`, or `whittle` on its own in a terminal, shows six screens, switched with 1 to 6 or Tab; `?` lists the keys, and q or Ctrl+C quits and puts the terminal back as it was. Run from a script, a pipe or CI, `whittle` on its own prints the help, as `whittle help` does.
 
 - Models: every model added here and every one in the shared index, each with what it's for, its kind, the size it needs, its score and its reader's adapter (shared, taught here, or none). Enter shows what `whittle show` does, and what it can run. `a` adds a shared one, `d` removes one, each the way `whittle add` and `whittle remove` do, after you've read what it does and said yes. One with a lab shows all `whittle add` shows about what its lab runs, to scroll through with the arrows before saying yes, and a chain whose steps aren't added shows and asks about them with it.
 - Stats: what `whittle stats` shows for the last 7 days, read again every 5 seconds. It only reads.
 - Retro: the requests no model was right for, by the model that might take them, and the models whose answers failed their checks. `t` has a model take one, `n` starts a new model from it, and `f` forgets it, as `whittle retro teach`, `new` and `forget` do, each after a yes.
 - Settings: every setting `whittle settings` shows, what it is now and what it does. Enter or space turns the orchestrator, `serve specialists` and stats on or off, at once; Enter on how long stats are kept, how long an idle model server stays loaded, the default large model or web search opens a small chooser, with typed digits for a number and a typed address for SearXNG. Each change is its command's, checked the same way, and what it says shows at the bottom. The engine, adding a large model and your folders, which download or need more than a key, show their command instead, and `T` teaches the orchestrator.
 - Evals: a row for each large model `whittle eval` scored on this Mac at each effort, such as `glimmer · low` and `glimmer · xhigh`; runs from before the effort was kept are `glimmer · effort not kept`. Each suite comes from the newest finished run of that model and effort that has it, so a run with `--suite json` alone doesn't hide the rest, and a row made from more than one run says which. `now` marks the row at the effort the model answers at now. Each row has when, on which Mac, each suite's pass rate and how fast it writes. Under them, two rows are side by side, as `whittle eval compare` sets them, with the better number marked: the newest two, or two marked with space, which can be one model at two efforts. When the two thought at different efforts, it says so. Enter shows each case, attempt by attempt, and what went wrong, with the effort it ran at. It only reads `evals.db`: an eval loads the model and takes minutes, so it's run in a terminal, with `whittle eval NAME`.
+- Memory: what agents on this Mac have saved in the shared memory: how much each effort has, the newest first, and the picked one in full with what it follows on from. Enter reads it, `f` shows one effort at a time, and `x` forgets it, after a yes. To search, `whittle memory search WORDS`.
 
 Once something's done, what it leaves to do is offered there, a question at a time, and only done with `y`:
 
