@@ -744,6 +744,10 @@ defmodule Whittle.ACP do
       words =~ ~r/\A\/[a-z]/ or words == "" ->
         {:small, message.(words), nil}
 
+      # About Whittle itself, or what it never does, is answered with nothing decided.
+      Whittle.Own.asked(words) ->
+        {:small, message.(words), nil}
+
       true ->
         json = Enum.find_value(files, fn {_, text} = f -> json?(f) && text end)
         d = Coordinator.decide(words, entry: :acp, sort: s.sort, data: json)

@@ -33,7 +33,9 @@ defmodule Whittle.Decide do
   names them. What's certain comes first: the words each model's model.json
   says leave no doubt, under `route`, `asks` and `plainly` (see
   `Whittle.Plainly`), and then the rules learned here (see
-  `Whittle.Decider.Rules`), or `:learned`, as `{name, rules}`. Then a model is
+  `Whittle.Decider.Rules`), or `:learned`, as `{name, rules}`. Then, when there's
+  a model to ask, one of a model's own examples said as it is needs no asking.
+  Then a model is
   asked: `:sort`, such as `sort/2`. Only without it is it guessed, from what
   it's like. `:exclude` lists models not to use: whatever names one is passed
   over for what comes next. Option `:claim` is for tests.
@@ -52,6 +54,10 @@ defmodule Whittle.Decide do
 
         too_long?(request) ->
           {nil, "It's too long to be sure a small one would do.", :none}
+
+        # With a model to ask, a model's own example, said as it is, needn't be asked about.
+        name = opts[:sort] && allowed.(example(request)) ->
+          {name, "That's one of its own examples.", :rule}
 
         asked = sorted(request, opts) ->
           case asked do
@@ -173,6 +179,24 @@ defmodule Whittle.Decide do
   # Only those that say what to turn into something else (`asked/1`) may be in
   # a whole sentence.
   defp own(request), do: if(not long?(request, 40), do: Plainly.find(request, Plainly.of()))
+
+  # One of a model's own examples of what it runs, said as it is, give or take
+  # "please": no one else's, or it isn't plain.
+  defp example(request) do
+    said = Whittle.Own.words(request)
+
+    case for(
+           kit <- Kit.all(),
+           [text, pick] <- kit["examples"] || [],
+           pick != "none",
+           Whittle.Own.words(text) == said,
+           uniq: true,
+           do: kit["name"]
+         ) do
+      [name] -> name
+      _ -> nil
+    end
+  end
 
   defp learned(request, opts),
     do: if(not long?(request, 40), do: Plainly.find(request, Keyword.get_lazy(opts, :learned, &Rules.of/0)))

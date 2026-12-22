@@ -1341,6 +1341,19 @@ defmodule Whittle.CLI do
   defp json?(_), do: false
 
   defp running(request, text, opts) do
+    case !opts[:model] && Whittle.Own.asked(request) do
+      said when is_binary(said) -> own(said, opts)
+      _ -> deciding(request, text, opts)
+    end
+  end
+
+  # About Whittle itself, or what it never does: said at once, and nothing's run.
+  defp own(said, opts) do
+    Stats.saw(:answered, model: "whittle")
+    if opts[:json], do: {:ok, JSON.encode!(%{model: "whittle", answer: said})}, else: {:ok, said}
+  end
+
+  defp deciding(request, text, opts) do
     d = run_decision(request, opts)
 
     if d && Orchestrator.takes?(d),
@@ -1531,6 +1544,9 @@ defmodule Whittle.CLI do
 
         Look.asked(request) ->
           %{model: nil, needs: "none", why: "It asks about the looks, which Whittle lists itself."}
+
+        Whittle.Own.asked(request) ->
+          %{model: "whittle", needs: "none", why: "Whittle answers it itself, with no model, and runs nothing."}
 
         true ->
           chosen(request, nil)
