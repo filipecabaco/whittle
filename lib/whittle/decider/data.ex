@@ -1,6 +1,6 @@
 defmodule Whittle.Decider.Data do
   @moduledoc """
-  What the decider is taught from, made from the models that are installed, so
+  The requests rules are checked on and deciding is scored on, made from the models that are installed, so
   no model is named here. For each one `Whittle.Decide.offered/0` offers:
 
     * the requests under `route.examples`, and those it handles (`requests`,
@@ -17,26 +17,14 @@ defmodule Whittle.Decider.Data do
 
   A quarter is held out to score it on, by a hash of the request, so a request
   and its typos are always on the same side, and stay there as more are added.
-  Those `whittle retro` was told are never held out, and are taught three times.
+  Those `whittle retro` was told are never held out.
   """
   alias Whittle.{Decide, Decider.Generate, Models}
 
-  @instructions "Someone typed this to a coding assistant, maybe with typos. Which helper is it for?"
   @typos 2
-  # What retro was told is worth most: it's what's typed here.
-  @retro 3
-
-  @doc "The question the decider is asked, offered `offered`: each name, and what it's for."
-  def question(offered \\ Decide.offered()) do
-    %{
-      "type" => "choice",
-      "instructions" => @instructions,
-      "criteria" => Map.new(offered, fn {name, about, _} -> {name, about} end)
-    }
-  end
 
   @doc """
-  Every request to teach or score it with, as `%{text, label, eval, retro}`:
+  Every request to check or score with, as `%{text, label, eval, retro}`:
   `label` is a name, or "none", `eval` says it's held out, and `retro` that it
   came from `whittle retro`, so it's only taught, three times over.
   """
@@ -95,25 +83,6 @@ defmodule Whittle.Decider.Data do
 
   @doc "Whether a request is held out: a quarter are, by a hash that doesn't change."
   def held_out?(text), do: rem(:binary.first(:crypto.hash(:sha256, String.downcase(text))), 4) == 0
-
-  @doc """
-  Writes `train.jsonl` and `eval.jsonl` to `dir`, rows as `laya-train` reads
-  them. Says how many of each.
-  """
-  def write(dir, items, question) do
-    {eval, train} = Enum.split_with(items, & &1.eval)
-    train = Enum.flat_map(train, &List.duplicate(&1, if(&1[:retro], do: @retro, else: 1)))
-
-    for {file, rows} <- [{"train.jsonl", train}, {"eval.jsonl", eval}] do
-      Models.write(Path.join(dir, file), Enum.map(rows, &[JSON.encode!(row(&1, question)), "\n"]), private: true)
-    end
-
-    %{train: length(train), eval: length(eval)}
-  end
-
-  @doc "One row for `laya-train`."
-  def row(item, question),
-    do: %{"state" => item.text, "questions" => %{"helper" => question}, "expected" => %{"helper" => item.label}}
 
   @doc """
   `n` misspellings of `text`, each a letter dropped, swapped with the next or

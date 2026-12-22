@@ -9,7 +9,7 @@ defmodule Whittle.TUI.State do
   Nothing that changes anything is an effect of one key: adding, removing,
   teaching, starting a model and forgetting each ask first, with `y`. So does
   what's offered once something's done (see `Whittle.TUI.Effects.offers/1`),
-  such as installing what a lab needs, or teaching the decider, which trains
+  such as installing what a lab needs, or teaching the orchestrator, which trains
   on this Mac: each is a question of its own, one after the other.
 
   Settings are the one exception: on the Settings screen, Enter or space
@@ -35,7 +35,7 @@ defmodule Whittle.TUI.State do
   # The keys that start something that changes something, which wait while a job is going.
   @changes ["a", "d", "x", "t", "n", "f", "u", "o", "T", "S"]
 
-  # `taught`: a model was taught on Retro, so whether to teach the decider is
+  # `taught`: a model was taught on Retro, so whether to teach the orchestrator is
   # asked once, after the last group is taught or on leaving Retro, not after each.
   defstruct screen: :models,
             installed: :loading,
@@ -194,7 +194,7 @@ defmodule Whittle.TUI.State do
         cond do
           String.trim(field.value) == "" -> {%{s | mode: {:input, Map.put(i, :error, "Say #{field.label}.")}}, []}
           i.at < length(i.fields) - 1 -> {%{s | mode: {:input, %{i | at: i.at + 1} |> Map.delete(:error)}}, []}
-          i[:setting] -> change(%{s | mode: :list}, i.setting, address(i[:as], String.trim(field.value)))
+          i[:setting] -> change(%{s | mode: :list}, i.setting, String.trim(field.value))
           true -> new_confirm(s, i)
         end
 
@@ -262,7 +262,7 @@ defmodule Whittle.TUI.State do
   end
 
   # No to teaching says how to get it back.
-  defp declined(effect) when effect in [:teach_decider, :teach_orchestrator], do: "Nothing changed. T teaches it later."
+  defp declined(effect) when effect == :teach_orchestrator, do: "Nothing changed. T teaches it later."
   defp declined({:on_battery, effect}), do: declined(effect)
   defp declined(_), do: "Nothing changed."
 
@@ -272,7 +272,7 @@ defmodule Whittle.TUI.State do
   defp start(s, %{job: true} = c),
     do: {%{s | mode: :job, job: %{doing: c.doing, progress: %{}}, offers: [], flash: nil}, [c.effect]}
 
-  # Teaching a model is noted, so the decider is asked about once, when it's done.
+  # Teaching a model is noted, so the orchestrator is asked about once, when it's done.
   defp start(s, %{effect: {:teach, _, _}} = c), do: {%{s | mode: {:busy, c.doing}, offers: [], taught: true}, [c.effect]}
   defp start(s, c), do: {%{s | mode: {:busy, c.doing}, offers: []}, [c.effect]}
 
@@ -280,7 +280,7 @@ defmodule Whittle.TUI.State do
   defp next(%{offers: [offer | rest]} = s), do: %{s | mode: offer, offers: rest, flash: nil}
   defp next(s), do: s
 
-  # Leaving Retro, having taught a model there, asks whether to teach the decider, if it's out of date.
+  # Leaving Retro, having taught a model there, asks whether to teach the orchestrator, if it's out of date.
   defp go(%{screen: :retro, taught: true} = s, screen) when screen != :retro do
     {s, effects} = go(%{s | taught: false}, screen)
     {s, [:teach_offers | effects]}
@@ -522,7 +522,7 @@ defmodule Whittle.TUI.State do
   def current?(:url, {:url, _}), do: true
   def current?(current, value), do: current == value
 
-  # An address is typed for some values: for the decider, it's a SystemOne server's.
+  # An address is typed for some values, such as a SearXNG's.
   defp choose(s, c, {_, {:url, label}}) do
     {%{
        s
@@ -532,8 +532,7 @@ defmodule Whittle.TUI.State do
               title: c.title,
               fields: [%{label: label, value: c.address}],
               at: 0,
-              setting: c.setting,
-              as: if(c.setting == :decider, do: :systemone)
+              setting: c.setting
             }}
      }, []}
   end
@@ -543,9 +542,6 @@ defmodule Whittle.TUI.State do
       do: {%{s | mode: :list, flash: "It's #{label} already."}, []},
       else: change(s, c.setting, value)
   end
-
-  defp address(nil, url), do: url
-  defp address(as, url), do: {as, url}
 
   # A setting changed as its command changes it, which says how it went.
   defp change(s, key, value) do
@@ -635,7 +631,7 @@ defmodule Whittle.TUI.State do
                 Enum.map(items, &item_line/1) ++
                   [
                     "",
-                    "#{name} takes them from now on: they're added to the requests it takes, which the router and the decider learn from, as whittle retro teach does.",
+                    "#{name} takes them from now on: they're added to the requests it takes, which the router learns from, as whittle retro teach does.",
                     "Nothing is trained now."
                   ],
               yes: "teach #{name}",
@@ -776,7 +772,7 @@ defmodule Whittle.TUI.State do
   def got(s, {:retro, result}) do
     s = clamp(%{s | retro: result, marked: MapSet.new()})
 
-    # Every group with a model to teach is taught: the decider's asked about now, rather than after each.
+    # Every group with a model to teach is taught: the orchestrator's asked about now, rather than after each.
     if s.taught and is_map(result) and not Enum.any?(result.groups, & &1.model),
       do: {%{s | taught: false}, [:teach_offers]},
       else: {s, []}

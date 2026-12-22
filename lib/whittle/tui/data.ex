@@ -280,22 +280,6 @@ defmodule Whittle.TUI.Data do
         ]
       },
       %{
-        key: :decider,
-        name: "decider",
-        kind: :choose,
-        current: if(all.decider.using == "systemone", do: :url, else: all.decider.using),
-        value: all.decider.said,
-        about:
-          "What says which small model a request is for: Laya, taught on this Mac, a SystemOne server you run, or the medium model.",
-        command: all.decider.next || "whittle decider laya, systemone --at URL, or off",
-        options: [
-          {"Laya, taught on this Mac", "laya"},
-          {"Off: the medium model decides", "off"},
-          {"A SystemOne server on this Mac…", {:url, "its address on this Mac, such as http://127.0.0.1:8000"}}
-        ],
-        teach: true
-      },
-      %{
         key: :engine,
         name: "engine",
         kind: :fixed,

@@ -11,8 +11,8 @@ defmodule Whittle.Progress do
   reports whatever runs it.
 
   `read/2` puts each report together with what was known before, and reads a
-  line for how far it says it's got: `epoch 2/6 step 40` as teaching the
-  decider prints, `step 40 of 120` as the orchestrator's, and `42%`.
+  line for how far it says it's got: `epoch 2/6 step 40` as a training run
+  prints, `step 40 of 120` as the orchestrator's, and `42%`.
   """
 
   defmodule Lines do

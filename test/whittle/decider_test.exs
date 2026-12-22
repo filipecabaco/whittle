@@ -1,92 +1,13 @@
 defmodule Whittle.DeciderTest do
   use ExUnit.Case, async: false
-  alias Whittle.{CLI, Decide, Decider, Decider.Data, Decider.Generate, Decider.Rules, Engine, Models, Plainly}
-  import ExUnit.CaptureIO
-
-  # Laya, as laya-serve answers: only with its key, and turning away an empty decision.
-  defmodule Laya do
-    @behaviour Plug
-    import Plug.Conn
-    def init(test), do: test
-
-    def call(conn, test) do
-      {:ok, body, conn} = read_body(conn)
-      key = get_req_header(conn, "authorization")
-
-      cond do
-        key != ["Bearer " <> :persistent_term.get({__MODULE__, :key})] ->
-          send_resp(conn, 401, "")
-
-        conn.path_info == ["v1", "route"] ->
-          send_resp(conn, 400, "")
-
-        conn.path_info == ["v1", "systemone"] ->
-          asked = JSON.decode!(body)
-          send(test, {:laya, asked})
-          answer(conn, asked["state"])
-      end
-    end
-
-    defp answer(conn, state) do
-      {choice, confidence, more} =
-        cond do
-          state =~ "boom" -> {:error, 0, %{}}
-          state =~ "odd" -> {"nope", 0.9, %{}}
-          state =~ "keyboard" -> {"bluetooth", 0.95, %{probabilities: %{bluetooth: 0.95, none: 0.05}}}
-          state =~ "unsure" -> {"curl", 0.1, %{}}
-          # Sure by its calibrated confidence, but not by its top probability.
-          state =~ "spread" -> {"curl", 0.95, %{probabilities: %{curl: 0.55, none: 0.45}}}
-          state =~ "doubt" -> {"curl", 0.95, %{abstain: true}}
-          state =~ "pair" -> {"curl", 0.95, %{prediction_set: ["curl", "none"]}}
-          state =~ "single" -> {"curl", 0.95, %{prediction_set: ["curl"], abstain: false}}
-          true -> {"none", 0.8, %{}}
-        end
-
-      if choice == :error,
-        do: send_resp(conn, 500, ~s({"detail":"inference failed"})),
-        else:
-          conn
-          |> put_resp_content_type("application/json")
-          |> send_resp(
-            200,
-            JSON.encode!(%{
-              answers: %{
-                helper: Map.merge(%{type: "choice", choice: choice, confidence: 0.5, answer_confidence: confidence}, more)
-              }
-            })
-          )
-    end
-  end
+  alias Whittle.{CLI, Decide, Decider, Decider.Data, Decider.Generate, Decider.Rules, Models, Plainly}
 
   setup do
     home = Whittle.TestEnv.home("decider")
-    # Set up, as whittle setup decider leaves it, but with nothing downloaded or installed.
-    File.mkdir_p!(Path.dirname(Engine.laya_serve()))
-    File.write!(Engine.laya_serve(), "")
-    Decider.downloaded()
     {:ok, home: home}
   end
 
-  defp fake_laya(key \\ nil) do
-    :persistent_term.put({Laya, :key}, key || Engine.key(%{"kind" => "laya"}))
-    {:ok, server} = Bandit.start_link(plug: {Laya, self()}, ip: {127, 0, 0, 1}, port: 0, startup_log: false)
-    {:ok, {_, port}} = ThousandIsland.listener_info(server)
-    port
-  end
-
-  # A Laya taught here, at `port`, in use: as a passing teach leaves it.
-  defp in_use(port, record \\ %{}) do
-    File.mkdir_p!(Decider.model_dir())
-    File.write!(Path.join(Decider.model_dir(), "rl_agent_config.json"), "{}")
-
-    record =
-      Map.merge(%{"date" => "2026-12-12", "fingerprint" => Decider.fingerprint(), "cutoff" => 0.5, "passed" => true}, record)
-
-    Models.write_json(Path.join(Decider.model_dir(), "whittle.json"), record)
-    Models.write_json(Path.join(Decider.dir(), "settings.json"), %{"use" => "laya", "port" => port})
-  end
-
-  describe "what it's taught from" do
+  describe "what rules are checked on" do
     test "each offered model's requests and examples, none's own, and typos, with a quarter held out the same each time" do
       items = Data.items()
       offered = Decide.offered()
@@ -135,7 +56,7 @@ defmodule Whittle.DeciderTest do
       refute Enum.any?(items, &(Generate.normal(&1.text) in gate))
     end
 
-    test "what retro was told is only taught, three times over, never scored on", %{home: home} do
+    test "what retro was told is never scored on" do
       {name, _, _} = Enum.find(Decide.offered(), fn {n, _, _} -> n != "none" end)
       # Held out, by its hash, were it not from retro.
       mine = Enum.find(Enum.map(1..200, &"zz my own request #{&1}"), &Data.held_out?/1)
@@ -143,33 +64,11 @@ defmodule Whittle.DeciderTest do
       items = Data.items()
       assert %{label: ^name, eval: false, retro: true} = Enum.find(items, &(&1.text == mine))
       refute Enum.any?(Decider.sets(items), fn {_, rows} -> Enum.any?(rows, &(elem(&1, 0) == mine)) end)
-
-      Data.write(Path.join(home, "data"), items, Data.question())
-      train = home |> Path.join("data/train.jsonl") |> File.read!()
-      assert length(String.split(train, JSON.encode!(mine))) - 1 == 3
     end
 
     test "a request said to be for two is left out" do
       Models.add_requests("timezone", ["set an alarm"])
       refute Enum.any?(Data.items(), &(&1.text == "set an alarm"))
-    end
-
-    test "rows are written as laya-train reads them", %{home: home} do
-      items = Data.items()
-      counts = Data.write(Path.join(home, "data"), items, Data.question())
-      assert counts.train + counts.eval == length(items)
-
-      [row | _] =
-        home |> Path.join("data/train.jsonl") |> File.read!() |> String.split("\n", trim: true) |> Enum.map(&JSON.decode!/1)
-
-      assert %{
-               "state" => _,
-               "questions" => %{"helper" => %{"type" => "choice", "criteria" => criteria}},
-               "expected" => %{"helper" => _}
-             } = row
-
-      assert Map.keys(criteria) |> Enum.sort() == Decide.offered() |> Enum.map(&elem(&1, 0)) |> Enum.sort()
-      assert Bitwise.band(File.stat!(Path.join(home, "data/eval.jsonl")).mode, 0o777) == 0o600
     end
   end
 
@@ -438,9 +337,9 @@ defmodule Whittle.DeciderTest do
       assert key == Rules.key(bluetooth)
       assert Bitwise.band(File.stat!(Rules.file()).mode, 0o777) == 0o600
 
-      assert Decide.pick("zz gadget wobble", sort: never, decider: fn _ -> :off end).model == "bluetooth"
+      assert Decide.pick("zz gadget wobble", sort: never).model == "bluetooth"
       # Not when it sounds like work, and a model's own rules come first.
-      refute Decide.pick("write a function to zz gadget wobble", sort: fn _ -> nil end, decider: fn _ -> :off end).model
+      refute Decide.pick("write a function to zz gadget wobble", sort: fn _ -> nil end).model
       {:ok, timezone} = Models.find("timezone")
       own = Plainly.of([timezone])
       assert own != []
@@ -457,459 +356,78 @@ defmodule Whittle.DeciderTest do
       # A model whose route changed drops its rules, in use at once, and when learned again.
       Models.write_json(Rules.file(), %{"models" => %{"bluetooth" => %{"key" => "before", "rules" => [@good]}}})
       assert Rules.of() == []
-      assert Decide.pick("zz gadget wobble", sort: fn _ -> nil end, decider: fn _ -> :off end).model == nil
+      assert Decide.pick("zz gadget wobble", sort: fn _ -> nil end).model == nil
       Rules.learn(offered, nil, labelled())
       assert Rules.stored() == %{}
       refute Rules.key(bluetooth) == Rules.key(put_in(bluetooth, ["route", "about"], "something else"))
     end
 
-    test "whittle decider says how many there are, and decider rules remove forgets them" do
+    test "whittle rules says how many there are, and rules remove forgets them" do
       Rules.learn(
         Decide.offered(),
         fn _, p, _ -> {:ok, if(p =~ "called bluetooth:", do: JSON.encode!([@good]), else: "[]")} end,
         labelled()
       )
 
-      assert {:ok, said} = CLI.command(["decider"])
-      assert said =~ "Learned rules: 1, for 1 model. To forget them: whittle decider rules remove [NAME]"
+      assert {:ok, said} = CLI.command(["rules"])
+      assert said =~ "bluetooth: 1"
+      assert said =~ "To forget them: whittle rules remove [NAME]"
 
-      assert {:error, "There are no learned rules for curl."} = CLI.command(["decider", "rules", "remove", "curl"])
-      assert {:ok, "Removed 1 learned rule for bluetooth." <> _} = CLI.command(["decider", "rules", "remove", "bluetooth"])
+      assert {:error, "There are no learned rules for curl."} = CLI.command(["rules", "remove", "curl"])
+      assert {:ok, "Removed 1 learned rule for bluetooth." <> _} = CLI.command(["rules", "remove", "bluetooth"])
       assert Rules.of() == []
-      assert {:ok, "Removed 0 learned rules." <> _} = CLI.command(["decider", "rules", "remove"])
+      assert {:ok, "Removed 0 learned rules." <> _} = CLI.command(["rules", "remove"])
       refute File.exists?(Rules.file())
-      assert {:ok, said} = CLI.command(["decider"])
-      assert said =~ "Learned rules: none yet."
+      assert {:ok, said} = CLI.command(["rules"])
+      assert said =~ "No learned rules."
     end
   end
 
-  describe "deciding" do
-    test "off, it's left to the medium model's sort" do
-      assert Decider.decide("anything") == :off
-      assert Decide.pick("zz keyboard thing", sort: fn _ -> "curl" end, claim: fn _ -> nil end).model == "curl"
-    end
+  # Scores every routing set several times; slow on CI runners.
+  @tag timeout: 300_000
+  test "whittle rules learn writes the requests, then learns rules that are never wrong" do
+    rules = fn name -> JSON.encode!([[[name], ["now", "please"]], [["what.*"], ["x"]]]) end
+    me = self()
 
-    test "Laya in use takes the sort's place, and only says a helper when it's sure enough" do
-      in_use(fake_laya())
-      never = fn r -> flunk("#{r} went to the medium model") end
-      assert Decide.pick("zz keyboard thing", sort: never, claim: fn _ -> nil end).model == "bluetooth"
-      assert_received {:laya, %{"model" => "whittle", "state" => "zz keyboard thing", "questions" => %{"helper" => q}}}
-      assert q["criteria"]["none"] =~ "anything else"
+    assert {:ok, said} = Decider.learn(write: writer(self(), rules), ready: fn -> :ok end, say: &send(me, {:said, &1}))
+    assert_received {:said, "Proposing rules for each model" <> _}
+    assert [_ | _] = learned = Rules.of()
+    assert said =~ "Learned rules, used after each model's own"
 
-      assert Decider.decide("unsure what this is") == {:ok, nil}
-      assert Decider.decide("tell me more") == {:ok, nil}
-      assert Decide.pick("tell me more", sort: never, claim: fn _ -> nil end).model == nil
-    end
+    # The rules settle more than deciding with none does.
+    sets = Decider.sets(Data.items())
+    with_rules = Decider.score(sets, fn _ -> nil end, learned)["total"]
+    assert hd(with_rules["helpers"]) > hd(Decider.score(sets, fn _ -> nil end, [])["total"]["helpers"])
 
-    test "when it can't say, the medium model does, and why is noted for retro" do
-      in_use(fake_laya())
-      assert Decide.pick("boom goes it", sort: fn _ -> "curl" end, claim: fn _ -> nil end).model == "curl"
-      assert Decider.decide("odd one") == :off
-      assert [%{"why" => "it said 500"}, %{"why" => "it chose something that wasn't offered"}] = Decider.troubles()
-      assert Decider.retro() =~ "couldn't answer 2 times"
-      refute Enum.any?(Decider.troubles(), &Map.has_key?(&1, "request"))
-    end
+    # Each never wrong on anything it was checked on.
+    labelled = Decider.labelled(Data.items(), Decide.offered())
 
-    test "a Laya at its port that isn't Whittle's is sent nothing" do
-      in_use(fake_laya("someone else's key"))
-      assert Decider.decide("zz keyboard thing") == :off
-      refute_received {:laya, _}
-      assert [%{"why" => "Something else is already at" <> _}] = Decider.troubles()
-    end
+    for {name, rules} <- learned,
+        rule <- rules,
+        {text, want} <- labelled,
+        Plainly.match?(text, [rule]),
+        do: assert(want == name, "#{inspect(rule)} said #{text}")
 
-    test "a SystemOne server of your own is used as it is, with its key from a file", %{home: home} do
-      port = fake_laya("theirs")
-      file = Path.join(home, "their-key")
-      File.write!(file, "theirs\n")
-
-      assert {:error, "Give an address on this Mac" <> _} = Decider.use_systemone("https://clef.example.com", key_from: file)
-      assert {:error, "There's no file" <> _} = Decider.use_systemone("http://127.0.0.1:#{port}", key_from: file <> "x")
-      assert {:ok, _} = Decider.use_systemone("http://127.0.0.1:#{port}", key_from: file)
-      assert Decider.using() == "systemone"
-      assert {true, "The server at http://127.0.0.1:" <> _, nil} = Decider.state()
-
-      # Trusted as it is: even an answer it isn't sure of.
-      assert Decider.decide("unsure what this is") == {:ok, "curl"}
-      assert_received {:laya, asked}
-      refute Map.has_key?(asked, "model")
-
-      assert {:ok, _} = Decider.off()
-      assert Decider.decide("zz keyboard") == :off
-    end
+    # And everyday requests were written, for none.
+    assert Enum.any?(Data.items(), &(&1.text =~ ~r/\Azz everyday chat \d+\z/ and &1.label == "none"))
   end
 
-  test "Laya is started as Whittle's engines are: its key in a file only you can read, never on its command line" do
-    in_use(8090)
-    engine = Decider.engine()
-    key = Engine.key(engine)
-    assert Bitwise.band(File.stat!(Path.join(Decider.dir(), "key")).mode, 0o777) == 0o600
-    refute key == Engine.key()
-    assert Engine.start(engine) == [Engine.laya_serve()]
-    env = Map.new(Engine.env(engine), fn {k, v} -> {to_string(k), to_string(v)} end)
-
-    assert %{"LAYA_API_KEY" => ^key, "LAYA_HOST" => "127.0.0.1", "LAYA_PORT" => "8090", "LAYA_MODELS" => "whittle"} = env
-    assert JSON.decode!(env["LAYA_EXTRA_MODELS"]) == %{"whittle" => Decider.model_dir()}
-    assert Engine.auth(engine) == [auth: {:bearer, key}]
-    assert 8090 in Engine.ports()
-    refute 8090 in Engine.ports(:decider)
+  test "rules are only learned on a Mac ready for heavy work" do
+    not_ready = fn -> {:error, "Not now."} end
+    assert Decider.learn(write: nil, ready: not_ready) == {:error, "Not now."}
   end
 
-  describe "teaching" do
-    # laya-train, as if it had taught one.
-    defp trained(test) do
-      fn data, eval, out ->
-        send(test, {:trained, data, eval})
-        File.mkdir_p!(Path.join(out, "checkpoint_latest"))
-        File.write!(Path.join(out, "rl_agent_config.json"), "{}")
-        :ok
-      end
+  test "the decider commands say Laya was removed, and a Laya left on doesn't change who decides" do
+    dir = Path.join(Models.home(), "decider")
+    File.mkdir_p!(dir)
+    Models.write_json(Path.join(dir, "settings.json"), %{"use" => "laya", "port" => 8090})
+
+    for args <- [["decider"], ["decider", "teach"], ["decider", "laya"], ["decider", "off"], ["setup", "decider"]] do
+      assert {:error, "Laya and SystemOne servers were removed" <> _} = CLI.command(args)
     end
 
-    # Laya that says what each request is for, as `answers` has it, or none.
-    defp candidate(answers) do
-      fn dir, use ->
-        assert File.exists?(Path.join(dir, "rl_agent_config.json"))
-        use.(fn r -> answers.(r) end)
-      end
-    end
-
-    defp right(items) do
-      labels = Map.new(items, &{&1.text, &1.label})
-      fn r -> {:ok, labels[r] || "none", 0.9} end
-    end
-
-    defp opts(more),
-      do:
-        Keyword.merge(
-          [say: fn _ -> :ok end, ready: fn -> :ok end, unsafe: fn -> nil end, train: trained(self()), write: nil],
-          more
-        )
-
-    test "one that scores at least as well as the medium model is used, with what it scored and its cut-off" do
-      items = Data.items()
-      none = fn use -> use.(fn _ -> nil end) end
-      assert {:ok, said} = Decider.teach(opts(candidate: candidate(right(items)), sorter: none))
-      assert said =~ "Laya decides from now on, alone."
-      assert said =~ ~r/Laya alone +helpers \d+ of \d+/
-      assert said =~ "The medium model"
-
-      assert_received {:trained, data, eval}
-      assert data == Path.join(Decider.dir(), "data/train.jsonl") and File.exists?(eval)
-
-      assert Decider.using() == "laya"
-
-      assert %{"date" => _, "cutoff" => cutoff, "fingerprint" => fp, "scores" => %{"laya" => l, "against" => a}} =
-               Decider.taught()
-
-      assert is_float(cutoff) and fp == Decider.fingerprint()
-      assert hd(l["total"]["helpers"]) > hd(a["total"]["helpers"])
-      assert Map.keys(l) |> Enum.sort() == ~w(fresh held-out none total)
-      refute File.exists?(Path.join(Decider.model_dir(), "checkpoint_latest"))
-      refute File.exists?(Path.join(Decider.dir(), "new"))
-      assert {true, "Laya, taught " <> _, nil} = Decider.state()
-      assert Decider.said() =~ "With the rules, on the same requests"
-    end
-
-    test "one that scores lower is kept off, and what's in use stays" do
-      items = Data.items()
-      sets = Decider.sets(items)
-      labels = for {_, rows} <- sets, {text, want} <- rows, into: %{}, do: {text, want}
-      perfect = fn use -> use.(fn r -> labels[r] end) end
-      always_none = candidate(fn _ -> {:ok, "none", 0.99} end)
-
-      assert {:ok, said} = Decider.teach(opts(candidate: always_none, sorter: perfect))
-      assert said =~ "It scored lower, so the medium model still decides. Nothing changed."
-      assert Decider.using() == "off"
-      assert Decider.taught() == nil
-      refute File.exists?(Path.join(Decider.dir(), "new"))
-      assert %{"passed" => false} = Decider.last()
-      assert {false, "Kept off: Laya scored lower than the medium model" <> _, "whittle decider teach"} = Decider.state()
-
-      # With one in use, it's compared against that one, which stays.
-      in_use(fake_laya())
-      before = Decider.taught()
-      assert {:ok, said} = Decider.teach(opts(candidate: always_none, sorter: perfect))
-      assert said =~ "the Laya in use still decides"
-      assert Decider.taught() == before and Decider.using() == "laya"
-    end
-
-    # Scores every routing set several times; slow on CI runners.
-    @tag timeout: 300_000
-    test "with a writer, rules are learned after the requests are written, and count for both in the gate" do
-      none = fn use -> use.(fn _ -> nil end) end
-      rules = fn name -> JSON.encode!([[[name], ["now", "please"]], [["what.*"], ["x"]]]) end
-      me = self()
-
-      assert {:ok, said} =
-               Decider.teach(
-                 opts(
-                   write: writer(self(), rules),
-                   candidate: candidate(fn _ -> {:ok, "none", 0.9} end),
-                   sorter: none,
-                   say: &send(me, {:said, &1})
-                 )
-               )
-
-      assert_received {:said, "Proposing rules for each model" <> _}
-      assert [_ | _] = learned = Rules.of()
-      n = Enum.sum_by(learned, &length(elem(&1, 1)))
-      assert said =~ "With the rules and #{n} learned ones, on the same requests"
-      assert %{"learned" => ^n, "scores" => %{"laya" => l, "against" => a}} = Decider.last()
-
-      # Both said what the rules settled, and the same.
-      sets = Decider.sets(Data.items())
-      assert l["total"] == a["total"]
-      assert hd(a["total"]["helpers"]) > hd(Decider.score(sets, fn _ -> nil end, [])["total"]["helpers"])
-      assert a["total"] == Decider.score(sets, fn _ -> nil end, learned)["total"]
-
-      # Each never wrong on anything it was checked on.
-      labelled = Decider.labelled(Data.items(), Decide.offered())
-
-      for {name, rules} <- learned,
-          rule <- rules,
-          {text, want} <- labelled,
-          Plainly.match?(text, [rule]),
-          do: assert(want == name, "#{inspect(rule)} said #{text}")
-
-      # And taught everyday requests, as none.
-      assert Enum.any?(Data.items(), &(&1.text =~ ~r/\Azz everyday chat \d+\z/ and &1.label == "none"))
-    end
-
-    test "after decider off, it's taught and kept, but stays off" do
-      items = Data.items()
-      none = fn use -> use.(fn _ -> nil end) end
-      assert {:ok, _} = Decider.off()
-      assert {:ok, said} = Decider.teach(opts(candidate: candidate(right(items)), sorter: none))
-      assert said =~ "Taught; still off (whittle decider laya to use it)."
-      assert Decider.using() == "off"
-      assert %{"passed" => true} = Decider.taught()
-      # Nor is it nagged about, once off.
-      Models.add_requests("timezone", ["hour in reykjavik please"])
-      assert Decider.changed() == nil
-
-      assert {:ok, _} = Decider.use_laya()
-      assert Decider.using() == "laya"
-      assert Decider.changed() =~ "The decider is out of date: whittle decider teach"
-    end
-
-    test "it's only taught on a Mac ready for heavy work, once set up" do
-      never = fn _, _, _ -> flunk("taught") end
-
-      assert {:error, "Not started. Plugged in" <> _} =
-               Decider.teach(opts(ready: fn -> {:error, "Not started. Plugged in: no."} end, train: never))
-
-      File.rm!(Engine.laya_serve())
-      assert {:error, "The decider isn't set up. Run: whittle setup decider"} = Decider.teach(opts(train: never))
-    end
-
-    test "laya-train runs offline, and stops once the Mac isn't fit for it" do
-      script = Path.join(Path.dirname(Engine.laya_serve()), "laya-train")
-      File.write!(script, "#!/bin/sh\necho 'epoch 1/6'\nsleep 30\n")
-      File.chmod!(script, 0o755)
-      me = self()
-
-      assert {:error, "Stopped to be safe, as the Mac is unplugged. Nothing changed."} =
-               Decider.teach(say: &send(me, {:said, &1}), ready: fn -> :ok end, unsafe: fn -> "the Mac is unplugged" end)
-
-      refute File.exists?(Path.join(Decider.dir(), "new"))
-    end
-  end
-
-  test "it's out of date once the models it chooses between change, and still works till taught again" do
-    in_use(fake_laya())
-    assert Decider.changed() == nil
-    Models.add_requests("timezone", ["hour in reykjavik please"])
-    assert Decider.changed() == "The decider is out of date: whittle decider teach"
-    assert {false, "Laya, taught 2026-12-12, in use alone, but out of date" <> _, "whittle decider teach"} = Decider.state()
-    assert Decider.decide("zz keyboard thing") == {:ok, "bluetooth"}
-  end
-
-  test "after the models change, remove, retro teach and retro say it's out of date in one line, and never ask off a terminal" do
-    in_use(8090)
-    {name, _, _} = Enum.find(Decide.offered(), fn {n, _, _} -> n not in ["none", "timezone"] end)
-    assert {:ok, said} = CLI.command(["remove", name])
-    assert said == "Removed #{name}.\nThe decider is out of date: whittle decider teach"
-
-    out = capture_io(fn -> CLI.command(["retro"]) end)
-    assert out =~ "\nThe decider is out of date: whittle decider teach\n"
-    refute out =~ "Teach it now?"
-
-    # Nothing to say while it's up to date.
-    Models.write_json(Path.join(Decider.model_dir(), "whittle.json"), %{Decider.taught() | "fingerprint" => Decider.fingerprint()})
-
-    refute capture_io(fn -> CLI.command(["retro"]) end) =~ "out of date"
-  end
-
-  test "the cut-off is where the fewest go wrong, a wrong helper costing more than none" do
-    held = [{"a", "curl"}, {"b", nil}, {"c", nil}]
-    answers = %{"a" => {:ok, "curl", 0.9}, "b" => {:ok, "curl", 0.4}, "c" => {:ok, "curl", 0.6, %{top: 0.6}}}
-    assert Decider.cutoff(held, answers) == 0.65
-  end
-
-  describe "the cascade" do
-    # A Laya taught here, in use in a cascade at 0.8.
-    defp cascade(port), do: in_use(port, %{"mode" => "cascade", "threshold" => 0.8})
-
-    defp pick(request, sort), do: Decide.pick(request, sort: sort, claim: fn _ -> nil end).model
-
-    test "Laya decides when it's sure; when it's unsure, abstains, gives a set of two, or fails, the medium model does" do
-      cascade(fake_laya())
-      never = fn r -> flunk("#{r} went to the medium model") end
-      me = self()
-
-      medium = fn r ->
-        send(me, {:sorted, r})
-        "docker"
-      end
-
-      # Sure: Laya decides, and the medium model isn't asked.
-      assert pick("zz keyboard thing", never) == "bluetooth"
-      assert pick("zz single one", never) == "curl"
-      assert pick("tell me more", never) == nil
-      assert Decider.decide("zz keyboard thing") == {:ok, "bluetooth"}
-
-      # Not sure: the medium model decides.
-      for request <- ["unsure what this is", "spread thin", "zz doubt it", "zz pair of them"] do
-        assert Decider.decide(request) == :off, request
-        assert pick(request, medium) == "docker"
-        assert_received {:sorted, ^request}
-      end
-
-      # It can't say: the medium model decides, and why is noted.
-      assert pick("boom goes it", medium) == "docker"
-      assert [%{"why" => "it said 500"}] = Decider.troubles()
-
-      assert {true, "Laya, taught 2026-12-12, in use in a cascade: when it's at least 0.8 sure, else the medium model", nil} =
-               Decider.state()
-    end
-
-    test "sure means its top probability at the threshold, not abstaining, and a set of one if it gives one" do
-      sure = %{choice: "curl", confidence: 0.9, top: 0.9, abstain: false, set: nil}
-      assert Decider.sure?(sure, 0.9)
-      refute Decider.sure?(sure, 0.95)
-      refute Decider.sure?(%{sure | abstain: true}, 0.5)
-      assert Decider.sure?(%{sure | set: ["curl"]}, 0.5)
-      refute Decider.sure?(%{sure | set: ["curl", "none"]}, 0.5)
-      refute Decider.sure?(%{sure | set: []}, 0.5)
-      refute Decider.sure?(nil, 0.5)
-      refute Decider.sure?({:error, "down"}, 0.5)
-      assert Decider.answer({:ok, "curl", 0.7}) == %{choice: "curl", confidence: 0.7, top: 0.7, abstain: false, set: nil}
-    end
-
-    # What Laya says and what's right, as `{text, want, laya's choice, its confidence}`.
-    defp sets(held_out, others) do
-      row = fn {text, want, _, _} -> {text, want} end
-      laya = for {text, _, choice, p} <- held_out ++ others, into: %{}, do: {text, {:ok, choice, p}}
-      {[{"held-out", Enum.map(held_out, row)}, {"fresh", Enum.map(others, row)}], laya}
-    end
-
-    test "its threshold is chosen on the held-out requests alone, never the other sets" do
-      # On the held-out ones, 0.9 costs least: below it, zz a2 is a wrong helper.
-      held_out = [{"zz a1", "curl", "curl", 0.75}, {"zz a2", nil, "curl", 0.85}]
-      # On the others, anything up to 0.8 would be right on all five.
-      others = for n <- 1..5, do: {"zz f#{n}", "curl", "curl", 0.85}
-      {sets, laya} = sets(held_out, others)
-      # The medium model leaves all to the large one.
-      sorted = Map.new(held_out ++ others, &{elem(&1, 0), nil})
-
-      cascade = fn t -> fn r -> if elem(laya[r], 2) >= t, do: "curl", else: sorted[r] end end
-      assert Decider.threshold(Enum.map(held_out, &{elem(&1, 0), elem(&1, 1)}), cascade) == 0.9
-
-      result = Decider.judge(sets, laya, sorted)
-      assert result["threshold"] == 0.9
-      # Every one was asked about, and none was sure enough at 0.9.
-      assert result["deferred"] == [7, 7]
-      assert result["scores"]["cascade"]["fresh"]["helpers"] == [0, 5]
-    end
-
-    test "of Laya alone and the cascade, one as good as the medium model is used, the faster when they're as right" do
-      s = fn h, n -> %{"total" => %{"helpers" => [h, 10], "none" => [n, 10]}} end
-      medium = s.(8, 8)
-
-      assert Decider.mode(%{"laya" => s.(8, 8), "cascade" => s.(9, 9), "against" => medium}) == "cascade"
-      assert Decider.mode(%{"laya" => s.(9, 8), "cascade" => s.(8, 9), "against" => medium}) == "laya"
-      assert Decider.mode(%{"laya" => s.(9, 7), "cascade" => s.(8, 8), "against" => medium}) == "cascade"
-      assert Decider.mode(%{"laya" => s.(9, 9), "cascade" => s.(7, 9), "against" => medium}) == "laya"
-      assert Decider.mode(%{"laya" => s.(9, 7), "cascade" => s.(7, 9), "against" => medium}) == nil
-    end
-
-    test "teaching scores all three, and switches on the cascade when only it's as good as the medium model" do
-      items = Data.items()
-      labels = for {_, rows} <- Decider.sets(items), {text, want} <- rows, into: %{}, do: {String.trim(text), want}
-      names = Decide.offered() |> Enum.map(&elem(&1, 0)) |> Enum.reject(&(&1 == "none"))
-      perfect = fn use -> use.(&labels[&1]) end
-
-      # Laya is unsure, and wrong, of each for a helper, and sure of each for none.
-      laya = fn r ->
-        case labels[String.trim(r)] do
-          nil -> {:ok, "none", 0.99}
-          want -> {:ok, Enum.find(names, &(&1 != want)), 0.55}
-        end
-      end
-
-      assert {:ok, said} = Decider.teach(opts(candidate: candidate(laya), sorter: perfect))
-      assert said =~ "Laya decides from now on, in a cascade: when it's at least 0.6 sure, else the medium model."
-      assert said =~ ~r/Laya alone +helpers/ and said =~ ~r/Cascade at 0\.6 +helpers/
-      assert said =~ ~r/In the cascade, \d+ of the \d+ requests a model was asked about went to the medium model/
-
-      assert %{"mode" => "cascade", "threshold" => 0.6, "deferred" => [n, of], "scores" => scores} = Decider.taught()
-      assert n > 0 and n < of
-      assert scores["cascade"]["total"] == scores["against"]["total"]
-      assert hd(scores["laya"]["total"]["helpers"]) < hd(scores["against"]["total"]["helpers"])
-      assert Decider.using() == "laya"
-      assert Decider.said() =~ "in use in a cascade"
-    end
-
-    test "decider score scores the Laya taught here again, without teaching, kept though it scored lower" do
-      never = fn _, _, _ -> flunk("taught") end
-      capture_io(fn -> send(self(), CLI.command(["decider", "score"])) end)
-      assert_received {:error, "There's no Laya taught here to score." <> _}
-
-      items = Data.items()
-      labels = for {_, rows} <- Decider.sets(items), {text, want} <- rows, into: %{}, do: {String.trim(text), want}
-      perfect = fn use -> use.(&labels[&1]) end
-      always_none = candidate(fn _ -> {:ok, "none", 0.99} end)
-      assert {:ok, said} = Decider.teach(opts(candidate: always_none, sorter: perfect))
-      assert said =~ "It scored lower"
-      assert Decider.said() =~ "whittle decider score"
-
-      # Scored again, as if the gate had changed: now it's right.
-      me = self()
-
-      right = fn dir, use ->
-        send(me, {:scored, dir})
-        use.(fn r -> {:ok, labels[String.trim(r)] || "none", 0.95} end)
-      end
-
-      none = fn use -> use.(fn _ -> nil end) end
-      assert {:ok, said} = Decider.rescore(opts(candidate: right, sorter: none, train: never))
-      assert said =~ "Laya decides from now on, alone."
-      assert_received {:scored, dir}
-      assert dir == Path.join(Decider.dir(), "kept")
-      assert Decider.using() == "laya"
-      refute File.exists?(dir)
-
-      # The one in use, scored again lower, is switched off, and kept.
-      assert {:ok, said} = Decider.rescore(opts(candidate: always_none, sorter: perfect))
-      assert said =~ "so the medium model decides from now on"
-      assert Decider.using() == "off"
-      assert File.exists?(Path.join(Decider.dir(), "kept/rl_agent_config.json"))
-    end
-  end
-
-  test "whittle decider, and check, say where it stands, and what to run next" do
-    assert {:ok, said} = CLI.command(["decider"])
-    assert said =~ "Decider: Set up, not taught.\nNext: whittle decider teach"
-    assert {:error, "Laya hasn't been taught" <> _} = CLI.command(["decider", "laya"])
-    assert {:error, "Try: whittle decider systemone" <> _} = CLI.command(["decider", "systemone"])
-    assert {:ok, "The medium model decides" <> _} = CLI.command(["decider", "off"])
-
+    assert Decide.pick("zz keyboard thing", sort: fn _ -> "curl" end, claim: fn _ -> nil end).model == "curl"
     assert {:ok, check} = CLI.command(["check"])
-    assert check =~ "Not yet  Decider: Set up, not taught\n           Next: whittle decider teach"
-
-    File.rm!(Engine.laya_serve())
-
-    assert Whittle.Preflight.shown(Whittle.Preflight.parts()) =~
-             "Decider: Not set up. The medium model decides. Laya, about 0.8 GB"
+    refute check =~ "Decider"
   end
 end

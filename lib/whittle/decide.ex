@@ -34,10 +34,9 @@ defmodule Whittle.Decide do
   says leave no doubt, under `route`, `asks` and `plainly` (see
   `Whittle.Plainly`), and then the rules learned here (see
   `Whittle.Decider.Rules`), or `:learned`, as `{name, rules}`. Then a model is
-  asked: the decider in use (see `Whittle.Decider`), or else `:sort`, such as
-  `sort/2`. Only with neither is it guessed, from what it's like. `:exclude`
-  lists models not to use: whatever names one is passed over for what comes
-  next. Options `:claim` and `:decider` are for tests.
+  asked: `:sort`, such as `sort/2`. Only without it is it guessed, from what
+  it's like. `:exclude` lists models not to use: whatever names one is passed
+  over for what comes next. Option `:claim` is for tests.
   """
   def pick(request, opts \\ []) do
     request = String.trim(request)
@@ -104,16 +103,11 @@ defmodule Whittle.Decide do
     length(String.split(request)) in 2..14 and String.length(request) <= 120 and not (request =~ @work)
   end
 
-  # The decider's answer, when one's in use (see `Whittle.Decider`), or else the
-  # sort that was given, as `{name, :laya}` or `{name, :sort}`, or nil when
-  # there's neither. A model that's not to be used is passed over, so what's
-  # like it is guessed instead.
+  # What the sort that was given says, as `{name, :sort}`, or nil when there's
+  # none. A model that's not to be used is passed over, so what's like it is
+  # guessed instead.
   defp sorted(request, opts) do
-    said =
-      case (opts[:decider] || (&Whittle.Decider.decide/1)).(request) do
-        {:ok, name} -> {name, :laya}
-        _ -> if opts[:sort], do: {opts[:sort].(request), :sort}
-      end
+    said = if opts[:sort], do: {opts[:sort].(request), :sort}
 
     case said do
       {name, _} when is_binary(name) -> if allowed(name, opts), do: said

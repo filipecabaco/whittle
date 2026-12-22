@@ -33,9 +33,6 @@ defmodule Whittle.Engine do
   port was started by a Whittle of yours, through `priv/keep.sh` and `serve.sh`
   with that port. Another user can't pass for you, and you are
   already trusted with everything Whittle has.
-
-  The decider (`Whittle.Decider`) is started the same way: `laya-serve`, in
-  Whittle's own Python, with a key of its own in `~/.whittle/decider/key`.
   """
   alias Whittle.{Engine.OpenAI, Engine.Served, Models}
 
@@ -82,20 +79,18 @@ defmodule Whittle.Engine do
   def ports(except \\ nil, opts \\ []) do
     sizes = for {size, %{} = e} <- all(), size != except, do: e
     large = for {name, %{} = e} <- Whittle.Teacher.all(), {:large, name} != except, do: e
-    decider = for %{} = e <- [Whittle.Decider.engine()], except != :decider, do: e
     orchestrator = if except != :orchestrator, do: [Whittle.Orchestrator.Server.engine()], else: []
-    for e <- sizes ++ large ++ decider ++ orchestrator, !opts[:started] or start(e) != nil, port = port(e), do: port
+    for e <- sizes ++ large ++ orchestrator, !opts[:started] or start(e) != nil, port = port(e), do: port
   end
 
   @doc """
   Those Whittle starts, each with what it's called: `{\"tiny\", engine}`, a
-  large model's name, `{\"the decider\", engine}` or `{\"the orchestrator\", engine}`.
+  large model's name or `{\"the orchestrator\", engine}`.
   """
   def started do
-    decider = for %{} = e <- [Whittle.Decider.engine()], do: {"the decider", e}
     orchestrator = [{"the orchestrator", Whittle.Orchestrator.Server.engine()}]
 
-    for {_, e} = named <- Enum.sort(all()) ++ Enum.sort(Whittle.Teacher.all()) ++ decider ++ orchestrator,
+    for {_, e} = named <- Enum.sort(all()) ++ Enum.sort(Whittle.Teacher.all()) ++ orchestrator,
         start(e) != nil,
         do: named
   end
@@ -388,30 +383,20 @@ defmodule Whittle.Engine do
       [python(), "-m", "mlx_lm.server", "--model", model, "--host", "127.0.0.1", "--port", "#{port}"] ++
         if(e["adapter"], do: ["--adapter-path", e["adapter"]], else: [])
 
-  # Laya is told everything in its environment: see `env/1`.
-  def start(%{"kind" => "laya", "model" => _, "port" => _}), do: [laya_serve()]
-
   def start(_), do: nil
 
   @doc "Whittle's own Python, where MLX is."
   def python, do: Path.join(Models.home(), "worker/.venv/bin/python")
 
-  @doc "The decider's server, in Whittle's own Python once `whittle setup decider` has put it there."
-  def laya_serve, do: Path.join(Models.home(), "worker/.venv/bin/laya-serve")
-
   # Those Whittle starts with its key. mlx_lm.server takes none.
-  defp keyed?(engine), do: engine["kind"] in ~w(llama.cpp splash laya)
+  defp keyed?(engine), do: engine["kind"] in ~w(llama.cpp splash)
 
-  @doc "The key the servers Whittle starts want. The decider has one of its own."
-  def key(engine \\ nil), do: Models.secret(key_file(engine))
-
-  defp key_file(%{"kind" => "laya"}), do: "decider/key"
-  defp key_file(_), do: "engine-key"
+  @doc "The key the servers Whittle starts want."
+  def key, do: Models.secret("engine-key")
 
   @doc """
-  What's added to a server's environment when Whittle starts it: its key, for
-  mlx, the cache its model is in, and for Laya, which checkpoint it serves. Without `LAYA_EXTRA_MODELS` it would
-  load every checkpoint it comes with, and serve one Whittle didn't teach.
+  What's added to a server's environment when Whittle starts it: its key or, for
+  mlx, the cache its model is in.
   """
   def env(%{"kind" => "llama.cpp"}), do: [{~c"LLAMA_API_KEY", String.to_charlist(key())}]
   # Whittle's own splash runs from a folder of yours, which its Python isn't to write to.
@@ -419,20 +404,6 @@ defmodule Whittle.Engine do
     do:
       [{~c"SPLASH_API_KEY", String.to_charlist(key())}] ++
         if(e["runtime"], do: [{~c"PYTHONDONTWRITEBYTECODE", ~c"1"}], else: [])
-
-  def env(%{"kind" => "laya", "model" => dir, "port" => port} = e) do
-    for {k, v} <- [
-          {"LAYA_HOST", "127.0.0.1"},
-          {"LAYA_PORT", "#{port}"},
-          {"LAYA_API_KEY", key(e)},
-          {"LAYA_EXTRA_MODELS", JSON.encode!(%{"whittle" => dir})},
-          {"LAYA_MODELS", "whittle"},
-          {"LAYA_DEFAULT_MODEL", "whittle"},
-          {"LAYA_LOG_LEVEL", "warning"},
-          {"TORCH_DISABLE_NATIVE_JIT", "1"}
-        ],
-        do: {String.to_charlist(k), String.to_charlist(v)}
-  end
 
   # mlx_lm.server is offline, so it's told which cache has its model.
   def env(%{"kind" => "mlx", "model" => model} = e) do
@@ -464,7 +435,7 @@ defmodule Whittle.Engine do
   def auth(engine) do
     cond do
       keyed?(engine) ->
-        [auth: {:bearer, key(engine)}]
+        [auth: {:bearer, key()}]
 
       file = engine["key_from"] ->
         case File.read(file) do
@@ -511,13 +482,13 @@ defmodule Whittle.Engine do
 
     with :refused <- knock(engine, nil),
          :refused <- knock(engine, wrong) do
-      case knock(engine, key(engine)) do
+      case knock(engine, key()) do
         :let_in ->
           :ours
 
         :refused ->
           # It has seen the key now, so there'll be a new one.
-          File.rm(Path.join(Models.home(), key_file(engine)))
+          File.rm(Path.join(Models.home(), "engine-key"))
           :theirs
 
         _ ->
@@ -530,8 +501,7 @@ defmodule Whittle.Engine do
   end
 
   # A request that needs a key on each server, and costs it nothing. llama.cpp's
-  # model list needs none, so it's asked to count a word's tokens instead, and
-  # Laya is sent an empty decision, which it turns away once the key is right.
+  # model list needs none, so it's asked to count a word's tokens instead.
   defp knock(engine, key) do
     auth = if key, do: [auth: {:bearer, key}], else: []
     req = [retry: false, redirect: false, receive_timeout: 2000, connect_options: [timeout: 500]] ++ auth
@@ -539,7 +509,6 @@ defmodule Whittle.Engine do
     reply =
       case engine["kind"] do
         "llama.cpp" -> Req.post(String.replace_suffix(at(engine), "/v1", "") <> "/tokenize", [json: %{content: "a"}] ++ req)
-        "laya" -> Req.post(at(engine) <> "/route", [json: %{}] ++ req)
         _ -> Req.get(at(engine) <> "/models", req)
       end
 

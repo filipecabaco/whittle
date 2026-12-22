@@ -21,8 +21,7 @@ defmodule Whittle.Coordinator do
 
       * `:rule`: words that leave no doubt, as a model's model.json says
       * `:learned`: rules learned here (see `Whittle.Decider.Rules`)
-      * `:laya`: the decider in use (see `Whittle.Decider`)
-      * `:sort`: a small model asked which one it's for
+        * `:sort`: a small model asked which one it's for
       * `:claim`: a short request that's much like what one model's for,
         when nothing above was asked
       * `:router`: only a guess from what the request is like
@@ -69,7 +68,7 @@ defmodule Whittle.Coordinator do
     * `:exclude`: names of models not to use
     * `:data`: what the request is about. JSON goes to the model that picks
       from it, if there is one
-    * `:sort`, `:decider`, `:claim` and `:learned`, as `Whittle.Decide.pick/2`
+    * `:sort`, `:claim` and `:learned`, as `Whittle.Decide.pick/2`
       takes them, and `:words`, in place of `Whittle.Decide.words/1`, for tests
     * `:identify`: options for `Whittle.Identify.of/2`, to identify whether
       it's on or not, or false not to
@@ -92,7 +91,7 @@ defmodule Whittle.Coordinator do
   end
 
   # What else it asks, when what decided it would otherwise settle it.
-  @settles [:rule, :learned, :laya, :sort]
+  @settles [:rule, :learned, :sort]
 
   defp asks(%{model: model, source: source} = d, request, ctx) when is_binary(model) and source in @settles do
     case Asks.also(request, model, Keyword.take(ctx, [:learned, :rules])) do
@@ -276,9 +275,6 @@ defmodule Whittle.Coordinator do
   Ends `task`, and gives back what was tried. Each size of a text model or
   writer is already noted for `whittle retro` as it answers, by `Whittle.Ladder`.
   """
-  # TODO: a model decided on that turned out wrong could teach the decider.
-  # Its only log now, Whittle.Decider's failed.jsonl, is for when it couldn't
-  # answer at all, so nothing's written there.
   def finish(task), do: Trail.done(task)
 
   defp climb(request, model, d, ctx) do

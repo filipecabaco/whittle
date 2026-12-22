@@ -340,7 +340,7 @@ defmodule Whittle.TUITest do
       assert {%{mode: :list}, []} = keys(loaded(screen: :retro), ["n", "Escape"])
     end
 
-    test "the decider is asked about once, after the last group is taught or on leaving Retro" do
+    test "the orchestrator is asked about once, after the last group is taught or on leaving Retro" do
       {s, _} = keys(loaded(screen: :retro), ["Enter", "y"])
       assert s.taught
       done = {:done, "Teaching timezone", {:ok, "timezone now takes 1 of 1."}, [:retro, :installed], []}
@@ -357,12 +357,13 @@ defmodule Whittle.TUITest do
       assert {%{taught: false} = s, [:teach_offers]} = State.got(s, {:retro, only_large})
 
       offer =
-        {:confirm, %{title: "Teach the decider now?", lines: [], yes: "teach it", effect: :teach_decider, doing: "x", job: true}}
+        {:confirm,
+         %{title: "Teach the orchestrator now?", lines: [], yes: "teach it", effect: :teach_orchestrator, doing: "x", job: true}}
 
       {s, []} = State.got(s, {:offered, [offer]})
       assert {:message, %{title: "Teaching timezone"}} = s.mode
       {s, []} = State.key(s, "x")
-      assert {:confirm, %{title: "Teach the decider now?"}} = s.mode
+      assert {:confirm, %{title: "Teach the orchestrator now?"}} = s.mode
       # Nothing to offer, nothing shown; with nothing shown, it's shown at once.
       assert State.got(left, {:offered, []}) == {left, []}
       assert {%{mode: {:confirm, _}}, []} = State.got(%{left | mode: :list}, {:offered, [offer]})
@@ -837,7 +838,7 @@ defmodule Whittle.TUITest do
       refute Whittle.Retro.changed?("triage")
     end
 
-    test "teaching on Retro doesn't offer the decider; asking for it afterwards does, if it's out of date" do
+    test "teaching on Retro doesn't offer the orchestrator; asking for it afterwards does, if it's out of date" do
       Missed.add("headphone battery")
       assert {:done, "Teaching bluetooth", {:ok, said}, _, []} = Effects.run({:teach, "bluetooth", [1]})
       assert said =~ "bluetooth now takes 1 of 1."
@@ -848,11 +849,11 @@ defmodule Whittle.TUITest do
 
   describe "jobs, and what's offered after" do
     @teach %{
-      title: "Teach the decider now?",
+      title: "Teach the orchestrator now?",
       lines: ["It's out of date."],
       yes: "teach it",
-      effect: :teach_decider,
-      doing: "Teaching the decider",
+      effect: :teach_orchestrator,
+      doing: "Teaching the orchestrator",
       job: true
     }
 
@@ -862,8 +863,8 @@ defmodule Whittle.TUITest do
     end
 
     test "a yes to something long shows how far it's got; Esc hides it, and it carries on until it says it's done" do
-      {s, [:teach_decider]} = State.key(loaded(mode: {:confirm, @teach}), "y")
-      assert s.mode == :job and s.job.doing == "Teaching the decider"
+      {s, [:teach_orchestrator]} = State.key(loaded(mode: {:confirm, @teach}), "y")
+      assert s.mode == :job and s.job.doing == "Teaching the orchestrator"
       assert dialog_text(s) =~ "doesn't say how far it's got"
 
       s =
@@ -885,11 +886,11 @@ defmodule Whittle.TUITest do
       {s, []} = State.key(s, "Escape")
       assert s.mode == :list and s.flash =~ "carries on"
       frame = Draw.frame(s, {100, 30})
-      assert frame.dialog == nil and frame.busy =~ "Teaching the decider 20%" and frame.busy =~ "█"
+      assert frame.dialog == nil and frame.busy =~ "Teaching the orchestrator 20%" and frame.busy =~ "█"
       assert hd(Draw.keys(s)) == {"p", "progress"}
 
       # Nothing else that changes anything starts meanwhile, and quitting asks, as it stops it.
-      assert {%{flash: "Teaching the decider is still going" <> _, mode: :list}, []} = State.key(s, "d")
+      assert {%{flash: "Teaching the orchestrator is still going" <> _, mode: :list}, []} = State.key(s, "d")
       assert {%{mode: :list}, []} = State.key(s, "f")
       {asked, []} = State.key(s, "q")
       assert {:confirm, %{title: "Quit while it's still going?"}} = asked.mode
@@ -897,8 +898,8 @@ defmodule Whittle.TUITest do
       assert {%{mode: :list}, []} = State.key(asked, "n")
       assert {%{mode: :job}, []} = State.key(s, "p")
 
-      {done, [{:load, :installed}]} = State.got(s, {:done, "Teaching the decider", {:ok, "It's kept."}, [:installed], []})
-      assert done.job == nil and done.mode == {:message, %{title: "Teaching the decider", lines: ["It's kept."]}}
+      {done, [{:load, :installed}]} = State.got(s, {:done, "Teaching the orchestrator", {:ok, "It's kept."}, [:installed], []})
+      assert done.job == nil and done.mode == {:message, %{title: "Teaching the orchestrator", lines: ["It's kept."]}}
       # What it reports too late is let go.
       assert State.progress(done, [%{line: "late"}]) == done
     end
@@ -921,7 +922,7 @@ defmodule Whittle.TUITest do
            doing: "Installing Elixir",
            job: true
          }},
-        {:message, %{title: "The decider is out of date", lines: ["It can't start now."]}}
+        {:message, %{title: "The orchestrator is out of date", lines: ["It can't start now."]}}
       ]
 
       {s, [{:load, :installed}]} = State.got(loaded(), {:done, "Adding elixir", {:ok, "Added elixir."}, [:installed], offers})
@@ -931,7 +932,7 @@ defmodule Whittle.TUITest do
       assert dialog_text(s) =~ "mise use -g elixir@latest"
 
       {s, []} = State.key(s, "n")
-      assert {:message, %{title: "The decider is out of date"}} = s.mode
+      assert {:message, %{title: "The orchestrator is out of date"}} = s.mode
       {s, []} = State.key(s, "x")
       assert s.mode == :list and s.offers == []
 
@@ -961,7 +962,7 @@ defmodule Whittle.TUITest do
   describe "offers, on a home of their own" do
     setup do: Whittle.TestEnv.home("tui offers", models: ["jq", "elixir"]) && :ok
 
-    @out_of_date ["The decider is out of date: whittle decider teach"]
+    @out_of_date ["The orchestrator is out of date: whittle orchestrator teach"]
     @unplugged %{name: "Plugged in", ok: false, detail: "Running on battery", next: "Plug the Mac in"}
 
     test "S unloads every model, and says what it did" do
@@ -977,20 +978,25 @@ defmodule Whittle.TUITest do
       asked = %State{mode: {:confirm, %{effect: :teach_orchestrator, title: "", lines: [], yes: "", doing: ""}}}
       assert {%{flash: "Nothing changed. T teaches it later."}, []} = State.key(asked, "n")
 
-      assert [{:confirm, d}, {:confirm, o}] = Effects.retrain_offers(changed: @out_of_date, unfit: [])
-      assert d.title == "Teach the decider now?" and d.effect == :teach_decider
+      assert [{:confirm, d}] = Effects.retrain_offers(changed: @out_of_date, unfit: [])
+      assert d.title == "Teach the orchestrator now?" and d.effect == :teach_orchestrator
+
+      assert [{:confirm, o}] = Effects.retrain_offers(changed: [], unfit: [])
       assert o.title == "Teach the orchestrator again?" and o.effect == :teach_orchestrator
       assert hd(o.lines) =~ "up to date"
 
-      assert [{:confirm, d}, {:confirm, _}] = Effects.retrain_offers(changed: [], unfit: [@unplugged])
-      assert d.title == "Teach the decider again, on battery?" and d.effect == {:on_battery, :teach_decider}
+      assert [{:confirm, d}] = Effects.retrain_offers(changed: @out_of_date, unfit: [@unplugged])
+      assert d.title == "Teach the orchestrator on battery?" and d.effect == {:on_battery, :teach_orchestrator}
+
+      assert [{:confirm, d}] = Effects.retrain_offers(changed: [], unfit: [@unplugged])
+      assert d.title == "Teach the orchestrator again, on battery?" and d.effect == {:on_battery, :teach_orchestrator}
 
       low = %{name: "Battery above 50%", ok: false, detail: "20% charged", next: "Charge it to 50%"}
-      assert [{:message, m}, {:message, _}] = Effects.retrain_offers(changed: [], unfit: [low])
-      assert m.title == "The decider can't be taught now" and Enum.join(m.lines, "\n") =~ "20% charged"
+      assert [{:message, m}] = Effects.retrain_offers(changed: [], unfit: [low])
+      assert m.title == "The orchestrator can't be taught now" and Enum.join(m.lines, "\n") =~ "20% charged"
     end
 
-    test "what a lab needs is offered with the command that installs it, and the decider with whether the Mac is fit" do
+    test "what a lab needs is offered with the command that installs it, and the orchestrator with whether the Mac is fit" do
       installer = fn "elixir" -> %{shown: "mise use -g elixir@latest", takes: "a minute or so"} end
 
       assert [{:confirm, install}, {:confirm, teach}] =
@@ -1003,14 +1009,14 @@ defmodule Whittle.TUITest do
 
       assert install.title == "Install Elixir now?" and install.effect == {:get_runtime, "elixir", ["elixir"]} and install.job
       assert Enum.join(install.lines, "\n") =~ "Whittle runs:  mise use -g elixir@latest"
-      assert teach.title == "Teach the decider now?" and teach.effect == :teach_decider and teach.job
+      assert teach.title == "Teach the orchestrator now?" and teach.effect == :teach_orchestrator and teach.job
 
-      assert Enum.join(teach.lines, "\n") =~ "about 5 to 10 minutes" and
+      assert Enum.join(teach.lines, "\n") =~ "up to 90 minutes" and
                Enum.join(teach.lines, "\n") =~ "The Mac is fit for it now"
 
       # Unplugged alone, it's theirs to say whether to go on battery.
       assert [{:confirm, b}] = Effects.offers([], [], changed: @out_of_date, unfit: [@unplugged])
-      assert b.title == "Teach the decider on battery?" and b.effect == {:on_battery, :teach_decider} and b.job
+      assert b.title == "Teach the orchestrator on battery?" and b.effect == {:on_battery, :teach_orchestrator} and b.job
       assert Enum.join(b.lines, "\n") =~ "stops below 30%"
 
       # Unfit otherwise, it's only said why it can't start, with nothing to say yes to.
@@ -1032,25 +1038,25 @@ defmodule Whittle.TUITest do
                )
     end
 
-    test "teaching the decider only starts if the Mac is fit for it then, and says how far it's got" do
-      on_exit(fn -> for k <- [:tui_teach_decider, :tui_preflight], do: Application.delete_env(:whittle, k) end)
+    test "teaching the orchestrator only starts if the Mac is fit for it then, and says how far it's got" do
+      on_exit(fn -> for k <- [:tui_teach_orchestrator, :tui_preflight], do: Application.delete_env(:whittle, k) end)
       me = self()
 
       Application.put_env(:whittle, :tui_preflight, fn -> [%{@unplugged | ok: true}] end)
 
-      Application.put_env(:whittle, :tui_teach_decider, fn opts ->
+      Application.put_env(:whittle, :tui_teach_orchestrator, fn opts ->
         opts[:say].("epoch 1/6 mean loss 0.3")
         {:ok, "It's kept."}
       end)
 
-      assert {:done, "Teaching the decider", {:ok, "It's kept."}, [:installed]} =
-               Whittle.Progress.with(&send(me, {:reported, &1}), fn -> Effects.run(:teach_decider) end)
+      assert {:done, "Teaching the orchestrator", {:ok, "It's kept."}, [:installed]} =
+               Whittle.Progress.with(&send(me, {:reported, &1}), fn -> Effects.run(:teach_orchestrator) end)
 
       assert_received {:reported, %{line: "epoch 1/6 mean loss 0.3"}}
 
       Application.put_env(:whittle, :tui_preflight, fn -> [@unplugged] end)
-      Application.put_env(:whittle, :tui_teach_decider, fn _ -> flunk("it was taught") end)
-      assert {:done, _, {:error, why}, _} = Effects.run(:teach_decider)
+      Application.put_env(:whittle, :tui_teach_orchestrator, fn _ -> flunk("it was taught") end)
+      assert {:done, _, {:error, why}, _} = Effects.run(:teach_orchestrator)
       assert why =~ "didn't start" and why =~ "Running on battery" |> String.downcase()
     end
   end
@@ -1063,13 +1069,6 @@ defmodule Whittle.TUITest do
     large: %{default: nil, models: %{}},
     websearch: %{"searxng" => nil},
     folders: [],
-    decider: %{
-      using: "off",
-      taught: nil,
-      ready: false,
-      said: "Not set up. The medium model decides.",
-      next: "whittle setup decider"
-    },
     orchestrator: %{on: false, adapter: nil},
     serve_specialists: true,
     stats: %{on: true, keep_days: 90}
@@ -1092,7 +1091,6 @@ defmodule Whittle.TUITest do
                stats_keep: :choose,
                engine_idle: :choose,
                websearch: :choose,
-               decider: :choose,
                large_default: :fixed,
                engine: :fixed,
                folders: :fixed
@@ -1117,7 +1115,7 @@ defmodule Whittle.TUITest do
       assert {%{screen: :settings}, [{:load, :settings}]} = State.key(loaded(screen: :retro), "\t")
       assert {%{screen: :evals}, [{:load, :evals}]} = State.key(on_settings(), "\t")
       assert {%{flash: "Reading again..."}, [{:load, :settings}]} = State.key(on_settings(), "r")
-      assert {%{at: %{settings: 8}}, []} = State.key(on_settings(), "PageDown") |> elem(0) |> State.key("k")
+      assert {%{at: %{settings: 7}}, []} = State.key(on_settings(), "PageDown") |> elem(0) |> State.key("k")
     end
 
     test "Enter or space switches one that's on or off, at once, as its command does" do
@@ -1146,7 +1144,7 @@ defmodule Whittle.TUITest do
 
       assert m.title == "Engine idle didn't change" and m.lines == ["Give the minutes, from 1 to 1440."]
       assert {%{settings: [_ | _] = rows}, []} = State.got(%State{}, {:settings, Data.settings(@all)})
-      assert length(rows) == 10
+      assert length(rows) == 9
     end
 
     test "a number is chosen from a few, or typed" do
@@ -1165,7 +1163,7 @@ defmodule Whittle.TUITest do
       assert {_, [{:setting, :engine_idle, "0"}]} = keys(s, ["0", "Enter"])
     end
 
-    test "websearch and the decider take an address, typed" do
+    test "websearch takes an address, typed" do
       s = at_setting(on_settings(), :websearch)
       {s, []} = keys(s, ["Enter", "j", "Enter"])
       assert {:input, %{setting: :websearch, fields: [%{value: ""}]}} = s.mode
@@ -1174,12 +1172,6 @@ defmodule Whittle.TUITest do
 
       assert {_, [{:setting, :websearch, :duckduckgo}]} =
                keys(on_settings(%{@all | websearch: %{"searxng" => "x"}}, 5), ["Enter", "k", "Enter"])
-
-      s = at_setting(on_settings(), :decider)
-      assert {%{flash: "It's Off: the medium model decides already."}, []} = keys(s, ["Enter", "Enter"])
-      assert {_, [{:setting, :decider, "laya"}]} = keys(s, ["Enter", "k", "Enter"])
-      {s, _} = keys(s, ["Enter", "j", "Enter" | String.graphemes("http://127.0.0.1:8000")])
-      assert {_, [{:setting, :decider, {:systemone, "http://127.0.0.1:8000"}}]} = State.key(s, "Enter")
     end
 
     test "one changed in a terminal says the command, and nothing changes while a job runs" do
@@ -1187,9 +1179,9 @@ defmodule Whittle.TUITest do
       assert {%{mode: {:message, %{lines: lines}}}, []} = State.key(s, "Enter")
       assert List.last(lines) == "In a terminal: whittle engine SIZE KIND [MODEL]"
 
-      busy = %{on_settings() | job: %{doing: "Teaching the decider", progress: %{}}}
-      assert {%{flash: "Teaching the decider is still going. p shows how far."}, []} = State.key(busy, "Enter")
-      assert {%{flash: "Teaching the decider is still going. p shows how far."}, []} = State.key(busy, " ")
+      busy = %{on_settings() | job: %{doing: "Teaching the orchestrator", progress: %{}}}
+      assert {%{flash: "Teaching the orchestrator is still going. p shows how far."}, []} = State.key(busy, "Enter")
+      assert {%{flash: "Teaching the orchestrator is still going. p shows how far."}, []} = State.key(busy, " ")
     end
 
     test "it's drawn with each value, the one picked in full, and its keys" do
@@ -1292,18 +1284,13 @@ defmodule Whittle.TUITest do
       assert {:set, :large_default, _, {:ok, "art is the default large model."}} = Effects.run({:setting, :large_default, "art"})
       assert Whittle.Teacher.default() == "art"
 
-      assert {:set, :decider, _, {:error, "The decider isn't set up" <> _}} = Effects.run({:setting, :decider, "laya"})
-
-      assert {:set, :decider, _, {:error, "Give an address on this Mac" <> _}} =
-               Effects.run({:setting, :decider, {:systemone, "https://far.example"}})
-
       assert {:set, :engine, _, {:error, _}} = Effects.run({:setting, :engine, "llama.cpp"})
     end
 
-    test "the change itself can be swapped, as the decider may stop a server" do
+    test "the change itself can be swapped" do
       Application.put_env(:whittle, :tui_set, fn key, value -> {:ok, "#{key} #{inspect(value)}"} end)
       on_exit(fn -> Application.delete_env(:whittle, :tui_set) end)
-      assert {:set, :decider, _, {:ok, ~s(decider "off")}} = Effects.run({:setting, :decider, "off"})
+      assert {:set, :websearch, _, {:ok, ~s(websearch "off")}} = Effects.run({:setting, :websearch, "off"})
     end
   end
 

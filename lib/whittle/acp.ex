@@ -87,7 +87,7 @@ defmodule Whittle.ACP do
   Where it starts. `write` is given each line to send, and `answer` works out a
   small model's reply. Options: `:large`, which works out the large model's,
   and `:sort`, to ask a small model which one a request is for, and
-  `:decider`, in place of `Whittle.Decider`'s, and `:coordinator`, more for
+  `:coordinator`, more for
   `Whittle.Coordinator.answer/2`, for tests.
   """
   def new(write, answer \\ &Answer.give/2, opts \\ []),
@@ -96,7 +96,6 @@ defmodule Whittle.ACP do
       answer: answer,
       large: opts[:large] || (&Answer.large/2),
       sort: opts[:sort],
-      decider: opts[:decider],
       coordinator: opts[:coordinator] || [],
       # The version installed since this Whittle started, if any (`Whittle.Installed`).
       installed: opts[:installed] || fn -> Whittle.Installed.newer() end,
@@ -515,7 +514,7 @@ defmodule Whittle.ACP do
   end
 
   # How the session decides, for the coordinator to decide again the same way.
-  defp coordinator(s), do: (s[:coordinator] || []) ++ [sort: s.sort, decider: s[:decider]]
+  defp coordinator(s), do: (s[:coordinator] || []) ++ [sort: s.sort]
 
   # A large model named for one prompt that isn't one. With none at all, the turn says how to add one.
   defp unknown?(nil), do: false
@@ -747,7 +746,7 @@ defmodule Whittle.ACP do
 
       true ->
         json = Enum.find_value(files, fn {_, text} = f -> json?(f) && text end)
-        d = Coordinator.decide(words, entry: :acp, sort: s.sort, decider: s[:decider], data: json)
+        d = Coordinator.decide(words, entry: :acp, sort: s.sort, data: json)
         # A JSON file is picked from, by a small model, whatever's decided. With the
         # orchestrator on, what isn't sure is looked into first (see `Whittle.Orchestrator`).
         if d.model != nil || json || Orchestrator.takes?(d),

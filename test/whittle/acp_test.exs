@@ -320,8 +320,7 @@ defmodule Whittle.ACPTest do
       end
 
       ACP.new(fn line -> send(test, {:sent, JSON.decode!(line)}) end, &Answer.give/2,
-        decider: fn _ -> {:ok, "plain"} end,
-        sort: fn _ -> nil end,
+        sort: fn _ -> "plain" end,
         large: large,
         coordinator: [find: fn _ -> {:ok, @plain} end, small: small, claim: fn _ -> nil end, learned: []]
       )

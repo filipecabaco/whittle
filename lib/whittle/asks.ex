@@ -13,7 +13,7 @@ defmodule Whittle.Asks do
   "is", "are", "any"…, past an "also" or "please"), or another model's rule
   matches it. What's left is each part that asks something and isn't the
   chosen model's. When none of the parts is the chosen model's, as when the
-  decider or sorting model chose it, the first that asks something is taken
+  sorting model chose it, the first that asks something is taken
   to be.
 
   So "what time is it in tokyo and how much battery is left" leaves "how much

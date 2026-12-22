@@ -59,11 +59,11 @@ defmodule Whittle.ServeSandboxTest do
 
     for secret <-
           ~w(project/.env project/.env.local .ssh/id_ed25519 .aws/credentials .config/gh/hosts.yml .netrc .zshrc certs/server.pem
-             .whittle/engine-key .whittle/serve-key .whittle/decider/key .whittle/memory.db .whittle/engines.json) do
+             .whittle/engine-key .whittle/serve-key .whittle/decider/key .whittle/decider/rules.json .whittle/memory.db .whittle/engines.json) do
       refute readable.(Path.join(home, secret)), "#{secret} could be read"
     end
 
-    for runs <- ~w(project/notes.txt .whittle/large/m/model.gguf .whittle/decider/rules.json .whittle/splash/1/release.json) do
+    for runs <- ~w(project/notes.txt .whittle/large/m/model.gguf .whittle/splash/1/release.json) do
       assert readable.(Path.join(home, runs)), "#{runs} couldn't be read"
     end
   end
@@ -108,7 +108,6 @@ defmodule Whittle.ServeSandboxTest do
     engines = [
       %{"kind" => "llama.cpp"},
       %{"kind" => "splash", "runtime" => "/x"},
-      %{"kind" => "laya", "model" => "/x", "port" => 1},
       %{"kind" => "mlx", "model" => "m", "hub" => System.tmp_dir!()}
     ]
 

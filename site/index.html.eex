@@ -99,11 +99,11 @@
           </li>
           <li>
             <h3>Rules learned here</h3>
-            <p>Rules of the same kind that <code>whittle decider teach</code> learned on your Mac. They're never shared, and are dropped when a model's <code>route</code> changes.</p>
+            <p>Rules of the same kind that <code>whittle rules learn</code> added on your Mac. They're never shared, and are dropped when a model's <code>route</code> changes.</p>
           </li>
           <li>
-            <h3>The decision model, behind a gate</h3>
-            <p>Laya, a small decision model taught the models you have (<code>whittle setup decider</code>). It's switched on only if it does at least as well as what's in use, on requests it was never taught. When it isn't sure, the request goes on. Until it passes, the medium model sorts, and has to say the same twice.</p>
+            <h3>Then the medium model</h3>
+            <p>When no rule settles it, the medium model says which small model a short request is for, and has to say the same twice.</p>
           </li>
           <li>
             <h3>Otherwise, the large model</h3>
@@ -124,7 +124,7 @@
           <dt><code>whittle retro NAME</code></dt><dd>The large model suggests better words or examples for one agent. It's only offered if it does better on requests it never saw.</dd>
           <dt><code>whittle retro teach NAME 1 2</code></dt><dd>An agent takes those missed requests from now on.</dd>
           <dt><code>whittle retro new NAME 1 2</code></dt><dd>Start a new agent for them.</dd>
-          <dt><code>whittle decider teach</code></dt><dd>Reteaches the decision model and learns new rules for the agents you have now. Whittle says when it's due, after you add, remove or change one.</dd>
+          <dt><code>whittle rules learn</code></dt><dd>Proposes new rules for the models you have now, and keeps those that are never wrong.</dd>
         </dl>
       </div>
     </section>

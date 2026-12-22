@@ -24,20 +24,18 @@ defmodule Whittle.IdentifyTest do
     end
   end
 
-  defp laya(sure) do
-    fn part ->
-      cond do
-        part =~ ~r/container/i -> %{choice: "docker", confidence: sure, top: sure, abstain: false, set: nil}
-        part =~ ~r/pods/i -> %{choice: "k8s", confidence: 0.6, top: 0.6, abstain: false, set: nil}
-        part =~ ~r/disk/i -> %{choice: "docker", confidence: 0.3, top: 0.3, abstain: false, set: nil}
-        part =~ ~r/percent|squared/i -> %{choice: "maths", confidence: 0.97, top: 0.97, abstain: false, set: nil}
-        true -> %{choice: "none", confidence: 0.9, top: 0.9, abstain: false, set: nil}
-      end
+  # What the medium model says of a part, by a word in it.
+  defp medium(part) do
+    cond do
+      part =~ ~r/container/i -> "docker"
+      part =~ ~r/pods/i -> "k8s"
+      part =~ ~r/percent|squared/i -> "maths"
+      true -> nil
     end
   end
 
   defp of(request, more \\ []),
-    do: Identify.of(request, Keyword.merge([names: @names, rule: &rule/1, laya: laya(0.97), sort: fn _ -> nil end], more))
+    do: Identify.of(request, Keyword.merge([names: @names, rule: &rule/1, sort: &medium/1], more))
 
   defp specialists(names \\ @names),
     do: for(n <- names, do: %{tool: n, model: n, kind: "cli", spec: %{name: n, inputSchema: %{type: "object"}}})
@@ -81,62 +79,24 @@ defmodule Whittle.IdentifyTest do
 
   ## Voting
 
-  test "a rule settles a part, Laya settles what it's sure of, and anything less is only suggested" do
-    id = of("what time is it in tokyo, is the redis container up, and how full is my disk")
+  test "a rule settles a part, else the medium model is asked of each part that asks something" do
+    test = self()
 
-    assert [
-             %{model: "timezone", how: :rule, strong: true},
-             %{model: "docker", how: :laya, strong: true},
-             %{model: "docker", how: :laya, strong: false}
-           ] = id.parts
-
-    assert id.models == ["timezone", "docker"]
-    assert id.suggested == ["docker"]
-    assert id.left == []
-    assert is_integer(id.ms)
-  end
-
-  test "the medium model breaks a tie only when Laya is less sure, and saying another only suggests it" do
-    asked = fn said ->
-      test = self()
-
-      fn part ->
-        send(test, {:sorted, part})
-        said
-      end
+    sort = fn part ->
+      send(test, {:sorted, part})
+      medium(part)
     end
 
-    assert %{parts: [_, %{model: "k8s", how: :agreed, strong: true}]} =
-             of("what time is it in tokyo and are any pods crashing", sort: asked.("k8s"))
-
-    assert_received {:sorted, "are any pods crashing"}
-    refute_received {:sorted, "what time is it in tokyo"}
-
-    assert %{parts: [_, %{model: "docker", how: :sort, strong: false}], models: ["timezone"]} =
-             of("what time is it in tokyo and are any pods crashing", sort: asked.("docker"))
-
-    # Below Laya's low threshold, it isn't asked.
-    assert %{parts: [_, %{model: "k8s", strong: false}]} =
-             of("what time is it in tokyo and are any pods crashing", sort: asked.("k8s"), thresholds: {0.9, 0.7})
-
-    assert_received {:sorted, _}
-    refute_received {:sorted, _}
-  end
-
-  test "a part that asks for writing or reasoning is only Laya's when the medium model agrees" do
-    request = "what time is it in tokyo, and write a haiku about my containers"
-    # With no one to ask, it's only suggested.
-    assert %{models: ["timezone"], suggested: ["docker"]} = of(request, sort: nil)
-    assert %{models: ["timezone", "docker"]} = of(request, sort: fn _ -> "docker" end)
-    # Given to none, it's for a larger model.
-    assert %{models: ["timezone"], suggested: [], left: ["write a haiku about my containers"]} = of(request)
-  end
-
-  test "without Laya, the medium model is asked of each part that asks something, as the decision trusts it" do
-    sort = fn part -> if part =~ "pods", do: "k8s" end
-    id = of("what time is it in tokyo and are any pods crashing", laya: false, sort: sort)
+    id = of("what time is it in tokyo and are any pods crashing", sort: sort)
+    assert [%{model: "timezone", how: :rule}, %{model: "k8s", how: :sort}] = id.parts
     assert id.models == ["timezone", "k8s"]
-    assert [_, %{how: :sort, strong: true}] = id.parts
+    assert id.left == []
+    assert is_integer(id.ms)
+    assert_received {:sorted, "are any pods crashing"}
+    refute_received {:sorted, _}
+
+    # With no one to ask, only the rules name a specialist.
+    assert %{models: ["timezone"]} = of("what time is it in tokyo and are any pods crashing", sort: nil)
   end
 
   test "only specialists that are offered are named, so a new one, such as maths, is as soon as it's there" do
@@ -182,9 +142,9 @@ defmodule Whittle.IdentifyTest do
 
   test "Coordinator.decide identifies only when it's on, or it's asked to, and only a request of several parts" do
     TestEnv.models(["timezone", "docker"])
-    off = [decider: fn _ -> :off end, sort: fn _ -> nil end, claim: fn _ -> nil end, words: fn _ -> nil end, learned: []]
+    off = [sort: fn _ -> nil end, claim: fn _ -> nil end, words: fn _ -> nil end, learned: []]
     request = "what time is it in tokyo, and is the redis container up"
-    fake = [names: @names, laya: laya(0.97), rule: &rule/1]
+    fake = [names: @names, rule: &rule/1, sort: &medium/1]
 
     assert %Decision{model: "timezone", identified: nil} = Coordinator.decide(request, off)
 
@@ -222,16 +182,6 @@ defmodule Whittle.IdentifyTest do
 
     assert [{"bluetooth", _, why}] = skipped
     assert why =~ "failed"
-  end
-
-  test "nothing is asked first when a part was only suggested, so the orchestrator finds them all itself" do
-    test = self()
-    answer = fn _, ctx -> send(test, {:asked, ctx[:model]}) end
-    id = of("what time is it in tokyo, and how full is my disk")
-    assert id.suggested == ["docker"]
-    assert {[], [{"docker", "how full is my disk", why}]} = Identify.prefetch(id, specialists(), answer: answer)
-    assert why =~ "only suggested"
-    refute_received {:asked, _}
   end
 
   test "a change asked first isn't run, and the task is handed on saying so" do
@@ -334,9 +284,6 @@ defmodule Whittle.IdentifyTest do
     assert {:ok, on} = CLI.command(["orchestrator", "identify", "on"])
     assert on =~ "To stop that"
     assert Identify.on?()
-    assert Identify.thresholds() == {0.9, 0.5}
-    Identify.set(true, {0.95, 0.6})
-    assert Identify.thresholds() == {0.95, 0.6}
     assert {:ok, _} = CLI.command(["orchestrator", "identify", "off"])
     refute Identify.on?()
     # Only the orchestrator's setting is kept next to it.

@@ -742,7 +742,7 @@ defmodule Whittle.ACPToolsTest do
     end
 
     coordinator = [
-      decider: fn _ -> {:ok, "timezone"} end,
+      sort: fn _ -> "timezone" end,
       find: fn name -> {:ok, %{"name" => name, "kind" => "text", "size" => "tiny"}} end,
       small: small,
       medium?: fn _ -> false end,
@@ -781,7 +781,7 @@ defmodule Whittle.ACPToolsTest do
     assert a =~ "Use this in your work, or check your own against it."
 
     # The app is told who answered, how it was picked, if it was checked, and how long it took.
-    assert [%{"model" => "timezone", "size" => "tiny", "source" => "laya", "verified" => true, "ms" => ms} | _] =
+    assert [%{"model" => "timezone", "size" => "tiny", "source" => "sort", "verified" => true, "ms" => ms} | _] =
              for(%{"rawOutput" => %{"whittle" => w}} <- updates(seen, "tool_call_update"), do: w)
 
     assert is_integer(ms)

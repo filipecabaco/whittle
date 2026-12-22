@@ -9,7 +9,7 @@ defmodule Whittle.AsksTest do
   end
 
   # Nothing's asked, nor guessed, unless a test says so.
-  defp off, do: [decider: fn _ -> :off end, sort: fn _ -> nil end, claim: fn _ -> nil end, words: fn _ -> nil end, learned: []]
+  defp off, do: [sort: fn _ -> nil end, claim: fn _ -> nil end, words: fn _ -> nil end, learned: []]
   defp decide(request, ctx \\ []), do: Coordinator.decide(request, Keyword.merge(off(), ctx))
 
   describe "a request that asks something else too isn't settled by one model" do
@@ -19,14 +19,12 @@ defmodule Whittle.AsksTest do
       refute Orchestrator.sure?(d)
     end
 
-    test "the decider or sorting model chose one, and another part asks something too" do
+    test "the sorting model chose one, and another part asks something too" do
       request = "is it late in tokyo right now, and is my laptop going to die soon"
 
-      for ctx <- [[decider: fn _ -> {:ok, "timezone"} end], [sort: fn _ -> "timezone" end]] do
-        d = decide(request, ctx)
-        assert d.model == "timezone" and d.also == ["is my laptop going to die soon"]
-        refute Orchestrator.sure?(d)
-      end
+      d = decide(request, sort: fn _ -> "timezone" end)
+      assert d.model == "timezone" and d.also == ["is my laptop going to die soon"]
+      refute Orchestrator.sure?(d)
     end
 
     test "another model's own words, or a question after a question mark, ask something else" do
@@ -46,7 +44,7 @@ defmodule Whittle.AsksTest do
   describe "a single request stays settled, as fast as it was" do
     test "one thing asked" do
       for request <- ["what time is it in Helsinki", "what time is it in tokyo?"] do
-        d = decide(request, decider: fn r -> flunk("#{r} wasn't to be asked") end)
+        d = decide(request, sort: fn r -> flunk("#{r} wasn't to be asked") end)
         assert %Decision{model: "timezone", source: :rule, also: []} = d
         assert Orchestrator.sure?(d)
       end
@@ -71,9 +69,9 @@ defmodule Whittle.AsksTest do
         assert Orchestrator.sure?(d)
       end
 
-      # "at 9" isn't a time Whittle's own words know, so the decider says it's schedule's.
-      d = decide("remind me at 9 to call mum and buy milk", decider: fn _ -> {:ok, "schedule"} end)
-      assert %Decision{model: "schedule", source: :laya, also: []} = d
+      # "at 9" isn't a time Whittle's own words know, so the sorting model says it's schedule's.
+      d = decide("remind me at 9 to call mum and buy milk", sort: fn _ -> "schedule" end)
+      assert %Decision{model: "schedule", source: :sort, also: []} = d
       assert Orchestrator.sure?(d)
     end
 

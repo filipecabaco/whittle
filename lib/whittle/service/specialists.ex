@@ -16,7 +16,7 @@ defmodule Whittle.Service.Specialists do
       Tokyo?" is decided on its own words
     * that message is short, as `Whittle.Decide.too_long?/1` says
     * `Whittle.Coordinator.decide/2` picks a model, and is sure of it: from a
-      rule, a learned rule, the decider or the sorting model, not a guess
+      rule, a learned rule or the sorting model, not a guess
 
   Then `Whittle.Coordinator.answer/2` is asked, and its answer is given only if
   it was checked, and nothing was left for the person to agree to. Anything
@@ -37,7 +37,7 @@ defmodule Whittle.Service.Specialists do
   alias Whittle.{Coordinator, Decide, Models, Orchestrator}
   alias Whittle.Coordinator.Result
 
-  @sure [:rule, :learned, :laya, :sort]
+  @sure [:rule, :learned, :sort]
   # The most of a first message the orchestrator looks into.
   @most_looked 4000
 

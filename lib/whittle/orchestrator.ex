@@ -8,7 +8,7 @@ defmodule Whittle.Orchestrator do
 
   It's off until the person runs `whittle orchestrator on`. Then it's asked
   only when `Whittle.Coordinator.decide/2` isn't sure: not for a rule, a
-  learned rule, the decider or the sorting model, nor a model named, unless
+  learned rule or the sorting model, nor a model named, unless
   the request also asks what that model doesn't take (see `Whittle.Asks`).
 
   It never runs a change: a specialist is asked as `Whittle.Coordinator.answer/2`
@@ -56,7 +56,7 @@ defmodule Whittle.Orchestrator do
   alias Whittle.Coordinator.{Result, Trail}
   alias Whittle.Orchestrator.{Schema, Server, Tools}
 
-  @sure [:rule, :learned, :laya, :sort, :named]
+  @sure [:rule, :learned, :sort, :named]
   # Three parts, each asked once more if it failed the first time.
   @most_calls 6
   # Specialists that run a command and say what it found.
@@ -130,7 +130,7 @@ defmodule Whittle.Orchestrator do
   defp settings, do: Path.join(Models.home(), "orchestrator.json")
 
   @doc """
-  Whether `decision` is sure: a rule, a learned rule, the decider, the sorting
+  Whether `decision` is sure: a rule, a learned rule, the sorting
   model, or a model named, that leaves nothing else the request asks (its
   `also`, as `Whittle.Asks.also/3` finds it).
   """
