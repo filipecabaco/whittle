@@ -10,6 +10,10 @@ defmodule Whittle.Engine.OpenAI do
   # What's asked unless said otherwise: not to think first.
   @unthinking %{"chat_template_kwargs" => %{"enable_thinking" => false}}
 
+  # How long the server may say nothing: a large model on this Mac can take many
+  # minutes to read a long prompt before its first word. Whoever wants less says so.
+  @silent 30 * 60_000
+
   @doc "Takes the same fields as the worker, and answers as it does."
   def call(url, engine, "generate", fields, on_event) do
     inputs = fields[:inputs] || []
@@ -132,7 +136,7 @@ defmodule Whittle.Engine.OpenAI do
 
     case Req.post(
            url <> "/chat/completions",
-           Keyword.merge([json: body, retry: false, redirect: false, receive_timeout: 300_000], req)
+           Keyword.merge([json: body, retry: false, redirect: false, receive_timeout: @silent], req)
          ) do
       {:ok, %{status: 200, body: %{} = reply}} -> {:ok, reply}
       {:ok, %{status: status, body: said}} -> {:error, "the model server said #{status}: #{why(said)}"}
@@ -182,7 +186,7 @@ defmodule Whittle.Engine.OpenAI do
       end
     end
 
-    opts = [json: Map.put(body, :stream, true), retry: false, redirect: false, receive_timeout: 300_000, into: into]
+    opts = [json: Map.put(body, :stream, true), retry: false, redirect: false, receive_timeout: @silent, into: into]
 
     case Req.post(url <> "/chat/completions", Keyword.merge(opts, req)) do
       {:ok, %{status: 200} = resp} ->
