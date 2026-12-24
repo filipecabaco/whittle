@@ -513,12 +513,12 @@ defmodule Whittle.TUITest do
       assert [[_, %{title: "timezone"}]] = down.rows
     end
 
-    test "the one colour is Whittle's chalk, in RGB where the terminal shows it, and only marks" do
-      assert Draw.style(:accent, "truecolor") == %{foreground_color: {125, 151, 255}}
-      assert Draw.style(:accent, "24bit") == %{foreground_color: {125, 151, 255}}
-      assert Draw.style(:accent, nil) == %{foreground_color: 69}
-      assert %{background_color: {125, 151, 255}, bold: true} = Draw.style(:chip, "truecolor")
-      assert %{background_color: 69} = Draw.style(:chip, nil)
+    test "the one colour is Whittle's blue, in RGB where the terminal shows it, and only marks" do
+      assert Draw.style(:accent, "truecolor") == %{foreground_color: {90, 169, 255}}
+      assert Draw.style(:accent, "24bit") == %{foreground_color: {90, 169, 255}}
+      assert Draw.style(:accent, nil) == %{foreground_color: 75}
+      assert %{background_color: {90, 169, 255}, bold: true} = Draw.style(:chip, "truecolor")
+      assert %{background_color: 75} = Draw.style(:chip, nil)
       # Keys and what's picked are bold, in the terminal's own colour.
       for tone <- [:key, :picked, :bold], do: assert(Draw.style(tone, "truecolor") == %{bold: true})
 
@@ -527,8 +527,8 @@ defmodule Whittle.TUITest do
 
       # On the Models screen: the mark under the screen shown, and the one by the row picked.
       frame = Draw.frame(loaded(), {100, 20})
-      chalk = for l <- [frame.tabs, frame.rule | Draw.screen_lines(frame.rows)], {t, :accent} <- l, do: String.trim(t)
-      assert [rule, "▍"] = chalk
+      blue = for l <- [frame.tabs, frame.rule | Draw.screen_lines(frame.rows)], {t, :accent} <- l, do: String.trim(t)
+      assert [rule, "▍"] = blue
       assert rule =~ ~r/^━+$/u
       drawn = Enum.map_join(Draw.screen_lines(frame.rows), "\n", fn l -> Enum.map_join(l, &elem(&1, 0)) end)
       assert drawn =~ "┌─ Models" and drawn =~ "┘"
@@ -1439,8 +1439,8 @@ defmodule Whittle.TUITest do
       # The better one is in green, its mark too, and nothing new is in the accent.
       frame = Draw.frame(s, {120, 34})
       assert {"● ", :success} in List.flatten(Draw.screen_lines(frame.rows))
-      chalk = for l <- Draw.screen_lines(frame.rows), {t, :accent} <- l, do: String.trim(t)
-      assert chalk == ["▍"]
+      blue = for l <- Draw.screen_lines(frame.rows), {t, :accent} <- l, do: String.trim(t)
+      assert blue == ["▍"]
 
       # A third, marked with the oldest: those two.
       evaluated("art", @glimmer_tools, [])

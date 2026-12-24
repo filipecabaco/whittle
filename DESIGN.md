@@ -2,255 +2,158 @@
 name: Whittle
 description: Small models for small jobs, on your Mac.
 colors:
-  cut: "#F7F6F3"
-  wood: "#ECE9E3"
+  ground: "#FFFFFF"
+  band: "#F5F5F7"
   raised: "#FFFFFF"
-  sunk: "#EFEDE8"
-  grain: "#DEDAD1"
-  ink: "#1E1B16"
-  ink-2: "#5F5B53"
-  chalk: "#1F45E0"
-  on-chalk: "#FFFFFF"
-  walnut-cut: "#17130F"
-  walnut-wood: "#221B14"
-  walnut-raised: "#2E251B"
-  walnut-sunk: "#382E22"
-  walnut-grain: "#3A3024"
-  walnut-ink: "#F1E8D6"
-  walnut-ink-2: "#B9AA90"
-  walnut-chalk: "#7D97FF"
-  walnut-on-chalk: "#17130F"
+  sunk: "#F5F5F7"
+  line: "#D9D9DE"
+  ink: "#1D1D1F"
+  ink-2: "#63636A"
+  blue: "#0066CC"
+  action: "#0071E3"
+  on-blue: "#FFFFFF"
+  chip: "#007AFF"
+  deep: "#1D1D1F"
+  on-deep: "#F5F5F7"
+  ground-dark: "#161617"
+  band-dark: "#1E1E20"
+  raised-dark: "#2A2A2D"
+  sunk-dark: "#232326"
+  line-dark: "#3A3A3E"
+  ink-dark: "#F5F5F7"
+  ink-2-dark: "#A1A1A8"
+  blue-dark: "#5AA9FF"
+  chip-dark: "#0A84FF"
+  deep-dark: "#000000"
 typography:
   display:
-    fontFamily: "Archivo, ui-sans-serif, -apple-system, Helvetica Neue, sans-serif"
-    fontSize: "clamp(3.1rem, 7.2vw, 6rem)"
-    fontWeight: 820
-    lineHeight: 0.9
-    letterSpacing: "-0.025em"
-    fontVariation: "'wdth' 66"
+    fontFamily: "-apple-system, BlinkMacSystemFont, SF Pro Text, system-ui, Helvetica Neue, sans-serif"
+    fontSize: "clamp(2.6rem, 5.2vw, 4.4rem)"
+    fontWeight: 700
+    lineHeight: 1.05
+    letterSpacing: "-0.026em"
   headline:
-    fontFamily: "Archivo, ui-sans-serif, -apple-system, Helvetica Neue, sans-serif"
-    fontSize: "clamp(2.1rem, 4.4vw, 3.6rem)"
-    fontWeight: 780
-    lineHeight: 0.98
-    letterSpacing: "-0.02em"
-    fontVariation: "'wdth' 72"
+    fontFamily: "-apple-system, BlinkMacSystemFont, SF Pro Text, system-ui, Helvetica Neue, sans-serif"
+    fontSize: "clamp(1.8rem, 3.2vw, 2.75rem)"
+    fontWeight: 700
+    lineHeight: 1.1
+    letterSpacing: "-0.022em"
   title:
-    fontFamily: "Archivo, ui-sans-serif, -apple-system, Helvetica Neue, sans-serif"
+    fontFamily: "-apple-system, BlinkMacSystemFont, SF Pro Text, system-ui, Helvetica Neue, sans-serif"
     fontSize: "1.2rem"
     fontWeight: 650
     lineHeight: 1.25
     letterSpacing: "-0.01em"
-  lede:
-    fontFamily: "Archivo, ui-sans-serif, -apple-system, Helvetica Neue, sans-serif"
-    fontSize: "clamp(1.1rem, 1.5vw, 1.3rem)"
-    fontWeight: 400
-    lineHeight: 1.55
   body:
-    fontFamily: "Archivo, ui-sans-serif, -apple-system, Helvetica Neue, sans-serif"
+    fontFamily: "-apple-system, BlinkMacSystemFont, SF Pro Text, system-ui, Helvetica Neue, sans-serif"
     fontSize: "1.0625rem"
     fontWeight: 400
     lineHeight: 1.6
-  label:
-    fontFamily: "Archivo, ui-sans-serif, -apple-system, Helvetica Neue, sans-serif"
-    fontSize: "0.9375rem"
-    fontWeight: 500
-    lineHeight: 1.5
-  button:
-    fontFamily: "Archivo, ui-sans-serif, -apple-system, Helvetica Neue, sans-serif"
-    fontSize: "1rem"
-    fontWeight: 650
-    lineHeight: 1.25
-  caption:
-    fontFamily: "Archivo, ui-sans-serif, -apple-system, Helvetica Neue, sans-serif"
-    fontSize: "0.8125rem"
-    fontWeight: 600
-    lineHeight: 1.4
   mono:
-    fontFamily: "JetBrains Mono, ui-monospace, SF Mono, Menlo, monospace"
+    fontFamily: "ui-monospace, SF Mono, SFMono-Regular, Menlo, monospace"
     fontSize: "0.875rem"
     fontWeight: 500
     lineHeight: 1.6
 rounded:
-  none: "0px"
+  code: "12px"
+  card: "16px"
+  panel: "20px"
+  pill: "999px"
 spacing:
   pad: "clamp(20px, 5vw, 56px)"
   band: "clamp(64px, 9vw, 120px)"
   max: "1200px"
-  chamfer: "14px"
 components:
   button-primary:
-    backgroundColor: "{colors.chalk}"
-    textColor: "{colors.on-chalk}"
-    rounded: "{rounded.none}"
-    padding: "0 24px 0 20px"
-    height: "48px"
-  button-quiet:
-    backgroundColor: "transparent"
-    textColor: "{colors.ink}"
-    rounded: "{rounded.none}"
-    padding: "0 24px 0 20px"
-    height: "48px"
-  chip-request:
-    backgroundColor: "transparent"
-    textColor: "{colors.ink-2}"
-    rounded: "{rounded.none}"
-    padding: "7px 12px"
-  chip-request-selected:
-    backgroundColor: "{colors.chalk}"
-    textColor: "{colors.on-chalk}"
+    backgroundColor: "{colors.action}"
+    textColor: "{colors.on-blue}"
+    rounded: "{rounded.pill}"
+    padding: "0 22px"
+    height: "46px"
   panel:
     backgroundColor: "{colors.raised}"
-    rounded: "{rounded.none}"
-    padding: "clamp(20px, 2.4vw, 32px)"
+    rounded: "{rounded.panel}"
+    padding: "clamp(20px, 2.4vw, 30px)"
   code-block:
     backgroundColor: "{colors.sunk}"
     textColor: "{colors.ink}"
+    rounded: "{rounded.code}"
     typography: "{typography.mono}"
     padding: "16px 18px"
-  nav:
-    backgroundColor: "{colors.wood}"
-    textColor: "{colors.ink-2}"
-    padding: "14px clamp(20px, 5vw, 56px)"
 ---
 
 # Design System: Whittle
 
 ## Overview
 
-**Creative North Star: "Whittled ash"**
+Whittle runs on a Mac, and looks like it belongs there: the system's own type, white and light grey, near-black text and one blue. The sites, Whittle Assistant, the icons and the terminal's accent all use it.
 
-Whittle cuts a job down to the smallest model that can do it. The look does the same: a pale ash face, warm grey rather than yellow, carpenter's-pencil graphite, and one chalk-line blue that marks the route a request took. Nothing is rounded, nothing floats on a shadow. Edges are cut square or chamfered at 45°, and depth comes from tone, the way a planed face sits next to a fresh cut.
+The pages are dense with real things: requests, the model that took them, what it answered, commands you can copy. No scores and no invented figures.
 
-The page is dense with real things: requests, the model that took them, what it answered, commands you can copy. It shows no scores or figures. Type does the hierarchy work. A condensed, heavy Archivo carries headlines; plain Archivo carries reading; JetBrains Mono is kept for anything you would type or anything a run produced.
-
-The walnut theme is its own set of steps from the same wood, not an inversion. Light and dark are both first class.
-
-**Key Characteristics:**
-- Wood grounds, graphite ink, one blue.
-- Square and 45° chamfered corners; no radius anywhere.
-- Elevation by tone only; no drop shadows.
-- Condensed heavy display, plain body, mono only for code, output and numbers.
-- Motion only where something is cut away.
+Light and dark are both first class. Dark is its own set of steps, not an inversion.
 
 ## Colors
 
-Two wood tones for ground, graphite for ink, and one chalk-line blue.
+- **Ground**: the page. **Band**: every other section, edge to edge. A band is never a tag or a highlight.
+- **Raised**: a card on a band. **Sunk**: an answer or a command, set into a card or the page.
+- **Line**: hairlines, 1px.
+- **Ink** is all text; **ink-2** is captions and what matters less.
+- **Blue**: links, focus, the prompt `$`, and the model that took a request. **Action**: the one main button, and the request that's chosen. White on it is 4.7 to 1.
+- **Chip**: only the logo's chip. It's macOS's own blue, too light for text on white.
+- **Deep**: the install section, dark in both themes.
 
-### Primary
-- **Chalk line** (chalk): the model that took a request, the prompt `$`, links, the primary button, focus rings and text selection. Walnut uses walnut-chalk so it reads on the dark ground.
+**One blue.** It marks the route and the one action. Numbers, bullets and headings are ink. If two blue things compete in one view, one is wrong.
 
-### Neutral
-- **Fresh cut** (cut): the reading ground for most of the page.
-- **Planed wood** (wood): whole bands where the page commits: the hero, the nav, getting better, sharing, the assistant. Never a small accent.
-- **Raised** (raised): panels that sit on wood (the request bench, shared model cards).
-- **Sunk** (sunk): answers and commands set into a panel or band.
-- **Grain** (grain): hairlines, table rules, outline borders, the empty track of a bar.
-- **Graphite** (ink): all text, 3px section rules, the inverted install band.
-- **Soft graphite** (ink-2): secondary text, captions, labels, the size that took a request.
-
-### Named Rules
-**The One Chalk Rule.** Chalk marks the route and the one action. Rule numbers, step numbers, tool names and bullets are graphite. If two chalk things compete in one view, one of them is wrong.
-
-**The Whole Band Rule.** Wood owns whole regions edge to edge. It never shows up as a tag, pill or highlight.
+In the terminal, blue-dark is the accent, or the nearest of 256 colours.
 
 ## Typography
 
-**Display Font:** Archivo variable (with ui-sans-serif, -apple-system, Helvetica Neue)
-**Body Font:** Archivo variable, normal width
-**Label/Mono Font:** JetBrains Mono variable (with ui-monospace, SF Mono, Menlo)
+The system's font (San Francisco on a Mac) and its mono. No font files, and none from a CDN.
 
-Both fonts are SIL Open Font License 1.1 and ship from `site/assets/fonts/` with their license files. No font is loaded from a CDN.
+Weight and size make the hierarchy: 700 for display and headlines, set slightly tight, 650 for titles, 400 for reading. Text is at most about 40em wide.
 
-**Character:** a condensed, heavy grotesk that looks cut rather than set, next to a mono that is plainly a terminal.
-
-### Hierarchy
-- **Display** (820, clamp(3.1rem, 7.2vw, 6rem), 0.9): the hero line only. Width 66%, word spacing 0.14em so the spaces survive the squeeze.
-- **Headline** (780, clamp(2.1rem, 4.4vw, 3.6rem), 0.98): section titles. Width 72%, word spacing 0.1em. Integration names use the same face at clamp(1.7rem, 2.6vw, 2.2rem).
-- **Title** (650, 1.2rem, 1.25): sub-heads, group names, card titles.
-- **Lede** (400, clamp(1.1rem, 1.5vw, 1.3rem), 1.55): the sentence under a headline, soft graphite, max 32 to 40em.
-- **Body** (400, 1.0625rem, 1.6): reading text.
-- **Label** (500, 0.9375rem): nav, table cells, captions.
-- **Button** (650, 1rem): button labels, and the model that took a request.
-- **Caption** (600, 0.8125rem): small labels; copy buttons go down to 0.75rem.
-- **Mono** (500, 0.875rem, 1.6): commands, model names, answers. Numbers use tabular figures.
-
-### Named Rules
-**The Mono Means Real Rule.** JetBrains Mono is for something you can type or something a run produced. Never for decoration, labels or headings.
+**Mono means real.** It's for something you can type or something a run produced, never for labels or decoration.
 
 ## Layout
 
-Content sits in a 1200px column with side padding clamp(20px, 5vw, 56px). Sections are full-width bands with clamp(64px, 9vw, 120px) of vertical room; the band's background changes, the column does not. Most sections are a 5fr/7fr split: the headline and lede on the left, the evidence on the right.
+A 1200px column with side padding of clamp(20px, 5vw, 56px). Sections are full-width bands with clamp(64px, 9vw, 120px) of room; the background changes, the column doesn't. Most are a 5fr/7fr split: the words on the left, the evidence on the right.
 
-Under 1000px the split stacks and the nav links become a horizontally scrolling row under the wordmark. Under 640px tables become two-row grids (name and size on top, what it does below), request chips scroll sideways and the copy button moves above its command.
+Under 1000px the split stacks and the nav's links become a row that scrolls sideways. Under 640px tables become two-row grids, request chips scroll sideways and the copy button moves above its command.
 
-## Elevation & Depth
+## Depth and shape
 
-There are no shadows. Depth is tone: raised sits lighter than wood, sunk sits darker than raised. In walnut the same order holds (raised and sunk are both lighter than the wood band), so panels and chamfers stay visible in the dark.
-
-**The Tone Not Shadow Rule.** If something needs to stand up, change its tone. Never add a box-shadow for depth. The only inset shadow in the system is the 1.5px outline of the quiet button.
-
-## Shapes
-
-Corners are square (0px radius) everywhere. The one exception is the 45° chamfer cut off the top-right corner with `clip-path`: 12px on the primary button, 14px (chamfer) on shared model cards, 28px on the request bench. The wordmark and the mark use the same cut: a block with its top-right corner taken off, and the chip that came off it in chalk.
-
-Rules are 1px grain for rows and 3px graphite to open a section or group.
-
-**The One Corner Rule.** Only the top-right corner is ever cut, always at 45°. No rounding, no other corner.
+- Rounded: 12px for code and answers, 16px for cards, 20px for the request bench, a pill for buttons and chips.
+- Two things are lifted with a soft shadow (`--lift`): the request bench and pictures of the app. Everything else is told apart by tone.
+- The nav is see-through with a blur, so the page passes under it.
 
 ## Components
 
-### Buttons
-- **Shape:** square, top-right chamfer of 12px on the primary.
-- **Primary:** chalk fill, on-chalk text, 650 weight, min-height 48px, padding 0 24px 0 20px.
-- **Hover / Focus:** rises 2px over 0.25s on the house ease; focus is a 2px chalk outline at 3px offset.
-- **Quiet:** transparent with a 1.5px graphite inset outline, graphite text, no chamfer.
+- **Primary button**: action fill, white, 600, 46px high. **Quiet button**: a light grey fill, ink text. Hover darkens the fill; nothing moves.
+- **Request bench**: requests as pill tabs (arrow keys, Home, End) over one card, with the command, why Whittle took it that way, the model in blue and the answer sunk below.
+- **Tables and lists**: hairlines between rows, no boxes. No scores.
+- **Shared model card**: name in mono, what it does, who made it, and the command to add it.
 
-### Chips
-- **Style:** request chips are transparent with a 1px grain border, soft graphite text, single line with ellipsis.
-- **State:** selected is a chalk fill with on-chalk text. They behave as tabs (arrow keys, Home, End).
+## Whittle Assistant
 
-### Cards / Containers
-- **Corner Style:** top-right chamfer, everything else square.
-- **Background:** raised, on a wood band.
-- **Shadow Strategy:** none; see Elevation & Depth.
-- **Border:** none on panels; shared model cards in the gallery use the same chamfer.
-- **Internal Padding:** clamp(20px, 2.4vw, 32px).
+On a Mac its pages use `mac.css`: the system's colours, controls and the accent picked in System Settings, with Liquid Glass behind the sidebar on macOS 26. The iPhone app and narrow windows use this palette through `kit.css`.
 
-### Inputs / Fields
-- **Style:** the gallery search is square, 1px grain border, cut-colored ground.
-- **Focus:** 2px chalk outline.
+## Do and don't
 
-### Navigation
-- Sticky wood bar with a grain hairline under it. Wordmark left; six section links in soft graphite (label size, 500) that turn graphite on hover; theme toggle and GitHub at the end. Under 1000px the links wrap to their own scrolling row.
-
-### Request bench (signature)
-Request chips over one raised panel, as tabs. The chosen one shows the command with `--why`, why Whittle took it that way, "Taken by" and the model in chalk with its size in soft graphite, and the answer set sunk below.
-
-### Tally table
-One row per model: name in mono, the size it needs in soft graphite, and what it does. Columns are fixed (name 11rem, needs 9rem) so every group lines up. No scores.
-
-## Do's and Don'ts
-
-### Do:
-- **Do** use real requests and real answers, from runs. No scores, benchmarks or invented figures.
-- **Do** keep chalk to the route and the one main action per view.
-- **Do** cut corners only top-right at 45° with `clip-path`.
-- **Do** show depth by tone: raised on wood, sunk in raised.
-- **Do** design the walnut theme as its own steps; check panels still separate from their band.
-- **Do** ship fonts and images from the repo. The site makes no third-party requests.
-
-### Don't:
-- **Don't** round corners or add drop shadows.
-- **Don't** use chalk for numbers, bullets, icons or headings.
-- **Don't** use mono for labels or decoration.
-- **Don't** add a second accent color, gradients, or series colors beyond graphite and chalk.
-- **Don't** use whimsy: no mascots, moods or invented metrics.
+- **Do** use real requests and real answers, from runs.
+- **Do** check each card still separates from its band in dark.
+- **Do** keep everything in the repo. The sites make no requests to anyone else.
+- **Don't** add a second accent, or use blue for numbers, icons on the page or headings.
+- **Don't** put a card in a card, or a shadow on everything.
+- **Don't** use mascots, moods or invented metrics.
 
 ## Brand assets
 
-- `site/assets/brand/wordmark.svg` and `wordmark-on-dark.svg`: the lowercase "whittle" wordmark, drawn as chamfered polygons, with the mark in front. Use it as the only name treatment; in running text the name is "Whittle", capital W.
-- `site/assets/brand/mark.svg`: the block with its top-right corner cut, and the chalk chip that came off it.
-- `site/assets/brand/favicon.svg` (switches with the color scheme), `favicon.ico`, `apple-touch-icon.png`.
-- `site/assets/brand/app-icon.svg` and `app-icon-dark.svg`: the mark on ash, and on walnut-wood with walnut-ink and walnut-chalk, 512px. whittle-assistant renders its icons from them.
-- `site/assets/og.png`: the 1200x630 social card, made from `site/og-card.html`.
+In `site/assets/brand/`:
+
+- `mark.svg`: a block with its top right corner whittled off at 45°, and the blue chip that came off it. Corners are slightly rounded.
+- `wordmark.svg` and `wordmark-on-dark.svg`: the mark with "Whittle", in the system's font. In running text the name is "Whittle", capital W.
+- `favicon.svg` (follows light and dark), `favicon.ico`, `apple-touch-icon.png`.
+- `app-icon.svg` and `app-icon-dark.svg`: the mark on white and on dark grey, 512px. whittle-assistant renders its icons from them.
+- `../og.png`: the 1200x630 social card, made from `site/og-card.html`.
+
+The assistant's and whittle-models' sites have copies of the icons.
