@@ -292,7 +292,7 @@ pre.code:has(.copy) { padding-right: 76px; }
    Rounded and lifted, as windows are. */
 .duo { position: relative; max-width: 640px; padding-bottom: 22%; margin-left: auto; width: 100%; }
 .duo-shot { margin: 0; }
-.duo-shot img { display: block; width: 100%; height: auto; border-radius: 12px; box-shadow: var(--lift); }
+.duo-shot img { display: block; width: 100%; height: auto; border-radius: 1.3% / 2.6%; box-shadow: var(--lift); }
 .duo .back { width: 82%; }
 .duo .front { position: absolute; right: 0; bottom: 0; width: 62%; }
 .duo-shot .for-dark { display: none; }

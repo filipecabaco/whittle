@@ -278,16 +278,16 @@
       <div class="wrap split">
         <div class="head">
           <h2>Whittle Assistant: panels and a chat.</h2>
-          <p>A separate app on top of Whittle. You name panels and fill them with widgets that each ask one of your models, sized in columns and rows, and as often as you choose. The chat takes anything else, and pins an answer to a panel. It only uses <code>whittle run --json</code> and the other commands meant for apps. <a href="https://filipecabaco.github.io/whittle-assistant/">Whittle Assistant's site</a> has the install.</p>
+          <p>A separate app on top of Whittle. You name panels and fill them with widgets that each ask one of your models, sized in columns and rows, and as often as you choose. The chat takes anything else, and pins an answer to a panel. It also shows Whittle itself: its checks, models, memory and settings. It only uses Whittle's commands and <code>whittle acp</code>. <a href="https://filipecabaco.github.io/whittle-assistant/">Whittle Assistant's site</a> has the install.</p>
         </div>
         <div class="duo">
           <figure class="duo-shot back">
-            <img class="for-light" src="assets/assistant/panel-light.jpg" width="1200" height="750" loading="lazy" alt="A panel called My Machine: CPU, memory and swap, the battery and disk, and the time in Tokyo and Lisbon, each a widget of its own size.">
-            <img class="for-dark" src="assets/assistant/panel-dark.jpg" width="1200" height="750" loading="lazy" alt="">
+            <img class="for-light" src="assets/assistant/panel-light.webp" width="1400" height="691" loading="lazy" alt="A panel called My Machine: CPU, memory and swap, the battery as a gauge, the disk, the last restart, and the time in Tokyo and Lisbon, each a widget of its own size.">
+            <img class="for-dark" src="assets/assistant/panel-dark.webp" width="1400" height="691" loading="lazy" alt="">
           </figure>
           <figure class="duo-shot front">
-            <img class="for-light" src="assets/assistant/chat-light.jpg" width="1200" height="750" loading="lazy" alt="The chat: the time in Tokyo and Lisbon from the timezone model and the battery from the mac model, each with a Pin to My Machine button.">
-            <img class="for-dark" src="assets/assistant/chat-dark.jpg" width="1200" height="750" loading="lazy" alt="">
+            <img class="for-light" src="assets/assistant/chat-light.webp" width="1400" height="691" loading="lazy" alt="The chat: the time in Tokyo and Lisbon from the timezone model and the battery from the mac model, each with a Pin to My Machine button.">
+            <img class="for-dark" src="assets/assistant/chat-dark.webp" width="1400" height="691" loading="lazy" alt="">
           </figure>
         </div>
       </div>
