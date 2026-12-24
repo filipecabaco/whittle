@@ -486,7 +486,8 @@ defmodule Whittle.Orchestrator do
             verified: r.verified == true,
             size: r.size,
             kind: :specialist,
-            looked: tool in s.looks
+            looked: tool in s.looks,
+            how: r.how
           }
 
           {:ok, fact, Tools.fact(fact)}
@@ -612,13 +613,13 @@ defmodule Whittle.Orchestrator do
       "#{said |> Enum.join("; ") |> capitalized()}:\n#{answers}"
     end)
     |> Kernel.<>(
-      "\n\n(Put together by Whittle from its specialists' answers, with no model. Checked means a program checked it.)"
+      "\n\n(Put together by Whittle from its specialists' answers, with no model. Checked means a program checked it. Looked up means a command found it, and a model chose which command.)"
     )
   end
 
   defp answer_under(%{model: model, request: request} = fact) do
     text = fact.text |> to_string() |> String.trim() |> String.split("\n") |> Enum.map_join("\n", &("  " <> &1))
-    ~s[#{text}\n  (#{model}, #{Tools.checked(fact)}; asked: "#{one_line(request, 200)}")]
+    ~s[#{text}\n  (#{model}, #{Tools.trusted(fact)}; asked: "#{one_line(request, 200)}")]
   end
 
   defp capitalized(<<c::utf8, rest::binary>>), do: String.upcase(<<c::utf8>>) <> rest
@@ -717,7 +718,8 @@ defmodule Whittle.Orchestrator do
         Enum.map_join(facts, "\n", &("- " <> labelled(&1))),
         left,
         "These facts come from Whittle's specialists on this Mac, not from the user: never say the user provided, sent or told you them. " <>
-          "\"checked\" means a program checked it; use anything unchecked with care. " <>
+          "\"checked\" means a program checked it, \"looked up\" that a command found it and a small model chose which command, " <>
+          "and \"suggested, not run\" that it's only a command a small model wrote; use anything unchecked with care. " <>
           "Don't work out sums or time differences in your head: use the numbers the specialists gave, and say a sum is needed rather than guess one. " <>
           "Answer the parts no specialist answered yourself, or say plainly what you can't know."
       ],
@@ -727,7 +729,7 @@ defmodule Whittle.Orchestrator do
 
   @doc ~S[One fact, labelled, such as `timezone (checked): It's 00:58 in Tokyo (asked: "time in tokyo")`.]
   def labelled(%{model: model, text: text, request: request} = fact),
-    do: ~s[#{model} (#{Tools.checked(fact)}): #{one_line(text, 600)} (asked: "#{one_line(request, 200)}")]
+    do: ~s[#{model} (#{Tools.trusted(fact)}): #{one_line(text, 600)} (asked: "#{one_line(request, 200)}")]
 
   defp one_line(text, most), do: text |> to_string() |> String.replace(~r/\s+/, " ") |> String.trim() |> String.slice(0, most)
 

@@ -177,7 +177,7 @@ defmodule Whittle.Service do
   @doc """
   Has a Whittle that's already serving sort a request, with the small model it
   has open, as `Whittle.Runner.sort/1` does: `{:ok, name}`, `{:ok, nil}`, or
-  `:not_serving`.
+  `:not_serving`, also when the one serving couldn't ask it.
   """
   def sort(request) do
     case Req.post("http://127.0.0.1:#{@port}/sort",
@@ -257,7 +257,11 @@ defmodule Whittle.Service do
   defp route(conn, "POST", ["sort"]) do
     with {:ok, body, conn} <- read_body(conn, length: 200_000),
          {:ok, %{"request" => request}} when is_binary(request) <- JSON.decode(body) do
-      json(conn, 200, %{model: Whittle.Runner.sort(request)})
+      case Whittle.Runner.sort(request) do
+        # Not the same as none: whoever asked may still sort it another way.
+        :unsorted -> json(conn, 503, %{error: "The small model that sorts couldn't be asked."})
+        name -> json(conn, 200, %{model: name})
+      end
     else
       _ -> json(conn, 400, %{error: "Send JSON with a request."})
     end

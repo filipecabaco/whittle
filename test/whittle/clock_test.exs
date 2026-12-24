@@ -90,6 +90,15 @@ defmodule Whittle.ClockTest do
         do: assert({request, ask(request)} == {request, {"convert", want}})
   end
 
+  test "the bay area is San Francisco's" do
+    for request <- ["time in the bay area", "what's the time in the San Francisco Bay Area", "time in the sf bay area"] do
+      assert [{name, "America/Los_Angeles"}] = Whittle.Clock.places(request)
+      assert name in ["Bay Area", "San Francisco Bay Area", "SF Bay Area"]
+    end
+
+    assert Whittle.Clock.places("time in the green bay area") == []
+  end
+
   # Its model that reads requests is off until it scores well enough, so it isn't asked.
   test "a place it doesn't know isn't guessed" do
     me = self()
@@ -99,7 +108,7 @@ defmodule Whittle.ClockTest do
       {:ok, %{"places" => ["Asia/Tokyo"]}}
     end
 
-    for request <- ["time in narnia", "5pm in the bay area in london"] do
+    for request <- ["time in narnia", "5pm in the big apple in london", "time in the tampa bay area"] do
       assert {:error, "Whittle doesn't know that place" <> _} =
                Kit.plan(request, model: "timezone", run: &run/2, pick: fn _, _ -> "now" end, read: read)
     end

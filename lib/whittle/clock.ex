@@ -22,6 +22,10 @@ defmodule Whittle.Clock do
     "America/Los_Angeles" => [
       "sf",
       "san francisco",
+      # With "the", as Tampa and Green Bay have one too.
+      "the bay area",
+      "sf bay area",
+      "san francisco bay area",
       "la",
       "seattle",
       "california",
@@ -125,7 +129,8 @@ defmodule Whittle.Clock do
   defp title(name) do
     cond do
       String.length(name) <= 3 -> String.upcase(name)
-      true -> name |> String.split() |> Enum.map_join(" ", &String.capitalize/1)
+      String.downcase(name) == "sf bay area" -> "SF Bay Area"
+      true -> name |> String.replace(~r/\Athe /i, "") |> String.split() |> Enum.map_join(" ", &String.capitalize/1)
     end
   end
 

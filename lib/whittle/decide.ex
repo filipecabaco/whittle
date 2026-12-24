@@ -61,7 +61,7 @@ defmodule Whittle.Decide do
 
         asked = sorted(request, opts) ->
           case asked do
-            {nil, _} -> {nil, "No small model does that.", :none}
+            {nil, _} -> {nil, "No small model does that.", :sorted}
             {name, source} -> {name, "A small model says that's what it's for.", source}
           end
 
@@ -75,7 +75,9 @@ defmodule Whittle.Decide do
           {nil, "No small model does that.", :none}
       end
 
-    Map.merge(of(name), %{model: name, why: why, source: source})
+    # None from the sorting model is surer than none because nothing was asked.
+    sorted? = source == :sorted
+    Map.merge(of(name), %{model: name, why: why, source: if(sorted?, do: :none, else: source), sorted: sorted?})
   end
 
   @doc """
@@ -110,12 +112,13 @@ defmodule Whittle.Decide do
   end
 
   # What the sort that was given says, as `{name, :sort}`, or nil when there's
-  # none. A model that's not to be used is passed over, so what's like it is
+  # none, or it couldn't be asked. A model that's not to be used is passed over, so what's like it is
   # guessed instead.
   defp sorted(request, opts) do
     said = if opts[:sort], do: {opts[:sort].(request), :sort}
 
     case said do
+      {:unsorted, _} -> nil
       {name, _} when is_binary(name) -> if allowed(name, opts), do: said
       _ -> said
     end
@@ -149,8 +152,8 @@ defmodule Whittle.Decide do
   end
 
   @doc """
-  Asks a small model that's open which of them a request is for, or nil. It must
-  say the same twice.
+  Asks a small model that's open which of them a request is for, or nil for
+  none. It must say the same twice. `:unsorted` when it couldn't be asked.
   """
   def sort(port, request) do
     offered = offered()
@@ -171,7 +174,8 @@ defmodule Whittle.Decide do
     case Harness.run(h, request, Harness.asking(port, fields), names: Enum.map(offered, &elem(&1, 0))) do
       {:ok, "none", _} -> nil
       {:ok, name, _} -> name
-      _ -> nil
+      {:wrong, _, _, _} -> nil
+      _ -> :unsorted
     end
   end
 

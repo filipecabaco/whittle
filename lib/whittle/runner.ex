@@ -59,19 +59,23 @@ defmodule Whittle.Runner do
     end
   end
 
-  @doc "Which model something's for, by asking a small one. Nil if that can't be done."
+  @doc "Which model something's for, by asking a small one: nil for none, or `:unsorted` if that can't be done."
   def sort(request) do
     # An iPhone has no worker to keep: its models are the app's servers (see `Whittle.Worker`).
-    if Whittle.Device.phone?(), do: Worker.with(&Decide.sort(&1, request)), else: kept_sort(request)
+    if Whittle.Device.phone?() do
+      with {:error, _} <- Worker.with(&Decide.sort(&1, request)), do: :unsorted
+    else
+      kept_sort(request)
+    end
   end
 
   defp kept_sort(request) do
     started()
 
     # From a job it's running, it would only wait on itself.
-    if Process.whereis(__MODULE__) != self(), do: GenServer.call(__MODULE__, {:sort, request}, 6_000)
+    if Process.whereis(__MODULE__) != self(), do: GenServer.call(__MODULE__, {:sort, request}, 6_000), else: :unsorted
   catch
-    :exit, _ -> nil
+    :exit, _ -> :unsorted
   end
 
   @impl true
@@ -93,7 +97,7 @@ defmodule Whittle.Runner do
   def handle_call({:sort, request}, _, s) do
     case worker(s.port) do
       {:ok, port} -> {:reply, Decide.sort(port, request), %{s | port: port}}
-      _ -> {:reply, nil, s}
+      _ -> {:reply, :unsorted, s}
     end
   end
 

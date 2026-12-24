@@ -350,7 +350,9 @@ defmodule Whittle.SharedTest do
 
   test "whittle train scores what it taught, not the shared one, and says which stays in use" do
     tz = model("timezone")
-    {pin, served} = published(Adapter.key(tz), tiny())
+    best = %{"right" => 26, "through" => 0, "wrong" => 0}
+    score = %{"tests" => 27, "rules" => %{"right" => 17, "wrong" => 10}, "before" => best, "after" => best}
+    {pin, served} = published(Adapter.key(tz), tiny(), score: score)
     {:ok, _} = Shared.model(tz, pin, download: from(served))
     tests = JSON.decode!(File.read!("test/fixtures/models/timezone/tests.json"))
     me = self()
@@ -374,7 +376,7 @@ defmodule Whittle.SharedTest do
     assert_received {:read_with, folder} when is_binary(folder)
     assert folder == Adapter.trained(tz)
     assert result.shared.used
-    assert Train.said("timezone", result) =~ "The shared adapter, which got 22 of 27 right, stays in use"
+    assert Train.said("timezone", result) =~ "The shared adapter, which got 26 of 27 right, stays in use"
     assert Adapter.of(tz) == Adapter.shared(tz)
   end
 

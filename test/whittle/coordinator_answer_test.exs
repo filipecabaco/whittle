@@ -123,7 +123,7 @@ defmodule Whittle.CoordinatorAnswerTest do
     test "runs what only looks", %{task: task} do
       plan = fn _, _ -> {:ok, %{kit: @docker, command: hd(@docker["commands"])}} end
 
-      assert {:ok, %Result{text: "web", by: "docker", verified: false, proposal: nil}} =
+      assert {:ok, %Result{text: "web", by: "docker", verified: false, how: :looked, proposal: nil}} =
                Coordinator.answer(
                  "which containers are running",
                  ctx([task: task] ++ desk(@docker, plan, fn _ -> {:ok, "web"} end))
@@ -148,9 +148,21 @@ defmodule Whittle.CoordinatorAnswerTest do
     test "what a program works out from what was read is verified", %{task: task} do
       plan = fn _, _ -> {:ok, %{kit: @clock, command: hd(@clock["commands"])}} end
 
-      assert {:ok, %Result{text: "14:00", size: "none", verified: true}} =
+      assert {:ok, %Result{text: "14:00", size: "none", verified: true, how: :checked}} =
                Coordinator.answer("time in tokyo", ctx([task: task] ++ desk(@clock, plan, fn _ -> {:ok, "14:00"} end)))
     end
+  end
+
+  test "a command that's only written isn't verified, though it parses", %{task: task} do
+    shell = %{"name" => "shell-helper", "kind" => "command", "size" => "tiny"}
+    ask = fn _, _ -> {:ok, %{model: "shell-helper", answer: "curl -s http://localhost:4747/stop"}} end
+    rung = &Rungs.small(&1, &2, Keyword.put(&3, :ask, ask))
+
+    assert {:ok, %Result{verified: false, how: :suggested, tried: [%{outcome: :unverified}]}} =
+             Coordinator.answer(
+               "stop the big model",
+               ctx(task: task, sort: fn _ -> "shell-helper" end, find: fn _ -> {:ok, shell} end, small: rung)
+             )
   end
 
   test "medium is only for a smaller model that a program can check" do

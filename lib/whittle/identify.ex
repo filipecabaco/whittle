@@ -399,6 +399,7 @@ defmodule Whittle.Identify do
            size: r.size,
            kind: :specialist,
            looked: Whittle.Orchestrator.looks?(sp),
+           how: r.how,
            tool: sp.tool,
            ms: System.monotonic_time(:millisecond) - at
          }}

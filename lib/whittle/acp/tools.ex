@@ -637,9 +637,12 @@ defmodule Whittle.ACP.Tools do
   # What a specialist said, for the model: who, at which size, whether a program checked it, and what was tried.
   defp specialist(r, text) do
     checked =
-      if r.verified,
-        do: "verified: a program checked it",
-        else: "unverified: nothing checked it, so check it yourself"
+      case {r.verified, r.how} do
+        {true, _} -> "verified: a program checked it"
+        {_, :looked} -> "unverified: a command found it, and a small model chose which command"
+        {_, :suggested} -> "unverified: it only wrote a command, which nothing has run, so check it before you use it"
+        _ -> "unverified: nothing checked it, so check it yourself"
+      end
 
     "#{r.by} (#{Trail.size(r.size)}, #{checked}) said:\n#{text}\n\nUse this in your work, or check your own against it." <>
       "\n\nTried: #{Trail.summary(r.tried)}"
@@ -653,6 +656,7 @@ defmodule Whittle.ACP.Tools do
         size: Trail.size(r.size),
         source: r.source && to_string(r.source),
         verified: r.verified,
+        how: to_string(r.how),
         ms: ms,
         tried: Trail.summary(r.tried)
       }
