@@ -192,6 +192,9 @@ defmodule Whittle.Teacher do
     if e = all()[name], do: Map.put(e, "name", name)
   end
 
+  @doc "Whether `name`, or the default with nil, sees images: it was installed with its recipe's `vision`."
+  def sees?(name \\ nil), do: match?(%{"vision" => v} when is_binary(v), engine(name))
+
   @doc "Whether it's there to be asked, starting it if Whittle starts it: `:ok`, or why not."
   def ready(name \\ nil) do
     with {:ok, _, _} <- up(name), do: :ok

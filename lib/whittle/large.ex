@@ -12,7 +12,7 @@ defmodule Whittle.Large do
   size and SHA-256 isn't downloaded again, and one cut short is carried on
   from where it stopped.
   """
-  alias Whittle.{Index, Models, Teacher}
+  alias Whittle.{Engine, Index, Models, Teacher}
   alias Whittle.Large.{LlamaCpp, Recipe, Splash}
 
   # Room left on the disk after everything's downloaded.
@@ -103,6 +103,7 @@ defmodule Whittle.Large do
           model: r["repo"],
           file: paths["model"],
           draft: paths["draft"],
+          vision: paths["vision"],
           context: r["context"],
           speculative: r["speculative"],
           sampling: r["sampling"],
@@ -112,7 +113,11 @@ defmodule Whittle.Large do
         ]
         |> Enum.reject(fn {_, v} -> is_nil(v) end)
 
+      before = Teacher.all()[name]
+
       with {:ok, said} <- Teacher.add(name, r["runtime"], engine) do
+        # One that's running was started without what's changed, such as its vision.
+        if before && Engine.start(before) != Engine.start(Teacher.all()[name]), do: Engine.Served.stop(before)
         keep([r])
 
         {:ok,
@@ -268,10 +273,11 @@ defmodule Whittle.Large do
   # A splash draft is the folder its files are in.
   defp weights(r, fetch) do
     File.mkdir_p!(dir(r["name"]))
-    [model | drafts] = Recipe.files(r)
+    [model | rest] = Recipe.files(r)
+    role = fn f -> if f["file"] == r["vision"]["file"], do: "vision", else: "draft" end
 
     done =
-      Enum.reduce_while([{"model", model} | Enum.map(drafts, &{"draft", &1})], {:ok, %{}}, fn {role, f}, {:ok, paths} ->
+      Enum.reduce_while([{"model", model} | Enum.map(rest, &{role.(&1), &1})], {:ok, %{}}, fn {role, f}, {:ok, paths} ->
         case one(r, f, fetch) do
           {:ok, path} -> {:cont, {:ok, Map.put(paths, role, path)}}
           error -> {:halt, error}

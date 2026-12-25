@@ -24,21 +24,26 @@ defmodule Whittle.ACP.Prompt do
   @handoff_most 12_000
   @instructions_most 8_000
   @request_most 4_000
+  @image_types ~w(image/png image/jpeg)
+  @image_most 8_000_000
+  @images 4
 
-  defstruct request: "", before: [], handoff: nil, instructions: [], files: []
+  defstruct request: "", before: [], handoff: nil, instructions: [], files: [], images: []
 
   @typedoc """
   `request`, what was asked; `before`, text that came before it, unmarked;
   `handoff`, `%{from: name, text: what was said}` or nil; `instructions`, for
   the agent; `files`, as `Whittle.ACP.Attached.files/1` gives them: `{uri, text}`,
-  text nil for a link and `:binary` for an embedded file that isn't text.
+  text nil for a link and `:binary` for an embedded file that isn't text;
+  `images`, each as a `data:` address, for a large model that sees.
   """
   @type t :: %__MODULE__{
           request: String.t(),
           before: [String.t()],
           handoff: %{from: String.t(), text: String.t()} | nil,
           instructions: [String.t()],
-          files: [{String.t(), String.t() | nil | :binary}]
+          files: [{String.t(), String.t() | nil | :binary}],
+          images: [String.t()]
         }
 
   @doc "Reads ACP prompt blocks."
@@ -61,11 +66,22 @@ defmodule Whittle.ACP.Prompt do
       before: for(t <- before, t = String.trim(t), t != "", do: t),
       handoff: marked |> Enum.filter(&match?({:handoff, _}, &1)) |> List.last() |> handoff(),
       instructions: for({:instructions, t} <- marked, do: String.slice(String.trim(t), 0, @instructions_most)),
-      files: files
+      files: files,
+      images: images(blocks)
     }
   end
 
   def split(_), do: %__MODULE__{}
+
+  # Only images llama.cpp reads, only their own bytes (never an address to fetch), and not more than it could use.
+  defp images(blocks) do
+    for(
+      %{"type" => "image", "mimeType" => type, "data" => data} <- blocks,
+      type in @image_types and is_binary(data) and byte_size(data) <= @image_most and match?({:ok, _}, Base.decode64(data)),
+      do: "data:#{type};base64,#{data}"
+    )
+    |> Enum.take(@images)
+  end
 
   # Text that's marked is put aside. Other text joins the run it's in, unless
   # text came right before it: then it starts one of its own.

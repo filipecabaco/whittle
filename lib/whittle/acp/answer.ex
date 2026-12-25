@@ -71,7 +71,10 @@ defmodule Whittle.ACP.Answer do
 
         # What was said before the chat was handed over comes before what the app adds.
         system = Enum.join([Tools.system(tools)] ++ List.wrap(work[:earlier]) ++ List.wrap(work[:system]), "\n\n")
-        messages = [%{role: "system", content: system} | work[:history] || []] ++ [%{role: "user", content: message}]
+
+        messages =
+          [%{role: "system", content: system} | work[:history] || []] ++
+            [%{role: "user", content: seen(message, work[:images] || [], model)}]
 
         opts = %{model: model, effort: work[:effort], steps: @steps, said: streamed(main)}
 
@@ -88,6 +91,16 @@ defmodule Whittle.ACP.Answer do
             say(main, why)
         end
     end
+  end
+
+  # What was asked, with the images that came with it, for a model that sees. One that doesn't is told
+  # there were some, so it doesn't answer as if it had looked. Only this turn has them: the history keeps the words.
+  defp seen(message, [], _), do: message
+
+  defp seen(message, images, model) do
+    if Teacher.sees?(model),
+      do: [%{type: "text", text: message} | for(url <- images, do: %{type: "image_url", image_url: %{url: url}})],
+      else: message <> "\n\n[An image came with this, and you can't see images. Say so if it matters.]"
   end
 
   @doc """

@@ -306,7 +306,7 @@ defmodule Whittle.ACP do
       agentCapabilities: %{
         loadSession: true,
         mcpCapabilities: %{http: true, sse: false},
-        promptCapabilities: %{image: false, audio: false, embeddedContext: true},
+        promptCapabilities: %{image: Teacher.sees?(), audio: false, embeddedContext: true},
         sessionCapabilities: %{close: %{}, list: %{}, systemPrompt: %{}, additionalDirectories: %{}}
       },
       authMethods: []
@@ -395,6 +395,7 @@ defmodule Whittle.ACP do
           here = s.sessions[session]
           # Files it links to are read through the app as the turn starts (`Whittle.ACP.Attached`).
           attached = Attached.reader(params["prompt"], lent(s, here))
+          images = Prompt.split(params["prompt"]).images
 
           case route(params["prompt"], s) do
             {:small, message, decision} ->
@@ -404,7 +405,7 @@ defmodule Whittle.ACP do
                 pending: here.pending,
                 decision: decision,
                 coordinator: coordinator(s),
-                escalate: if(Teacher.all() != %{}, do: {s.large, large_work(s, here, message, nil)}),
+                escalate: if(Teacher.all() != %{}, do: {s.large, large_work(s, here, message, nil, images)}),
                 # The orchestrator may choose the large model only where the default would be
                 # used, and only on a session's first turn, so it doesn't switch model partway.
                 choose_large: not is_map_key(Teacher.all(), here[:model]) and here.history == [],
@@ -418,7 +419,8 @@ defmodule Whittle.ACP do
             {:large, message, name} ->
               if unknown?(name),
                 do: error(s, id, -32602, "There's no large model called #{String.slice(name, 0, 40)}. See: whittle large"),
-                else: turn(s, session, id, message, s.large, Map.put(large_work(s, here, message, name), :attached, attached))
+                else:
+                  turn(s, session, id, message, s.large, Map.put(large_work(s, here, message, name, images), :attached, attached))
           end
         end
     end
@@ -484,11 +486,12 @@ defmodule Whittle.ACP do
   end
 
   # What the large model's given: what was said before, and the tools the app lends it.
-  defp large_work(s, here, message, name) do
+  defp large_work(s, here, message, name, images) do
     history = here.history |> Enum.take(-@kept) |> List.flatten()
 
     %{
       message: message,
+      images: images,
       system: here.system,
       earlier: here[:earlier],
       history: history,
@@ -753,6 +756,10 @@ defmodule Whittle.ACP do
       # Asked of a small model by name, or nothing at all.
       words =~ ~r/\A\/[a-z]/ or words == "" ->
         {:small, message.(words), nil}
+
+      # A small model reads only words, so an image goes to a large model that sees.
+      p.images != [] and Teacher.sees?() ->
+        {:large, message.(words), nil}
 
       # About Whittle itself, or what it never does, is answered with nothing decided.
       Whittle.Own.asked(words) ->
