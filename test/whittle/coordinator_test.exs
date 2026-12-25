@@ -12,7 +12,7 @@ defmodule Whittle.CoordinatorTest do
   end
 
   # Nothing's asked, nor guessed, unless a test says so.
-  defp off, do: [sort: fn _ -> nil end, claim: fn _ -> nil end, words: fn _ -> nil end, learned: []]
+  defp off, do: [sort: fn _ -> :unsorted end, claim: fn _ -> nil end, words: fn _ -> nil end, learned: []]
   defp decide(request, ctx \\ []), do: Coordinator.decide(request, Keyword.merge(off(), ctx))
   defp never, do: fn r -> flunk("#{r} wasn't to be asked") end
 
@@ -28,8 +28,15 @@ defmodule Whittle.CoordinatorTest do
     assert %Decision{model: "curl", source: :claim} = decide("zz gadget wobble", sort: nil, claim: fn _ -> "curl" end)
     assert %Decision{model: "plain", source: :router} = decide("zz gadget wobble", words: fn _ -> "plain" end)
     assert %Decision{model: nil, needs: "large", source: :none} = decide("zz gadget wobble")
+    # When it couldn't be asked, it's as if there were nothing to ask.
+    assert %Decision{model: "curl", source: :claim} = decide("zz gadget wobble", claim: fn _ -> "curl" end)
     # Said to be for none by the sorting model is still none, whatever it's like.
-    assert %Decision{model: nil, source: :none} = decide("zz gadget wobble", sort: fn _ -> nil end, claim: fn _ -> "curl" end)
+    assert %Decision{model: nil, source: :none} =
+             decide("delete the files in the tmp folder",
+               sort: fn _ -> nil end,
+               claim: fn _ -> "curl" end,
+               words: fn _ -> "shell-helper" end
+             )
   end
 
   test "a guess from what it's like isn't taken where there's a larger model to turn to" do

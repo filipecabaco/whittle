@@ -200,6 +200,18 @@ defmodule Whittle.Orchestrator.Tools do
   def checked(%{verified: true}), do: "checked"
   def checked(_), do: "unchecked"
 
+  @doc """
+  The same, for a person or the large model, who can use more than `checked/1`
+  says. The medium model is only told `checked/1`, as that's what its adapter
+  is taught on.
+  """
+  def trusted(%{kind: :proposal} = fact), do: checked(fact)
+  def trusted(%{verified: true}), do: "checked"
+  def trusted(%{how: :suggested}), do: "suggested, not run"
+  def trusted(%{how: :looked}), do: "looked up"
+  def trusted(%{looked: true}), do: "looked up"
+  def trusted(_), do: "unchecked"
+
   @doc "One training row: the whole conversation, ending with the model's last message, and the tools."
   def row(messages, tools), do: %{"messages" => messages, "tools" => tools}
 

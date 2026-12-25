@@ -172,6 +172,7 @@ defmodule Whittle.Stats.Query do
     "run" => "small models",
     "specialist" => "small models",
     "memory" => "small models",
+    "agents" => "agents",
     "load" => "large model loading",
     "large_wait" => "large model, to its first words",
     "large_answer" => "large model answering",

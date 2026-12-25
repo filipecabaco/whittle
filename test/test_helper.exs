@@ -144,7 +144,7 @@ defmodule Whittle.FakeLarge do
     # As a real server does, it streams only when asked to.
     if asked["stream"] == true do
       conn = conn |> put_resp_content_type("text/event-stream") |> send_chunked(200)
-      wait? = List.last(asked["messages"])["content"] =~ "wait"
+      wait? = inspect(List.last(asked["messages"])["content"]) =~ "wait"
       write(conn, test, wait?, ["Hel", "lo"])
     else
       reply = %{choices: [%{index: 0, message: %{role: "assistant", content: "Hello"}, finish_reason: "stop"}]}

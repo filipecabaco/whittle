@@ -31,6 +31,7 @@ import mlx.nn as nn  # noqa: E402
 import mlx.optimizers as optim  # noqa: E402
 from mlx.utils import tree_flatten, tree_map  # noqa: E402
 from mlx_lm import generate as mlx_generate, load  # noqa: E402
+from mlx_lm.models.cache import make_prompt_cache  # noqa: E402
 from mlx_lm.tuner.utils import linear_to_lora_layers  # noqa: E402
 
 LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -42,6 +43,14 @@ PAD_TO = 32
 # goes from the medium model to a tiny one, and back, loads neither again.
 MOST_BASES = 2
 loaded = {}
+
+# What a model has read of the instructions and examples a prompt starts with, kept so the
+# next request with the same ones only has its own words read. Kept with its model, so it goes
+# when that does. Under FEWEST tokens it's as quick to read them again, and MOST_STARTS_BYTES
+# is for each model: the medium one's sorting prompts are about 85 MB each.
+FEWEST = 128
+MOST_STARTS = 6
+MOST_STARTS_BYTES = 400_000_000
 
 
 def forget(name=None):
@@ -73,7 +82,7 @@ def get_model(name, adapter=None):
         model, tokenizer = load(name)
         model.eval()
         mx.eval(model.parameters())
-        loaded[name] = {"shape": None, "adapter": None, "model": model, "tokenizer": tokenizer}
+        loaded[name] = {"shape": None, "adapter": None, "model": model, "tokenizer": tokenizer, "starts": {}}
 
     base = loaded[name]
     model = base["model"]
@@ -637,16 +646,59 @@ def tune_chat(request):
           seconds=round(time.time() - started, 1), peak_gb=peak_gb)
 
 
+def start_of(tokenizer, system, examples):
+    """The tokens every prompt with these instructions and examples starts with, whatever is
+    asked: what two that ask different things have in common."""
+    one, other = (encode(tokenizer, system, text, examples) for text in ("a", "Z"))
+    n = next((i for i, (a, b) in enumerate(zip(one, other)) if a != b), min(len(one), len(other)))
+    return one[:n]
+
+
+def started(name, adapter, system, examples):
+    """The start of a prompt, and the model's cache after reading it, or None when it's too
+    short to be worth keeping. The cache is the one kept: copy it before it's used."""
+    base = loaded[name]
+    starts = base["starts"]
+    key = json.dumps([adapter, system, examples])
+    if key in starts:
+        # The last used last, as the first goes first.
+        starts[key] = starts.pop(key)
+        return starts[key]
+
+    tokens = start_of(base["tokenizer"], system, examples)
+    if len(tokens) < FEWEST:
+        return None
+    cache = make_prompt_cache(base["model"])
+    # A piece at a time, as mlx_lm reads a prompt, so a long one doesn't need much more memory.
+    for at in range(0, len(tokens), 2048):
+        base["model"](mx.array([tokens[at : at + 2048]]), cache=cache)
+        mx.eval([c.state for c in cache])
+    size = lambda kept: sum(c.nbytes for c in kept[1])  # noqa: E731
+    if size((tokens, cache)) > MOST_STARTS_BYTES:
+        return tokens, cache
+    starts[key] = (tokens, cache)
+    while len(starts) > MOST_STARTS or sum(map(size, starts.values())) > MOST_STARTS_BYTES:
+        starts.pop(next(iter(starts)))
+    return tokens, cache
+
+
 def generate(request):
     """Writes a reply to each input. Always takes the likeliest word, so runs repeat exactly."""
     model, tokenizer = get_model(request["model"], request.get("adapter"))
-    inputs, texts, started = request["inputs"], [], time.time()
+    inputs, texts, began = request["inputs"], [], time.time()
+    examples = request.get("examples", [])
     for text in inputs:
-        prompt = encode(tokenizer, request["instructions"], text, request.get("examples", []))
-        texts.append(mlx_generate(model, tokenizer, prompt=prompt, max_tokens=request.get("most", 200)))
+        prompt = encode(tokenizer, request["instructions"], text, examples)
+        # Without examples there's little to save, and reading it in two parts can change a long answer's wording.
+        start = started(request["model"], request.get("adapter"), request["instructions"], examples) if examples else None
+        read = {}
+        # Only when the prompt does start with it, and leaves something to read.
+        if start and len(prompt) > len(start[0]) and prompt[: len(start[0])] == start[0]:
+            prompt, read = prompt[len(start[0]) :], {"prompt_cache": copy.deepcopy(start[1])}
+        texts.append(mlx_generate(model, tokenizer, prompt=prompt, max_tokens=request.get("most", 200), **read))
         if len(texts) % 10 == 0:
             reply(request["id"], event="progress", done=len(texts), total=len(inputs))
-    reply(request["id"], ok=True, texts=texts, seconds=round(time.time() - started, 1), peak_gb=round(mx.get_peak_memory() / 1e9, 2))
+    reply(request["id"], ok=True, texts=texts, seconds=round(time.time() - began, 1), peak_gb=round(mx.get_peak_memory() / 1e9, 2))
 
 
 # Qwen3-Embedding's recipe: a query is told what it's for, a document is embedded as it is.

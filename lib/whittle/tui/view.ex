@@ -4,7 +4,7 @@ defmodule Whittle.TUI.View do
   with Breeze's blocks: a square-cornered `modal` for each question, a
   `spinner` while something's read or done, and a `flash_group` toast for
   what just happened, with the keys along the bottom. Each line is one box of
-  styled runs (see `Whittle.TUI.Draw.style/1`): the chalk only marks the
+  styled runs (see `Whittle.TUI.Draw.style/1`): the blue only marks the
   screen shown, the row picked, the answer asked for and how far it's got. It hands keys to
   `Whittle.TUI.State`, and carries out effects with `Whittle.TUI.Effects`,
   each in a process of its own whose output goes to a `Whittle.TUI.Output`,

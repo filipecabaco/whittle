@@ -6,8 +6,8 @@
   <title>Whittle: a harness for local AI, on your Mac</title>
   <meta name="description" content="Whittle is a harness for local AI. Its agents are models of every size, tiny to large, each tuned on your Mac for its own job, and they get better as you use them.">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#F7F6F3" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#17130F" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#161617" media="(prefers-color-scheme: dark)">
   <link rel="canonical" href="https://filipecabaco.github.io/whittle/">
   <link rel="icon" href="favicon.ico" sizes="32x32">
   <link rel="icon" href="assets/brand/favicon.svg" type="image/svg+xml">
@@ -22,7 +22,6 @@
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="Whittle: a harness for local AI. A request goes to the smallest model that answers it.">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="preload" href="assets/fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css?v=<%= @v %>">
   <script>
     // Before anything is drawn, so a chosen theme doesn't flash.
@@ -34,7 +33,8 @@
   <a class="skip" href="#main">Skip to the page</a>
   <header class="nav">
     <a class="brand" href="#top" aria-label="Whittle, back to the top">
-      <svg class="logo" viewBox="0 -2 81 19" aria-hidden="true"><path class="logo-mark" d="M0 0H10L17 7V17H0Z"/><path class="logo-chip" d="M11.6 -1.6H18.6V5.4Z"/><g transform="translate(24 0)"><path d="M0 5H2.6V14.4H4.6V8H7.2V14.4H9.2V5H11.8V14.4L9.2 17H2.6L0 14.4Z"/><path d="M13.3 2.6L15.9 0V17H13.3Z"/><path d="M15.9 5H19.3L21.9 7.6V17H19.3V7.6H15.9Z"/><path d="M23.4 5H26V17H23.4Z"/><path d="M24.7 0.2L26.3 1.8L24.7 3.4L23.1 1.8Z"/><path d="M28.7 2.6L31.3 0V14.4H33.9V17H31.3L28.7 14.4Z"/><path d="M36.6 2.6L39.2 0V14.4H41.8V17H39.2L36.6 14.4Z"/><path d="M27.5 5H41.8V7.6H27.5Z"/><path d="M43.3 2.6L45.9 0V17H43.3Z"/><path fill-rule="evenodd" d="M47.4 7.6L50 5H53.4L56 7.6V12H50V14.4H56V17H50L47.4 14.4Z M50 7.6H53.4V9.6H50Z"/></g></svg>
+      <svg class="logo" viewBox="0 -1.6 18.6 18.6" aria-hidden="true"><path class="logo-mark" d="M1.8 1.8H9.25L15.2 7.75V15.2H1.8Z"/><path class="logo-chip" d="M13.53 -.8H17.8V3.47Z"/></svg>
+      <span class="brand-name" aria-hidden="true">Whittle</span>
     </a>
     <nav aria-label="Sections">
       <a href="#routing">Routing</a>
@@ -85,7 +85,7 @@
       </div>
     </section>
 
-    <section id="routing" class="band cut">
+    <section id="routing" class="band">
       <div class="wrap split">
         <div class="head">
           <h2>Each request finds its agent.</h2>
@@ -113,7 +113,7 @@
       </div>
     </section>
 
-    <section id="better" class="band wood">
+    <section id="better" class="band tint">
       <div class="wrap split">
         <div class="head">
           <h2>They get better on your Mac.</h2>
@@ -206,7 +206,7 @@
       </div>
     </section>
 
-    <section id="shared" class="band wood">
+    <section id="shared" class="band tint">
       <div class="wrap">
         <div class="head">
           <h2>Shared agents.</h2>
@@ -274,20 +274,20 @@
       </div>
     </section>
 
-    <section id="assistant" class="band wood">
+    <section id="assistant" class="band tint">
       <div class="wrap split">
         <div class="head">
           <h2>Whittle Assistant: panels and a chat.</h2>
-          <p>A separate app on top of Whittle. You name panels and fill them with widgets that each ask one of your models, sized in columns and rows, and as often as you choose. The chat takes anything else, and pins an answer to a panel. It only uses <code>whittle run --json</code> and the other commands meant for apps. <a href="https://filipecabaco.github.io/whittle-assistant/">Whittle Assistant's site</a> has the install.</p>
+          <p>A separate app on top of Whittle. You name panels and fill them with widgets that each ask one of your models, sized in columns and rows, and as often as you choose. The chat takes anything else, and pins an answer to a panel. It also shows Whittle itself: its checks, models, memory and settings. It only uses Whittle's commands and <code>whittle acp</code>. <a href="https://filipecabaco.github.io/whittle-assistant/">Whittle Assistant's site</a> has the install.</p>
         </div>
         <div class="duo">
           <figure class="duo-shot back">
-            <img class="for-light" src="assets/assistant/panel-light.jpg" width="1200" height="750" loading="lazy" alt="A panel called My Machine: CPU, memory and swap, the battery, and the time in Tokyo and Lisbon, each a widget of its own size.">
-            <img class="for-dark" src="assets/assistant/panel-dark.jpg" width="1200" height="750" loading="lazy" alt="">
+            <img class="for-light" src="assets/assistant/panel-light.webp" width="1400" height="691" loading="lazy" alt="A panel called My Machine: CPU, memory and swap, the battery as a gauge, the disk, the last restart, and the time in Tokyo and Lisbon, each a widget of its own size.">
+            <img class="for-dark" src="assets/assistant/panel-dark.webp" width="1400" height="691" loading="lazy" alt="">
           </figure>
           <figure class="duo-shot front">
-            <img class="for-light" src="assets/assistant/chat-light.jpg" width="1200" height="750" loading="lazy" alt="The chat: the time in Tokyo and Lisbon from the timezone model and the battery from the mac model, each with a Pin to My Machine button.">
-            <img class="for-dark" src="assets/assistant/chat-dark.jpg" width="1200" height="750" loading="lazy" alt="">
+            <img class="for-light" src="assets/assistant/chat-light.webp" width="1400" height="691" loading="lazy" alt="The chat: the time in Tokyo and Lisbon from the timezone model and the battery from the mac model, each with a Pin to My Machine button.">
+            <img class="for-dark" src="assets/assistant/chat-dark.webp" width="1400" height="691" loading="lazy" alt="">
           </figure>
         </div>
       </div>
@@ -309,7 +309,7 @@ whittle run "what time is it in tokyo"</pre>
 
   <footer class="foot">
     <div class="wrap foot-in">
-      <svg class="logo" viewBox="0 -2 81 19" role="img" aria-label="Whittle"><path class="logo-mark" d="M0 0H10L17 7V17H0Z"/><path class="logo-chip" d="M11.6 -1.6H18.6V5.4Z"/><g transform="translate(24 0)"><path d="M0 5H2.6V14.4H4.6V8H7.2V14.4H9.2V5H11.8V14.4L9.2 17H2.6L0 14.4Z"/><path d="M13.3 2.6L15.9 0V17H13.3Z"/><path d="M15.9 5H19.3L21.9 7.6V17H19.3V7.6H15.9Z"/><path d="M23.4 5H26V17H23.4Z"/><path d="M24.7 0.2L26.3 1.8L24.7 3.4L23.1 1.8Z"/><path d="M28.7 2.6L31.3 0V14.4H33.9V17H31.3L28.7 14.4Z"/><path d="M36.6 2.6L39.2 0V14.4H41.8V17H39.2L36.6 14.4Z"/><path d="M27.5 5H41.8V7.6H27.5Z"/><path d="M43.3 2.6L45.9 0V17H43.3Z"/><path fill-rule="evenodd" d="M47.4 7.6L50 5H53.4L56 7.6V12H50V14.4H56V17H50L47.4 14.4Z M50 7.6H53.4V9.6H50Z"/></g></svg>
+      <svg class="logo" viewBox="0 -1.6 18.6 18.6" role="img" aria-label="Whittle"><path class="logo-mark" d="M1.8 1.8H9.25L15.2 7.75V15.2H1.8Z"/><path class="logo-chip" d="M13.53 -.8H17.8V3.47Z"/></svg>
       <p>Models run with the network off. What they learn stays on your Mac.</p>
     </div>
   </footer>

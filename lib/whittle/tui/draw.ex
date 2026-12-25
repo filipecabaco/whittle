@@ -9,11 +9,11 @@ defmodule Whittle.TUI.Draw do
   them when one is open, and the keys along the bottom. A line is a list of
   `{text, tone}` pieces, exactly as wide as the room for it. Tones are
   `:plain`, `:bold`, `:muted` for what's secondary, `:accent`, Whittle's
-  chalk, only for the mark on the screen shown, the row picked and how far
+  blue, only for the mark on the screen shown, the row picked and how far
   something's got, `:picked` for the name picked, `:key`, `:chip` for the
-  answer a question asks for, the one thing in chalk in it, and `:success`,
+  answer a question asks for, the one thing in blue in it, and `:success`,
   `:warning` and `:error` for how things are. `style/1` gives the colours of
-  each (see DESIGN.md: one chalk line, square corners).
+  each (see DESIGN.md: one blue).
   """
   alias Whittle.Progress
   alias Whittle.Eval.Report
@@ -24,21 +24,21 @@ defmodule Whittle.TUI.Draw do
   # A window narrower than this has the panels one above the other.
   @split 96
 
-  # Whittle's one colour, the chalk line: walnut-chalk, as it reads on a dark
+  # Whittle's one colour, its blue (blue-dark in DESIGN.md), as it reads on a dark
   # terminal and still on a light one. As RGB where the terminal says it shows
-  # it, else the nearest of 256. The answer on it is in walnut ink.
-  @chalk {125, 151, 255}
-  @chalk_256 69
-  @on_chalk {23, 19, 15}
-  @on_chalk_256 16
+  # it, else the nearest of 256. The answer on it is near black.
+  @blue {90, 169, 255}
+  @blue_256 75
+  @on_blue {22, 22, 23}
+  @on_blue_256 16
 
   @doc """
-  The chalk, for a terminal whose `COLORTERM` is `colorterm`: RGB with
+  The blue, for a terminal whose `COLORTERM` is `colorterm`: RGB with
   truecolor or 24bit, else the nearest of 256 colours.
   """
-  def chalk(colorterm \\ System.get_env("COLORTERM")), do: if(truecolor?(colorterm), do: @chalk, else: @chalk_256)
+  def blue(colorterm \\ System.get_env("COLORTERM")), do: if(truecolor?(colorterm), do: @blue, else: @blue_256)
 
-  defp on_chalk(colorterm), do: if(truecolor?(colorterm), do: @on_chalk, else: @on_chalk_256)
+  defp on_blue(colorterm), do: if(truecolor?(colorterm), do: @on_blue, else: @on_blue_256)
 
   defp truecolor?(colorterm), do: colorterm in ["truecolor", "24bit"]
 
@@ -51,9 +51,9 @@ defmodule Whittle.TUI.Draw do
   def style(tone, colorterm \\ System.get_env("COLORTERM"))
   def style(tone, _) when tone in [:bold, :picked, :key], do: %{bold: true}
   def style(tone, _) when tone in [:muted, :border], do: %{foreground_color: 8}
-  def style(:accent, colorterm), do: %{foreground_color: chalk(colorterm)}
+  def style(:accent, colorterm), do: %{foreground_color: blue(colorterm)}
   def style(tone, _) when tone in [:success, :warning, :error], do: %{foreground_color: tone(tone)}
-  def style(:chip, colorterm), do: %{background_color: chalk(colorterm), foreground_color: on_chalk(colorterm), bold: true}
+  def style(:chip, colorterm), do: %{background_color: blue(colorterm), foreground_color: on_blue(colorterm), bold: true}
   def style(_, _), do: %{}
 
   # The terminal's own green, yellow and red, as they are.
@@ -112,7 +112,7 @@ defmodule Whittle.TUI.Draw do
     line(left ++ [{String.duplicate(" ", max(room, 1)), :plain}] ++ right, w)
   end
 
-  # Under the top line, a rule, heavier and in chalk under the screen shown: its mark.
+  # Under the top line, a rule, heavier and in blue under the screen shown: its mark.
   defp rule(s, w) do
     {at, wide} =
       Enum.reduce_while(Enum.with_index(@tabs, 1), String.length(@lead), fn {{screen, label}, n}, at ->

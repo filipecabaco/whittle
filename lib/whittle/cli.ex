@@ -220,6 +220,9 @@ defmodule Whittle.CLI do
         --apply                   and turn on whichever does as well on those and better on compound ones
     whittle orchestrator identify find the specialists each part of a request needs (rules, the medium model)
                                   and ask those that only look before the orchestrator does (on, off)
+    whittle orchestrator agents   in an editor or app, split a request that's several things to look up between
+                                  agents, and have the large model write one answer from what they found (on, off;
+                                  score says how often it's split as it should be)
     whittle orchestrator teach    teach the medium model an adapter for it, from what your specialists say, at most
                                   90 minutes. It's kept only if it then scores as above (--apply turns it on too;
                                   --write makes what it's taught from again; --score scores the last one again)
@@ -938,6 +941,10 @@ defmodule Whittle.CLI do
   defp run(["orchestrator", "identify", on_off]) when on_off in ["on", "off"],
     do: Whittle.Identify.set(on_off == "on")
 
+  defp run(["orchestrator", "agents"]), do: {:ok, Orchestrator.Split.said()}
+  defp run(["orchestrator", "agents", on_off]) when on_off in ["on", "off"], do: Orchestrator.Split.set(on_off == "on")
+  defp run(["orchestrator", "agents", "score"]), do: Orchestrator.Split.score()
+
   defp run(["orchestrator", "score" | rest]) do
     case OptionParser.parse(rest, strict: [apply: :boolean]) do
       {opts, [], []} ->
@@ -964,7 +971,7 @@ defmodule Whittle.CLI do
   defp run(["orchestrator" | _]),
     do:
       {:error,
-       "Try: whittle orchestrator, orchestrator on, orchestrator off, orchestrator score [--apply], orchestrator identify [on|off], or orchestrator teach [--apply]"}
+       "Try: whittle orchestrator, orchestrator on, orchestrator off, orchestrator score [--apply], orchestrator identify [on|off], orchestrator agents [on|off|score], or orchestrator teach [--apply]"}
 
   defp run(["eval" | rest]), do: Whittle.Eval.command(rest)
 

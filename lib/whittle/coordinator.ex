@@ -7,7 +7,8 @@ defmodule Whittle.Coordinator do
 
   It's `Whittle.Decide.pick/2`, and then, when that leaves it to a larger model,
   a guess from what the request is like (`Whittle.Decide.words/1`). That guess
-  is marked `:router`, as it's the least sure. Where there's a larger model to
+  is marked `:router`, as it's the least sure, and it's never made once the
+  sorting model was asked and said none. Where there's a larger model to
   hand the request to (an editor's, or the agent asking), a guess like that
   isn't good enough, so those entries go without it.
   """
@@ -53,13 +54,15 @@ defmodule Whittle.Coordinator do
     An answer from `Whittle.Coordinator.answer/2`: its `text`, the model it's
     `by` at which `size`, where the decision came from, its `source`, whether
     a program checked it and could have told it was wrong, `verified`, and
-    what was `tried` for the task.
+    what was `tried` for the task. `how` says more than `verified`:
+    `:checked`, `:looked`, `:suggested` or `:unchecked`, as
+    `Whittle.Coordinator.Rungs.how/2` gives it.
 
     A `proposal` is a command that changes something, or goes online, that
     nothing has run: a `Whittle.Kit` plan for the caller to show the person,
     and run with `Whittle.Kit.go/1` only once they agree. `text` says so.
     """
-    defstruct [:text, :by, :size, :source, :proposal, verified: false, tried: []]
+    defstruct [:text, :by, :size, :source, :proposal, verified: false, how: :unchecked, tried: []]
   end
 
   # Where there's a larger model to hand the request to.
@@ -152,6 +155,9 @@ defmodule Whittle.Coordinator do
   # Left to a larger one, the one that says a few words may do, where a guess is good enough.
   # Asking for something to be written is never settled by a guess at what it's like.
   @writing ~r/\b(give|make|generat\w*|come up with|titles?|headings?|slogans?|taglines?|catchy|captions?)\b/i
+
+  # The sorting model read it and said none, which is right far more often than what it's like.
+  defp guessed(%{model: nil, sorted: true} = d, _, _), do: d
 
   defp guessed(%{model: nil} = d, request, ctx) do
     name = if router?(ctx) and not (request =~ @writing), do: (ctx[:words] || (&Decide.words/1)).(request)
@@ -298,13 +304,13 @@ defmodule Whittle.Coordinator do
     case tried(small, request, model, ctx) do
       :wrong -> if (ctx[:medium?] || (&Rungs.medium?/1)).(model), do: medium(request, model, d, ctx), else: given_up(model, ctx)
       :error -> given_up(model, ctx)
-      answer -> {:ok, result(answer, d, ctx)}
+      answer -> {:ok, result(answer, model, d, ctx)}
     end
   end
 
   defp medium(request, model, d, ctx) do
     case (ctx[:medium] || (&Rungs.medium/3)).(request, model, ctx) |> tried(request, model, ctx) do
-      answer when is_map(answer) -> {:ok, result(answer, d, ctx)}
+      answer when is_map(answer) -> {:ok, result(answer, model, d, ctx)}
       _ -> given_up(model, ctx)
     end
   end
@@ -337,8 +343,10 @@ defmodule Whittle.Coordinator do
   defp entry({:wrong, why, %{size: size}}), do: {%{size: size, outcome: :wrong, why: short(why)}, :wrong}
   defp entry({:error, why}), do: {%{size: nil, outcome: :error, why: short(why)}, :error}
 
-  defp result(answer, d, ctx),
-    do: struct(Result, Map.merge(answer, %{by: d.model, source: d.source, tried: Trail.get(ctx[:task])}))
+  defp result(answer, model, d, ctx) do
+    how = if answer[:proposal], do: :unchecked, else: Rungs.how(model, answer[:verified])
+    struct(Result, Map.merge(answer, %{by: d.model, source: d.source, how: how, tried: Trail.get(ctx[:task])}))
+  end
 
   defp given_up(model, ctx), do: handed(ctx, "#{model["name"]} couldn't answer it")
 

@@ -38,7 +38,7 @@ defmodule Whittle.Engine do
 
   @kinds ~w(mlx llama.cpp splash openai)
   # What a llama.cpp or splash from a recipe has. See `Whittle.Large.Recipe`.
-  @files ~w(file draft context speculative sampling runtime)
+  @files ~w(file draft vision context speculative sampling runtime)
   @ports %{"tiny" => 8091, "medium" => 8092}
   # How long a server Whittle starts stays loaded with nobody using it.
   @idle_minutes 60
@@ -111,7 +111,7 @@ defmodule Whittle.Engine do
 
   @doc """
   An engine from what was said, checked: `{:ok, engine}` or `{:error, why}`.
-  For llama.cpp and splash, `:file`, `:draft`, `:context`, `:speculative`,
+  For llama.cpp and splash, `:file`, `:draft`, `:vision`, `:context`, `:speculative`,
   `:sampling` and `:runtime` are as a recipe has them: see `Whittle.Large`. `:thinking`
   is a recipe's `effort`, for any kind: see `Whittle.Large.Effort`.
   """
@@ -179,7 +179,7 @@ defmodule Whittle.Engine do
 
       (gone =
          Enum.find(
-           if(engine["kind"] == "splash", do: [engine["file"]], else: [engine["file"], engine["draft"], engine["runtime"]]),
+           if(engine["kind"] == "splash", do: [engine["file"]], else: Enum.map(~w(file draft vision runtime), &engine[&1])),
            &(&1 && not absolute_file?(&1))
          )) != nil ->
         "There's no file at #{gone}."
@@ -223,6 +223,7 @@ defmodule Whittle.Engine do
       "revision" => String.duplicate("0", 40),
       "model" => file.(engine["file"], "model.gguf"),
       "draft" => engine["kind"] == "llama.cpp" && file.(engine["draft"], "draft.gguf"),
+      "vision" => file.(engine["vision"], "vision.gguf"),
       "context" => engine["context"],
       "speculative" => engine["speculative"],
       "sampling" => engine["sampling"]
@@ -296,7 +297,7 @@ defmodule Whittle.Engine do
 
   def describe(%{"kind" => "llama.cpp", "file" => file} = e),
     do:
-      "llama.cpp with #{e["model"]} (#{Path.basename(file)}#{if e["draft"], do: ", drafted by #{Path.basename(e["draft"])}"}), at #{at(e)}"
+      "llama.cpp with #{e["model"]} (#{Path.basename(file)}#{if e["draft"], do: ", drafted by #{Path.basename(e["draft"])}"}#{if e["vision"], do: ", and it sees images"}), at #{at(e)}"
 
   def describe(%{"kind" => "splash", "file" => file} = e),
     do: "splash with #{e["model"]} (#{Path.basename(file)}#{if e["draft"], do: ", drafted by its draft"}), at #{at(e)}"
@@ -349,6 +350,7 @@ defmodule Whittle.Engine do
 
     [server, "-m", file] ++
       draft ++
+      if(e["vision"], do: ["--mmproj", e["vision"]], else: []) ++
       ["-ngl", "999", "-fa", "on"] ++
       if(e["context"], do: ["-c", "#{e["context"]}"], else: []) ++
       sampling ++ ["--host", "127.0.0.1", "--port", "#{port}", "--offline", "--jinja"]

@@ -107,11 +107,11 @@ defmodule Whittle.ReadsTest do
 
     test "a zone the request doesn't name is turned down, as the model may only think it knows" do
       for {request, said} <- [
-            {"time in the bay area", %{"places" => ["America/Los_Angeles"]}},
+            {"time in the big apple", %{"places" => ["America/New_York"]}},
             {"whats the time in bavaria", %{"places" => ["Europe/Vienna"]}},
-            {"time in helsinky and in the bay area", %{"places" => ["Europe/Helsinki", "America/Los_Angeles"]}},
-            {"5pm in the bay area in london", %{"from" => "Europe/London", "to" => ["America/Los_Angeles"], "at" => "17:00"}},
-            {"5pm in the bay area in london", %{"from" => "America/Los_Angeles", "to" => ["Europe/London"], "at" => "17:00"}}
+            {"time in helsinky and in the big apple", %{"places" => ["Europe/Helsinki", "America/New_York"]}},
+            {"5pm in the big apple in london", %{"from" => "Europe/London", "to" => ["America/New_York"], "at" => "17:00"}},
+            {"5pm in the big apple in london", %{"from" => "America/New_York", "to" => ["Europe/London"], "at" => "17:00"}}
           ] do
         assert {:error, "Whittle doesn't know that place" <> _} = plan("timezone", "now", request, said), request
       end

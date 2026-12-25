@@ -402,6 +402,41 @@ defmodule Whittle.LargeTest do
       refute_received {:fetched, _}
     end
 
+    test "a recipe's vision is downloaded too, only it when the rest is there, and lets the model see", %{home: home} do
+      llama_installed()
+      {r, files} = tiny()
+      assert {:ok, _} = install(r, get: listing([r]), fetch: fetcher(files), machine: @roomy, yes: true)
+      refute Teacher.sees?("tiny-big")
+      assert_received {:fetched, _}
+      assert_received {:fetched, _}
+
+      eyes = "the eyes"
+      r = Map.put(r, "vision", %{"file" => "mmproj.gguf", "size" => byte_size(eyes), "sha256" => Index.sha256(eyes)})
+      files = Map.put(files, "mmproj.gguf", eyes)
+      assert Recipe.files(r) |> List.last() |> Map.get("file") == "mmproj.gguf"
+      # Going online is asked about again, for what's missing.
+      assert {:error, _} = install(r, get: listing([r]), fetch: fetcher(files), machine: @roomy)
+      assert {:ok, said} = install(r, get: listing([r]), fetch: fetcher(files), machine: @roomy, yes: true)
+      assert said =~ "it sees images"
+      assert_received {:fetched, url}
+      assert url =~ "/mmproj.gguf"
+      refute_received {:fetched, _}
+
+      assert Teacher.sees?("tiny-big") and Teacher.sees?()
+      args = Engine.start(Teacher.all()["tiny-big"])
+      path = Path.join([home, "large", "tiny-big", "mmproj.gguf"])
+      assert Enum.at(args, Enum.find_index(args, &(&1 == "--mmproj")) + 1) == path
+      assert Path.basename(Teacher.all()["tiny-big"]["draft"]) == "draft.gguf"
+
+      assert {:error, why} = Recipe.check(Map.put(r, "vision", %{r["vision"] | "file" => "tiny.gguf"}))
+      assert why =~ "same file"
+      assert {:error, why} = Recipe.check(put_in(r["vision"]["file"], "../x.gguf"))
+      assert why =~ "vision"
+      {s, _} = tiny_splash(%{"vision" => r["vision"]})
+      assert {:error, why} = Recipe.check(s)
+      assert why =~ "without images"
+    end
+
     test "a splash recipe downloads its draft's files into draft/, and runs on Whittle's splash", %{home: home} do
       splash_installed()
       {r, files} = tiny_splash()

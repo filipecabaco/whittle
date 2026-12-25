@@ -284,18 +284,37 @@ defmodule Whittle.OrchestratorTest do
 
              How much battery do I have:
                82%, 3:10 left.
-               (mac, unchecked; asked: "how much battery is left")
+               (mac, looked up; asked: "how much battery is left")
 
              What's connected over bluetooth:
                AirPods Pro: connected
                MX Master: connected
-               (bluetooth, unchecked; asked: "what's connected over bluetooth")
+               (bluetooth, looked up; asked: "what's connected over bluetooth")
 
-             (Put together by Whittle from its specialists' answers, with no model. Checked means a program checked it.)\
+             (Put together by Whittle from its specialists' answers, with no model. Checked means a program checked it. Looked up means a command found it, and a model chose which command.)\
              """
 
     assert List.last(o.steps).outcome == :composed
     assert Orchestrator.steps(o) =~ "4. every part was answered, so Whittle put the answers together itself"
+  end
+
+  test "a command that's only suggested is never put together as an answer, and the large model's told nothing ran it" do
+    said = "curl -s -X POST http://localhost:4747/stop"
+
+    fact = %{
+      model: "shell-helper",
+      request: "stop the big model",
+      text: said,
+      verified: false,
+      kind: :specialist,
+      looked: false,
+      how: :suggested
+    }
+
+    assert Orchestrator.compose("stop the big model", [fact]) == nil
+    assert Orchestrator.handoff([fact], []) =~ "- shell-helper (suggested, not run): #{said}"
+    # The medium model's told as its adapter is taught.
+    assert Whittle.Orchestrator.Tools.fact(fact) =~ "(shell-helper, unchecked)"
   end
 
   test "a part asked in the specialist's own words is still the part it answers" do
@@ -622,7 +641,7 @@ defmodule Whittle.OrchestratorTest do
       unchecked = ctx(chat: chat([calls([helsinki()])]), answer: answers(false), specialists: looks)
       conn = v1("Helsinki time", decide: unsure(), orchestrator: unchecked)
       assert Plug.Conn.get_resp_header(conn, "x-whittle-model") == ["orchestrator"]
-      assert conn.resp_body =~ "timezone, unchecked"
+      assert conn.resp_body =~ "timezone, looked up"
       refute_received {:large, _}
     end
 

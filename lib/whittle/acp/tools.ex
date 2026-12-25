@@ -103,6 +103,12 @@ defmodule Whittle.ACP.Tools do
     end
   end
 
+  @doc "Whether an app lends anything to look things up with, before its servers are waited for."
+  def lent?(%{caps: caps} = given),
+    do: caps["terminal"] == true or get_in(caps, ["fs", "readTextFile"]) == true or given.mcp != %{} or given.pending != []
+
+  def lent?(_), do: false
+
   defp safe(name), do: String.replace(name, ~r/[^A-Za-z0-9_-]/, "_")
 
   # Servers still connecting have a moment to be ready: a program takes some seconds to start.
@@ -220,7 +226,8 @@ defmodule Whittle.ACP.Tools do
       )
     end
 
-    {referred(said, call.name), t}
+    # What an agent found is all the model has of it, so it's given in full.
+    {if(t[:together] && call.name == "task", do: cut(said), else: referred(said, call.name)), t}
   end
 
   # A result too big for the model's context is kept whole, and it's given a
@@ -302,7 +309,15 @@ defmodule Whittle.ACP.Tools do
 
   defp builtin("task", %{"prompt" => prompt} = args, t) when is_binary(prompt) and prompt != "" do
     model = if is_binary(args["model"]) and args["model"] != "", do: args["model"], else: t.model
-    {:ok, %{do: {:task, prompt, model}, title: "Task: #{String.slice(prompt, 0, 100)}", kind: "think", locations: [], ask: false}}
+
+    {:ok,
+     %{
+       do: {:task, prompt, model},
+       title: "Task: #{String.slice(prompt, 0, 100)}",
+       kind: "think",
+       locations: [],
+       ask: false
+     }}
   end
 
   defp builtin("question", %{"question" => q} = args, _) when is_binary(q) and q != "" do
@@ -421,7 +436,10 @@ defmodule Whittle.ACP.Tools do
         %{optionId: "reject_once", name: "Don't allow", kind: "reject_once"}
       ]
 
-      case client(t, "session/request_permission", %{toolCall: tool, options: options}, :infinity) do
+      # Agents working together say what for, so what's allowed for one isn't asked for another (see `Whittle.ACP.Together`).
+      params = Map.merge(%{toolCall: tool, options: options}, if(t[:together], do: %{ask: p.ask}, else: %{}))
+
+      case client(t, "session/request_permission", params, :infinity) do
         {:ok, %{"outcome" => %{"outcome" => "selected", "optionId" => "allow_once"}}} ->
           {:ok, t}
 
@@ -637,9 +655,12 @@ defmodule Whittle.ACP.Tools do
   # What a specialist said, for the model: who, at which size, whether a program checked it, and what was tried.
   defp specialist(r, text) do
     checked =
-      if r.verified,
-        do: "verified: a program checked it",
-        else: "unverified: nothing checked it, so check it yourself"
+      case {r.verified, r.how} do
+        {true, _} -> "verified: a program checked it"
+        {_, :looked} -> "unverified: a command found it, and a small model chose which command"
+        {_, :suggested} -> "unverified: it only wrote a command, which nothing has run, so check it before you use it"
+        _ -> "unverified: nothing checked it, so check it yourself"
+      end
 
     "#{r.by} (#{Trail.size(r.size)}, #{checked}) said:\n#{text}\n\nUse this in your work, or check your own against it." <>
       "\n\nTried: #{Trail.summary(r.tried)}"
@@ -653,6 +674,7 @@ defmodule Whittle.ACP.Tools do
         size: Trail.size(r.size),
         source: r.source && to_string(r.source),
         verified: r.verified,
+        how: to_string(r.how),
         ms: ms,
         tried: Trail.summary(r.tried)
       }

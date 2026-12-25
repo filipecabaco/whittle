@@ -281,6 +281,49 @@ defmodule Whittle.ACPTest do
                       }}
     end
 
+    test "is shown an image when it sees, and told there was one when it doesn't" do
+      Whittle.FakeLarge.start()
+      png = Base.encode64("a picture")
+      image = %{type: "image", mimeType: "image/png", data: png}
+      bad = [%{image | mimeType: "image/svg+xml"}, %{image | data: "https://evil.example/x.png"}]
+
+      ask =
+        &say(&1, %{id: &3, method: "session/prompt", params: %{sessionId: &2, prompt: [%{type: "text", text: &4}, image | bad]}})
+
+      {s, id} = session(large(start()))
+      s |> ask.(id, 2, "/large fix it") |> settle()
+
+      assert_received {:large,
+                       %{"messages" => [_, %{"content" => "fix it\n\n[An image came with this, and you can't see images." <> _}]}}
+
+      stored = Whittle.Engine.stored()
+      Whittle.Engine.store(put_in(stored, ["large", "big", "vision"], "/m/mmproj.gguf"))
+      start() |> say(%{id: 0, method: "initialize", params: %{protocolVersion: 1}})
+      assert_receive {:sent, %{"result" => %{"agentCapabilities" => %{"promptCapabilities" => %{"image" => true}}}}}
+
+      # Asked plainly, it goes to the one that sees, not to a small model.
+      {s, id} = session(start())
+      s = s |> ask.(id, 3, "what's wrong with this") |> settle()
+      url = "data:image/png;base64," <> png
+
+      assert_received {:large,
+                       %{
+                         "messages" => [
+                           _,
+                           %{
+                             "content" => [
+                               %{"type" => "text", "text" => "what's wrong with this"},
+                               %{"type" => "image_url", "image_url" => %{"url" => ^url}}
+                             ]
+                           }
+                         ]
+                       }}
+
+      # Later turns are given what was said, not the image again.
+      s |> prompt(id, "/large and now", 4) |> settle()
+      assert_received {:large, %{"messages" => [_, %{"content" => "what's wrong with this"}, _, %{"content" => "and now"}]}}
+    end
+
     test "that isn't set says how to have one" do
       {s, id} = session(large(start()))
       s |> prompt(id, "refactor the parser") |> settle()

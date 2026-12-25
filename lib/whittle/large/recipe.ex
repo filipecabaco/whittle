@@ -15,8 +15,10 @@ defmodule Whittle.Large.Recipe do
        "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 64},
        "effort": {"levels": ["low", "medium", "high", "xhigh"], "default": "xhigh", "send": "reasoning_effort"}}
 
-  `draft`, `speculative`, `sampling`, `effort`, `context`, `min_build` and
-  `license` may be left out. `effort` says how much the model can be told to
+  `draft`, `vision`, `speculative`, `sampling`, `effort`, `context`, `min_build`
+  and `license` may be left out. `vision` is the file that lets the model see
+  images (llama.cpp's `mmproj`), from the same repository as the model, for
+  llama.cpp only: Whittle runs splash without images. `effort` says how much the model can be told to
   think first: its `levels`, from Whittle's scale (`Whittle.Large.Effort`),
   lowest first, the one it uses when told nothing, and how it's told, which
   is only `reasoning_effort` for now. A `speculative` needs a `draft`. Which
@@ -37,7 +39,7 @@ defmodule Whittle.Large.Recipe do
   (see `Whittle.Index.large/1`), each from its `large/NAME.json`.
   """
 
-  @keys ~w(name title for license runtime min_build memory_gb repo revision model draft context speculative sampling effort)
+  @keys ~w(name title for license runtime min_build memory_gb repo revision model draft vision context speculative sampling effort)
   @needed ~w(name title for runtime memory_gb repo revision model)
   @file_keys ~w(file sha256 size)
   @runtimes ~w(llama.cpp splash)
@@ -124,6 +126,15 @@ defmodule Whittle.Large.Recipe do
 
       r["runtime"] != "splash" and is_map(r["draft"]) and r["draft"]["file"] == r["model"]["file"] ->
         "has the same file as its model and its draft."
+
+      r["runtime"] == "splash" and is_map_key(r, "vision") ->
+        "has a vision, which is for llama.cpp. Whittle runs splash without images."
+
+      why = r["vision"] && file_wrong(r["vision"]) ->
+        "has a vision that #{why}"
+
+      is_map(r["vision"]) and r["vision"]["file"] in [r["model"]["file"], r["draft"]["file"]] ->
+        "has the same file as its vision and its model or draft."
 
       not (is_nil(r["context"]) or (is_integer(r["context"]) and r["context"] in 512..1_048_576)) ->
         "has a context that isn't from 512 to 1048576 tokens."
@@ -274,7 +285,7 @@ defmodule Whittle.Large.Recipe do
   def effort_wrong(_), do: "has an effort that isn't levels, default and send."
 
   @doc """
-  What's downloaded for it, model first, each `%{\"file\", \"size\",
+  What's downloaded for it, model first and vision last, each `%{\"file\", \"size\",
   \"sha256\", \"url\"}`, where `file` is where it goes in the model's folder: a
   splash draft's files go in `draft/`.
   """
@@ -294,7 +305,8 @@ defmodule Whittle.Large.Recipe do
           [Map.put(d, "url", url(r, d))]
       end
 
-    [model | drafts]
+    vision = if v = r["vision"], do: [Map.put(v, "url", url(r, v))], else: []
+    [model | drafts] ++ vision
   end
 
   @doc "Where a splash draft's files go, in the model's folder."

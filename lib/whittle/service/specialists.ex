@@ -99,7 +99,7 @@ defmodule Whittle.Service.Specialists do
 
         # It asks more than the model takes: what it said goes to the large model, with what's left.
         {{:ok, %Result{proposal: nil, text: text} = r}, [_ | _] = also} when is_binary(text) ->
-          fact = %{model: r.by || name, request: request, text: text, verified: r.verified == true, kind: :specialist}
+          fact = %{model: r.by || name, request: request, text: text, verified: r.verified == true, how: r.how, kind: :specialist}
           {:facts, Orchestrator.handoff([fact], also)}
 
         _ ->

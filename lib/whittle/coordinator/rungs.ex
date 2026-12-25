@@ -14,9 +14,12 @@ defmodule Whittle.Coordinator.Rungs do
   changes something, or goes online, comes back unrun, as a `plan` to put to
   the person. What a program works out from what the model read, as for the
   time, reminders and web addresses, is verified. Other kinds are asked as
-  `Whittle.Runner.ask/2` asks them.
+  `Whittle.Runner.ask/2` asks them. A command that's only written, as
+  shell-helper writes one, is never verified: that it parses says nothing of
+  whether it does what was asked.
 
-  `ctx[:desk]` is options for `Whittle.Desk.look/4`, for tests.
+  `ctx[:desk]` is options for `Whittle.Desk.look/4`, and `ctx[:ask]` is in
+  place of `Whittle.Runner.ask/2`, for tests.
   """
   alias Whittle.{Capabilities, Desk, Ladder, Runner, Talk, Writer}
 
@@ -37,11 +40,21 @@ defmodule Whittle.Coordinator.Rungs do
   end
 
   def small(request, model, ctx) do
-    case Runner.ask(request, model: model["name"], data: ctx[:data]) do
-      {:ok, %{answer: text}} -> {:ok, text, %{size: size(model), verified: Ladder.telling?(model)}}
+    case (ctx[:ask] || (&Runner.ask/2)).(request, model: model["name"], data: ctx[:data]) do
+      {:ok, %{answer: text}} -> {:ok, text, %{size: size(model), verified: model["kind"] != "command" and Ladder.telling?(model)}}
       {:error, why} -> {:error, why}
     end
   end
+
+  @doc """
+  How far an answer from `model` can be trusted: `:checked` by a program,
+  `:looked` up by a command, which a model chose, `:suggested`, a command
+  nothing has run, or `:unchecked`, a model's own words.
+  """
+  def how(_, true), do: :checked
+  def how(%{"kind" => kind}, _) when kind in ["cli", "tool"], do: :looked
+  def how(%{"kind" => "command"}, _), do: :suggested
+  def how(_, _), do: :unchecked
 
   @doc "The same model at medium size. Only for those a ladder can take."
   def medium(request, %{"kind" => kind} = model, _ctx) when kind in @laddered,
