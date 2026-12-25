@@ -2,6 +2,7 @@ defmodule Whittle.ACP.Answer do
   @moduledoc "Works out the answer to one message from an editor or app."
   alias Whittle.{
     ACP,
+    ACP.Together,
     ACP.Tools,
     Capabilities,
     Connect,
@@ -23,6 +24,14 @@ defmodule Whittle.ACP.Answer do
   @steps 100
   # And a sub-agent's.
   @task_steps 15
+
+  # What the large model's told when agents did parts of the request first.
+  @unite "The request was split between agents, and each `task` result is what one of them found. They've done the " <>
+           "looking up, with the same tools as you: don't read again a file or page they read, nor check what they say. " <>
+           "Write one answer to the whole request now, from what they found, not a report from each. " <>
+           "Use a tool only when one failed, two disagree, or something the request asks for is missing, and only for that. " <>
+           "If it's still missing, say so: never fill it in from memory without saying so. Keep the addresses of the pages " <>
+           "they used. Don't hand their jobs out again, and don't mention the agents."
 
   @doc """
   Sends `main` what to show along the way. `pending` is what was asked last
@@ -54,6 +63,11 @@ defmodule Whittle.ACP.Answer do
   run and it carries on, for up to #{@steps}. The model is held all turn
   long (`Whittle.Engine.Lease`), so another isn't loaded in its place while a
   tool runs or the person is asked.
+
+  When the orchestrator split the request (`work.jobs`), each job goes to an
+  agent first (`Whittle.ACP.Together`), and the model is given what they said as
+  if it had called `task` for each, so it writes the one answer, and can still
+  look up what they left out.
   """
   def large(%{message: message} = work, main) do
     model = work[:model]
@@ -69,8 +83,14 @@ defmodule Whittle.ACP.Answer do
         tools =
           if Teacher.tools?(model), do: Tools.new(work[:tools] && Map.merge(work.tools, %{model: model, task: work[:task]}), main)
 
+        jobs = if tools && "task" in tools.builtin, do: work[:jobs] || [], else: []
         # What was said before the chat was handed over comes before what the app adds.
-        system = Enum.join([Tools.system(tools)] ++ List.wrap(work[:earlier]) ++ List.wrap(work[:system]), "\n\n")
+        system =
+          Enum.join(
+            [Tools.system(tools)] ++
+              if(jobs == [], do: [], else: [@unite]) ++ List.wrap(work[:earlier]) ++ List.wrap(work[:system]),
+            "\n\n"
+          )
 
         messages =
           [%{role: "system", content: system} | work[:history] || []] ++
@@ -78,7 +98,10 @@ defmodule Whittle.ACP.Answer do
 
         opts = %{model: model, effort: work[:effort], steps: @steps, said: streamed(main)}
 
-        case Lease.hold(Teacher.engine(model), "an ACP turn", fn -> loop(messages, [], tools, opts, 1) end) do
+        {found, tools} = agents(jobs, tools, model, work[:helped] == true)
+        step = if found == [], do: 1, else: 2
+
+        case Lease.hold(Teacher.engine(model), "an ACP turn", fn -> loop(messages, found, tools, opts, step) end) do
           {:ok, new, _} ->
             kept(main, new)
 
@@ -90,6 +113,44 @@ defmodule Whittle.ACP.Answer do
           {:error, why, _} ->
             say(main, why)
         end
+    end
+  end
+
+  # Each job done by an agent, before the model that writes the answer is held: `{what it's given, the tools}`.
+  # Another model's agents are used when they're faster (`Teacher.helper/1`), unless a model was named; it makes
+  # way for the one that writes. If it can't be readied, the agents run on the one that writes.
+  # An agent is given its job and nothing else: when it was told the whole request too, each did all of it.
+  defp agents([], tools, _, _), do: {[], tools}
+
+  defp agents(jobs, tools, model, helped?) do
+    calls =
+      for {job, i} <- Enum.with_index(jobs, 1), do: %{id: "agent-#{i}", name: "task", arguments: JSON.encode!(%{prompt: job})}
+
+    helper = if helped?, do: Teacher.helper(model)
+
+    {said, tools} =
+      with name when is_binary(name) <- helper,
+           {:ok, said, tools} <- Lease.hold(Teacher.engine(name), "agents", fn -> together(calls, tools, name) end) do
+        {said, tools}
+      else
+        _ ->
+          case Lease.hold(Teacher.engine(model), "agents", fn -> together(calls, tools, model) end) do
+            {:ok, said, tools} -> {said, tools}
+            {:error, why} -> {Enum.map(calls, fn _ -> "The task failed: #{why}" end), tools}
+          end
+      end
+
+    asked = for c <- calls, do: %{id: c.id, type: "function", function: Map.take(c, [:name, :arguments])}
+    results = for {c, text} <- Enum.zip(calls, said), do: %{role: "tool", tool_call_id: c.id, content: text}
+    {[%{role: "assistant", content: "", tool_calls: asked} | results], tools}
+  end
+
+  defp together(calls, tools, model) do
+    with :ok <- Teacher.ready(model) do
+      at = System.monotonic_time(:millisecond)
+      {said, after_them} = Together.run(calls, %{tools | model: model}, Teacher.at_once(model))
+      Whittle.Stats.step("agents", System.monotonic_time(:millisecond) - at, model: model || Teacher.default(), size: "large")
+      {:ok, said, %{after_them | model: tools.model}}
     end
   end
 
@@ -285,15 +346,30 @@ defmodule Whittle.ACP.Answer do
     ctx =
       [task: work[:task], entry: :acp, data: data(files), coordinator: coordinator, on_step: &step(main, &1)] ++
         if(work[:choose_large], do: [], else: [large: []]) ++
-        if(work[:choose_effort] == false, do: [effort: false], else: []) ++ (coordinator[:orchestrator] || [])
+        if(work[:choose_effort] == false, do: [effort: false], else: []) ++
+        (coordinator[:orchestrator] || []) ++ [agents: agents?(work, words)]
 
     case Orchestrator.run(words, ctx) do
       # Put together, each line is kept as it is.
       %{kind: :answer, composed: true, text: text} -> say(main, text |> plain() |> String.replace(~r/\n(?!\n)/, "  \n"))
       %{kind: :answer, text: text} -> say(main, plain(text))
-      o -> escalate(work |> chosen_large(o.large) |> chosen_effort(o.effort), o.why, main, Orchestrator.note(o))
+      o -> escalate(work |> chosen_large(o.large) |> chosen_effort(o.effort) |> split(o.jobs), o.why, main, Orchestrator.note(o))
     end
   end
+
+  # Agents need tools to look things up with. They see only their jobs, so there are none partway through
+  # a chat, nor when anything came with what was asked, such as a file.
+  defp agents?(%{escalate: {_, big}}, words) do
+    Orchestrator.Split.on?() and Tools.lent?(big[:tools]) and big[:history] in [nil, []] and big[:earlier] in [nil, "", []] and
+      big[:images] in [nil, []] and String.trim(big.message) == String.trim(words)
+  end
+
+  defp agents?(_, _), do: false
+
+  defp split(%{escalate: {large, big}} = work, [_ | _] = jobs),
+    do: %{work | escalate: {large, Map.merge(big, %{jobs: jobs, helped: work[:choose_large] == true})}}
+
+  defp split(work, _), do: work
 
   # The large model the orchestrator chose takes it, in place of the session's default.
   defp chosen_large(%{escalate: {large, big}} = work, name) when is_binary(name),

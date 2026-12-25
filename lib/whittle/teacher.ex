@@ -195,6 +195,41 @@ defmodule Whittle.Teacher do
   @doc "Whether `name`, or the default with nil, sees images: it was installed with its recipe's `vision`."
   def sees?(name \\ nil), do: match?(%{"vision" => v} when is_binary(v), engine(name))
 
+  @doc """
+  How many conversations `name`, or the default with nil, is worth having at
+  once. `mlx_lm.server` answers several together: three took 4.7 s, against
+  12.1 s one after another (Qwen3.5-9B). llama.cpp with a drafter was slower
+  together, 62.6 s against 50.6 s (Glimmer), so there, and where it isn't
+  known, it's one at a time.
+  """
+  def at_once(name \\ nil) do
+    e = engine(name)
+    # Tests say so of a server that isn't one Whittle starts.
+    said = Application.get_env(:whittle, :at_once, %{})
+    if e, do: said[e["name"]] || if(e["kind"] == "mlx", do: 4, else: 1), else: 1
+  end
+
+  @doc """
+  The large model whose agents look things up for `name`, or the default with
+  nil: another one, when that answers several conversations at once and `name`
+  doesn't (`at_once/1`), such as Qwen for Glimmer. Nil when there's none, or
+  when a large model is held by anyone, as it would have to be stopped. The two
+  are never loaded together: with both, and four agents, a 48 GB Mac moved
+  8.6 GB of other apps' memory to disk, and loading them in turn takes about 8 s.
+  """
+  def helper(name \\ nil) do
+    main = engine(name)
+
+    with %{} <- main,
+         1 <- at_once(name),
+         held = for({n, e} <- all(), Engine.start(e), Engine.Lease.held(e["port"]) != [], do: n),
+         [] <- held do
+      all() |> Map.keys() |> Enum.sort() |> Enum.find(&(&1 != main["name"] and at_once(&1) > 1 and tools?(&1)))
+    else
+      _ -> nil
+    end
+  end
+
   @doc "Whether it's there to be asked, starting it if Whittle starts it: `:ok`, or why not."
   def ready(name \\ nil) do
     with {:ok, _, _} <- up(name), do: :ok

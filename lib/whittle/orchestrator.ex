@@ -54,7 +54,7 @@ defmodule Whittle.Orchestrator do
   alias Whittle.{Asks, Capabilities, Coordinator, Identify, MCP, Models, Stats}
   alias Whittle.Large.{Choice, Effort, EffortPick}
   alias Whittle.Coordinator.{Result, Trail}
-  alias Whittle.Orchestrator.{Schema, Server, Tools}
+  alias Whittle.Orchestrator.{Schema, Server, Split, Tools}
 
   @sure [:rule, :learned, :sort, :named]
   # Three parts, each asked once more if it failed the first time.
@@ -75,7 +75,9 @@ defmodule Whittle.Orchestrator do
     first, as `{model, part, why}` (see `Whittle.Identify.prefetch/3`).
     `large` is the large model the medium model chose to hand it to, by name,
     or nil for the default, and `effort` how much it said that model should
-    think first, or nil for its default.
+    think first, or nil for its default. `jobs` is what it's split into, an
+    agent each, or `[]` when one large model does it all (see
+    `Whittle.Orchestrator.Split`).
     """
     defstruct kind: :hand,
               request: nil,
@@ -89,7 +91,8 @@ defmodule Whittle.Orchestrator do
               tools: [],
               skipped: [],
               large: nil,
-              effort: nil
+              effort: nil,
+              jobs: []
   end
 
   ## The setting
@@ -164,6 +167,9 @@ defmodule Whittle.Orchestrator do
       (`Whittle.Large.Effort.offered?/1`), and `:effort_said`, what it's
       told of it: unless said, what the evals say
       (`Whittle.Large.EffortPick.said/1`), else nil for the usual wording
+    * `:agents`, true where what's handed on may be split between agents, as
+      the large model has tools there (`Whittle.Orchestrator.Split`), or a
+      function in place of `Whittle.Orchestrator.Split.of/2`, for tests
     * `:chat`, `:answer`, `:memory` and `:specialists`, in place of the medium
       model, `Whittle.Coordinator.answer/2`, the memory and those offered,
       and `:budget`, in ms, for tests
@@ -625,8 +631,22 @@ defmodule Whittle.Orchestrator do
   defp capitalized(<<c::utf8, rest::binary>>), do: String.upcase(<<c::utf8>>) <> rest
   defp capitalized(text), do: text
 
-  defp done(s, outcome),
-    do: %{outcome | request: s.request, facts: s.facts, steps: s.steps, messages: s.messages, tools: s.tools, skipped: s.skipped}
+  defp done(s, outcome) do
+    {s, jobs} = if outcome.kind == :hand, do: split(s), else: {s, []}
+    done = %{request: s.request, facts: s.facts, steps: s.steps, messages: s.messages, tools: s.tools, skipped: s.skipped}
+    outcome |> Map.merge(done) |> Map.put(:jobs, jobs)
+  end
+
+  # What's handed on may be several jobs, an agent each.
+  defp split(s) do
+    of = with true <- s.ctx[:agents], do: &Split.of/2
+    at = now()
+
+    case is_function(of, 2) && safely(fn -> of.(s.request, s.facts) end) do
+      [_, _ | _] = jobs -> {step(s, %{tool: nil, outcome: :split, said: Enum.join(jobs, "\n"), jobs: jobs, ms: now() - at}), jobs}
+      _ -> {s, []}
+    end
+  end
 
   # Noted on the trail, and shown as it happens.
   defp step(s, step) do
@@ -661,6 +681,7 @@ defmodule Whittle.Orchestrator do
   @doc ~S(One step, in a few words, such as `timezone "time in Helsinki": checked`.)
   def title(%{tool: nil, outcome: :answered}), do: "answered from what was checked"
   def title(%{tool: nil, outcome: :composed}), do: "every part was answered, so Whittle put the answers together itself"
+  def title(%{tool: nil, outcome: :split, jobs: jobs}), do: "split it between #{length(jobs)} agents"
   def title(%{tool: nil, said: said}), do: "handed it on: #{said}"
 
   def title(%{tool: "hand_to_large", outcome: :handed, effort: effort} = s) when is_binary(effort),
