@@ -28,7 +28,15 @@ defmodule Whittle.Stats do
 
   The first answer in a request is its answer. One that comes after, in the
   same process, such as a specialist the large model asks once it's been handed
-  the request, is a request of its own.
+  the request, is a request of its own, noted as asked `within` it.
+
+  ## Sessions, and steps within steps
+
+  A request is part of a session when the entry says which (`session_here/1`),
+  as ACP does. Steps are a tree: `inside/3` runs a tool or an agent as a step,
+  and what's timed in it is part of that step. An agent in a process of its own
+  is given a `branch/0`, runs `within/2` it, and what it did is put back with
+  `join/1`. Nothing waits on another, so a tree is all there is to draw.
   """
   alias Whittle.Models
   alias Whittle.Stats.{Store, Writer}
@@ -37,6 +45,11 @@ defmodule Whittle.Stats do
   @days 90
   @outcomes ~w(answered composed handed missed failed)
 
+  @doc """
+  What can come of a request Whittle decided. One sent straight to a large model
+  is `large`: it's part of its session, and isn't counted with these, as there
+  was nothing to decide.
+  """
   def outcomes, do: @outcomes
 
   ## Where, and the settings
@@ -131,6 +144,11 @@ defmodule Whittle.Stats do
   def client_here(name) when is_binary(name), do: Process.put({__MODULE__, :client}, String.slice(name, 0, 40))
   def client_here(_), do: :ok
 
+  @doc "The session what's asked in this process is part of, as the app or agent calls it."
+  def session_here(id) when is_binary(id) and id != "", do: Process.put({__MODULE__, :session}, String.slice(id, 0, 100))
+  # One connection may ask for several, so the last one's is let go.
+  def session_here(_), do: Process.delete({__MODULE__, :session})
+
   defp who(opts),
     do: opts[:client] || Process.get({__MODULE__, :client}) || :persistent_term.get({__MODULE__, :client}, nil)
 
@@ -170,8 +188,8 @@ defmodule Whittle.Stats do
   it's decided, with `:source` saying how (else it's `:named`); `:outcome`, given
   what `fun` returned, gives what came of it as a map (`outcome`, `model`,
   `size`, `source`, `verified`, `why`, `steps`), or nil when it can't tell;
-  and `:only_seen`, to note it only if something was decided or answered,
-  as for a `/v1` request that was only passed on.
+  and `:only_seen`, for a `/v1` request that may only be passed on: if nothing
+  was decided or answered, it's noted as `large`, if a large model was asked.
 
   Inside another request, in the same process, that's not yet answered, it's
   part of that one; inside one that is, it's a request of its own.
@@ -195,6 +213,10 @@ defmodule Whittle.Stats do
 
   defp own(via, text, opts, outer, fun) do
     Process.put(@key, %{
+      ref: Store.ref(),
+      within: outer && outer.ref,
+      session: Process.get({__MODULE__, :session}),
+      inside: nil,
       via: via,
       text: text,
       client: who(opts),
@@ -252,7 +274,7 @@ defmodule Whittle.Stats do
 
       outcome =
         cond do
-          opts[:only_seen] && not r.decided -> nil
+          opts[:only_seen] && not r.decided -> if(Enum.any?(r.steps, &(&1.size == "large")), do: "large")
           r.outcome -> r.outcome
           match?({:error, _}, result) and r.model == nil -> "missed"
           match?({:error, _}, result) -> "failed"
@@ -265,8 +287,8 @@ defmodule Whittle.Stats do
       if outcome do
         row =
           r
-          |> Map.take([:via, :client, :text, :at, :model, :size, :source, :verified])
-          |> Map.put(:steps, once(r.steps))
+          |> Map.take([:ref, :within, :session, :via, :client, :text, :at, :model, :size, :source, :verified])
+          |> Map.put(:steps, r.steps |> once() |> placed(r.started - r.before))
           |> Map.merge(%{
             outcome: outcome,
             why: why,
@@ -277,6 +299,19 @@ defmodule Whittle.Stats do
         Writer.add(file(), :request, row)
       end
     end)
+  end
+
+  # Each in the order it started, when that's known of them all, numbered as they're kept,
+  # with where it started from the request's start, and the number of the step it's part of.
+  defp placed(steps, started) do
+    # None starts before its request did.
+    steps = for s <- steps, do: if(is_integer(s[:at]), do: %{s | at: max(s.at, started)}, else: s)
+    steps = if Enum.all?(steps, &is_integer(&1[:at])), do: Enum.sort_by(steps, &{&1.at, &1[:id] || 0}), else: steps
+    n = for {%{id: id}, n} <- Enum.with_index(steps, 1), into: %{}, do: {id, n}
+
+    for s <- steps do
+      Map.merge(s, %{parent: n[s[:parent]], start_ms: if(is_integer(s[:at]), do: s.at - started)})
+    end
   end
 
   # What the coordinator tried is timed there, so the runs inside it aren't counted again.
@@ -292,6 +327,7 @@ defmodule Whittle.Stats do
     * `:handed`, it went to the large model, and `:missed`, no small model
       takes it, each with `why:`
     * `:failed`, with `why:`
+    * `:large`, it was sent straight to a large model
     * `:answered`, with `model:` and `verified:`
 
   Nothing's noted outside a request, or once it's answered.
@@ -304,7 +340,7 @@ defmodule Whittle.Stats do
         # Deciding that took a while, as when the medium model was asked, is a step: the first. When it
         # was decided before the request was noted, as for ACP, it's part of the request's time all the same.
         ms = Map.get(d, :ms)
-        decide = %{kind: "decide", ms: ms, model: d.model, size: nil, outcome: nil}
+        decide = %{id: id(), kind: "decide", ms: ms, at: ms && d.decided_at - ms, model: d.model, size: nil, outcome: nil}
 
         Process.put(@key, %{
           r
@@ -319,7 +355,7 @@ defmodule Whittle.Stats do
     end)
   end
 
-  def saw(what, info) when what in [:handed, :missed, :failed, :answered] do
+  def saw(what, info) when what in [:handed, :missed, :failed, :answered, :large] do
     safely(fn -> merge(Map.merge(Map.new(info), %{outcome: to_string(what)})) end)
   end
 
@@ -331,7 +367,7 @@ defmodule Whittle.Stats do
 
     if r && (r.outcome == nil or m[:force] == true) do
       m = m |> Map.delete(:force) |> Map.reject(fn {_, v} -> v == nil end)
-      steps = r.steps ++ List.wrap(m[:steps])
+      steps = r.steps ++ Enum.map(List.wrap(m[:steps]), &Map.merge(%{id: id(), parent: r.inside}, &1))
 
       Process.put(
         @key,
@@ -350,12 +386,16 @@ defmodule Whittle.Stats do
   @doc """
   Adds a timed step to the request open in this process, answered or not: the
   time deciding, the medium model thinking, a small model run, the large model
-  loading or answering. `info` has `model` and `size`.
+  loading or answering. `info` has `model` and `size`, and may have `tool`,
+  `effort`, `tokens_in`, `tokens_out`, `tokens_cached`, and `at`, when it
+  started (monotonic, in ms), if it didn't end just now.
   """
   def step(kind, ms, info \\ []) do
     safely(fn ->
       with %{steps: steps} = r <- Process.get(@key) do
-        step = Map.merge(%{kind: kind, ms: ms, model: nil, size: nil, outcome: nil}, Map.new(info))
+        at = System.monotonic_time(:millisecond) - ms
+        step = %{id: id(), parent: r.inside, kind: kind, ms: ms, at: at, model: nil, size: nil, outcome: nil}
+        step = Map.merge(step, Map.new(info))
         Process.put(@key, %{r | steps: steps ++ [step]})
       end
     end)
@@ -380,30 +420,140 @@ defmodule Whittle.Stats do
     end
   end
 
+  # What tells a step from another until it's kept, in the order they started.
+  defp id, do: System.unique_integer([:positive, :monotonic])
+
   @doc """
-  Runs `fun`, the large model `model` answering, and notes how long it took.
-  `fun` is given what to call when the first of the answer comes: with it,
-  the time to the first of it is noted apart from the rest.
+  Runs `fun`, a tool or an agent, as a `kind` step, however quick it is, and
+  what's timed while it runs as part of that step. `info` is as `span/3` takes it.
   """
-  def large(model, fun) do
+  def inside(kind, info, fun) do
+    case Process.get(@key) do
+      nil ->
+        fun.()
+
+      %{inside: outer} = r ->
+        {id, at} = {id(), System.monotonic_time(:millisecond)}
+        Process.put(@key, %{r | inside: id})
+
+        try do
+          got = fun.()
+          noted(kind, outer, id, at, info, got)
+          got
+        catch
+          error, reason ->
+            noted(kind, outer, id, at, info, nil)
+            :erlang.raise(error, reason, __STACKTRACE__)
+        end
+    end
+  end
+
+  defp noted(kind, outer, id, at, info, got) do
+    safely(fn -> Process.put(@key, %{Process.get(@key) | inside: outer}) end)
+
+    step(
+      kind,
+      System.monotonic_time(:millisecond) - at,
+      [id: id, at: at] ++ with(said when is_list(said) <- safely(fn -> info.(got) end), do: said, else: (_ -> []))
+    )
+  end
+
+  @doc "The request open in this process, for an agent in a process of its own to run `within/2`. Nil if there's none."
+  def branch do
+    with %{} = r <- Process.get(@key), do: {%{r | steps: []}, Process.get({__MODULE__, :session})}
+  end
+
+  @doc "Runs `fun` as part of a `branch/0`: what it returned, with the steps it took, for `join/1`."
+  def within(nil, fun), do: {fun.(), []}
+
+  def within({r, session}, fun) do
+    Process.put(@key, r)
+    session_here(session)
+    result = fun.()
+    {result, Process.delete(@key).steps}
+  end
+
+  @doc "Puts the steps taken `within/2` a branch with those of the request it's from."
+  def join(steps) do
+    safely(fn -> with(%{} = r <- Process.get(@key), do: Process.put(@key, %{r | steps: r.steps ++ steps})) end)
+    :ok
+  end
+
+  @doc """
+  Notes how many tokens the large model answering now read and wrote, as its
+  server said: `usage` as OpenAI has it, and `timings`, llama.cpp's. For a
+  caller of `large/3` whose `fun` doesn't return them.
+  """
+  def used(usage, timings \\ nil) do
+    if is_map(usage) or is_map(timings) do
+      # They may come apart.
+      {u, t} = Process.get({__MODULE__, :used}, {nil, nil})
+      Process.put({__MODULE__, :used}, {if(is_map(usage), do: usage, else: u), if(is_map(timings), do: timings, else: t)})
+    end
+
+    :ok
+  end
+
+  defp tokens({usage, timings}) do
+    u = if is_map(usage), do: usage, else: %{}
+    t = if is_map(timings), do: timings, else: %{}
+    # llama.cpp counts what it read anew and what it had already apart.
+    read = if is_number(t["prompt_n"]), do: t["prompt_n"] + (t["cache_n"] || 0)
+
+    cached =
+      case u["prompt_tokens_details"] do
+        %{"cached_tokens" => n} when is_number(n) -> n
+        _ -> t["cache_n"]
+      end
+
+    {[tokens_in: u["prompt_tokens"] || read, tokens_cached: cached], [tokens_out: u["completion_tokens"] || t["predicted_n"]]}
+  end
+
+  defp tokens(_), do: {[], []}
+
+  defp said_used({:ok, %{usage: u} = got}), do: {u, got[:timings]}
+  defp said_used({:ok, %{"usage" => u} = got}), do: {u, got["timings"]}
+  defp said_used(_), do: nil
+
+  @doc """
+  Runs `fun`, the large model `model` answering, and notes how long it took,
+  with the tokens it read and wrote, if its server said (see `used/2`).
+  `fun` is given what to call when the first of the answer comes: with it,
+  the time to the first of it is noted apart from the rest. `info` may have
+  `effort`.
+  """
+  def large(model, info \\ [], fun) do
     at = System.monotonic_time(:millisecond)
     # One more than the milliseconds to the first of it, so 0 is none yet.
     first = :atomics.new(1, [])
     mark = fn -> :atomics.compare_exchange(first, 1, 0, System.monotonic_time(:millisecond) - at + 1) end
 
+    Process.delete({__MODULE__, :used})
+    result = make_ref()
+
     try do
-      fun.(mark)
+      got = fun.(mark)
+      Process.put(result, got)
+      got
     after
       ms = System.monotonic_time(:millisecond) - at
-      info = [model: model, size: "large"]
+      got = Process.delete(result)
+      {read, wrote} = tokens(Process.delete({__MODULE__, :used}) || said_used(got))
+
+      failed =
+        if match?({:error, _}, got),
+          do: [outcome: "error", error: with({:error, why} when is_binary(why) <- got, do: why, else: (_ -> nil))],
+          else: []
+
+      info = [model: model, size: "large", at: at] ++ info
 
       case :atomics.get(first, 1) do
         0 ->
-          step("large", ms, info)
+          step("large", ms, info ++ read ++ wrote ++ failed)
 
         n ->
-          step("large_wait", n - 1, info)
-          step("large_answer", ms - (n - 1), info)
+          step("large_wait", n - 1, info ++ read)
+          step("large_answer", ms - (n - 1), Keyword.put(info, :at, at + n - 1) ++ wrote ++ failed)
       end
     end
   end
@@ -423,6 +573,7 @@ defmodule Whittle.Stats do
         outcome: e[:outcome],
         checked: e[:outcome] == :passed,
         ms: e[:ms],
+        at: e[:at],
         error: if(e[:outcome] in [:wrong, :error], do: e[:why])
       }
     end

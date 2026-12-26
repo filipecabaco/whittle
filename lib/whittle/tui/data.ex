@@ -399,6 +399,49 @@ defmodule Whittle.TUI.Data do
   def pair_title([%{model: m} = a, %{model: m} = b]), do: "#{m}, two efforts: #{effort(a)} beside #{effort(b)}"
   def pair_title(pair), do: Enum.map_join(pair, " beside ", &eval_name/1)
 
+  ## Sessions
+
+  @doc """
+  What of a session starts folded: every request but the last, and each
+  agent's own calls, as `session_rows/2` has their keys.
+  """
+  def folded(%{requests: requests}) do
+    earlier = for r <- Enum.drop(requests, -1), do: {:request, r.id}
+    agents = for r <- requests, %{kind: "agent", n: n} <- r.rows, do: {:step, r.id, n}
+    MapSet.new(earlier ++ agents)
+  end
+
+  @doc """
+  A session's rows as they're shown, those in `folded` without what they hold:
+  each `%{key, what, folds, folded, request, step}`, `what` being `:request`,
+  `:step`, or `:hint`, whose `says` is what stands out.
+  """
+  def session_rows(%{requests: requests}, folded) do
+    Enum.flat_map(requests, fn r ->
+      key = {:request, r.id}
+      shut = key in folded
+      head = %{key: key, what: :request, folds: r.rows != [], folded: shut and r.rows != [], request: r}
+      if shut, do: [head], else: [head | steps(r, folded)] ++ hints(r)
+    end)
+  end
+
+  defp steps(r, folded) do
+    shut = for {:step, id, n} <- folded, id == r.id, into: MapSet.new(), do: n
+
+    {rows, _} =
+      Enum.flat_map_reduce(r.rows, MapSet.new(), fn s, hidden ->
+        holds = s.calls + s.tools > 0
+        hidden = if s.n in shut or s.parent in hidden, do: MapSet.put(hidden, s.n), else: hidden
+        row = %{key: {:step, r.id, s.n}, what: :step, folds: holds, folded: holds and s.n in shut, request: r, step: s}
+        {if(s.parent in hidden, do: [], else: [row]), hidden}
+      end)
+
+    rows
+  end
+
+  defp hints(r),
+    do: for(h <- r.hints, do: %{key: {:hint, r.id, h.what}, what: :hint, folds: false, folded: false, request: r, says: h.says})
+
   ## Words and numbers
 
   @doc "How long, for someone to read."

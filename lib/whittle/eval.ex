@@ -148,6 +148,7 @@ defmodule Whittle.Eval do
 
       run_opts = %{
         suites: names,
+        checks: Map.new(suites, &{&1["name"], Suite.checks(&1)}),
         repeat: opts[:repeat],
         temperature: opts[:temperature],
         cold: opts[:cold] == true,
@@ -533,7 +534,8 @@ defmodule Whittle.Eval do
         {:error, "#{b} hasn't been evaluated. Run: whittle eval #{b}"}
 
       {ra, rb} ->
-        {:ok, if(json?, do: JSON.encode!(%{a: Report.summary(ra), b: Report.summary(rb)}), else: Report.compare(ra, rb))}
+        {a, b} = {Report.summary(ra), Report.summary(rb)}
+        {:ok, if(json?, do: JSON.encode!(%{a: a, b: b, suites: Report.likeness(a, b)}), else: Report.compare(ra, rb))}
     end
   end
 end

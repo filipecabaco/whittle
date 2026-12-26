@@ -22,6 +22,10 @@ defmodule Whittle.TUI.State do
   and effort. Space marks two rows to set side by side, such as one model at
   two efforts, and Enter shows how each case went, attempt by attempt.
 
+  The Stats screen lists the latest sessions, and Enter opens one: each request
+  with its steps against time. Enter there folds and unfolds the row picked,
+  a request or an agent, and Esc goes back.
+
   Long work, a job, shows how far it's got in a dialog (`progress/2` takes
   what it reports). Esc hides it, and it carries on, with how far it's got
   at the bottom, until it's done and says so; nothing else that changes
@@ -48,7 +52,7 @@ defmodule Whittle.TUI.State do
             evals: :loading,
             memory: :loading,
             effort: nil,
-            at: %{models: 0, retro: 0, settings: 0, evals: 0, memory: 0},
+            at: %{models: 0, stats: 0, retro: 0, settings: 0, evals: 0, memory: 0},
             pair: [],
             marked: MapSet.new(),
             mode: :list,
@@ -83,12 +87,23 @@ defmodule Whittle.TUI.State do
 
   def memories(_), do: []
 
+  @doc "The latest sessions on the Stats screen, once they're read (see `Whittle.Stats.Query.sessions/1`)."
+  def sessions(%__MODULE__{stats: {:ok, %{sessions: list}}}), do: list
+  def sessions(_), do: []
+
+  @doc """
+  The rows of the session that's open (see `Whittle.TUI.Data.session_rows/2`).
+  """
+  def session_rows(%{mode: {:session, %{found: {:ok, session}, folded: folded}}}), do: Data.session_rows(session, folded)
+  def session_rows(_), do: []
+
   @doc "The two runs set side by side
  on the Evals screen (see `Whittle.TUI.Data.pair/2`)."
   def pair(%__MODULE__{} = s), do: Data.pair(evals(s), s.pair)
 
   @doc "The row picked on a screen, or nil."
   def picked(%__MODULE__{screen: :models} = s), do: Enum.at(models(s), s.at.models)
+  def picked(%__MODULE__{screen: :stats} = s), do: Enum.at(sessions(s), Map.get(s.at, :stats, 0))
   def picked(%__MODULE__{screen: :retro} = s), do: Enum.at(retro_items(s), s.at.retro)
   def picked(%__MODULE__{screen: :settings} = s), do: Enum.at(settings(s), s.at.settings)
   def picked(%__MODULE__{screen: :evals} = s), do: Enum.at(evals(s), s.at.evals)
@@ -127,6 +142,22 @@ defmodule Whittle.TUI.State do
       "PageUp" -> {%{s | mode: {:details, %{d | scroll: max(d.scroll - @page, 0)}}}, []}
       k when k in ["a", "d", "x"] -> act(%{s | mode: :list}, k)
       k when k in ["Escape", "Enter", "q", "Backspace"] -> {%{s | mode: :list}, []}
+      _ -> {s, []}
+    end
+  end
+
+  # A session: up and down its rows, and Enter folds or unfolds what the one picked holds.
+  def key(%__MODULE__{mode: {:session, x}} = s, k) do
+    rows = session_rows(s)
+    to = &{%{s | mode: {:session, %{x | at: &1 |> min(length(rows) - 1) |> max(0)}}}, []}
+
+    case k do
+      k when k in ["ArrowDown", "j"] -> to.(x.at + 1)
+      k when k in ["ArrowUp", "k"] -> to.(x.at - 1)
+      "PageDown" -> to.(x.at + @page)
+      "PageUp" -> to.(x.at - @page)
+      k when k in ["Enter", " "] -> {%{s | mode: {:session, %{x | folded: fold(x.folded, Enum.at(rows, x.at))}}}, []}
+      k when k in ["Escape", "q", "Backspace"] -> {%{s | mode: :list}, []}
       _ -> {s, []}
     end
   end
@@ -308,11 +339,25 @@ defmodule Whittle.TUI.State do
   defp reload(:models), do: [{:load, :installed}, {:load, :index}]
   defp reload(screen), do: [{:load, screen}]
 
-  defp move(%{screen: screen} = s, by) when screen in [:models, :retro, :settings, :evals, :memory] do
-    count =
-      length(%{models: &models/1, retro: &retro_items/1, settings: &settings/1, evals: &evals/1, memory: &memories/1}[screen].(s))
+  defp fold(folded, %{key: key, folds: true}),
+    do: if(key in folded, do: MapSet.delete(folded, key), else: MapSet.put(folded, key))
 
-    at = (s.at[screen] + by) |> min(count - 1) |> max(0)
+  defp fold(folded, _), do: folded
+
+  defp move(%{screen: screen} = s, by) when screen in [:models, :stats, :retro, :settings, :evals, :memory] do
+    count =
+      length(
+        %{
+          models: &models/1,
+          stats: &sessions/1,
+          retro: &retro_items/1,
+          settings: &settings/1,
+          evals: &evals/1,
+          memory: &memories/1
+        }[screen].(s)
+      )
+
+    at = (Map.get(s.at, screen, 0) + by) |> min(count - 1) |> max(0)
     %{s | at: Map.put(s.at, screen, at), flash: nil}
   end
 
@@ -450,6 +495,13 @@ defmodule Whittle.TUI.State do
 
       _ ->
         {s, []}
+    end
+  end
+
+  defp act(%{screen: :stats} = s, "Enter") do
+    case picked(s) do
+      nil -> {s, []}
+      %{id: id} -> {%{s | mode: {:session, %{id: id, found: :loading, at: 0, folded: MapSet.new()}}}, [{:session, id}]}
     end
   end
 
@@ -782,7 +834,24 @@ defmodule Whittle.TUI.State do
   def got(s, {:flash, said}), do: {%{s | flash: said}, []}
   def got(s, {:installed, rows}), do: {kept(s, &%{&1 | installed: rows}), []}
   def got(s, {:index, result}), do: {kept(s, &%{&1 | index: result}), []}
-  def got(s, {:stats, result, at}), do: {%{s | stats: result, updated: at}, []}
+  # The session picked stays picked as newer ones come above it.
+  def got(s, {:stats, result, at}) do
+    was = with %{id: id} <- picked(%{s | screen: :stats}), do: id
+    s = %{s | stats: result, updated: at}
+    i = was && Map.get(s.at, :stats, 0) > 0 && Enum.find_index(sessions(s), &(&1.id == was))
+    {clamp(if(i, do: %{s | at: Map.put(s.at, :stats, i)}, else: s)), []}
+  end
+
+  # The agents' own calls start folded, and all but the last request, which is picked.
+  def got(%{mode: {:session, %{id: id} = x}} = s, {:session, id, {:ok, session}}) do
+    s = %{s | mode: {:session, %{x | found: {:ok, session}, folded: Data.folded(session)}}}
+    last = with %{id: last} <- List.last(session.requests), do: last
+    at = Enum.find_index(session_rows(s), &(&1.key == {:request, last})) || 0
+    {%{s | mode: {:session, %{elem(s.mode, 1) | at: at}}}, []}
+  end
+
+  def got(%{mode: {:session, %{id: id} = x}} = s, {:session, id, error}), do: {%{s | mode: {:session, %{x | found: error}}}, []}
+  def got(s, {:session, _, _}), do: {s, []}
   def got(s, {:settings, result}), do: {clamp(%{s | settings: result}), []}
 
   # Marks on rows no longer there are dropped.
@@ -909,6 +978,7 @@ defmodule Whittle.TUI.State do
   defp clamp(s) do
     at = %{
       models: s.at.models |> min(length(models(s)) - 1) |> max(0),
+      stats: Map.get(s.at, :stats, 0) |> min(length(sessions(s)) - 1) |> max(0),
       retro: s.at.retro |> min(length(retro_items(s)) - 1) |> max(0),
       settings: Map.get(s.at, :settings, 0) |> min(length(settings(s)) - 1) |> max(0),
       evals: Map.get(s.at, :evals, 0) |> min(length(evals(s)) - 1) |> max(0),

@@ -270,7 +270,8 @@ defmodule Whittle.Teacher do
     body = %{model: name(url, engine), messages: messages, temperature: opts[:temperature] || 0, max_tokens: opts[:most] || 3500}
     thinking = Effort.fields(engine, opts[:effort] || Effort.lowest(engine))
     req = [receive_timeout: opts[:wait] || 180_000, thinking: thinking] ++ Engine.auth(engine)
-    {:ok, reply} = Whittle.Stats.large(engine["name"], fn _ -> OpenAI.chat(url, body, req) end)
+    level = opts[:effort] || Effort.lowest(engine)
+    {:ok, reply} = Whittle.Stats.large(engine["name"], [effort: level], fn _ -> OpenAI.chat(url, body, req) end)
     get_in(reply, ["choices", Access.at(0), "message", "content"])
   end
 
@@ -285,11 +286,12 @@ defmodule Whittle.Teacher do
   def stream(messages, said, tools \\ [], model \\ nil, effort \\ nil) do
     with {:ok, url, engine} <- up(model) do
       # Servers stop at a few hundred words unless told more: mlx_lm.server at 512.
-      body = %{model: name(url, engine), messages: messages, max_tokens: @stream_most}
+      body = Map.merge(%{model: name(url, engine), messages: messages, max_tokens: @stream_most}, counted(engine))
       tools = if tools?(model), do: tools, else: []
-      req = [thinking: Effort.fields(engine, effort || Effort.default(engine))] ++ Engine.auth(engine)
+      level = effort || Effort.default(engine)
+      req = [thinking: Effort.fields(engine, level)] ++ Engine.auth(engine)
 
-      Whittle.Stats.large(engine["name"], fn first ->
+      Whittle.Stats.large(engine["name"], [effort: level], fn first ->
         said = fn part ->
           first.()
           said.(part)
@@ -312,6 +314,11 @@ defmodule Whittle.Teacher do
       end)
     end
   end
+
+  # How many tokens it read and wrote is asked for, for `Whittle.Stats`, of the servers Whittle starts.
+  # Another may turn away what it doesn't know, so it isn't asked.
+  defp counted(%{"kind" => kind}) when kind in ~w(llama.cpp splash mlx), do: %{stream_options: %{include_usage: true}}
+  defp counted(_), do: %{}
 
   @doc "Whether it's offered tools: not once its server has turned them away."
   def tools?(name \\ nil) do

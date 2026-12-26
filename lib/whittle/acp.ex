@@ -419,13 +419,20 @@ defmodule Whittle.ACP do
 
             {:words, message, nil} ->
               work = Map.put(large_work(s, here, message, nil, images), :attached, attached)
-              turn(s, session, id, message, &Answer.words(&1, &2, s.large), work)
+              turn(s, session, id, message, &Answer.words(&1, &2, straight(s.large)), work)
 
             {:large, message, name} ->
               if unknown?(name),
                 do: error(s, id, -32602, "There's no large model called #{String.slice(name, 0, 40)}. See: whittle large"),
                 else:
-                  turn(s, session, id, message, s.large, Map.put(large_work(s, here, message, name, images), :attached, attached))
+                  turn(
+                    s,
+                    session,
+                    id,
+                    message,
+                    straight(s.large),
+                    Map.put(large_work(s, here, message, name, images), :attached, attached)
+                  )
           end
         end
     end
@@ -668,6 +675,18 @@ defmodule Whittle.ACP do
     end
   end
 
+  # Sent to a large model with nothing to decide: noted as that, so the session has it (see `Whittle.Stats`).
+  defp straight(large) do
+    fn work, main ->
+      opts = [model: work[:model] || Teacher.default(), source: :named]
+
+      Whittle.Stats.request(:acp, work.message, opts, fn ->
+        Whittle.Stats.saw(:large, size: "large")
+        large.(work, main)
+      end)
+    end
+  end
+
   # One task for the coordinator, all turn long.
   defp turn(s, session, id, asked, answer, work) do
     main = self()
@@ -678,6 +697,7 @@ defmodule Whittle.ACP do
       spawn_link(fn ->
         receive do: (:go -> :ok)
         if work[:cwd], do: Process.put(:whittle_folder, work.cwd)
+        Whittle.Stats.session_here(session)
         answer.(Attached.fill(work, main), main)
       end)
 

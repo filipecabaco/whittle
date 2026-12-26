@@ -183,6 +183,14 @@ defmodule Whittle.ACP.Tools do
   the tools, which remember what's always allowed.
   """
   def run(call, t) do
+    # Only its name is kept, and how it went: never what it was given, or gave back.
+    known = call.name in t.builtin or is_map_key(t.lent, call.name)
+    kind = if call.name == "task", do: "agent", else: "tool"
+    info = fn _ -> [tool: if(known, do: call.name, else: "unknown"), outcome: Process.delete({__MODULE__, :status})] end
+    Whittle.Stats.inside(kind, info, fn -> ran(call, t) end)
+  end
+
+  defp ran(call, t) do
     id = "tool-" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)
 
     args =
@@ -213,8 +221,12 @@ defmodule Whittle.ACP.Tools do
         with_raw(go(p, t, id))
       else
         {:error, why} -> {"failed", words(why), why, t, nil}
-        :no -> {"failed", words("The person said no."), "The person said no.", t, nil}
+        :no -> {"refused", words("The person said no."), "The person said no.", t, nil}
       end
+
+    # Set once it's over, so it's this tool's and not that of one run inside it.
+    Process.put({__MODULE__, :status}, status)
+    status = if status == "refused", do: "failed", else: status
 
     unless shown[:quiet] do
       update(
@@ -801,7 +813,15 @@ defmodule Whittle.ACP.Tools do
   defp fs?(_, _), do: false
 
   @doc "Asks the app, through the ACP process (`t.main`), and waits for what it says."
-  def client(t, method, params, wait \\ 60_000) do
+  def client(t, method, params, wait \\ 60_000)
+
+  # Only a person is waited for as long as it takes, which is noted apart from what the tool takes.
+  def client(t, method, params, :infinity),
+    do: Whittle.Stats.span("you", fn _ -> [] end, fn -> asked(t, method, params, :infinity) end)
+
+  def client(t, method, params, wait), do: asked(t, method, params, wait)
+
+  defp asked(t, method, params, wait) do
     ref = make_ref()
     send(t.main, {:call, self(), ref, method, params})
 

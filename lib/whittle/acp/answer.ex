@@ -148,9 +148,11 @@ defmodule Whittle.ACP.Answer do
 
   defp together(calls, tools, model) do
     with :ok <- Teacher.ready(model) do
-      at = System.monotonic_time(:millisecond)
-      {said, after_them} = Together.run(calls, %{tools | model: model}, Teacher.at_once(model))
-      Whittle.Stats.step("agents", System.monotonic_time(:millisecond) - at, model: model || Teacher.default(), size: "large")
+      info = fn _ -> [model: model || Teacher.default(), size: "large"] end
+
+      {said, after_them} =
+        Whittle.Stats.inside("agents", info, fn -> Together.run(calls, %{tools | model: model}, Teacher.at_once(model)) end)
+
       {:ok, said, %{after_them | model: tools.model}}
     end
   end
@@ -542,8 +544,10 @@ defmodule Whittle.ACP.Answer do
 
     send(main, {:ask, self(), %{toolCall: tool, options: options}})
 
+    said = Whittle.Stats.span("you", fn _ -> [] end, fn -> receive(do: ({:said, said} -> said)) end)
+
     # Only a clear yes is one.
-    receive do
+    case {:said, said} do
       {:said, %{"outcome" => "selected", "optionId" => "run"}} ->
         progress(main, "in_progress")
         finish(plan, main)

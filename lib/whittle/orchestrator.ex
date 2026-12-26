@@ -198,7 +198,9 @@ defmodule Whittle.Orchestrator do
 
   defp noted(_), do: nil
 
-  defp thought(%{thought: ms}) when ms >= 50, do: [%{kind: "think", model: "orchestrator", size: "medium", outcome: nil, ms: ms}]
+  defp thought(%{thought: ms} = st) when ms >= 50,
+    do: [%{kind: "think", model: "orchestrator", size: "medium", outcome: nil, ms: ms, at: st.at - ms}]
+
   defp thought(_), do: []
 
   defp noted_step(st) do
@@ -215,6 +217,7 @@ defmodule Whittle.Orchestrator do
       outcome: st.outcome,
       checked: st.outcome == :passed,
       ms: st.ms,
+      at: st.at,
       error: if(st.outcome == :error, do: st.said)
     }
   end
@@ -300,10 +303,11 @@ defmodule Whittle.Orchestrator do
                   end,
                 said: said,
                 ms: f.ms,
+                at: f[:at] || now() - f.ms,
                 first: true
               }
 
-              s |> found(Map.drop(f, [:tool, :ms])) |> step(step) |> answered(c, said)
+              s |> found(Map.drop(f, [:tool, :ms, :at])) |> step(step) |> answered(c, said)
             end)
         end
 
@@ -650,7 +654,7 @@ defmodule Whittle.Orchestrator do
 
   # Noted on the trail, and shown as it happens.
   defp step(s, step) do
-    step = Map.merge(%{n: length(s.steps) + 1, args: nil, model: nil, said: nil}, step)
+    step = Map.merge(%{n: length(s.steps) + 1, args: nil, model: nil, said: nil, at: now() - step.ms}, step)
     # The time the medium model took to choose what to call goes with the first thing it called.
     {thought, s} = Map.pop(s, :thought)
     step = if thought, do: Map.put(step, :thought, thought), else: step
@@ -661,7 +665,8 @@ defmodule Whittle.Orchestrator do
       size: "medium",
       outcome: step.outcome,
       why: short(title(step)),
-      ms: step.ms
+      ms: step.ms,
+      at: step.at
     })
 
     if on_step = s.ctx[:on_step], do: on_step.(step)

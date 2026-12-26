@@ -1,5 +1,6 @@
 defmodule Whittle.Stats.Report do
-  @moduledoc "What `whittle stats` prints: `Whittle.Stats.Query.summary/1`, for someone to read."
+  @moduledoc "What `whittle stats` prints, from `Whittle.Stats.Query`, for someone to read."
+  alias Whittle.Stats.Timeline
 
   @doc "The summary, in a few lines."
   def said(s) do
@@ -25,6 +26,66 @@ defmodule Whittle.Stats.Report do
       |> Enum.join("\n\n")
       |> Kernel.<>("\n\nTo say how one went: whittle good [ID] [note], or whittle bad [ID] [note]")
     end
+  end
+
+  @doc "The latest sessions, a line each."
+  def sessions([]), do: "No sessions yet. Each chat, and each run of requests from one terminal, is one."
+
+  def sessions(list) do
+    lines =
+      for s <- list do
+        did =
+          [plural(s.asked, "request"), s.calls > 0 && plural(s.calls, "model call"), s.tools > 0 && plural(s.tools, "tool")] ++
+            [s.agents > 0 && plural(s.agents, "agent"), s.failed > 0 && "#{s.failed} failed or missed"]
+
+        who = Enum.join(Enum.reject([s.via, s.client], &is_nil/1), " ")
+        said = if s.title == "", do: "", else: ~s(  "#{short(s.title, 50)}")
+
+        "  ##{s.request}  #{ago(s.last_at)}  #{who}  #{Timeline.time(s.ms)}  #{did |> Enum.filter(& &1) |> Enum.join(", ")}#{said}"
+      end
+
+    Enum.join(["Sessions, the latest first" | lines] ++ ["", "To see where one's time went: whittle stats session NUMBER"], "\n")
+  end
+
+  @label 24
+  @bar 40
+
+  @doc "A session: each request, its steps drawn against its time, and what stands out."
+  def session(s) do
+    tokens =
+      if s.tokens_in || s.tokens_out,
+        do: ", #{Timeline.thousands(s.tokens_in || 0)} tokens in and #{Timeline.thousands(s.tokens_out || 0)} out",
+        else: ""
+
+    head =
+      "Session ##{s.request}, #{Enum.join(Enum.reject([s.via, s.client], &is_nil/1), " ")}, #{ago(s.last_at)}: " <>
+        "#{plural(s.asked, "request")}, #{Timeline.time(s.ms)}, #{plural(s.calls, "model call")}, #{plural(s.tools, "tool call")}#{tokens}"
+
+    Enum.join([head | Enum.map(s.requests, &timeline/1)] ++ ["  " <> Timeline.key()], "\n\n")
+  end
+
+  defp timeline(r) do
+    said = if r.text == "", do: "", else: ~s(  "#{short(r.text, 60)}")
+    head = "##{r.id}  #{r.outcome}  #{Timeline.time(r.ms)}#{said}"
+
+    rows =
+      for row <- r.rows do
+        label = String.duplicate("  ", row.depth) <> row.label
+        bar = row |> Timeline.bar(r.ms, @bar) |> Enum.map_join(&elem(&1, 0))
+        time = String.pad_leading(Timeline.time(row.ms), 8)
+
+        String.trim_trailing(
+          "  #{String.pad_trailing(String.slice(label, 0, @label - 1), @label)}#{bar} #{time}  #{Timeline.about(row)}"
+        )
+      end
+
+    order =
+      if r.placed or r.rows == [],
+        do: [],
+        else: ["  When each step started wasn't kept then, so they're drawn one after another."]
+
+    rest = if r.rows != [] and r.rest_ms >= 1_000, do: ["  #{Timeline.time(r.rest_ms)} was in none of these steps."], else: []
+    Enum.join([head | rows] ++ order ++ rest ++ Enum.map(r.hints, &"  → #{&1.says}"), "\n")
   end
 
   defp totals(%{total: 0}), do: nil
@@ -153,6 +214,8 @@ defmodule Whittle.Stats.Report do
         "large_wait" -> "#{s.model} to first words"
         "large_answer" -> "#{s.model} answering"
         "large" -> "#{s.model} answering"
+        "tool" -> s.tool || "a tool"
+        "you" -> "waiting for you"
         _ -> Enum.join(Enum.reject([s.model || s.kind, s.size, s.outcome], &is_nil/1), " ")
       end
 

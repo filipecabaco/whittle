@@ -14,9 +14,14 @@ defmodule Whittle.Stats.Query do
     * `engines/1`: model servers loaded now, and what they did lately
     * `trainings/1`: each teaching
     * `summary/1`: all of the above, and the totals
+    * `sessions/1`: each chat, or run of requests from one terminal, with what it took
+    * `session/2`: one of those, each request with its steps against time
+
+  A request sent straight to a large model is only in its session: there was
+  nothing to decide, so it isn't counted with the rest.
   """
   alias Whittle.Stats
-  alias Whittle.Stats.Store
+  alias Whittle.Stats.{Store, Timeline}
 
   @days 7
 
@@ -73,8 +78,8 @@ defmodule Whittle.Stats.Query do
 
   defp where(opts) do
     if opts[:model],
-      do: {"at >= ? and model = ?", [since(opts), opts[:model]]},
-      else: {"at >= ?", [since(opts)]}
+      do: {"outcome != 'large' and at >= ? and model = ?", [since(opts), opts[:model]]},
+      else: {"outcome != 'large' and at >= ?", [since(opts)]}
   end
 
   defp outcomes(rows), do: Map.new(Stats.outcomes(), fn o -> {o, Enum.count(rows, &(&1.outcome == o))} end)
@@ -173,13 +178,16 @@ defmodule Whittle.Stats.Query do
     "specialist" => "small models",
     "memory" => "small models",
     "agents" => "agents",
+    "agent" => "agents",
+    "tool" => "tools",
+    "you" => "waiting for you",
     "load" => "large model loading",
     "large_wait" => "large model, to its first words",
     "large_answer" => "large model answering",
     "large" => "large model answering"
   }
 
-  # What isn't in a step: programs running, waiting for you to agree, and requests noted before steps were timed.
+  # What isn't in a step: programs running outside a tool, and requests noted before steps were timed.
   @rest "the rest"
 
   # Where the time went: for each stage, all of it, in how many requests, and the median of those.
@@ -193,7 +201,7 @@ defmodule Whittle.Stats.Query do
     rows
     |> Enum.flat_map(fn r ->
       timed =
-        for %{ms: ms} = s <- Map.get(steps, r.id, []), is_integer(ms), ms > 0, stage = s.stage, reduce: %{} do
+        for {stage, ms} <- staged(Map.get(steps, r.id, [])), ms > 0, reduce: %{} do
           by -> Map.update(by, stage, ms, &(&1 + ms))
         end
 
@@ -205,6 +213,19 @@ defmodule Whittle.Stats.Query do
       %{stage: stage, ms: Enum.sum(list), requests: length(list), median_ms: percentile(list, 0.5)}
     end)
     |> Enum.sort_by(&{-&1.ms, &1.stage})
+  end
+
+  # What's inside a step is part of its time, so only the outermost count, but for a tool that
+  # waited for you to say yes: that isn't the tool's.
+  defp staged(steps) do
+    waited =
+      for %{kind: "you", parent: p, ms: ms} when is_integer(p) and is_integer(ms) <- steps, reduce: %{} do
+        by -> Map.update(by, p, ms, &(&1 + ms))
+      end
+
+    for %{ms: ms, parent: nil, stage: stage} = s when is_integer(ms) and stage != nil <- steps,
+        part <- [{stage, ms - Map.get(waited, s.n, 0)}, {@stages["you"], Map.get(waited, s.n, 0)}],
+        do: part
   end
 
   # The newest first, each with its steps and what the person said of it.
@@ -251,10 +272,27 @@ defmodule Whittle.Stats.Query do
 
     db
     |> Store.all(
-      "select request_id, n, kind, model, size, outcome, checked, ms, error from steps where request_id in (#{marks}) order by request_id, n",
+      "select request_id, n, kind, model, size, outcome, checked, ms, error, parent, start_ms, tool, effort, tokens_in, tokens_out, tokens_cached from steps where request_id in (#{marks}) order by request_id, n",
       ids
     )
-    |> Enum.group_by(&hd/1, fn [_, n, kind, model, size, outcome, checked, ms, error] ->
+    |> Enum.group_by(&hd/1, fn [
+                                 _,
+                                 n,
+                                 kind,
+                                 model,
+                                 size,
+                                 outcome,
+                                 checked,
+                                 ms,
+                                 error,
+                                 parent,
+                                 start_ms,
+                                 tool,
+                                 effort,
+                                 read,
+                                 wrote,
+                                 had
+                               ] ->
       %{
         n: n,
         kind: kind,
@@ -264,9 +302,168 @@ defmodule Whittle.Stats.Query do
         outcome: outcome,
         checked: if(checked, do: checked == 1),
         ms: ms,
-        error: error
+        error: error,
+        parent: parent,
+        start_ms: start_ms,
+        tool: tool,
+        effort: effort,
+        tokens_in: read,
+        tokens_out: wrote,
+        tokens_cached: had
       }
     end)
+  end
+
+  ## Sessions
+
+  # A terminal's requests are one session until nothing's asked for this long, in seconds.
+  @apart 1_800
+
+  @doc """
+  The latest sessions, newest first: a chat, as its app calls it, or what one
+  terminal asked with no more than half an hour between. A request that's part
+  of neither is one of its own. `id` is what `session/2` takes.
+  """
+  def sessions(opts \\ []) do
+    read(Keyword.put_new(opts, :limit, 50), fn db, opts ->
+      groups = db |> asked("at >= ?", [since(opts)]) |> grouped() |> Enum.take(opts[:limit])
+      steps = groups |> List.flatten() |> Enum.map(& &1.id) |> all_steps(db)
+      Enum.map(groups, &about(&1, steps))
+    end)
+  end
+
+  @doc """
+  The session `id`: what `sessions/1` calls it, or the number or ref of any
+  request in it; nil is the latest. It has what `sessions/1` gives, and its
+  `requests`, oldest first, each with its `rows` against time and `hints` (see
+  `Whittle.Stats.Timeline`). Nil if there's none.
+  """
+  def session(id, opts \\ []) do
+    read(opts, fn db, _ ->
+      with [_ | _] = group <- group(db, id) do
+        steps = group |> Enum.map(& &1.id) |> all_steps(db)
+
+        requests =
+          for r <- group do
+            r = r |> Map.drop([:session, :terminal]) |> Map.merge(Timeline.of(%{ms: r.ms, steps: Map.get(steps, r.id, [])}))
+            Map.put(r, :hints, Timeline.hints(r))
+          end
+
+        group |> about(steps) |> Map.put(:requests, requests)
+      else
+        _ -> nil
+      end
+    end)
+  end
+
+  defp group(db, nil), do: db |> asked("1 = 1", []) |> grouped() |> List.first()
+
+  defp group(db, id) do
+    id = id |> to_string() |> String.trim() |> String.trim_leading("#")
+
+    one =
+      Enum.find_value(
+        [
+          {"session = ?", id},
+          {"ref = ?", String.downcase(id)},
+          {"id = ?", with({n, ""} <- Integer.parse(id), do: n, else: (_ -> -1))}
+        ],
+        fn {where, value} -> db |> asked(where, [value]) |> List.first() end
+      )
+
+    case one do
+      nil ->
+        nil
+
+      %{session: s} when is_binary(s) ->
+        asked(db, "session = ? and via = ?", [s, one.via])
+
+      %{terminal: t} when is_binary(t) ->
+        db |> asked("terminal = ? and session is null", [t]) |> grouped() |> Enum.find(&(one in &1))
+
+      _ ->
+        [one]
+    end
+  end
+
+  # Requests, oldest first, but for those asked within another, which are a step of it.
+  defp asked(db, where, args) do
+    sql =
+      "select id, ref, at, via, client, terminal, session, text, model, size, source, outcome, verified, ms, why from requests " <>
+        "where via != 'imported' and within is null and #{where} order by at, id"
+
+    for [id, ref, at, via, client, terminal, session, text, model, size, source, outcome, verified, ms, why] <-
+          Store.all(db, sql, args) do
+      %{
+        id: id,
+        ref: ref,
+        at: at,
+        via: via,
+        client: client,
+        terminal: terminal,
+        session: session,
+        text: text,
+        model: model,
+        size: size,
+        source: source,
+        outcome: outcome,
+        verified: if(verified, do: verified == 1),
+        ms: ms,
+        why: why
+      }
+    end
+  end
+
+  # Each session's requests, oldest first, the session asked last first.
+  defp grouped(rows) do
+    rows
+    |> Enum.group_by(fn
+      %{session: s, via: via} when is_binary(s) -> {:session, via, s}
+      %{terminal: t} when is_binary(t) -> {:terminal, t}
+      r -> {:alone, r.id}
+    end)
+    |> Enum.flat_map(fn
+      {{:terminal, _}, list} ->
+        Enum.chunk_while(
+          list,
+          [],
+          fn
+            r, [last | _] = chunk when r.at - last.at > @apart -> {:cont, Enum.reverse(chunk), [r]}
+            r, chunk -> {:cont, [r | chunk]}
+          end,
+          &{:cont, Enum.reverse(&1), []}
+        )
+
+      {_, list} ->
+        [list]
+    end)
+    |> Enum.sort_by(&with(r <- List.last(&1), do: {r.at, r.id}), :desc)
+  end
+
+  defp all_steps(ids, db), do: ids |> Enum.chunk_every(500) |> Enum.reduce(%{}, &Map.merge(steps(db, &1), &2))
+
+  defp about([first | _] = group, steps) do
+    last = List.last(group)
+    all = Enum.flat_map(group, &Map.get(steps, &1.id, []))
+    sum = fn key -> if Enum.any?(all, & &1[key]), do: Enum.sum_by(all, &(&1[key] || 0)) end
+
+    %{
+      id: first.session || first.ref,
+      request: first.id,
+      at: first.at,
+      last_at: last.at,
+      via: first.via,
+      client: first.client,
+      title: Enum.find_value(group, "", &(&1.text != "" && &1.text |> String.replace(~r/\s+/, " ") |> String.slice(0, 120))),
+      asked: length(group),
+      ms: Enum.sum_by(group, &(&1.ms || 0)),
+      failed: Enum.count(group, &(&1.outcome in ["failed", "missed"])),
+      calls: Enum.count(all, &Timeline.call?/1),
+      tools: Enum.count(all, &(&1.kind == "tool")),
+      agents: Enum.count(all, &(&1.kind == "agent")),
+      tokens_in: sum.(:tokens_in),
+      tokens_out: sum.(:tokens_out)
+    }
   end
 
   # What `whittle retro` would look at: missed requests by the model the

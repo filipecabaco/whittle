@@ -123,6 +123,9 @@ defmodule Whittle.CLI do
     whittle show NAME             what a model is for, some examples, how its answers are checked, and its score
     whittle stats [MODEL]         what Whittle did: requests by model, how each came out and how long it took,
                                   busiest hours, what was missed, model servers and teaching (--days N, --json)
+    whittle stats sessions        the latest chats, and what each took (--days N, --json)
+    whittle stats session [N]     where one's time went: each model call, tool and agent against time, and what
+                                  stands out (--json)
     whittle stats off             keep nothing more (on to start again; keep DAYS, 90 at first; forget wipes it)
     whittle retro                 what went wrong: failed checks, and numbered requests no model was right for (--json)
     whittle retro NAME            have the large model suggest better words for one (retro undo NAME, retro clear)
@@ -986,6 +989,31 @@ defmodule Whittle.CLI do
   defp run(["stats", "on"]), do: Stats.set(true)
   defp run(["stats", "forget"]), do: Stats.forget()
   defp run(["stats", "keep", days]), do: Stats.keep(days)
+
+  defp run(["stats", "sessions" | rest]) do
+    case OptionParser.parse(rest, strict: [json: :boolean, days: :integer]) do
+      {opts, [], []} ->
+        list = Stats.Query.sessions(days: max(opts[:days] || 7, 1))
+        {:ok, if(opts[:json], do: JSON.encode!(list), else: Stats.Report.sessions(list))}
+
+      _ ->
+        {:error, "Try: whittle stats sessions [--json] [--days N]"}
+    end
+  rescue
+    e -> {:error, "Couldn't read Whittle's stats: #{Exception.message(e)}"}
+  end
+
+  defp run(["stats", "session" | rest]) do
+    with {opts, args, []} when length(args) <= 1 <- OptionParser.parse(rest, strict: [json: :boolean]),
+         %{} = s <- Stats.Query.session(List.first(args)) do
+      {:ok, if(opts[:json], do: JSON.encode!(s), else: Stats.Report.session(s))}
+    else
+      nil -> {:error, "There's no session like that. See: whittle stats sessions"}
+      _ -> {:error, "Try: whittle stats session [NUMBER] [--json]"}
+    end
+  rescue
+    e -> {:error, "Couldn't read Whittle's stats: #{Exception.message(e)}"}
+  end
 
   defp run(["stats" | rest]) do
     case OptionParser.parse(rest, strict: [json: :boolean, days: :integer]) do

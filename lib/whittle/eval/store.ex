@@ -5,7 +5,8 @@ defmodule Whittle.Eval.Store do
 
     * `runs`: `model` (the large model's name), `engine` (JSON: what runs it),
       `device` (JSON: chip, memory, macOS), `whittle` (its version), `opts`
-      (JSON: suites, repeat, temperature), `started` and `finished` (Unix
+      (JSON: suites, `checks`, which say what version of each it was, as
+      `Whittle.Eval.Suite.checks/1` gives them, repeat, temperature), `started` and `finished` (Unix
       seconds; no `finished` if it was stopped)
     * `results`: each attempt at a case, by `run`: `suite`, `name`, `attempt`,
       `pass`, `metrics` (JSON), `detail`, what went wrong, short, with keys
@@ -180,7 +181,16 @@ defmodule Whittle.Eval.Store do
       end)
 
     skill = Enum.find_value(runs, & &1.opts["skill"])
-    opts = newest.opts |> Map.put("suites", suites) |> then(&if(skill, do: Map.put(&1, "skill", skill), else: &1))
+
+    # What version each suite was is as its own run kept it.
+    checks =
+      for suite <- suites, r <- runs, r.id == from[suite], kept = get_in(r.opts, ["checks", suite]), into: %{}, do: {suite, kept}
+
+    opts =
+      newest.opts
+      |> Map.merge(%{"suites" => suites, "checks" => checks})
+      |> then(&if(skill, do: Map.put(&1, "skill", skill), else: &1))
+
     %{newest | opts: opts} |> Map.merge(%{results: results, runs: ids, from: from})
   end
 

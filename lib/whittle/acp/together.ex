@@ -16,6 +16,7 @@ defmodule Whittle.ACP.Together do
   have no tool that writes a file, shows a plan or asks a question.
   """
   alias Whittle.ACP.Tools
+  alias Whittle.Stats
 
   @not_theirs ~w(write_file edit_file update_plan question)
 
@@ -50,10 +51,13 @@ defmodule Whittle.ACP.Together do
     # An agent that starts later knows what's been allowed since.
     tools = %{s.theirs | allowed: s.t.allowed}
 
+    # What it does is part of the request it's for (see `Whittle.Stats`).
+    branch = Stats.branch()
+
     task =
       Task.async(fn ->
         if s.folder, do: Process.put(:whittle_folder, s.folder)
-        Tools.run(call, tools)
+        Stats.within(branch, fn -> Tools.run(call, tools) end)
       end)
 
     more(%{s | waiting: rest, running: Map.put(s.running, task.ref, {task.pid, i})})
@@ -65,8 +69,9 @@ defmodule Whittle.ACP.Together do
 
   defp wait(s) do
     receive do
-      {ref, {said, tools}} when is_map_key(s.running, ref) ->
+      {ref, {{said, tools}, steps}} when is_map_key(s.running, ref) ->
         Process.demonitor(ref, [:flush])
+        Stats.join(steps)
         {{_, i}, running} = Map.pop(s.running, ref)
         s = %{s | running: running, said: Map.put(s.said, i, said)}
         s |> allow(tools.allowed) |> more() |> wait()

@@ -357,25 +357,132 @@ defmodule Whittle.Eval.Report do
     [first | drafts]
   end
 
+  @doc """
+  Whether two summaries' `suite` had the same cases: `%{suite, state, same, why}`.
+  `state` is `:same`; `:differs`, with `same` the names of the cases that were
+  the same in both, or nil if that isn't known; or `:unknown`, for a run from
+  before what it was asked was kept. Nil if one of them didn't run it.
+  """
+  def alike(a, b, suite) do
+    with %{} = sa <- Enum.find(a.suites, &(&1.name == suite)), %{} = sb <- Enum.find(b.suites, &(&1.name == suite)) do
+      {ka, kb} = {get_in(a.opts, ["checks", sa.of]), get_in(b.opts, ["checks", sb.of])}
+      {na, nb} = {names(sa), names(sb)}
+      unkept = for {s, nil} <- [{a, ka}, {b, kb}], do: "#{suite_run(s, sa.of)}"
+
+      cond do
+        # A speed case that couldn't be measured isn't there, so its names say nothing.
+        unkept != [] and suite != "speed" and na != nb ->
+          %{suite: suite, state: :differs, same: nil, why: different(na, nb)}
+
+        unkept != [] ->
+          runs = Enum.join(Enum.uniq(unkept), " and ")
+
+          %{
+            suite: suite,
+            state: :unknown,
+            same: nil,
+            why: "unknown whether the cases were the same, because #{runs} didn't keep what was asked"
+          }
+
+        ka["sha"] == kb["sha"] ->
+          %{suite: suite, state: :same, same: na, why: nil}
+
+        true ->
+          same = for {name, sha} <- ka["cases"], kb["cases"][name] == sha, do: name
+          all = map_size(Map.merge(ka["cases"], kb["cases"]))
+
+          %{
+            suite: suite,
+            state: :differs,
+            same: Enum.sort(same),
+            why: "the suite changed: #{length(same)} of #{all} cases are the same in both"
+          }
+      end
+    else
+      _ -> nil
+    end
+  end
+
+  defp different(a, b) when length(a) != length(b), do: "#{length(a)} cases and #{length(b)}, so they aren't the same suite"
+  defp different(_, _), do: "their cases have different names, so they aren't the same suite"
+
+  defp names(s), do: s.cases |> Enum.map(& &1.name) |> Enum.sort()
+
+  # A row may be put together from several runs, each suite from its own.
+  defp suite_run(s, suite), do: "run #{get_in(s, [:from, suite]) || s.id}"
+
+  @doc "How each suite both ran compares, as `alike/3` says, with no suite only one of them ran."
+  def likeness(a, b), do: for(s <- a.suites, l = alike(a, b, s.name), do: l)
+
+  @doc "What to say of the suites that weren't the same in both, or aren't known to be, or nil."
+  def likeness_note(a, b) do
+    # Those with the same reason, such as runs from before it was kept, are said once.
+    apart = for %{state: state} = l when state != :same <- likeness(a, b), do: l
+
+    said =
+      for [%{why: why} | _] = ls <- apart |> Enum.group_by(& &1.why) |> Map.values(),
+          do: "#{Enum.map_join(ls, ", ", & &1.suite)}: #{why}."
+
+    cond do
+      apart == [] -> nil
+      Enum.any?(apart, &(&1.state == :differs)) -> "Not like for like. " <> Enum.join(said, " ")
+      true -> Enum.join(said, " ")
+    end
+  end
+
+  # A suite's totals over only the cases that were the same in both, when that's known and some weren't.
+  defp only(s, %{state: :differs, same: [_ | _] = same}) do
+    cases = Enum.filter(s.cases, &(&1.name in same))
+    %{s | cases: cases, passed: Enum.sum_by(cases, & &1.passed), attempts: Enum.sum_by(cases, & &1.attempts)}
+  end
+
+  defp only(s, _), do: s
+
+  @doc """
+  Two summaries, each suite that changed between them cut to the cases that
+  were the same in both, where that's known, so their pass rates can be set
+  side by side.
+  """
+  def matched(a, b) do
+    by = Map.new(likeness(a, b), &{&1.suite, &1})
+    cut = fn s -> %{s | suites: for(x <- s.suites, do: if(x.name == "speed", do: x, else: only(x, by[x.name])))} end
+    {cut.(a), cut.(b)}
+  end
+
   @doc "The latest run of each of two models, side by side."
   def compare(ra, rb) do
     {a, b} = {summary(ra), summary(rb)}
     names = Enum.uniq(Enum.map(a.suites, & &1.name) ++ Enum.map(b.suites, & &1.name))
+    alike = Map.new(likeness(a, b), &{&1.suite, &1})
     row = fn label, x, y -> String.pad_trailing(label, 24) <> String.pad_trailing(x, 24) <> y end
 
     rows =
       for name <- names do
         {sa, sb} = {Enum.find(a.suites, &(&1.name == name)), Enum.find(b.suites, &(&1.name == name))}
         cases = Enum.uniq(Enum.map((sa && sa.cases) || [], & &1.name) ++ Enum.map((sb && sb.cases) || [], & &1.name))
-        head = if name == "speed", do: row.(name, "", ""), else: row.(name, total(sa), total(sb))
+        like = alike[name]
+
+        head =
+          if name == "speed", do: row.(name, "", ""), else: row.(name, total(sa && only(sa, like)), total(sb && only(sb, like)))
+
+        why =
+          if like && like.why,
+            do: ["  (#{like.why}#{if name != "speed" and like.same not in [nil, []], do: ", and only those are in the totals"})"],
+            else: []
 
         lines =
           for c <- cases do
             {ca, cb} = {cased(sa, c), cased(sb, c)}
-            row.("  " <> c, shown(name, ca), shown(name, cb))
+
+            changed =
+              if name != "speed" and ca != nil and cb != nil and is_list(like.same) and c not in like.same,
+                do: "  (changed)",
+                else: ""
+
+            row.("  " <> c, shown(name, ca), shown(name, cb)) <> changed
           end
 
-        Enum.join([head | lines], "\n")
+        Enum.join([head | why] ++ lines, "\n")
       end
 
     efforts = if note = efforts_note(a.opts, b.opts), do: " " <> note, else: ""
@@ -408,13 +515,14 @@ defmodule Whittle.Eval.Report do
     end
   end
 
-  defp total(nil), do: "-"
+  defp total(nil), do: "not run"
   defp total(s), do: "#{s.passed}/#{s.attempts} (#{pct(s)})"
 
   defp cased(nil, _), do: nil
   defp cased(s, name), do: Enum.find(s.cases, &(&1.name == name))
 
-  defp shown(_, nil), do: "-"
+  defp shown("speed", nil), do: "not measured"
+  defp shown(_, nil), do: "not asked"
   defp shown("speed", %{passed: 0}), do: "not measured"
   defp shown("speed", c), do: brief(c.name, c.metrics)
   defp shown(_, c), do: "#{c.passed}/#{c.attempts}"

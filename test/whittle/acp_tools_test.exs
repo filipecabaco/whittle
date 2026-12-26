@@ -2156,4 +2156,30 @@ defmodule Whittle.ACPToolsTest do
       2000 -> flunk("never loaded")
     end
   end
+
+  test "a chat sent straight to a large model is noted as its session, with its tools by name", %{dir: dir} do
+    Whittle.Stats.flush()
+    Application.put_env(:whittle, :stats, true)
+    :persistent_term.erase({Whittle.Stats, :quiet})
+
+    on_exit(fn ->
+      Whittle.Stats.flush()
+      Application.put_env(:whittle, :stats, false)
+    end)
+
+    path = Path.join(dir, "notes.txt")
+    File.write!(path, "the plans")
+    Model.start([{:calls, [{"read_file", %{path: path}}, {"made_up", %{}}]}, {:text, "Done."}])
+    {s, id} = session(@all, dir)
+    {_, _, "end_turn"} = prompt(s, id, "read my notes", &app/2)
+    Whittle.Stats.flush()
+
+    assert %{asked: 1, calls: 2, tools: 2, requests: [r]} = Whittle.Stats.Query.session(id)
+    assert %{outcome: "large", model: "big", text: "read my notes"} = r
+
+    assert [{"big", _}, {"read_file", "completed"}, {"unknown", "failed"}, {"big", _}] =
+             for(x <- r.rows, do: {x.label, x.outcome})
+
+    refute inspect(r.rows) =~ "notes.txt" or inspect(r.rows) =~ "the plans"
+  end
 end

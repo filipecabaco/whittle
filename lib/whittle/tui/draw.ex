@@ -17,6 +17,7 @@ defmodule Whittle.TUI.Draw do
   """
   alias Whittle.Progress
   alias Whittle.Eval.Report
+  alias Whittle.Stats.Timeline
   alias Whittle.TUI.{Data, State}
 
   @tabs [models: "Models", stats: "Stats", retro: "Retro", settings: "Settings", evals: "Evals", memory: "Memory"]
@@ -189,6 +190,17 @@ defmodule Whittle.TUI.Draw do
 
   def keys(%{mode: {:cases, _}}), do: [{"▴▾", "scroll"}, {"esc", "back"}]
 
+  def keys(%{mode: {:session, x}} = s) do
+    fold =
+      case Enum.at(State.session_rows(s), x.at) do
+        %{folds: true, folded: true} -> [{"enter", "unfold"}]
+        %{folds: true} -> [{"enter", "fold"}]
+        _ -> []
+      end
+
+    [{"▴▾", "pick"}] ++ fold ++ [{"esc", "back"}]
+  end
+
   def keys(%{mode: {:details, _}, screen: :memory}), do: [{"▴▾", "scroll"}, {"x", "forget"}, {"esc", "back"}]
 
   def keys(%{mode: {:details, _}} = s) do
@@ -211,7 +223,10 @@ defmodule Whittle.TUI.Draw do
   def keys(%{screen: :stats, stats: {:ok, %{recording: false}}}),
     do: [{"o", "start noting"}, {"r", "reload"}, {"?", "keys"}, {"q", "quit"}]
 
-  def keys(%{screen: :stats}), do: [{"r", "reload"}, {"?", "keys"}, {"q", "quit"}]
+  def keys(%{screen: :stats} = s) do
+    open = if State.picked(s), do: [{"▴▾", "pick"}, {"enter", "where its time went"}], else: []
+    open ++ [{"r", "reload"}, {"?", "keys"}, {"q", "quit"}]
+  end
 
   def keys(%{screen: :settings} = s) do
     acts =
@@ -327,6 +342,7 @@ defmodule Whittle.TUI.Draw do
   end
 
   defp screen(%{screen: :models} = s, w, h), do: models(s, w, h)
+  defp screen(%{mode: {:session, x}} = s, w, h), do: session(s, x, w, h)
   defp screen(%{screen: :stats} = s, w, h), do: stats(s, w, h)
   defp screen(%{screen: :retro} = s, w, h), do: retro(s, w, h)
   defp screen(%{screen: :settings} = s, w, h), do: settings(s, w, h)
@@ -476,7 +492,8 @@ defmodule Whittle.TUI.Draw do
   defp stats(%{stats: :loading}, w, h), do: [[panel("Stats", w, h, [[{"Reading Whittle's stats…", :muted}]])]]
   defp stats(%{stats: {:error, why}}, w, h), do: [[panel("Stats", w, h, Enum.map(wrap(why, w - 4), &[{&1, :warning}]))]]
 
-  defp stats(%{stats: {:ok, st}, updated: at}, w, h) do
+  defp stats(%{stats: {:ok, st}, updated: at} = s, w, h) do
+    lately = &lately(s, st, w, &1)
     title = "The last #{Data.plural(st.days, "day")}"
 
     noted =
@@ -499,25 +516,166 @@ defmodule Whittle.TUI.Draw do
 
         w >= @split ->
           # What's left under the models, if too little for what came lately, goes to them.
-          models_h = if lately(st.recent, w, rest - models_h) == [], do: rest, else: models_h
+          models_h = if lately.(rest - models_h) == [], do: rest, else: models_h
           hours_w = max(div(w * 2, 5), 34)
           by_model = panel("By model", w - hours_w, models_h, by_model(st.models, w - hours_w - 4))
           hours = panel("Busiest hours", hours_w, models_h, hours(st.hours, hours_w - 4))
-          [[summary], [by_model, hours]] ++ lately(st.recent, w, rest - models_h)
+          [[summary], [by_model, hours]] ++ lately.(rest - models_h)
 
         true ->
           hours_h = if rest - models_h >= 6, do: 6, else: 0
           after_hours = rest - models_h - hours_h
-          models_h = if hours_h == 0 or lately(st.recent, w, after_hours) == [], do: rest - hours_h, else: models_h
+          models_h = if hours_h == 0 or lately.(after_hours) == [], do: rest - hours_h, else: models_h
           by_model = panel("By model", w, models_h, by_model(st.models, w - 4))
           hours = if hours_h > 0, do: [[panel("Busiest hours", w, hours_h, hours(st.hours, w - 4))]], else: []
-          [[summary], [by_model]] ++ hours ++ lately(st.recent, w, rest - models_h - hours_h)
+          [[summary], [by_model]] ++ hours ++ lately.(rest - models_h - hours_h)
       end
     end
   end
 
-  defp lately(recent, w, h) when h >= 4 and recent != [], do: [[panel("Lately", w, h, recent(recent, w - 4))]]
-  defp lately(_, _, _), do: []
+  # The latest sessions, to open one, or where there are none, the latest requests.
+  defp lately(_, _, _, h) when h < 4, do: []
+
+  defp lately(s, st, w, h) do
+    case State.sessions(s) do
+      [] when st.recent == [] ->
+        []
+
+      [] ->
+        [[panel("Lately", w, h, recent(st.recent, w - 4))]]
+
+      list ->
+        rows = for {x, i} <- Enum.with_index(list), do: session_line(x, w - 4, i == Map.get(s.at, :stats, 0))
+        [[panel("Sessions", w, h, window(rows, Map.get(s.at, :stats, 0), h - 2))]]
+    end
+  end
+
+  defp session_line(x, w, picked?) do
+    did =
+      [Data.plural(x.asked, "request"), x.calls > 0 && Data.plural(x.calls, "model call")] ++
+        [x.tools > 0 && Data.plural(x.tools, "tool"), x.agents > 0 && Data.plural(x.agents, "agent")]
+
+    did = did |> Enum.filter(& &1) |> Enum.join(", ")
+    did_w = if w >= 90, do: 44, else: 14
+    title = if x.title == "", do: x.client || x.via, else: x.title
+
+    [
+      if(picked?, do: {"▍ ", :accent}, else: {"  ", :plain}),
+      {Data.clock(x.last_at) <> "  ", :muted},
+      {pad(cut(x.client || x.via, 11), 12), if(picked?, do: :picked, else: :plain)},
+      {String.pad_leading(Data.time(x.ms), 8) <> "  ", :muted},
+      {pad(cut(did, did_w - 1), did_w), if(x.failed > 0, do: :warning, else: :plain)},
+      {cut(title, max(w - 34 - did_w, 8)), :plain}
+    ]
+  end
+
+  ## A session
+
+  defp session(_, %{found: :loading}, w, h), do: [[panel("Session", w, h, [[{"Reading it…", :muted}]])]]
+  defp session(_, %{found: {:error, why}}, w, h), do: [[panel("Session", w, h, [[{why, :warning}]])]]
+
+  defp session(s, %{found: {:ok, x}, at: at}, w, h) do
+    inner = w - 4
+    rows = State.session_rows(s)
+    picked = Enum.at(rows, at)
+    about = Enum.flat_map(said_of(picked), &wrap(&1, inner)) |> Enum.take(3)
+    about_h = if h >= 14, do: 5, else: 0
+
+    tokens =
+      if x.tokens_in || x.tokens_out,
+        do: "   #{Timeline.thousands(x.tokens_in || 0)} tokens in, #{Timeline.thousands(x.tokens_out || 0)} out",
+        else: ""
+
+    top = [
+      [
+        {"#{Data.plural(x.asked, "request")}, #{Data.time(x.ms)}", :bold},
+        {"   #{Data.plural(x.calls, "model call")}, #{Data.plural(x.tools, "tool call")}#{tokens}", :muted}
+      ],
+      [{cut(Timeline.key(), inner), :muted}],
+      []
+    ]
+
+    lines = for {row, i} <- Enum.with_index(rows), do: session_row(row, inner, i == at)
+    title = "Session ##{x.request}, #{Enum.join(Enum.reject([x.via, x.client], &is_nil/1), " ")}, #{Data.clock(x.last_at)}"
+    list_h = h - about_h
+    main = panel(title, w, list_h, top ++ window(lines, at, list_h - 2 - length(top)))
+    more = if about_h > 0, do: [[panel("Picked", w, about_h, Enum.map(about, &[{&1, :plain}]))]], else: []
+    [[main] | more]
+  end
+
+  defp session_row(row, w, picked?) do
+    mark = if picked?, do: {"▍ ", :accent}, else: {"  ", :plain}
+    tone = if picked?, do: :picked, else: :plain
+
+    fold =
+      cond do
+        row.folded -> "▸ "
+        row.folds -> "▾ "
+        true -> "  "
+      end
+
+    case row do
+      %{what: :request, request: r} ->
+        text = if r.text == "", do: "not kept, as it was passed on", else: one_line(r.text)
+        # Folded, what stands out in it isn't shown, so there's a mark for it.
+        mind = if row.folded and r.hints != [], do: [{"→ ", :accent}], else: []
+
+        [
+          mark,
+          {fold, :muted},
+          {pad(r.outcome, 10), outcome_tone(r.outcome)},
+          {String.pad_leading(Data.time(r.ms), 8) <> "  ", :muted}
+        ] ++
+          mind ++ [{cut(text, max(w - 26, 8)), if(picked?, do: :picked, else: :bold)}]
+
+      %{what: :hint, says: says} ->
+        [mark, {"  → ", :accent}, {cut(says, w - 6), :plain}]
+
+      %{what: :step, request: r, step: st} ->
+        label_w = if w >= 90, do: 24, else: 18
+        said_w = if w >= 90, do: 30, else: 0
+        bar_w = max(w - 4 - label_w - 10 - said_w, 8)
+        label = String.duplicate("  ", st.depth) <> st.label
+        wrong = st.outcome in ["failed", "error", "wrong"]
+
+        bar =
+          for {text, what} <- Timeline.bar(st, r.ms, bar_w),
+              do: {text, if(wrong and what != :gap, do: :error, else: bar_tone(what))}
+
+        [mark, {fold, :muted}, {pad(cut(label, label_w - 1), label_w), if(wrong, do: :error, else: tone)}] ++
+          bar ++
+          [{String.pad_leading(Data.time(st.ms), 9) <> " ", :muted}] ++
+          if(said_w > 0, do: [{cut(" " <> Timeline.about(st), said_w), :muted}], else: [])
+    end
+  end
+
+  defp bar_tone(:model), do: :accent
+  defp bar_tone(:wait), do: :muted
+  defp bar_tone(:you), do: :warning
+  defp bar_tone(_), do: :plain
+
+  # The row picked, in full: what doesn't fit beside its bar.
+  defp said_of(nil), do: []
+  defp said_of(%{what: :hint, says: says}), do: [says]
+
+  defp said_of(%{what: :request, request: r}) do
+    rest = if r.rows != [] and r.rest_ms >= 1_000, do: "#{Data.time(r.rest_ms)} was in none of these steps. ", else: ""
+    order = if r.placed or r.rows == [], do: "", else: "When each step started wasn't kept, so they're drawn one after another. "
+    [one_line(r.text), String.trim(rest <> order <> (r.why || ""))] |> Enum.reject(&(&1 == ""))
+  end
+
+  defp said_of(%{what: :step, step: st}) do
+    wait = if st.wait_ms, do: ", #{Data.time(st.wait_ms)} of it to the first words", else: ""
+    model = if st.model && st.model != st.label, do: "#{st.model}. ", else: ""
+    about = Timeline.about(st)
+
+    [
+      "#{st.label}: started #{Data.time(st.start_ms)} in, took #{Data.time(st.ms)}#{wait}.",
+      String.trim(model <> about),
+      st.error && one_line(st.error)
+    ]
+    |> Enum.reject(&(&1 in [nil, ""]))
+  end
 
   defp summary(st, noted, w) do
     o = st.outcomes
@@ -1039,6 +1197,8 @@ defmodule Whittle.TUI.Draw do
   defp compared([], _), do: []
 
   defp compared(pair, w) do
+    # A suite that changed between them is cut to the cases both were asked, where that's known.
+    pair = with([a, b] <- pair, do: Tuple.to_list(Report.matched(a, b)))
     label_w = min(14, max(div(w, 4), 10))
     col = div(w - label_w, length(pair))
     by = Enum.map(pair, &Map.new(Report.figures(&1), fn f -> {f.key, f} end))
@@ -1072,11 +1232,16 @@ defmodule Whittle.TUI.Draw do
             best = better(mine, f.better)
 
             cells =
-              for {fig, i} <- Enum.with_index(mine) do
+              for {{fig, run}, i} <- mine |> Enum.zip(pair) |> Enum.with_index() do
                 cond do
-                  fig == nil -> [{"  ", :plain}, cell.("-", :muted)]
-                  best == i -> [{"● ", :success}, cell.(fig.said, :bold)]
-                  true -> [{"  ", :plain}, cell.(fig.said, :plain)]
+                  fig == nil ->
+                    [{"  ", :plain}, cell.(if(Enum.any?(run.suites, &(&1.name == f.suite)), do: "-", else: "not run"), :muted)]
+
+                  best == i ->
+                    [{"● ", :success}, cell.(fig.said, :bold)]
+
+                  true ->
+                    [{"  ", :plain}, cell.(fig.said, :plain)]
                 end
               end
 
@@ -1087,22 +1252,20 @@ defmodule Whittle.TUI.Draw do
     note =
       case pair do
         [_] ->
-          "To set another beside it, evaluate it in a terminal: whittle eval NAME."
+          ["To set another beside it, evaluate it in a terminal: whittle eval NAME."]
 
         [a, b] ->
-          Enum.join(
-            Enum.reject(
-              [
-                Report.efforts_note(a.opts, b.opts),
-                "● marks the better of the two. Each number is the median of the attempts that passed."
-              ],
-              &is_nil/1
-            ),
-            " "
+          Enum.reject(
+            [
+              Report.likeness_note(a, b),
+              Report.efforts_note(a.opts, b.opts),
+              "● marks the better of the two. Each number is the median of the attempts that passed."
+            ],
+            &is_nil/1
           )
       end
 
-    head ++ rows ++ [[] | Enum.map(wrap(note, w), &[{&1, :muted}])]
+    head ++ rows ++ [[] | note |> Enum.flat_map(&wrap(&1, w)) |> Enum.map(&[{&1, :muted}])]
   end
 
   # The figures of `a`, with those only `b` has after the one they follow in `b`.
@@ -1333,7 +1496,11 @@ defmodule Whittle.TUI.Draw do
           ])
 
         :stats ->
-          section.("Stats", [{"o", "start noting requests, when it isn't"}])
+          section.("Stats", [
+            {"enter", "open a session: each request, its steps against time"},
+            {"enter", "in one, fold or unfold a request, or an agent's own calls"},
+            {"o", "start noting requests, when it isn't"}
+          ])
 
         :settings ->
           section.("Settings", [
