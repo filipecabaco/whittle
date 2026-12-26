@@ -552,7 +552,10 @@ defmodule Whittle.TUI.Draw do
 
   defp session_line(x, w, picked?) do
     did =
-      [Data.plural(x.asked, "request"), x.calls > 0 && Data.plural(x.calls, "model call")] ++
+      [
+        if(x.times > 1, do: "asked #{x.times} times", else: Data.plural(x.asked, "request")),
+        x.calls > 0 && Data.plural(x.calls, "model call")
+      ] ++
         [x.tools > 0 && Data.plural(x.tools, "tool"), x.agents > 0 && Data.plural(x.agents, "agent")]
 
     did = did |> Enum.filter(& &1) |> Enum.join(", ")

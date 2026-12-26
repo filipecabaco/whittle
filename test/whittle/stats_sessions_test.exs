@@ -5,6 +5,7 @@ defmodule Whittle.StatsSessionsTest do
   alias Whittle.Stats.{Query, Report, Store, Timeline}
 
   setup do
+    Process.flag(:trap_exit, true)
     home = TestEnv.home("sessions", models: [])
     Stats.flush()
     Application.put_env(:whittle, :stats, true)
@@ -98,6 +99,60 @@ defmodule Whittle.StatsSessionsTest do
     assert %{id: "chat"} = Query.session("aaaaaaaa")
     assert %{via: "mcp"} = Query.session(nil)
     assert Query.session("nope") == nil
+  end
+
+  test "the same request asked again on its own, as a widget does, is listed once, and pushes nothing off", %{db: file} do
+    now = System.os_time(:second)
+    row = &{:request, Map.merge(%{via: :run, text: "open PRs", outcome: "answered", ms: 10}, &1)}
+
+    Store.write(
+      file,
+      [
+        row.(%{at: now - 900, via: :acp, session: "chat", text: "hi"}),
+        row.(%{at: now - 800, text: ""}),
+        row.(%{at: now - 799, text: ""})
+      ] ++
+        for(i <- 1..60, do: row.(%{at: now - 700 + i, ms: i})) ++
+        [row.(%{at: now - 100, text: "battery"}), row.(%{at: now - 90, terminal: "t"})],
+      90
+    )
+
+    assert [
+             %{title: "open PRs", times: 1},
+             %{title: "battery", times: 1},
+             %{title: "open PRs", times: 60, asked: 1, ms: 60} = widget,
+             %{title: "", times: 1},
+             %{title: "", times: 1},
+             %{id: "chat", times: 1}
+           ] = Query.sessions()
+
+    assert Report.sessions([widget]) =~ "asked 60 times"
+    assert %{requests: [%{ms: 60}]} = Query.session(widget.id)
+  end
+
+  test "a session is called what the person typed, not what an app sent before it, which the model still gets" do
+    test = self()
+    text = &%{type: "text", text: &1}
+    file = %{type: "resource", resource: %{uri: "note.txt", text: "Buy milk"}}
+    large = fn work, _ -> tap(:ok, fn _ -> send(test, {:asked, work.message}) end) end
+
+    for {blocks, title} <- [
+          {[text.("You are an app. The chat so far: hi"), text.("/large why is the sky blue?")], "why is the sky blue?"},
+          {[text.("You are an app."), text.("/large"), file], "Attached: note.txt"},
+          {[text.("/large:big hello")], "hello"}
+        ] do
+      s = Whittle.ACP.new(fn line -> send(test, {:sent, JSON.decode!(line)}) end, fn _, _ -> :ok end, large: large)
+      say = fn s, m -> Whittle.ACP.handle({:line, JSON.encode!(Map.put(m, :jsonrpc, "2.0")) <> "\n"}, s) end
+      s = say.(s, %{id: 0, method: "initialize", params: %{protocolVersion: 1}})
+      s = say.(s, %{id: 1, method: "session/new", params: %{cwd: "/tmp", mcpServers: []}})
+      assert_receive {:sent, %{"id" => 1, "result" => %{"sessionId" => id}}}
+      say.(s, %{id: 2, method: "session/prompt", params: %{sessionId: id, prompt: blocks}})
+      assert_receive {:asked, message}, 2_000
+      if length(blocks) > 1, do: assert(message =~ "You are an app.")
+      assert_receive {:EXIT, _, _}, 2_000
+      Stats.flush()
+      assert %{title: ^title} = Query.session(id)
+    end
   end
 
   test "what went straight to a large model is in its session, and not counted with what was decided" do

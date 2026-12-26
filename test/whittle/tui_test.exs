@@ -478,7 +478,7 @@ defmodule Whittle.TUITest do
           |> Map.merge(%{start_ms: 1000, ms: 3000, wait_ms: 1000, tokens_in: 9100, tokens_out: 210, tokens_cached: 1964})
           |> Map.merge(%{outcome: nil, error: nil, calls: 0, tools: 0, last: false})
     @session %{id: "c", request: 12, at: 0, last_at: 0, via: "acp", client: "yaah", title: "compare\nthem", asked: 1, ms: 4000}
-             |> Map.merge(%{failed: 0, calls: 1, tools: 1, agents: 0, tokens_in: 9100, tokens_out: 210})
+             |> Map.merge(%{failed: 0, times: 1, calls: 1, tools: 1, agents: 0, tokens_in: 9100, tokens_out: 210})
              |> Map.put(:requests, [
                %{id: 12, text: "compare\nthem", outcome: "handed", ms: 4000, why: nil, placed: true, rest_ms: 0}
                |> Map.put(:hints, [%{what: "before_large", says: "1.0 s went before the large model was asked."}])

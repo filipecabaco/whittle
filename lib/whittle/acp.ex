@@ -431,7 +431,9 @@ defmodule Whittle.ACP do
                     id,
                     message,
                     straight(s.large),
-                    Map.put(large_work(s, here, message, name, images), :attached, attached)
+                    s
+                    |> large_work(here, message, name, images)
+                    |> Map.merge(%{attached: attached, asked: asked(params["prompt"])})
                   )
           end
         end
@@ -676,11 +678,12 @@ defmodule Whittle.ACP do
   end
 
   # Sent to a large model with nothing to decide: noted as that, so the session has it (see `Whittle.Stats`).
+  # Only what was asked is noted, not the instructions or the chat so far that an app sent before it.
   defp straight(large) do
     fn work, main ->
       opts = [model: work[:model] || Teacher.default(), source: :named]
 
-      Whittle.Stats.request(:acp, work.message, opts, fn ->
+      Whittle.Stats.request(:acp, work[:asked] || work.message, opts, fn ->
         Whittle.Stats.saw(:large, size: "large")
         large.(work, main)
       end)
@@ -761,6 +764,9 @@ defmodule Whittle.ACP do
 
   ## Which takes it
 
+  # Asked of a large model by name.
+  @large ~r/\A\/large(?::([\w.-]+))?(?=\s|\z)\s*/i
+
   @doc """
   Whether a small model or a large one takes a prompt, with what was asked:
   `{:small, message, decision}`, or `{:large, message, name}`, with the large
@@ -777,7 +783,7 @@ defmodule Whittle.ACP do
     message = &message(Enum.join(p.before ++ [&1], "\n\n"), files)
 
     cond do
-      m = Regex.run(~r/\A\/large(?::([\w.-]+))?(?=\s|\z)\s*/i, words) ->
+      m = Regex.run(@large, words) ->
         {:large, message.(String.replace_prefix(words, hd(m), "")), Enum.at(m, 1)}
 
       # Asked of a small model by name, or nothing at all.
@@ -805,6 +811,17 @@ defmodule Whittle.ACP do
         if d.model != nil || json || Orchestrator.takes?(d),
           do: {:small, message.(words), d},
           else: {:large, message.(words), nil}
+    end
+  end
+
+  # What was typed, without /large, or with nothing typed, the names of the files. Nil if there's neither.
+  defp asked(prompt) do
+    p = Prompt.split(prompt)
+
+    case {p.request |> String.replace(@large, "") |> String.trim(), p.files} do
+      {"", []} -> nil
+      {"", files} -> "Attached: " <> Enum.map_join(files, ", ", fn {uri, _} -> Path.basename(uri) end)
+      {words, _} -> words
     end
   end
 
