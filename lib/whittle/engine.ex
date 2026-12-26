@@ -635,6 +635,26 @@ defmodule Whittle.Engine do
   @doc "Where what a model server at `port` says goes. When it last changed says when it was last used."
   def log(port), do: Path.join([Models.home(), "servers", "#{port}.log"])
 
+  @doc "Keeps what the server at its port is started with, for `changed?/1`. No key is in it: that's in `env/1`."
+  def note(engine) do
+    File.mkdir_p!(Path.dirname(noted(engine)))
+    File.write!(noted(engine), JSON.encode!(start(engine)))
+  end
+
+  @doc """
+  Whether the server at its port was started with something else than it would
+  be now, such as before it was given its `vision`. False when that isn't known.
+  """
+  def changed?(engine) do
+    with {:ok, json} <- File.read(noted(engine)), {:ok, args} <- JSON.decode(json) do
+      args != start(engine)
+    else
+      _ -> false
+    end
+  end
+
+  defp noted(engine), do: Path.join([Models.home(), "servers", "#{engine["port"]}.start"])
+
   @doc "Counts as a use of the server at `port`, so it stays loaded longer."
   def used(port), do: File.touch(log(port))
 
