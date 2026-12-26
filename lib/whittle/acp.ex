@@ -40,6 +40,7 @@ defmodule Whittle.ACP do
     Kit,
     Models,
     Orchestrator,
+    Scan,
     Refs,
     Runner,
     Teacher
@@ -306,7 +307,7 @@ defmodule Whittle.ACP do
       agentCapabilities: %{
         loadSession: true,
         mcpCapabilities: %{http: true, sse: false},
-        promptCapabilities: %{image: Teacher.sees?(), audio: false, embeddedContext: true},
+        promptCapabilities: %{image: Teacher.sees?() or Scan.here?(), audio: false, embeddedContext: true},
         sessionCapabilities: %{close: %{}, list: %{}, systemPrompt: %{}, additionalDirectories: %{}}
       },
       authMethods: []
@@ -415,6 +416,10 @@ defmodule Whittle.ACP do
               }
 
               turn(s, session, id, message, s.answer, work)
+
+            {:words, message, nil} ->
+              work = Map.put(large_work(s, here, message, nil, images), :attached, attached)
+              turn(s, session, id, message, &Answer.words(&1, &2, s.large), work)
 
             {:large, message, name} ->
               if unknown?(name),
@@ -739,7 +744,9 @@ defmodule Whittle.ACP do
   @doc """
   Whether a small model or a large one takes a prompt, with what was asked:
   `{:small, message, decision}`, or `{:large, message, name}`, with the large
-  model's name after `/large:`, or nil for the session's. The decision is
+  model's name after `/large:`, or nil for the session's. It's `{:words, message,
+  nil}` when all that's asked is what a picture says, which macOS reads
+  (`Whittle.Scan`). The decision is
   `Whittle.Coordinator`'s, made once here and passed on, or nil when a model
   was named or nothing was asked.
   """
@@ -757,8 +764,13 @@ defmodule Whittle.ACP do
       words =~ ~r/\A\/[a-z]/ or words == "" ->
         {:small, message.(words), nil}
 
-      # A small model reads only words, so an image goes to a large model that sees.
-      p.images != [] and Teacher.sees?() ->
+      # What a picture says, macOS reads itself. Told by plain words, not by a model.
+      p.images != [] and files == [] and Scan.here?() and Scan.only_words?(words) ->
+        {:words, message.(words), nil}
+
+      # A small model reads only words, so an image goes to a large model: one that sees,
+      # or else it's told the words in it.
+      p.images != [] and (Teacher.sees?() or (Scan.here?() and Teacher.all() != %{})) ->
         {:large, message.(words), nil}
 
       # About Whittle itself, or what it never does, is answered with nothing decided.
@@ -793,18 +805,21 @@ defmodule Whittle.ACP do
     attached =
       Enum.map(files, fn
         {uri, nil} -> link(uri)
-        {uri, :binary} -> "Attached #{uri}, which isn't text, so it wasn't read."
+        {uri, :binary} -> unread(uri)
         {uri, text} -> embedded(uri, text)
       end)
 
     Enum.join([words | attached], "\n\n") |> String.trim()
   end
 
-  @doc "`message`, with the text of the file linked at `uri` in place of its link."
-  def embedded(message, uri, text), do: String.replace(message, link(uri), embedded(uri, text))
+  @doc "`message`, with the text of the file at `uri` in place of its link, or of saying it wasn't read."
+  def embedded(message, uri, text) do
+    message |> String.replace(link(uri), embedded(uri, text)) |> String.replace(unread(uri), embedded(uri, text))
+  end
 
   defp embedded(uri, text), do: "Attached #{uri}:\n```\n#{text}\n```"
   defp link(uri), do: "Attached: #{uri}"
+  defp unread(uri), do: "Attached #{uri}, which isn't text, so it wasn't read."
 
   # What the app adds to the agent's instructions: only added to, and only words.
   defp system(%{"systemPrompt" => nil}), do: {:ok, nil}

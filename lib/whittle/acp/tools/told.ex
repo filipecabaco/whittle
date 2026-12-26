@@ -35,7 +35,7 @@ defmodule Whittle.ACP.Tools.Told do
 
   defp about("read_file"),
     do:
-      {"Reads a text file. line (from 1) and limit pick some of its lines.",
+      {"Reads a text file#{if Whittle.Scan.here?(), do: ", or the words in a PDF or a picture"}. line (from 1) and limit pick some of its lines.",
        %{path: @path, line: %{type: "integer"}, limit: %{type: "integer"}}, ["path"]}
 
   defp about("write_file"),

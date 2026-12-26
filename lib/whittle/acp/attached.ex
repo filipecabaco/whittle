@@ -10,9 +10,13 @@ defmodule Whittle.ACP.Attached do
   one get its text as they get an embedded file's. A link that isn't a file
   here, is outside the folders, or isn't text stays a link, said by name. An
   embedded file that isn't text (a `blob`) is said by name too, not dropped.
+
+  A PDF or a picture, linked or embedded, is given as the words in it, which
+  macOS reads (`Whittle.Scan`).
   """
   alias Whittle.ACP
   alias Whittle.ACP.{Folders, Tools}
+  alias Whittle.Scan
 
   # Characters of one linked file a model's given, and how many are read.
   @most 100_000
@@ -36,15 +40,35 @@ defmodule Whittle.ACP.Attached do
 
   @doc """
   What a turn needs to read the files linked in `prompt` through the app, or
-  nil when nothing's linked. `given` is what the session lends, as
+  nil when nothing's linked, nor embedded that macOS can read. `given` is what the session lends, as
   `Whittle.ACP.Tools.new/2` takes it.
   """
   def reader(prompt, given) do
-    case for({"file://" <> _ = uri, nil} <- files(prompt), uniq: true, do: uri) do
-      [] -> nil
-      links -> %{links: Enum.take(links, @files), given: Map.merge(given, %{mcp: %{}, pending: [], skills: []})}
+    links = for({"file://" <> _ = uri, nil} <- files(prompt), uniq: true, do: uri)
+
+    case {links, if(Scan.here?(), do: scans(prompt), else: [])} do
+      {[], []} ->
+        nil
+
+      {links, scans} ->
+        %{
+          links: Enum.take(links, @files),
+          scans: Enum.take(scans, @files),
+          given: Map.merge(given, %{mcp: %{}, pending: [], skills: []})
+        }
     end
   end
+
+  # Embedded files that aren't text, but whose words macOS can read: `{uri, kind, base64}`.
+  defp scans(prompt) when is_list(prompt) do
+    for %{"type" => "resource", "resource" => %{"blob" => b} = r} <- prompt,
+        is_binary(b),
+        not is_binary(r["text"]),
+        kind = Scan.kind(r["mimeType"]) || Scan.kind(uri(r["uri"])),
+        do: {uri(r["uri"]), kind, b}
+  end
+
+  defp scans(_), do: []
 
   @doc """
   `work`, with the linked files it can read put in: in its `prompt`, as
@@ -53,13 +77,26 @@ defmodule Whittle.ACP.Attached do
   """
   def fill(work, main, read \\ nil)
 
-  def fill(%{attached: %{links: links, given: given}} = work, main, read) do
+  def fill(%{attached: %{links: links, given: given} = attached} = work, main, read) do
     read = read || reads(Tools.new(given, main))
-    texts = for uri <- links, text = read.(uri), is_binary(text), into: %{}, do: {uri, text}
+    linked = for uri <- links, text = read.(uri), is_binary(text), into: %{}, do: {uri, text}
+    texts = for {uri, kind, coded} <- attached[:scans] || [], into: linked, do: {uri, scanned(kind, coded)}
     if texts == %{}, do: work, else: put(work, texts)
   end
 
   def fill(work, _, _), do: work
+
+  defp scanned(kind, coded) do
+    with {:ok, bytes} <- Base.decode64(coded, ignore: :whitespace), {:ok, scan} <- Scan.bytes(kind, bytes) do
+      told(kind, scan)
+    else
+      {:error, why} -> "[Whittle couldn't read it: #{why}.]"
+      :error -> "[Whittle couldn't read it.]"
+    end
+  end
+
+  defp told("image", scan), do: Scan.unseen(scan)
+  defp told(_, scan), do: Scan.said(scan)
 
   defp put(work, texts) do
     work
@@ -85,6 +122,13 @@ defmodule Whittle.ACP.Attached do
     end
   end
 
+  defp embed(%{"type" => "resource", "resource" => %{"blob" => _} = r} = block, texts) do
+    case texts[uri(r["uri"])] do
+      nil -> block
+      text -> %{"type" => "resource", "resource" => %{"uri" => uri(r["uri"]), "mimeType" => "text/plain", "text" => text}}
+    end
+  end
+
   defp embed(block, _), do: block
 
   defp reads(nil), do: fn _ -> nil end
@@ -93,7 +137,7 @@ defmodule Whittle.ACP.Attached do
     fn "file://" <> rest ->
       with path = URI.decode(rest),
            {:ok, real} <- Folders.check(path, t.roots, resolve: Folders.through(t)),
-           {:ok, %{"content" => text}} when is_binary(text) <- Tools.read(t, real) do
+           {:ok, %{"content" => text}} when is_binary(text) <- Tools.look(t, real) do
         if String.length(text) > @most,
           do: String.slice(text, 0, @most) <> "\n[Whittle cut it here, at #{@most} characters.]",
           else: text

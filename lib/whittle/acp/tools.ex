@@ -39,7 +39,7 @@ defmodule Whittle.ACP.Tools do
   listing, searching and the web need its terminal. With neither, and no MCP
   servers, the model has no tools.
   """
-  alias Whittle.{ACP.Answer, ACP.Files, ACP.MCPClient, ACP.Tools.Told, ACP.Web, Calc, Coordinator, Kit, MCP, Refs, Screen}
+  alias Whittle.{ACP.Answer, ACP.Files, ACP.MCPClient, ACP.Tools.Told, ACP.Web, Calc, Coordinator, Kit, MCP, Refs, Scan, Screen}
   alias Whittle.Coordinator.Trail
 
   # What the model's given of each result, and what the terminal keeps.
@@ -455,7 +455,7 @@ defmodule Whittle.ACP.Tools do
 
   # Each gives the call's status, what it shows, what the model's told, and the tools.
   defp go(%{do: {:read, at}}, t, _) do
-    case read(t, at.path, Map.delete(at, :path)) do
+    case look(t, at.path, Map.delete(at, :path)) do
       {:ok, %{"content" => content}} when is_binary(content) -> {"completed", [], content, t}
       other -> failed("Couldn't read #{at.path}", other, t)
     end
@@ -769,6 +769,22 @@ defmodule Whittle.ACP.Tools do
     if fs?(t, "readTextFile"),
       do: client(t, "fs/read_text_file", Map.put(at, :path, path)),
       else: Files.read_through(t, path, at)
+  end
+
+  @doc """
+  Reads a file as `read/3` does, or, for a PDF or a picture, the words in it,
+  which macOS reads in the app's terminal (`Whittle.Scan`). Only for looking:
+  an edit reads what's really there.
+  """
+  def look(t, path, at \\ %{}) do
+    kind = Scan.kind(path)
+
+    if kind && Scan.here?() && t.caps["terminal"] == true do
+      with {:ok, scan} <- Scan.through(t, kind, path),
+           do: {:ok, %{"content" => Files.lines(if(kind == "image", do: Scan.unseen(scan), else: Scan.said(scan)), at)}}
+    else
+      read(t, path, at)
+    end
   end
 
   @doc "Writes a file through the app: with its `fs` if it lends reading and writing, or else through its terminal."

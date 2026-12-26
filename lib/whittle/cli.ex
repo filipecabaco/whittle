@@ -25,6 +25,7 @@ defmodule Whittle.CLI do
     Repos,
     Router,
     Runner,
+    Scan,
     Screen,
     Service,
     Setup,
@@ -80,6 +81,7 @@ defmodule Whittle.CLI do
     whittle run "REQUEST"         answer a request, or run a command with a model you've added
         --model NAME              use this model
         --file FILE               what the request is about. JSON goes to the jq model (--file - reads it from stdin)
+                                  A PDF or a picture is read by macOS: whittle run "copy the text" --file scan.pdf
         --why                     say which model would take it, and why, without running it. With the orchestrator
                                   on, what it looked into, step by step (it only looks)
         --effort LEVEL            how much the large model thinks first, if it takes it: none, low, medium, high
@@ -387,6 +389,7 @@ defmodule Whittle.CLI do
           Stats.request(:run, request, noted, fn ->
             cond do
               opts[:why] -> why(request, text, opts)
+              is_binary(opts[:file]) and Scan.kind(opts[:file]) != nil and Scan.only_words?(request) -> own(text, opts)
               # What a command runs on, once it's settled, is only for a model that runs commands.
               Enum.any?(@settled, &opts[&1]) -> request |> Kit.plan(opts) |> raw(opts) |> doing(opts[:yes], opts[:json])
               jq = Capabilities.name("jq") -> jq(request, text, jq, opts)
@@ -1407,11 +1410,23 @@ defmodule Whittle.CLI do
   defp given(file) do
     case Enum.find_value(Enum.uniq([real(file), file]), &with({:ok, text} <- File.read(&1), do: {:ok, text}, else: (_ -> nil))) do
       {:ok, text} ->
-        {:ok, text}
+        words(file, text)
 
       nil ->
         {:error,
          "Can't read #{file}. Whittle only reads files in the folder it's run from. Run it there, or pipe the file in with --file -"}
+    end
+  end
+
+  # A PDF or a picture is the words in it, which macOS reads.
+  defp words(file, bytes) do
+    with kind when is_binary(kind) <- Scan.kind(file), true <- Scan.here?() do
+      case Scan.bytes(kind, bytes) do
+        {:ok, scan} -> {:ok, Scan.said(scan)}
+        {:error, why} -> {:error, "Can't read #{file}: #{why}."}
+      end
+    else
+      _ -> {:ok, bytes}
     end
   end
 
