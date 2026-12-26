@@ -423,6 +423,33 @@ defmodule Whittle.TUITest do
       assert {"u", "undo words"} in Draw.keys(%{s | mode: :list})
     end
 
+    test "a session opens on its last request, and what's folded unfolds" do
+      s = loaded(screen: :stats, stats: {:ok, %{sessions: [%{id: "new"}, %{id: "chat"}]}})
+      {s, []} = State.key(s, "j")
+      # A newer one above it doesn't move what's picked.
+      {s, []} = State.got(s, {:stats, {:ok, %{sessions: [%{id: "newer"}, %{id: "new"}, %{id: "chat"}]}}, 0})
+      assert {%{mode: {:session, %{id: "chat", found: :loading}}} = s, [{:session, "chat"}]} = State.key(s, "Enter")
+
+      step = %{n: 1, parent: nil, kind: "agent", calls: 1, tools: 0}
+      inner = %{n: 2, parent: 1, kind: "large", calls: 0, tools: 0}
+      requests = [%{id: 7, rows: [inner], hints: []}, %{id: 8, rows: [step, inner], hints: [%{what: "x", says: "slow"}]}]
+
+      # One that was closed meanwhile isn't opened again.
+      assert {%{mode: :list}, []} = State.got(%{s | mode: :list}, {:session, "chat", {:ok, %{requests: requests}}})
+      {s, []} = State.got(s, {:session, "chat", {:ok, %{requests: requests}}})
+      keys = fn s -> for r <- State.session_rows(s), do: r.key end
+      assert keys.(s) == [{:request, 7}, {:request, 8}, {:step, 8, 1}, {:hint, 8, "x"}]
+      assert {:session, %{at: 1}} = s.mode
+
+      {s, []} = keys(s, ["j", "Enter"])
+      assert keys.(s) == [{:request, 7}, {:request, 8}, {:step, 8, 1}, {:step, 8, 2}, {:hint, 8, "x"}]
+      {s, []} = keys(s, ["k", "Enter"])
+      assert keys.(s) == [{:request, 7}, {:request, 8}]
+      assert {%{mode: :list, at: %{stats: 2}}, []} = State.key(s, "Escape")
+
+      assert {%{mode: {:session, %{found: {:error, "gone"}}}}, []} = State.got(s, {:session, "chat", {:error, "gone"}})
+    end
+
     test "only the Stats screen reads again as time goes by" do
       assert {_, []} = State.tick(loaded())
       assert {_, [{:load, :stats}]} = State.tick(loaded(screen: :stats))
@@ -447,6 +474,42 @@ defmodule Whittle.TUITest do
       recent: [%{at: 0, model: "timezone", outcome: "answered", ms: 99, text: "what time\nis it in oslo"}]
     }
 
+    @step %{n: 1, parent: nil, depth: 0, kind: "large", label: "glimmer", model: "glimmer", tool: nil, effort: "medium"}
+          |> Map.merge(%{start_ms: 1000, ms: 3000, wait_ms: 1000, tokens_in: 9100, tokens_out: 210, tokens_cached: 1964})
+          |> Map.merge(%{outcome: nil, error: nil, calls: 0, tools: 0, last: false})
+    @session %{id: "c", request: 12, at: 0, last_at: 0, via: "acp", client: "yaah", title: "compare\nthem", asked: 1, ms: 4000}
+             |> Map.merge(%{failed: 0, calls: 1, tools: 1, agents: 0, tokens_in: 9100, tokens_out: 210})
+             |> Map.put(:requests, [
+               %{id: 12, text: "compare\nthem", outcome: "handed", ms: 4000, why: nil, placed: true, rest_ms: 0}
+               |> Map.put(:hints, [%{what: "before_large", says: "1.0 s went before the large model was asked."}])
+               |> Map.put(:rows, [
+                 @step,
+                 %{
+                   @step
+                   | n: 2,
+                     kind: "tool",
+                     label: "web_fetch",
+                     model: nil,
+                     wait_ms: nil,
+                     outcome: "failed",
+                     error: "no\nsuch page"
+                 }
+               ])
+             ])
+
+    test "a session draws each step against its request's time, with what stands out" do
+      s = loaded(screen: :stats, mode: {:session, %{id: "c", at: 1, folded: MapSet.new(), found: {:ok, @session}}})
+      text = s |> Draw.frame({110, 30}) |> said()
+      assert text =~ "Session #12, acp yaah"
+      assert text =~ ~r/glimmer +░+█+ +3\.0 s +9,100 in/u
+      assert text =~ ~r/web_fetch +▒+ /u
+      assert text =~ "→ 1.0 s went before"
+      # The one picked is said in full.
+      assert text =~ "glimmer: started 1.0 s in, took 3.0 s, 1.0 s of it to the first words."
+      assert text =~ "1,964 already read, 210 out, effort medium"
+    end
+
+    # How wide a line is drawn.
     defp line_width(line), do: Enum.sum_by(line, fn {text, _} -> Draw.width(text) end)
 
     # Every line of every panel, the dialog's last, as text.
@@ -465,6 +528,9 @@ defmodule Whittle.TUITest do
       states = [
         loaded(),
         loaded(screen: :stats, stats: {:ok, @summary}),
+        loaded(screen: :stats, stats: {:ok, Map.put(@summary, :sessions, [@session])}),
+        loaded(screen: :stats, mode: {:session, %{id: "c", at: 0, folded: MapSet.new(), found: :loading}}),
+        loaded(screen: :stats, mode: {:session, %{id: "c", at: 1, folded: MapSet.new(), found: {:ok, @session}}}),
         loaded(screen: :retro),
         loaded(mode: :help),
         loaded(mode: {:confirm, %{title: "Remove jq?", lines: ["It's removed."], yes: "remove it", effect: nil, doing: ""}}),

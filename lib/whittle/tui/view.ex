@@ -182,6 +182,7 @@ defmodule Whittle.TUI.View do
   defp failed({:load, :installed}, _why), do: {:installed, []}
   defp failed({:load, :index}, why), do: {:index, {:error, why}}
   defp failed({:load, :stats}, why), do: {:stats, {:error, why}, System.os_time(:second)}
+  defp failed({:session, id}, why), do: {:session, id, {:error, why}}
   defp failed({:load, :retro}, why), do: {:retro, {:error, why}}
   defp failed({:load, :settings}, why), do: {:settings, {:error, why}}
   defp failed({:load, :evals}, why), do: {:evals, {:error, why}}

@@ -11,10 +11,15 @@ defmodule Whittle.Stats.Store do
     * `requests`: `id`, `ref` (a short random name an app can be given),
       `at` (Unix seconds), `via`, `client`, `terminal` (a hash), `text`
       (keys hidden), `model`, `size`, `source`, `outcome` (#{Enum.join(Whittle.Stats.outcomes(), ", ")}),
-      `verified`, `ms` and `why`
+      `verified`, `ms`, `why`, `session` (the chat it's part of, if it said)
+      and `within` (the ref of the request it was asked during, as when the
+      large model asks a specialist)
     * `steps`: each step of a request, by `request_id` and `n`: `kind`
-      (try, orchestrator, specialist, memory, hand), `model`, `size`,
-      `outcome`, `checked`, `ms` and `error`
+      (try, orchestrator, specialist, memory, hand, large_wait, tool, agent...),
+      `model`, `size`, `outcome`, `checked`, `ms`, `error`, `parent` (the `n`
+      of the step it's part of), `start_ms` (from the request's start), `tool`
+      (its name, never what it was given or gave back), `effort`, and
+      `tokens_in`, `tokens_out` and `tokens_cached`, if the server said
     * `engines`: `at`, `event` (start, stop, reuse), `model`, `kind`, `port`,
       `load_ms` and `reason`
     * `trainings`: `at`, `what`, `steps`, `minutes`, `peak_gb`, `scores`
@@ -95,6 +100,19 @@ defmodule Whittle.Stats.Store do
      );
      create index feedback_request on feedback(request_id);
      create table meta (key text primary key, value text);
+     """},
+    {2,
+     """
+     alter table requests add column session text;
+     alter table requests add column within text;
+     create index requests_session on requests(session);
+     alter table steps add column parent integer;
+     alter table steps add column start_ms integer;
+     alter table steps add column tool text;
+     alter table steps add column effort text;
+     alter table steps add column tokens_in integer;
+     alter table steps add column tokens_out integer;
+     alter table steps add column tokens_cached integer;
      """}
   ]
 
@@ -118,7 +136,7 @@ defmodule Whittle.Stats.Store do
   defp insert(db, :request, r) do
     run(
       db,
-      "insert into requests (ref, at, via, client, terminal, text, model, size, source, outcome, verified, ms, why) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "insert into requests (ref, at, via, client, terminal, text, model, size, source, outcome, verified, ms, why, session, within) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       [
         r[:ref] || ref(),
         r[:at] || now(),
@@ -132,7 +150,9 @@ defmodule Whittle.Stats.Store do
         word(r[:outcome]),
         bool(r[:verified]),
         int(r[:ms]),
-        clean(r[:why], @most_error)
+        clean(r[:why], @most_error),
+        word(r[:session], 100),
+        r[:within]
       ]
     )
 
@@ -141,7 +161,7 @@ defmodule Whittle.Stats.Store do
     for {s, n} <- Enum.with_index(r[:steps] || [], 1) do
       run(
         db,
-        "insert into steps (request_id, n, kind, model, size, outcome, checked, ms, error) values (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "insert into steps (request_id, n, kind, model, size, outcome, checked, ms, error, parent, start_ms, tool, effort, tokens_in, tokens_out, tokens_cached) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
           id,
           n,
@@ -151,7 +171,14 @@ defmodule Whittle.Stats.Store do
           word(s[:outcome]),
           bool(s[:checked]),
           int(s[:ms]),
-          clean(s[:error], @most_error)
+          clean(s[:error], @most_error),
+          int(s[:parent]),
+          int(s[:start_ms]),
+          word(s[:tool]),
+          word(s[:effort]),
+          int(s[:tokens_in]),
+          int(s[:tokens_out]),
+          int(s[:tokens_cached])
         ]
       )
     end

@@ -299,7 +299,7 @@ defmodule Whittle.Coordinator do
   def finish(task), do: Trail.done(task)
 
   defp climb(request, model, d, ctx) do
-    small = (ctx[:small] || (&Rungs.small/3)).(request, model, ctx)
+    small = fn -> (ctx[:small] || (&Rungs.small/3)).(request, model, ctx) end
 
     case tried(small, request, model, ctx) do
       :wrong -> if (ctx[:medium?] || (&Rungs.medium?/1)).(model), do: medium(request, model, d, ctx), else: given_up(model, ctx)
@@ -309,16 +309,20 @@ defmodule Whittle.Coordinator do
   end
 
   defp medium(request, model, d, ctx) do
-    case (ctx[:medium] || (&Rungs.medium/3)).(request, model, ctx) |> tried(request, model, ctx) do
+    medium = fn -> (ctx[:medium] || (&Rungs.medium/3)).(request, model, ctx) end
+
+    case tried(medium, request, model, ctx) do
       answer when is_map(answer) -> {:ok, result(answer, model, d, ctx)}
       _ -> given_up(model, ctx)
     end
   end
 
-  # Noted on the trail. What answered, or how it went wrong.
+  # Noted on the trail, with how long it took. What answered, or how it went wrong.
   defp tried(rung, request, model, ctx) do
-    {entry, back} = entry(rung)
-    Trail.note(ctx[:task], Map.merge(entry, %{request: request, model: model["name"]}))
+    at = System.monotonic_time(:millisecond)
+    {entry, back} = entry(rung.())
+    took = %{at: at, ms: System.monotonic_time(:millisecond) - at}
+    Trail.note(ctx[:task], entry |> Map.merge(took) |> Map.merge(%{request: request, model: model["name"]}))
     back
   end
 

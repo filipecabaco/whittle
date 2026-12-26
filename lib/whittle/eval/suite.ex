@@ -76,6 +76,38 @@ defmodule Whittle.Eval.Suite do
   def user_dir, do: Path.join(Models.home(), "evals")
 
   @doc """
+  What tells one version of a suite from another: `%{"sha", "cases"}`, the
+  start of a SHA-256 of it all, and of each case by name, with all that case is
+  asked with: its messages, the system message, the tools it's offered, what's
+  expected, and any document it names. Kept with a run (`Whittle.Eval.Store`),
+  so numbers are only set side by side when they're from the same cases.
+  """
+  def checks(suite) do
+    docs = Map.new(suite["documents"] || %{}, fn {name, d} -> {name, [d["source"], elem(make(d["make"]), 0)]} end)
+
+    cases =
+      Map.new(suite["cases"], fn c ->
+        said = JSON.encode!(c)
+        tools = for name <- c["tools"] || [], do: [name, if(name == "expand", do: plain(Kept.tool()), else: suite["tools"][name])]
+        named = for {name, d} <- docs, said =~ ~r/\{\{(ref|id|fact) #{Regex.escape(name)}[ }]/, do: [name, d]
+        {c["id"], sha([Map.delete(c, "about"), suite["system"], tools, Enum.sort(named)])}
+      end)
+
+    %{"sha" => sha([Enum.sort(cases)]), "cases" => cases}
+  end
+
+  # The same for the same data, whatever order a map's keys come in.
+  defp sha(data),
+    do: :crypto.hash(:sha256, data |> ordered() |> JSON.encode!()) |> Base.encode16(case: :lower) |> binary_part(0, 16)
+
+  defp ordered(%{} = map), do: map |> Enum.map(fn {k, v} -> [to_string(k), ordered(v)] end) |> Enum.sort() |> then(&["map", &1])
+  defp ordered(list) when is_list(list), do: Enum.map(list, &ordered/1)
+  defp ordered(tuple) when is_tuple(tuple), do: tuple |> Tuple.to_list() |> ordered()
+  defp ordered(other), do: other
+
+  defp plain(data), do: data |> JSON.encode!() |> JSON.decode!()
+
+  @doc """
   A case ready to ask: its messages and what's expected with every `{{…}}`
   filled in from `docs` (see `keep/2`), and the tools it offers, as OpenAI
   functions.

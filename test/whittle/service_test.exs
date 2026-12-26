@@ -115,6 +115,40 @@ defmodule Whittle.ServiceOpenAITest do
     assert Service.call(conn, []).status == 401
   end
 
+  test "what's passed on is noted in the client's session, without what its tools gave back" do
+    Whittle.Stats.flush()
+    Application.put_env(:whittle, :stats, true)
+    :persistent_term.erase({Whittle.Stats, :quiet})
+
+    on_exit(fn ->
+      Whittle.Stats.flush()
+      Application.put_env(:whittle, :stats, false)
+    end)
+
+    ask = fn messages, headers ->
+      conn = %{
+        Plug.Test.conn(:post, "/v1/chat/completions", JSON.encode!(%{model: "big", messages: messages}))
+        | host: "127.0.0.1"
+      }
+
+      [{"authorization", "Bearer " <> Service.key()} | headers]
+      |> Enum.reduce(conn, fn {k, v}, c -> Plug.Conn.put_req_header(c, k, v) end)
+      |> Service.call([])
+    end
+
+    in_chat = [{"x-session-id", "code-1"}]
+    assert %{status: 200} = ask.([%{role: "user", content: "write a poem about rivers"}], in_chat)
+    assert %{status: 200} = ask.([%{role: "user", content: "x"}, %{role: "tool", content: "a private file"}], in_chat)
+    # The same connection may be asked by another client next.
+    assert %{status: 200} = ask.([%{role: "user", content: "write a poem about hills"}], [])
+    Whittle.Stats.flush()
+
+    assert %{asked: 2, calls: 2, requests: [%{text: "write a poem about rivers"}, %{text: ""}]} =
+             Whittle.Stats.Query.session("code-1")
+
+    assert [%{title: "write a poem about hills", asked: 1}, _] = Whittle.Stats.Query.sessions()
+  end
+
   test "passes an answer on, from the default, with tools, its key, and without thinking" do
     tools = [%{type: "function", function: %{name: "time", parameters: %{}}}]
     body = JSON.encode!(%{model: "whittle", messages: [%{role: "user", content: "hi"}], tools: tools})

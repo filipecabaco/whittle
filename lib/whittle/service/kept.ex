@@ -417,6 +417,7 @@ defmodule Whittle.Service.Kept do
 
   # The client's calls, numbered from 0, why it stopped, how much it used, and [DONE].
   defp ended(s, calls, finish) do
+    Whittle.Stats.used(s.usage)
     base = Map.put(s.base || %{}, "object", "chat.completion.chunk")
     role = if s.role?, do: %{}, else: %{"role" => "assistant"}
     part = fn delta, finish -> Map.put(base, "choices", [%{"index" => 0, "delta" => delta, "finish_reason" => finish}]) end

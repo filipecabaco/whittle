@@ -315,7 +315,9 @@ defmodule Whittle.Service do
         Whittle.Stats.client_here(Whittle.Stats.agent(List.first(get_req_header(conn, "user-agent"))))
 
         # One request, up to the end of the large model's answer, noted only if something was decided of it.
-        Whittle.Stats.request(:v1, last_said(asked), [only_seen: true], fn -> completing(conn, asked, name) end)
+        # What an agent sends back from its tools isn't what was asked, so it isn't kept.
+        Whittle.Stats.session_here(session(conn, asked))
+        Whittle.Stats.request(:v1, asked_for(asked), [only_seen: true], fn -> completing(conn, asked, name) end)
     end
   end
 
@@ -350,6 +352,17 @@ defmodule Whittle.Service do
   # What answered, as the runner says.
   defp asked({:ok, %{model: model}}), do: %{outcome: "answered", model: model}
   defp asked(_), do: nil
+
+  defp asked_for(%{"messages" => [_ | _] = messages} = asked),
+    do: if(match?(%{"role" => "user"}, List.last(messages)), do: last_said(asked), else: "")
+
+  defp asked_for(_), do: ""
+
+  # The chat it's part of, if the client says, in one of the ways they do. Without it, it's on its own.
+  defp session(conn, asked) do
+    said = Enum.find_value(~w(x-session-id x-session-affinity session_id), &List.first(get_req_header(conn, &1)))
+    said || if(is_binary(asked["prompt_cache_key"]), do: asked["prompt_cache_key"])
+  end
 
   defp last_said(asked) do
     case asked["messages"] do
@@ -393,7 +406,7 @@ defmodule Whittle.Service do
           [url: url <> "/chat/completions", json: body, retry: false, redirect: false, compressed: false] ++
             [receive_timeout: 600_000, decode_body: false] ++ Engine.auth(engine)
 
-        Whittle.Stats.large(engine["name"], fn first ->
+        Whittle.Stats.large(engine["name"], [effort: level], fn first ->
           cond do
             expand? and body["stream"] == true -> Kept.relay(conn, req, body)
             expand? -> looped(conn, req, body)
@@ -414,9 +427,20 @@ defmodule Whittle.Service do
 
   defp whole(conn, req) do
     case Req.post(req) do
-      {:ok, %{status: status, body: said}} -> conn |> put_resp_content_type("application/json") |> send_resp(status, said)
-      {:error, _} -> failed(conn, 502, "The large model's server didn't answer.")
+      {:ok, %{status: status, body: said}} ->
+        counted(said)
+        conn |> put_resp_content_type("application/json") |> send_resp(status, said)
+
+      {:error, _} ->
+        failed(conn, 502, "The large model's server didn't answer.")
     end
+  end
+
+  # How many tokens it took, if its server said, for `Whittle.Stats`.
+  defp counted(json) do
+    with true <- is_binary(json),
+         {:ok, %{} = reply} <- JSON.decode(json),
+         do: Whittle.Stats.used(reply["usage"], reply["timings"])
   end
 
   # Not streamed, with expand: its calls to expand are answered here (`Kept.answer/2`).
@@ -439,6 +463,7 @@ defmodule Whittle.Service do
 
     case Kept.answer(body, ask) do
       {:ok, reply} ->
+        Whittle.Stats.used(reply["usage"], reply["timings"])
         json(conn, 200, reply)
 
       {:said, status, said} ->
@@ -449,6 +474,8 @@ defmodule Whittle.Service do
     end
   end
 
+  @tail 8_192
+
   # Each part is passed on as it comes. Once the agent has gone, the model is stopped writing.
   # The connection, once it's streaming, is kept aside: an answer cut off part way has no response.
   defp streamed(conn, req, first) do
@@ -457,6 +484,9 @@ defmodule Whittle.Service do
     into = fn {:data, data}, {r, resp} ->
       if resp.status == 200 do
         first.()
+        # How many tokens it took comes at the end, so only the last of it is kept to read.
+        tail = Process.get({__MODULE__, :tail}, "") <> data
+        Process.put({__MODULE__, :tail}, binary_part(tail, max(byte_size(tail) - @tail, 0), min(byte_size(tail), @tail)))
         c = started(Process.get(__MODULE__))
         Process.put(__MODULE__, c)
 
@@ -475,6 +505,7 @@ defmodule Whittle.Service do
 
     reply = Req.post(Keyword.put(req, :into, into))
     conn = Process.delete(__MODULE__)
+    for "data: " <> json <- String.split(Process.delete({__MODULE__, :tail}) || "", "\n"), do: counted(json)
 
     case reply do
       {:ok, %{status: 200}} -> started(conn)

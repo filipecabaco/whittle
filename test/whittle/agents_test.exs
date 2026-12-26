@@ -293,6 +293,38 @@ defmodule Whittle.AgentsTest do
       assert Enum.sort(titles) == ["Task: look at a", "Task: look at b"]
     end
 
+    test "each agent's own calls are noted under it" do
+      Whittle.Stats.flush()
+      Application.put_env(:whittle, :stats, true)
+      :persistent_term.erase({Whittle.Stats, :quiet})
+
+      on_exit(fn ->
+        Whittle.Stats.flush()
+        Application.put_env(:whittle, :stats, false)
+      end)
+
+      Model.start(fn messages -> if length(messages) > 3, do: "Both.", else: runs(messages) end)
+
+      turn(
+        fn main ->
+          Whittle.Stats.session_here("split")
+
+          Whittle.Stats.request(:acp, "compare a and b", fn ->
+            Whittle.Stats.saw(:handed, why: "two jobs")
+            Answer.large(work(%{jobs: ["a", "b"]}), main)
+          end)
+        end,
+        terminal("allow_once")
+      )
+
+      Whittle.Stats.flush()
+      assert %{agents: 2, tools: 2, requests: [%{rows: rows}]} = Whittle.Stats.Query.session("split")
+
+      assert ["agents", "agent 1", "agent 2", _] = for(%{depth: d, label: l} <- rows, d < 2, do: l)
+      assert [_, _] = for(%{depth: 2, kind: "tool", label: "run_command", outcome: "completed"} = r <- rows, do: r)
+      refute inspect(rows) =~ "echo"
+    end
+
     test "from the message to the answer: handed on, split, looked up and put together" do
       Model.start(fn messages ->
         if last(messages)["role"] == "tool", do: "Both.", else: "found " <> hd(String.split(last(messages)["content"], "\n"))

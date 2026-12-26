@@ -401,6 +401,7 @@ defmodule Whittle.Identify do
            looked: Whittle.Orchestrator.looks?(sp),
            how: r.how,
            tool: sp.tool,
+           at: at,
            ms: System.monotonic_time(:millisecond) - at
          }}
 
@@ -413,6 +414,7 @@ defmodule Whittle.Identify do
            verified: false,
            kind: :proposal,
            tool: sp.tool,
+           at: at,
            ms: System.monotonic_time(:millisecond) - at
          }}
 

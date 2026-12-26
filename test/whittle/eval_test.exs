@@ -468,8 +468,58 @@ defmodule Whittle.EvalTest do
     compared = Report.compare(Store.latest("qwen"), Store.latest("glimmer"))
     assert compared =~ ~r/qwen \(run #{a}\)\s+glimmer \(run #{b}\)/
     assert compared =~ ~r/tools\s+1\/2 \(50%\)\s+2\/2 \(100%\)/
-    assert compared =~ ~r/  write-400\s+42.0 tok\/s\s+-/
+    assert compared =~ ~r/  write-400\s+42.0 tok\/s\s+not measured/
     assert compared =~ "Both on Apple M3 Max, 64 GB, macOS 26.1."
+  end
+
+  test "a suite's checks tell which cases changed, documents and tools too, and not how they're described" do
+    {:ok, refs} = Suite.load("refs")
+    was = Suite.checks(refs)
+    assert map_size(was["cases"]) == length(refs["cases"])
+    assert Suite.checks(refs) == was
+
+    [first | rest] = refs["cases"]
+    assert Suite.checks(%{refs | "cases" => [Map.put(first, "about", "said another way") | rest]})["cases"] == was["cases"]
+
+    now = Suite.checks(%{refs | "cases" => [Map.put(first, "expect", %{"text" => "else"}) | rest]})
+    assert now["sha"] != was["sha"]
+    assert for({id, sha} <- now["cases"], was["cases"][id] != sha, do: id) == [first["id"]]
+
+    {:ok, tools} = Suite.load("tools")
+    [name | _] = Map.keys(tools["tools"])
+    changed = Suite.checks(put_in(tools, ["tools", name, "description"], "Something else"))["cases"]
+    using = for c <- tools["cases"], name in (c["tools"] || []), do: c["id"]
+    assert Enum.sort(for({id, sha} <- Suite.checks(tools)["cases"], changed[id] != sha, do: id)) == Enum.sort(using)
+  end
+
+  test "runs of a suite that changed are only totalled over the cases both were asked" do
+    run = fn model, checks, results ->
+      opts = if checks, do: %{suites: ["tools"], checks: %{tools: checks}}, else: %{suites: ["tools"]}
+      id = Store.start(model, %{}, %{}, opts)
+      for {name, pass} <- results, do: Store.result(id, %{suite: "tools", name: name, attempt: 1, pass: pass, metrics: %{}})
+      Store.finish(id)
+      Store.get(id)
+    end
+
+    a = run.("qwen", %{sha: "1", cases: %{a: "x", b: "y"}}, [{"a", true}, {"b", false}])
+    b = run.("glimmer", %{sha: "2", cases: %{a: "x", b: "z", c: "w"}}, [{"a", true}, {"b", true}, {"c", true}])
+    old = run.("old", nil, [{"a", true}, {"b", true}])
+    older = run.("older", nil, [{"a", true}])
+
+    said = Report.compare(a, b)
+    assert said =~ ~r/tools\s+1\/1 \(100%\)\s+1\/1 \(100%\)/
+    assert said =~ "the suite changed: 1 of 3 cases are the same in both, and only those are in the totals"
+    assert said =~ ~r/  b\s+0\/1\s+1\/1  \(changed\)/
+    assert said =~ ~r/  c\s+not asked\s+1\/1/
+
+    assert Report.compare(a, a) =~ ~r/tools\s+1\/2 \(50%\)\s+1\/2/
+    refute Report.compare(a, a) =~ "changed"
+    assert Report.compare(a, old) =~ "unknown whether the cases were the same, because run #{old.id} didn't keep what was asked"
+    assert Report.compare(old, older) =~ "2 cases and 1, so they aren't the same suite"
+
+    assert {:ok, json} = Whittle.Eval.command(["compare", "qwen", "glimmer", "--json"])
+    assert %{"suites" => [%{"suite" => "tools", "state" => "differs", "same" => ["a"]}]} = JSON.decode!(json)
+    assert [%{opts: %{"checks" => %{"tools" => %{"sha" => "2"}}}}] = Enum.filter(Store.latest_each(), &(&1.model == "glimmer"))
   end
 
   test "the latest of each model at each effort, each suite from the newest finished run that has it" do

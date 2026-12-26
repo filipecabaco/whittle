@@ -64,9 +64,19 @@ defmodule Whittle.TUI.Effects do
 
   def run({:load, :stats}) do
     # Only what the Stats screen shows: what might take a missed request is the Retro screen's.
-    {:stats, {:ok, Whittle.Stats.Query.summary(days: 7, limit: 20, suggest: fn _ -> nil end)}, System.os_time(:second)}
+    summary = Whittle.Stats.Query.summary(days: 7, limit: 20, suggest: fn _ -> nil end)
+    {:stats, {:ok, Map.put(summary, :sessions, Whittle.Stats.Query.sessions(days: 7))}, System.os_time(:second)}
   rescue
     e -> {:stats, {:error, "Couldn't read Whittle's stats: #{Exception.message(e)}"}, System.os_time(:second)}
+  end
+
+  def run({:session, id}) do
+    case Whittle.Stats.Query.session(id) do
+      nil -> {:session, id, {:error, "It isn't kept any more."}}
+      session -> {:session, id, {:ok, session}}
+    end
+  rescue
+    e -> {:session, id, {:error, "Couldn't read Whittle's stats: #{Exception.message(e)}"}}
   end
 
   def run({:details, name}), do: {:details, name, with({:ok, m} <- Models.find(name), do: {:ok, details(m)})}
