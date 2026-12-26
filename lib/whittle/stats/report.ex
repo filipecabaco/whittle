@@ -35,7 +35,11 @@ defmodule Whittle.Stats.Report do
     lines =
       for s <- list do
         did =
-          [plural(s.asked, "request"), s.calls > 0 && plural(s.calls, "model call"), s.tools > 0 && plural(s.tools, "tool")] ++
+          [
+            if(s.times > 1, do: "asked #{s.times} times", else: plural(s.asked, "request")),
+            s.calls > 0 && plural(s.calls, "model call"),
+            s.tools > 0 && plural(s.tools, "tool")
+          ] ++
             [s.agents > 0 && plural(s.agents, "agent"), s.failed > 0 && "#{s.failed} failed or missed"]
 
         who = Enum.join(Enum.reject([s.via, s.client], &is_nil/1), " ")

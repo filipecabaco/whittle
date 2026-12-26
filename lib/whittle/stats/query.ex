@@ -322,15 +322,23 @@ defmodule Whittle.Stats.Query do
   @doc """
   The latest sessions, newest first: a chat, as its app calls it, or what one
   terminal asked with no more than half an hour between. A request that's part
-  of neither is one of its own. `id` is what `session/2` takes.
+  of neither is one of its own, and the same one asked again, as a widget that
+  refreshes does, is listed once: the latest, with how many `times`. `id` is
+  what `session/2` takes.
   """
   def sessions(opts \\ []) do
     read(Keyword.put_new(opts, :limit, 50), fn db, opts ->
-      groups = db |> asked("at >= ?", [since(opts)]) |> grouped() |> Enum.take(opts[:limit])
+      groups = db |> asked("at >= ?", [since(opts)]) |> grouped()
+      times = Enum.frequencies_by(groups, &again/1)
+      groups = groups |> Enum.uniq_by(&(again(&1) || hd(&1).id)) |> Enum.take(opts[:limit])
       steps = groups |> List.flatten() |> Enum.map(& &1.id) |> all_steps(db)
-      Enum.map(groups, &about(&1, steps))
+      Enum.map(groups, &Map.put(about(&1, steps), :times, if(key = again(&1), do: times[key], else: 1)))
     end)
   end
+
+  # What makes a request on its own the same as another: who asked, and what. Nil for any other session.
+  defp again([%{session: nil, terminal: nil, text: text} = r]) when text not in [nil, ""], do: {r.via, r.client, text}
+  defp again(_), do: nil
 
   @doc """
   The session `id`: what `sessions/1` calls it, or the number or ref of any
