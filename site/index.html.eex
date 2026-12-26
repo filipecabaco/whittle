@@ -107,7 +107,7 @@
           </li>
           <li>
             <h3>Otherwise, the large model</h3>
-            <p>A wrong small model costs more than a slow answer. <code>whittle large add glimmer</code> installs Muse Glimmer 1.5 30B from its recipe: it checks the Mac, asks once, and downloads llama.cpp and the model's files, each checked by SHA-256. Or name one you have with <code>whittle large add NAME KIND MODEL</code>. You can add several. One is loaded at a time, when it's wanted, and stays loaded until it's unused for an hour.</p>
+            <p>A wrong small model costs more than a slow answer. <code>whittle large add glimmer</code> installs Muse Glimmer 1.5 30B from its recipe: it checks the Mac, asks once, and downloads the model's files and what runs them, each checked by SHA-256. Or name one you have with <code>whittle large add NAME KIND MODEL</code>. You can add several. One is loaded at a time, when it's wanted, and stays loaded until it's unused for an hour.</p>
           </li>
         </ol>
       </div>
@@ -242,7 +242,7 @@
           <article class="item">
             <div class="item-name"><h3>ACP</h3><p>yaah, Zed and any app that speaks the <a href="https://agentclientprotocol.com">Agent Client Protocol</a></p></div>
             <div class="item-body">
-              <p>Whittle as an agent. Each prompt goes to the smallest agent that does it, and the rest to the large model, which works through the app's files, terminal and MCP tools, and hands narrow steps back to small agents. The app asks you before anything is written, run or fetched. Pick the large model in the app, or send one prompt with <code>/large:NAME</code>. In yaah, add <code>whittle acp</code> as an agent. In Zed:</p>
+              <p>Whittle as an agent. Each prompt goes to the smallest agent that does it, and the rest to the large model, which works through the app's files, terminal and MCP tools, and hands narrow steps back to small agents. Attach a PDF or a picture and macOS reads the words in it; a large model that sees images is shown the picture. The app asks you before anything is written, run or fetched. Pick the large model in the app, or send one prompt with <code>/large:NAME</code>. In yaah, add <code>whittle acp</code> as an agent. In Zed:</p>
               <pre class="code">"agent_servers": {"Whittle": {"type": "custom",
   "command": "/full/path/to/whittle", "args": ["acp"]}}</pre>
             </div>
@@ -254,6 +254,8 @@
                 <dt><code>timezone</code>, <code>mac</code>, <code>jq</code>…</dt><dd>One tool for each small model, named for it and described by the requests it takes. Every answer says which model gave it and how long it took.</dd>
                 <dt><code>small_model</code></dt><dd>A small model answers. Whoever asks is another model, so it only looks: it changes nothing, goes nowhere online, and uses none of your accounts.</dd>
                 <dt><code>local_agent</code></dt><dd>A whole task: a small model if one does it, else the large model, given the task's words and nothing else. A small model asks you through the agent's app before it changes anything or goes online. An app that can't ask gets a no.</dd>
+                <dt><code>calculate</code></dt><dd>A sum worked out exactly by this Mac's <code>bc</code>, a program, not a model.</dd>
+                <dt><code>expand</code></dt><dd>More of a long result. One over 4,000 characters is kept on this Mac, and the agent gets its outline and asks for the parts it needs.</dd>
                 <dt><code>pick_model</code></dt><dd>Which model would take a request, and what it needs.</dd>
                 <dt><code>list_models</code></dt><dd>Every model.</dd>
                 <dt><code>web_search</code></dt><dd>Up to 10 results from DuckDuckGo, or your own SearXNG, each with its title, address and a line from it.</dd>
@@ -278,7 +280,7 @@
       <div class="wrap split">
         <div class="head">
           <h2>Whittle Assistant: panels and a chat.</h2>
-          <p>A separate app on top of Whittle. You name panels and fill them with widgets that each ask one of your models, sized in columns and rows, and as often as you choose. The chat takes anything else, and pins an answer to a panel. It also shows Whittle itself: its checks, models, memory and settings. It only uses Whittle's commands and <code>whittle acp</code>. <a href="https://filipecabaco.github.io/whittle-assistant/">Whittle Assistant's site</a> has the install.</p>
+          <p>A separate app on top of Whittle. You name panels and fill them with widgets that each ask one of your models, sized in columns and rows, and as often as you choose. Chats take anything else: have several going, drop in pictures, PDFs and text files, and pin an answer to a panel. It also shows Whittle itself: its checks, models, memory and settings. It only uses Whittle's commands and <code>whittle acp</code>. <a href="https://filipecabaco.github.io/whittle-assistant/">Whittle Assistant's site</a> has the install.</p>
         </div>
         <div class="duo">
           <figure class="duo-shot back">

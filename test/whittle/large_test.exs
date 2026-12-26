@@ -381,6 +381,7 @@ defmodule Whittle.LargeTest do
 
       assert {:ok, said} = install(r, get: listing([r]), fetch: fetcher(files), machine: @roomy, yes: true)
       assert said =~ "Tiny Big is installed. tiny-big runs on llama.cpp with someone/tiny-GGUF (tiny.gguf, drafted by draft.gguf)"
+      assert said =~ ~s|Try: whittle run "/large:tiny-big hello"|
 
       assert_received {:fetched,
                        "https://huggingface.co/someone/tiny-GGUF/resolve/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/tiny.gguf"}

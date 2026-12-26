@@ -1,6 +1,6 @@
 ---
 name: Whittle
-description: Small models for small jobs, on your Mac.
+description: A harness for local AI, on your Mac.
 colors:
   ground: "#FFFFFF"
   band: "#F5F5F7"

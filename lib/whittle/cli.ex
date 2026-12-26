@@ -61,7 +61,7 @@ defmodule Whittle.CLI do
 
   @help """
   #{@intro}
-    whittle                       open the TUI: your models, what Whittle did, what it missed, settings and evals
+    whittle                       open the TUI: your models, what Whittle did and missed, settings, evals and memory
     whittle run "REQUEST"         ask (--model NAME, --file FILE, --json; whittle help run for more)
     whittle setup                 download what's missing, and add the starter models
     whittle check                 what's ready, and what to do next
@@ -79,7 +79,8 @@ defmodule Whittle.CLI do
   Everyday
     whittle                       in a terminal, the TUI (whittle tui); from a script, this help
     whittle run "REQUEST"         answer a request, or run a command with a model you've added
-        --model NAME              use this model
+                                  Start it with /large, or /large:NAME, for a large model: whittle run "/large hello"
+        --model NAME              use this small model
         --file FILE               what the request is about. JSON goes to the jq model (--file - reads it from stdin)
                                   A PDF or a picture is read by macOS: whittle run "copy the text" --file scan.pdf
         --why                     say which model would take it, and why, without running it. With the orchestrator
@@ -114,9 +115,10 @@ defmodule Whittle.CLI do
     whittle help COMMAND          just that command (whittle help build, whittle help settings)
 
   In the TUI too, kept as commands for scripts and --json
-    whittle tui                   your models, what Whittle did and what it missed, a screen each, in the terminal
-                                  (whittle on its own opens it too). Add, remove and teach from there, and install
-                                  what a lab needs, each asked first, with a bar for long work (? for the keys, q to quit)
+    whittle tui                   your models, what Whittle did, what it missed, settings, evals and memory, a screen
+                                  each, in the terminal (whittle on its own opens it too). Add, remove and teach
+                                  from there, and install what a lab needs, each asked first, with a bar for
+                                  long work (? for the keys, q to quit)
     whittle list                  show your models, by what they're for and what they need (--json)
     whittle show NAME             what a model is for, some examples, how its answers are checked, and its score
     whittle stats [MODEL]         what Whittle did: requests by model, how each came out and how long it took,
@@ -139,7 +141,7 @@ defmodule Whittle.CLI do
     whittle serve specialists off stop small models answering /v1 requests they're sure of first (on again with on)
     whittle mcp                   for agents that speak the Model Context Protocol (whittle attach mcp):
                                   a tool for each small model, such as timezone, small_model to pick one,
-                                  and web_search and web_fetch
+                                  calculate, the shared memory, web_search and web_fetch
     whittle acp                   for editors and apps that speak the Agent Client Protocol
     whittle widget "REQUEST"      fill one of four widgets apps show, with anything Whittle can look up (--slot 1 to 4)
     whittle clean < FILE          hide private things in text (--json)
@@ -198,7 +200,7 @@ defmodule Whittle.CLI do
     whittle stop                  unload every model now, and stop serving; they start again when needed
     whittle large                 the large models, which take what no small one does and write examples,
                                   and those that can be installed with one command
-    whittle large add NAME        install one from its recipe: llama.cpp and its files, after asking (--yes)
+    whittle large add NAME        install one from its recipe: its files and what runs it, after asking (--yes)
     whittle large add NAME KIND MODEL [--at URL] [--port N] [--key-from FILE]
                                   KIND is mlx, llama.cpp, splash or openai, such as:
                                   whittle large add qwen mlx mlx-community/Qwen3.5-9B-MLX-4bit
@@ -243,8 +245,8 @@ defmodule Whittle.CLI do
     whittle practice [NAME]       have the large model write examples (--count 500)
     whittle review [NAME]         check the examples
     whittle test [NAME]           score a model, or the router: whittle test router
-    whittle train NAME            teach the tiny model that reads a request for schedule, timezone or curl,
-                                  scored on its tests.json, and switched on only if it passes
+    whittle train NAME            teach the tiny model that reads a request for schedule, timezone, curl
+                                  or maths, scored on its tests.json, and switched on only if it passes
         --from FOLDER/            its model.json and tests.json from here (as whittle-models' models/NAME/), not as added
         --write                   write what it's taught from again
         --score                   score what it was taught again, without teaching it, as when checks change
@@ -600,7 +602,9 @@ defmodule Whittle.CLI do
   defp run(["large", "remove", name]), do: Teacher.remove(name)
 
   defp run(["large" | _]),
-    do: {:error, "Try: whittle large, whittle large add NAME, whittle large add NAME KIND MODEL, default NAME or remove NAME"}
+    do:
+      {:error,
+       "Try: whittle large, whittle large add NAME, whittle large add NAME KIND MODEL, default NAME, effort NAME LEVEL or remove NAME"}
 
   defp run(["websearch"]) do
     case Whittle.ACP.Web.searxng() do

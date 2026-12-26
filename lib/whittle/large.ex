@@ -120,8 +120,7 @@ defmodule Whittle.Large do
         if before && Engine.start(before) != Engine.start(Teacher.all()[name]), do: Engine.Served.stop(before)
         keep([r])
 
-        {:ok,
-         "#{r["title"]} is installed. #{said} Whittle starts it when it's wanted. Try: whittle run --model #{name} \"hello\""}
+        {:ok, "#{r["title"]} is installed. #{said} Whittle starts it when it's wanted. Try: whittle run \"/large:#{name} hello\""}
       end
     end
   end
