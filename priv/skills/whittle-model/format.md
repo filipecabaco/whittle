@@ -18,7 +18,7 @@ One JSON object, and nothing else. This one, which runs commands, is complete:
     }
 
 - `name`: lowercase letters, numbers and dashes. `about`: what it's for, in a few words.
-- `format`: leave it out. It's 1, the only one there is. A Whittle refuses a model in a newer format than it reads, and says to update.
+- `format`: leave it out, which means 1, unless the model is only for an iPhone: then it's 2. A Whittle refuses a model in a newer format than it reads, and says to update.
 - `names`: words that can only mean this model. Saying one settles it, so leave out words that other things use. `words`: every word that goes with it.
 - `commands`: each does one thing. `about` is all the small model sees, so make each plainly different from the rest. Few is better: 2 to 8.
 - `examples`: requests as people say them, each with its command's name, or `none` for what it can't do. Three or more for each, and several for `none`. The small model learns from these.

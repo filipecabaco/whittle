@@ -103,6 +103,16 @@ defmodule Whittle.CLITest do
     assert said.(["help", "all"]) =~ "whittle on its own opens it too"
   end
 
+  test "the README shows the help as it is" do
+    help = capture_io(fn -> CLI.main(["help"]) end)
+    [_, after_it] = String.split(File.read!("README.md"), "`whittle help` lists only the everyday commands:\n\n")
+    [block, _] = String.split(after_it, "\n\n", parts: 2)
+    lines = fn text -> for "  whittle" <> _ = line <- String.split(text, "\n"), do: String.trim(line) end
+    shown = block |> String.split("\n") |> Enum.map(&String.trim/1)
+
+    assert shown == lines.(help)
+  end
+
   test "help is short, help all has the rest, grouped, and help COMMAND gives one" do
     said = fn argv -> capture_io(fn -> CLI.main(argv) end) end
     help = said.(["help"])
