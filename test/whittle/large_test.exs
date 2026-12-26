@@ -432,9 +432,30 @@ defmodule Whittle.LargeTest do
       assert why =~ "same file"
       assert {:error, why} = Recipe.check(put_in(r["vision"]["file"], "../x.gguf"))
       assert why =~ "vision"
-      {s, _} = tiny_splash(%{"vision" => r["vision"]})
-      assert {:error, why} = Recipe.check(s)
-      assert why =~ "without images"
+    end
+
+    test "a splash recipe's vision is loaded too, and one without it reads only words" do
+      splash_installed()
+      {r, files} = tiny_splash()
+      assert {:ok, _} = install(r, get: listing([r]), fetch: fetcher(files), machine: @roomy, yes: true)
+      assert "--language-only" in Engine.start(Teacher.all()["tiny-big"])
+      refute Teacher.sees?("tiny-big")
+
+      eyes = "the eyes"
+      r = Map.put(r, "vision", %{"file" => "mmproj.gguf", "size" => byte_size(eyes), "sha256" => Index.sha256(eyes)})
+      files = Map.put(files, "mmproj.gguf", eyes)
+      assert {:ok, said} = install(r, get: listing([r]), fetch: fetcher(files), machine: @roomy, yes: true)
+      assert said =~ "it sees images"
+
+      e = Teacher.all()["tiny-big"]
+      args = Engine.start(e)
+      assert Enum.at(args, Enum.find_index(args, &(&1 == "--mmproj")) + 1) == e["vision"]
+      refute "--language-only" in args
+      assert Path.basename(e["draft"]) == "draft"
+      assert Teacher.sees?("tiny-big")
+
+      assert {:error, why} = Engine.build("splash", model: "x/x", file: e["file"], runtime: e["runtime"], vision: "/none.gguf")
+      assert why =~ "There's no file at /none.gguf"
     end
 
     test "a splash recipe downloads its draft's files into draft/, and runs on Whittle's splash", %{home: home} do

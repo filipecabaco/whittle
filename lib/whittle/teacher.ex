@@ -199,8 +199,10 @@ defmodule Whittle.Teacher do
   How many conversations `name`, or the default with nil, is worth having at
   once. `mlx_lm.server` answers several together: three took 4.7 s, against
   12.1 s one after another (Qwen3.5-9B). llama.cpp with a drafter was slower
-  together, 62.6 s against 50.6 s (Glimmer), so there, and where it isn't
-  known, it's one at a time.
+  together, 62.6 s against 50.6 s (Glimmer). splash wrote three short answers
+  together in 18.4 s, against 39.8 s, but a whole request took Glimmer 165.7 s
+  with its own agents and 105 s alone. So there, and where it isn't known, it's
+  one at a time.
   """
   def at_once(name \\ nil) do
     e = engine(name)
