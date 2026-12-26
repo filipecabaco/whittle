@@ -104,6 +104,9 @@ defmodule Whittle.Stats.Query do
       n = length(list)
       count = fn o -> Enum.count(list, &(&1.outcome == o)) end
       said = for r <- list, f <- Map.get(feedback, r.id, []), do: f
+      # Handing on is the orchestrator's work, and all there is to do with what no small model takes:
+      # neither did badly at those.
+      tried = if model in ["orchestrator", "none"], do: n - count.("handed"), else: n
 
       %{
         model: model,
@@ -114,7 +117,7 @@ defmodule Whittle.Stats.Query do
         missed: count.("missed"),
         failed: count.("failed"),
         verified: Enum.count(list, & &1.verified),
-        success_rate: rate(count.("answered") + count.("composed"), n),
+        success_rate: rate(count.("answered") + count.("composed"), tried),
         handed_rate: rate(count.("handed") + count.("missed"), n),
         composed_rate: rate(count.("composed"), n),
         median_ms: percentile(ms(list), 0.5),
@@ -422,6 +425,16 @@ defmodule Whittle.Stats.Query do
     end
   end
 
+  # What was asked, on one line. A long one ends at a word, with "…", so it doesn't read as if that was all.
+  @title 120
+  defp titled(text) do
+    line = text |> String.replace(~r/\s+/, " ") |> String.trim()
+
+    if String.length(line) <= @title,
+      do: line,
+      else: (line |> String.slice(0, @title) |> String.replace(~r/ \S*\z/, "")) <> "…"
+  end
+
   # Each session's requests, oldest first, the session asked last first.
   defp grouped(rows) do
     rows
@@ -462,7 +475,7 @@ defmodule Whittle.Stats.Query do
       last_at: last.at,
       via: first.via,
       client: first.client,
-      title: Enum.find_value(group, "", &(&1.text != "" && &1.text |> String.replace(~r/\s+/, " ") |> String.slice(0, 120))),
+      title: Enum.find_value(group, "", &(&1.text != "" && titled(&1.text))),
       asked: length(group),
       ms: Enum.sum_by(group, &(&1.ms || 0)),
       failed: Enum.count(group, &(&1.outcome in ["failed", "missed"])),
