@@ -179,7 +179,7 @@ defmodule Whittle.Engine do
 
       (gone =
          Enum.find(
-           if(engine["kind"] == "splash", do: [engine["file"]], else: Enum.map(~w(file draft vision runtime), &engine[&1])),
+           Enum.map(if(engine["kind"] == "splash", do: ~w(file vision), else: ~w(file draft vision runtime)), &engine[&1]),
            &(&1 && not absolute_file?(&1))
          )) != nil ->
         "There's no file at #{gone}."
@@ -300,7 +300,8 @@ defmodule Whittle.Engine do
       "llama.cpp with #{e["model"]} (#{Path.basename(file)}#{if e["draft"], do: ", drafted by #{Path.basename(e["draft"])}"}#{if e["vision"], do: ", and it sees images"}), at #{at(e)}"
 
   def describe(%{"kind" => "splash", "file" => file} = e),
-    do: "splash with #{e["model"]} (#{Path.basename(file)}#{if e["draft"], do: ", drafted by its draft"}), at #{at(e)}"
+    do:
+      "splash with #{e["model"]} (#{Path.basename(file)}#{if e["draft"], do: ", drafted by its draft"}#{if e["vision"], do: ", and it sees images"}), at #{at(e)}"
 
   def describe(e), do: "#{e["kind"]} with #{e["model"]}, at #{at(e)}"
 
@@ -359,7 +360,7 @@ defmodule Whittle.Engine do
   def start(%{"kind" => "llama.cpp", "model" => model, "port" => port}),
     do: ["llama-server", "-hf", model, "--host", "127.0.0.1", "--port", "#{port}", "--offline", "--jinja"]
 
-  # Whittle's own splash, from its files: text only, as there's no vision projector.
+  # Whittle's own splash, from its files: text only, unless it has a vision file.
   # The context and sampling are a recipe's; how much it thinks is sent with each request.
   def start(%{"kind" => "splash", "file" => file, "runtime" => dir, "port" => port} = e) do
     sampling =
@@ -372,7 +373,7 @@ defmodule Whittle.Engine do
     [Whittle.Large.Splash.python(dir), "-s", "-u", Whittle.Large.Splash.launcher(dir), "serve"] ++
       ["--model", e["model"], "--model-dir", file] ++
       if(e["draft"], do: ["--draft-model", e["draft"]], else: []) ++
-      ["--language-only"] ++
+      if(e["vision"], do: ["--mmproj", e["vision"]], else: ["--language-only"]) ++
       if(e["context"], do: ["--max-context", "#{e["context"]}"], else: []) ++
       sampling ++ ["--host", "127.0.0.1", "--port", "#{port}", "--offline", "--no-webui"]
   end

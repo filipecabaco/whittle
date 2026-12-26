@@ -17,8 +17,7 @@ defmodule Whittle.Large.Recipe do
 
   `draft`, `vision`, `speculative`, `sampling`, `effort`, `context`, `min_build`
   and `license` may be left out. `vision` is the file that lets the model see
-  images (llama.cpp's `mmproj`), from the same repository as the model, for
-  llama.cpp only: Whittle runs splash without images. `effort` says how much the model can be told to
+  images (an `mmproj` GGUF), from the same repository as the model. `effort` says how much the model can be told to
   think first: its `levels`, from Whittle's scale (`Whittle.Large.Effort`),
   lowest first, the one it uses when told nothing, and how it's told, which
   is only `reasoning_effort` for now. A `speculative` needs a `draft`. Which
@@ -126,9 +125,6 @@ defmodule Whittle.Large.Recipe do
 
       r["runtime"] != "splash" and is_map(r["draft"]) and r["draft"]["file"] == r["model"]["file"] ->
         "has the same file as its model and its draft."
-
-      r["runtime"] == "splash" and is_map_key(r, "vision") ->
-        "has a vision, which is for llama.cpp. Whittle runs splash without images."
 
       why = r["vision"] && file_wrong(r["vision"]) ->
         "has a vision that #{why}"
