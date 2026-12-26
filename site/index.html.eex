@@ -288,7 +288,7 @@
             <img class="for-dark" src="assets/assistant/panel-dark.webp" width="1400" height="691" loading="lazy" alt="">
           </figure>
           <figure class="duo-shot front">
-            <img class="for-light" src="assets/assistant/chat-light.webp" width="1400" height="691" loading="lazy" alt="The chat: the time in Tokyo and Lisbon from the timezone model and the battery from the mac model, each with a Pin to My Machine button.">
+            <img class="for-light" src="assets/assistant/chat-light.webp" width="1400" height="691" loading="lazy" alt="A chat, one of three in the sidebar: the time in Tokyo and Lisbon from the timezone model, with a Pin to My Machine button, and what an attached picture is for, from the large model.">
             <img class="for-dark" src="assets/assistant/chat-dark.webp" width="1400" height="691" loading="lazy" alt="">
           </figure>
         </div>
