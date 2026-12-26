@@ -594,7 +594,7 @@ defmodule Whittle.TUI.Draw do
         {"#{Data.plural(x.asked, "request")}, #{Data.time(x.ms)}", :bold},
         {"   #{Data.plural(x.calls, "model call")}, #{Data.plural(x.tools, "tool call")}#{tokens}", :muted}
       ],
-      [{cut(Timeline.key(), inner), :muted}],
+      key(inner),
       []
     ]
 
@@ -650,6 +650,20 @@ defmodule Whittle.TUI.Draw do
           [{String.pad_leading(Data.time(st.ms), 9) <> " ", :muted}] ++
           if(said_w > 0, do: [{cut(" " <> Timeline.about(st), said_w), :muted}], else: [])
     end
+  end
+
+  # What the marks mean, each in its bars' own colour. One that doesn't fit is left out whole.
+  defp key(w) do
+    {spans, _} =
+      Enum.reduce_while(Timeline.marks(), {[], 0}, fn {mark, says, kind}, {spans, used} ->
+        used = used + String.length(mark <> says) + 3
+
+        if used - 2 <= w,
+          do: {:cont, {spans ++ [{mark, bar_tone(kind)}, {" #{says}  ", :muted}], used}},
+          else: {:halt, {spans, used}}
+      end)
+
+    spans
   end
 
   defp bar_tone(:model), do: :accent

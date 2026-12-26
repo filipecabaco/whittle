@@ -523,6 +523,24 @@ defmodule Whittle.OrchestratorTest do
       assert Enum.any?(updates, &match?(%{"title" => "Orchestrator: every part was answered" <> _}, &1))
     end
 
+    test "partway through a chat, what it found goes to the large model, which has the chat" do
+      {:ok, _} = Whittle.Teacher.add("big", "openai", at: "http://127.0.0.1:1/v1", model: "big")
+      Orchestrator.set(true)
+      ask = &%{id: &1, method: "session/prompt", params: %{sessionId: &2, prompt: [%{type: "text", text: &3}]}}
+      s = acp(ctx(chat: fn _, _, _ -> calls([helsinki()]) end))
+      s = say(s, %{id: 0, method: "initialize", params: %{protocolVersion: 1}})
+      s = say(s, %{id: 1, method: "session/new", params: %{cwd: "/tmp", mcpServers: []}})
+      assert_receive {:sent, %{"id" => 1, "result" => %{"sessionId" => id}}}
+
+      # Nothing came before the first, so it's answered here.
+      s = s |> say(ask.(2, id, "zz wobble Helsinki")) |> settle()
+      refute_received {:large_work, _}
+
+      s |> say(ask.(3, id, "zz which of those Helsinki")) |> settle()
+      assert_received {:large_work, %{message: "zz which of those Helsinki", history: [_ | _], system: system}}
+      assert system =~ "timezone (checked): It's 13:30 in Helsinki."
+    end
+
     test "off, the large model takes it as before, told nothing more" do
       {:ok, _} = Whittle.Teacher.add("big", "openai", at: "http://127.0.0.1:1/v1", model: "big")
       s = acp(ctx(chat: never()))

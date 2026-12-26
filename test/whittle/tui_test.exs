@@ -509,6 +509,17 @@ defmodule Whittle.TUITest do
       assert text =~ "1,964 already read, 210 out, effort medium"
     end
 
+    test "the key has each mark in its bars' colour, and leaves out whole what doesn't fit" do
+      s = loaded(screen: :stats, mode: {:session, %{id: "c", at: 1, folded: MapSet.new(), found: {:ok, @session}}})
+      lines = fn w -> for row <- Draw.frame(s, {w, 30}).rows, p <- row, line <- p.lines, do: line end
+      key = fn w -> Enum.find(lines.(w), fn l -> Enum.any?(l, &(elem(&1, 0) =~ "a model working")) end) end
+
+      bar = Enum.find_value(lines.(110), fn l -> Enum.find_value(l, fn {t, tone} -> t =~ ~r/\A█{3,}\z/u && tone end) end)
+      assert is_atom(bar) and {"█", bar} in key.(110)
+      assert {"·", :warning} in key.(110)
+      refute List.keymember?(key.(60), "·", 0)
+    end
+
     # How wide a line is drawn.
     defp line_width(line), do: Enum.sum_by(line, fn {text, _} -> Draw.width(text) end)
 

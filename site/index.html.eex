@@ -120,12 +120,21 @@
           <p>Whittle notes, on this Mac, which agent answered and whether its checks passed. What it learns from that stays here, and nothing changes unless you say yes.</p>
         </div>
         <dl class="tools">
+          <dt><code>whittle stats sessions</code></dt><dd>The latest sessions: how long each took, and how many models, tools and agents it used.</dd>
+          <dt><code>whittle stats session N</code></dt><dd>Where one's time went: each model call, tool and agent, drawn against time.</dd>
           <dt><code>whittle retro</code></dt><dd>What went wrong: failed checks, and the requests no agent was right for.</dd>
           <dt><code>whittle retro NAME</code></dt><dd>The large model suggests better words or examples for one agent. It's only offered if it does better on requests it never saw.</dd>
           <dt><code>whittle retro teach NAME 1 2</code></dt><dd>An agent takes those missed requests from now on.</dd>
           <dt><code>whittle retro new NAME 1 2</code></dt><dd>Start a new agent for them.</dd>
           <dt><code>whittle rules learn</code></dt><dd>Proposes new rules for the models you have now, and keeps those that are never wrong.</dd>
         </dl>
+      </div>
+      <div class="wrap">
+        <figure class="duo-shot wide">
+          <img class="for-light" src="assets/tui/session-light.webp" width="1968" height="1028" loading="lazy" alt="Whittle in a terminal, showing one session of 2 minutes with 11 model calls and 6 tool calls. The decision and the medium model take 3 seconds, then Glimmer hands the work to three agents, which take 30, 34 and 49 seconds one after another, and Glimmer puts their answers together.">
+          <img class="for-dark" src="assets/tui/session-dark.webp" width="1968" height="1028" loading="lazy" alt="The same session in a dark terminal: three agents, one after another, take most of its 2 minutes.">
+          <figcaption>One session in <code>whittle tui</code>. The three agents took most of its 2 minutes. They were asked for at the same time, but ran one after another.</figcaption>
+        </figure>
       </div>
     </section>
 

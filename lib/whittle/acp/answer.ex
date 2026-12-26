@@ -21,6 +21,8 @@ defmodule Whittle.ACP.Answer do
   alias Whittle.Coordinator.Trail
 
   @most 50
+  # Why what the orchestrator found in a follow-up isn't the answer.
+  @follows "it came partway through a chat, and the orchestrator sees only the last message"
   # Times the large model is asked, in one turn, before it's stopped.
   @steps 100
   # And a sub-agent's.
@@ -382,7 +384,9 @@ defmodule Whittle.ACP.Answer do
   # Not sure which model, so the medium model asks the specialists that fit (see
   # `Whittle.Orchestrator`). It answers from what was checked, Whittle puts
   # together what every part was answered with, or the large model's told what
-  # was found. Each step shows as a tool call.
+  # was found. Each step shows as a tool call. It sees only what was just asked, so
+  # partway through a chat, where that may lean on what came before ("which of those
+  # three?"), what it found goes to the large model, which has the whole chat.
   defp orchestrate(words, files, work, main) do
     coordinator = work[:coordinator] || []
 
@@ -392,13 +396,27 @@ defmodule Whittle.ACP.Answer do
         if(work[:choose_effort] == false, do: [effort: false], else: []) ++
         (coordinator[:orchestrator] || []) ++ [agents: agents?(work, words)]
 
-    case Orchestrator.run(words, ctx) do
+    o = Orchestrator.run(words, ctx)
+
+    cond do
+      o.kind == :answer and follows?(work) ->
+        escalate(work, @follows, main, Orchestrator.note(o))
+
       # Put together, each line is kept as it is.
-      %{kind: :answer, composed: true, text: text} -> say(main, text |> plain() |> String.replace(~r/\n(?!\n)/, "  \n"))
-      %{kind: :answer, text: text} -> say(main, plain(text))
-      o -> escalate(work |> chosen_large(o.large) |> chosen_effort(o.effort) |> split(o.jobs), o.why, main, Orchestrator.note(o))
+      o.kind == :answer and o.composed ->
+        say(main, o.text |> plain() |> String.replace(~r/\n(?!\n)/, "  \n"))
+
+      o.kind == :answer ->
+        say(main, plain(o.text))
+
+      true ->
+        escalate(work |> chosen_large(o.large) |> chosen_effort(o.effort) |> split(o.jobs), o.why, main, Orchestrator.note(o))
     end
   end
+
+  # Whether a large model has something said earlier in the chat, here or before it was handed over.
+  defp follows?(%{escalate: {_, big}}), do: big[:history] not in [nil, []] or big[:earlier] not in [nil, "", []]
+  defp follows?(_), do: false
 
   # Agents need tools to look things up with. They see only their jobs, so there are none partway through
   # a chat, nor when anything came with what was asked, such as a file.

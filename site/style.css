@@ -296,6 +296,9 @@ pre.code:has(.copy) { padding-right: 76px; }
 .duo .back { width: 82%; }
 .duo .front { position: absolute; right: 0; bottom: 0; width: 62%; }
 .duo-shot .for-dark { display: none; }
+.duo-shot.wide { margin-top: clamp(32px, 5vw, 64px); }
+.duo-shot figcaption { margin-top: 12px; color: var(--ink-2); font-size: var(--t-small); }
+.duo-shot figcaption code { color: var(--ink); }
 :root[data-theme="dark"] .duo-shot .for-light { display: none; }
 :root[data-theme="dark"] .duo-shot .for-dark { display: block; }
 @media (prefers-color-scheme: dark) {

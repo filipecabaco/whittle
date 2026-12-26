@@ -500,6 +500,17 @@ defmodule Whittle.StatsTest do
     )
   end
 
+  test "handing on isn't the orchestrator doing badly, nor passing on what no small model takes", %{db: file} do
+    note = &{:request, %{at: System.os_time(:second) - 10, via: "run", text: "a", model: &1, outcome: &2, ms: 1}}
+    ok = fn model -> Enum.find(Query.models(file: file), &(&1.model == model)).success_rate end
+
+    Store.write(file, [note.("orchestrator", "handed"), note.(nil, "handed"), note.("jq", "handed"), note.("jq", "answered")], 90)
+    assert {ok.("orchestrator"), ok.("none"), ok.("jq")} == {nil, nil, 0.5}
+
+    Store.write(file, [note.("orchestrator", "composed"), note.("orchestrator", "failed")], 90)
+    assert ok.("orchestrator") == 0.5
+  end
+
   test "per model: how many, how each came out, and how long", %{db: file} do
     seed(file)
     [[tokyo]] = rows(file, "select id from requests where text = 'time in tokyo'")

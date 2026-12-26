@@ -101,6 +101,21 @@ defmodule Whittle.StatsSessionsTest do
     assert Query.session("nope") == nil
   end
 
+  test "a long title ends at a word, and says there's more", %{db: file} do
+    Store.write(
+      file,
+      [
+        {:request,
+         %{at: System.os_time(:second) - 9, via: :run, text: String.duplicate("twelve chars ", 20), outcome: "answered", ms: 1}}
+      ],
+      90
+    )
+
+    assert [%{title: title}] = Query.sessions()
+    assert title =~ ~r/ (twelve|chars)…\z/u
+    assert String.length(title) <= 121
+  end
+
   test "the same request asked again on its own, as a widget does, is listed once, and pushes nothing off", %{db: file} do
     now = System.os_time(:second)
     row = &{:request, Map.merge(%{via: :run, text: "open PRs", outcome: "answered", ms: 10}, &1)}

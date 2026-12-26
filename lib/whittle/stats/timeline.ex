@@ -165,8 +165,19 @@ defmodule Whittle.Stats.Timeline do
   defp mark("you"), do: "·"
   defp mark(_), do: "█"
 
+  @key [
+    {"█", "a model working", :model},
+    {"░", "waiting for its first words", :wait},
+    {"▒", "a tool", :tool},
+    {"━", "an agent, all of it", :agent},
+    {"·", "waiting for you", :you}
+  ]
+
   @doc "What the marks mean, for under a drawing."
-  def key, do: "█ a model working  ░ waiting for its first words  ▒ a tool  ━ an agent, all of it  · waiting for you"
+  def key, do: Enum.map_join(@key, "  ", fn {mark, says, _} -> "#{mark} #{says}" end)
+
+  @doc "The same, as `{mark, what it means, kind}`, with the kinds `bar/3` gives, so each can be drawn as its bars are."
+  def marks, do: @key
 
   @doc "What's worth saying of a row besides its time: its tokens and effort, or what an agent did."
   def about(row) do
