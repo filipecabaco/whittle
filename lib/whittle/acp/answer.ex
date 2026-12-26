@@ -13,6 +13,7 @@ defmodule Whittle.ACP.Answer do
     Models,
     Orchestrator,
     Runner,
+    Scan,
     Screen,
     Teacher
   }
@@ -161,7 +162,47 @@ defmodule Whittle.ACP.Answer do
   defp seen(message, images, model) do
     if Teacher.sees?(model),
       do: [%{type: "text", text: message} | for(url <- images, do: %{type: "image_url", image_url: %{url: url}})],
-      else: message <> "\n\n[An image came with this, and you can't see images. Say so if it matters.]"
+      else: Enum.join([message | unseen(images)], "\n\n")
+  end
+
+  # The words in each, which macOS can read, for a model that can't look.
+  defp unseen(images) do
+    said = for "data:" <> _ = url <- images, {:ok, scan} <- [scan(url)], scan.text != "", do: Scan.unseen(scan)
+    if said == [], do: ["[An image came with this, and you can't see images. Say so if it matters.]"], else: said
+  end
+
+  defp scan(url) do
+    with [_, coded] <- String.split(url, ";base64,", parts: 2),
+         {:ok, bytes} <- Base.decode64(coded),
+         do: Scan.bytes("image", bytes),
+         else: (_ -> {:error, "it isn't a picture"})
+  end
+
+  @doc """
+  What the pictures in `work.images` say, when that's all that's asked: macOS
+  reads them, with no model. If it isn't sure of a line, a large model that
+  sees is shown them instead (`large`, as `large/2`); without one, its reading
+  is given, with the lines it wasn't sure of.
+  """
+  def words(%{images: images} = work, main, large \\ &large/2) do
+    scans = Enum.map(images, &scan/1)
+    read = for {:ok, scan} <- scans, do: scan
+
+    if Teacher.sees?(work[:model]) and not (length(read) == length(scans) and Enum.all?(read, &Scan.clear?/1)) do
+      large.(work, main)
+    else
+      Whittle.Stats.request(:acp, work.message, [], fn ->
+        say(
+          main,
+          Enum.map_join(scans, "\n\n", fn
+            {:ok, s} -> Scan.said(s)
+            {:error, why} -> "Whittle couldn't read that: #{why}."
+          end)
+        )
+
+        Whittle.Stats.saw(:answered, model: "whittle")
+      end)
+    end
   end
 
   @doc """

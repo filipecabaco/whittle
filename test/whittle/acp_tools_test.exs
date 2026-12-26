@@ -270,6 +270,56 @@ defmodule Whittle.ACPToolsTest do
     assert said =~ "Attached file:///pic.png, which isn't text, so it wasn't read."
   end
 
+  test "a linked PDF, or one the model reads, is read by macOS in the app's terminal, and only in the session's folders", %{
+    dir: dir
+  } do
+    Application.put_env(:whittle, :scan, true)
+    on_exit(fn -> Application.put_env(:whittle, :scan, false) end)
+    [linked, found] = for n <- ["a.pdf", "b.png"], do: Path.join(dir, n)
+    for f <- [linked, found], do: File.write!(f, "x")
+    said = &("WHITTLE:" <> Base.encode64(JSON.encode!(%{count: 1, pages: [%{text: &1, hard: [], scanned: false}]})))
+
+    client = fn
+      "terminal/create", %{"command" => "/usr/bin/osascript", "args" => args} ->
+        Process.put(:scanned, [Enum.at(args, 5) | Process.get(:scanned, [])])
+        Process.put(:out, said.("words of " <> Path.basename(Enum.at(args, 5))))
+        %{terminalId: "scan"}
+
+      "terminal/wait_for_exit", %{"terminalId" => "scan"} ->
+        %{exitCode: 0}
+
+      "terminal/output", %{"terminalId" => "scan"} ->
+        %{output: Process.get(:out), truncated: false}
+
+      "terminal/release", %{"terminalId" => "scan"} ->
+        %{}
+
+      method, p ->
+        app(method, p)
+    end
+
+    Model.start([{:calls, [{"read_file", %{path: found}}]}, {:text, "Done."}])
+    {s, id} = session(@all, dir)
+
+    blocks = [
+      %{type: "resource_link", uri: "file://" <> linked, name: "a.pdf"},
+      %{type: "resource_link", uri: "file:///etc/secret.pdf", name: "secret.pdf"},
+      %{type: "text", text: "/large compare them"}
+    ]
+
+    s = say(s, %{id: 2, method: "session/prompt", params: %{sessionId: id, prompt: blocks}})
+    {_, seen, "end_turn"} = drive(s, client, 2, [])
+    assert Process.get(:scanned) == [found, linked]
+    assert asked(seen, "fs/read_text_file") == []
+
+    body = last_large()
+    assert %{"content" => asked} = Enum.find(body["messages"], &(&1["role"] == "user"))
+    assert asked =~ "Attached file://#{linked}:\n```\nwords of a.pdf\n```"
+    assert asked =~ "Attached: file:///etc/secret.pdf"
+    assert ["[These are only the words in a picture" <> rest] = tool_said(body)
+    assert rest =~ "words of b.png"
+  end
+
   test "says what it can do" do
     s = say(acp(), %{id: 0, method: "initialize", params: %{protocolVersion: 1, clientCapabilities: @all}})
     assert_receive {:sent, %{"id" => 0, "result" => %{"agentCapabilities" => caps}}}

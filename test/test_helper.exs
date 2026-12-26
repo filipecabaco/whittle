@@ -3,6 +3,8 @@ for app <- [:req, :bandit], do: {:ok, _} = Application.ensure_all_started(app)
 Application.put_env(:whittle, :serve_sh, "/usr/bin/false")
 # Nor notes what it asks in whittle.db, but those about it (see Whittle.StatsTest).
 Application.put_env(:whittle, :stats, false)
+# Nor has macOS read a picture, but those about it (see Whittle.ScanTest), as CI is Linux too.
+Application.put_env(:whittle, :scan, false)
 System.put_env("WHITTLE_HOME", Path.join(System.tmp_dir!(), "whittle_test_#{System.pid()}"))
 # Nor looks a name up, finds a model you've downloaded, or your skills.
 Application.put_env(:whittle, :resolve, fn _ -> [] end)

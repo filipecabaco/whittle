@@ -293,9 +293,10 @@ defmodule Whittle.ACP.Files do
   end
 
   # Some of its lines, as fs/read_text_file gives them: from `line` (from 1), `limit` of them.
-  defp lines(text, at) when map_size(at) == 0, do: text
+  @doc "The lines of `text` that `at` picks, with its `line` and `limit`."
+  def lines(text, at) when map_size(at) == 0, do: text
 
-  defp lines(text, at) do
+  def lines(text, at) do
     all = String.split(text, ~r/(?<=\n)/)
     from = Enum.drop(all, (at[:line] || 1) - 1)
     Enum.join(if(at[:limit], do: Enum.take(from, at[:limit]), else: from))
