@@ -15,6 +15,9 @@ defmodule Whittle.Engine.Served do
   one isn't started, and that's said. One held by whoever asks for another
   would never be let go, so that's said at once. A server you run is never
   stopped.
+
+  A large model whose settings have changed since it was started is started
+  again when it's next wanted, unless someone else is using it.
   """
   use GenServer
   alias Whittle.{Engine, Engine.Lease, Host}
@@ -40,7 +43,7 @@ defmodule Whittle.Engine.Served do
 
       true ->
         case Engine.own(engine) do
-          :ours -> used(engine, url)
+          :ours -> if(outdated?(engine, self()), do: start(engine), else: used(engine, url))
           :theirs -> {:error, taken(url)}
           :not_yet -> start(engine)
         end
@@ -104,6 +107,8 @@ defmodule Whittle.Engine.Served do
     # Only one large model at a time, but not by cutting off another's answer, nor one that's held.
     with :ok <- unheld(engine, asker, now()),
          :ok <- if(engine["name"], do: make_room(engine), else: :ok) do
+      if outdated?(engine, asker), do: Engine.halt(port, "its settings changed")
+
       case Engine.own(engine) do
         :ours ->
           {:reply, used(engine, url), s}
@@ -142,7 +147,15 @@ defmodule Whittle.Engine.Served do
     [program | args] = Engine.start(engine)
     log = Engine.log(engine["port"])
     File.mkdir_p!(Path.dirname(log))
+    Engine.note(engine)
     Host.keep(Engine.serve_sh(), ["#{engine["port"]}", program | args], Engine.idle() * 60, log, Engine.env(engine))
+  end
+
+  # A large model that's running with settings it no longer has, and that nobody but `asker` is using.
+  defp outdated?(engine, asker) do
+    engine["name"] != nil and Engine.changed?(engine) and
+      Enum.all?(Lease.held(engine["port"]), &Lease.mine?(&1, asker)) and
+      Engine.own(engine) == :ours and not Engine.busy?(engine["port"])
   end
 
   # Stops the other large models Whittle started, by any Whittle of yours, once

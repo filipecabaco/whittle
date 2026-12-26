@@ -201,6 +201,44 @@ defmodule Whittle.TeacherTest do
   end
 
   @tag :macos
+  test "one whose settings changed is started again when it's next wanted, once nobody else uses it" do
+    fake_mlx()
+    [a, _] = ports()
+    {:ok, _} = Teacher.add("one", "mlx", model: "m", port: a)
+    assert :ok = Teacher.ready("one")
+    [before] = Engine.listening(a)
+
+    {:ok, _} = Teacher.add("one", "mlx", model: "other", port: a)
+    me = self()
+
+    other =
+      spawn_link(fn ->
+        Lease.hold(Teacher.engine("one"), "a test", fn ->
+          send(me, :held)
+          receive(do: (:done -> :ok))
+        end)
+
+        send(me, :let_go)
+        receive(do: (:end -> :ok))
+      end)
+
+    assert_receive :held, 2000
+    assert :ok = Teacher.ready("one")
+    assert Engine.listening(a) == [before]
+
+    send(other, :done)
+    assert_receive :let_go, 2000
+
+    # Whoever asks may hold it, as a chat's turn does.
+    Lease.hold(Teacher.engine("one"), "a test", fn -> assert :ok = Teacher.ready("one") end)
+    [again] = Engine.listening(a)
+    assert again != before
+    assert :ok = Teacher.ready("one")
+    assert Engine.listening(a) == [again]
+    send(other, :end)
+  end
+
+  @tag :macos
   test "an agent can stop the large models, and only those Whittle started that are loaded" do
     fake_mlx()
     [a, b] = ports()
@@ -505,6 +543,27 @@ defmodule Whittle.TeacherTest do
     assert_received {:thought, "so"}
     assert_received {:text, "Hel"}
     assert_received {:text, "lo"}
+  end
+
+  # Turns an image away, as splash does when it's serving without vision.
+  defmodule Server.Blind do
+    import Plug.Conn
+    def init(opts), do: opts
+    def call(%{path_info: ["v1", "models"]} = conn, opts), do: Whittle.TeacherTest.Server.call(conn, opts)
+
+    def call(conn, _),
+      do:
+        conn
+        |> put_resp_content_type("application/json")
+        |> send_resp(400, ~s({"error":{"message":"image input is not supported"}}))
+  end
+
+  test "why a server turned a request away is said, with tools or without" do
+    Teacher.add("big", "openai", at: serve(Server.Blind, :blind), model: "big")
+    said = {:error, "the model server said 400: image input is not supported"}
+    tool = %{type: "function", function: %{name: "t", parameters: %{type: "object"}}}
+    assert Teacher.stream([%{role: "user", content: "hi"}], & &1) == said
+    assert Teacher.stream([%{role: "user", content: "hi"}], & &1, [tool]) == said
   end
 
   defmodule Server.Echo do

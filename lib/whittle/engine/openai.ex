@@ -239,6 +239,9 @@ defmodule Whittle.Engine.OpenAI do
     end
   end
 
+  # Req has read it already when the server says it's JSON.
+  defp decoded(said) when not is_binary(said), do: said
+
   defp decoded(said) do
     case JSON.decode(said) do
       {:ok, m} -> m
