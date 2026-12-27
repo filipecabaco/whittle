@@ -117,6 +117,18 @@ defmodule Whittle.ClockTest do
   end
 
   @tag :macos
+  test "the time now says its zones, so an app can keep it going, and a converted time doesn't" do
+    clocks = fn request ->
+      {:ok, plan} = Kit.plan(request, model: "timezone", run: &run/2, pick: fn _, _ -> "none" end)
+      Kit.clocks(plan, &run/2)
+    end
+
+    assert clocks.("time in tokyo") == [%{name: "Tokyo", zone: "Asia/Tokyo"}, %{name: "Here", zone: "Europe/Lisbon"}]
+    assert clocks.("3pm in tokyo") == []
+    assert Kit.clocks(%{argv: ["date"]}, &run/2) == []
+  end
+
+  @tag :macos
   test "tells places apart" do
     assert {"difference", [{"Tokyo", "9 hours ahead of here"}]} = ask("how far ahead is tokyo")
     assert {"difference", [{"India", "5 hours 30 minutes ahead of here"}]} = ask("time difference with india")
