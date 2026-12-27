@@ -10,11 +10,11 @@ defmodule Whittle.Long do
 
   alias Whittle.Models
 
-  # Characters given whole. Measured on Whittle's own bases, asked for a fact worded another way than the
-  # question: the 4B found it 24 times in 24 in 32,000 characters, and never in a middle that was left out.
-  # The 0.8B found about one in three from 3,000 on, whole or not, so it's given less, which is quicker.
+  # Characters given whole. Measured on Whittle's own bases. Asked 12 things that are in 100,000 characters of
+  # its docs, the 4B got 11 right given all of it, in 13 s each and 4.8 GB, and 3 given 32,000 of its start and
+  # end. The 0.8B found about one fact in three from 3,000 on, whole or not, so it's given less, which is quicker.
   @whole 8_000
-  @whole_larger 32_000
+  @whole_larger 100_000
   # A part, short enough that what's written of it fits in the most a model may write.
   @part 3_000
   @parts 12

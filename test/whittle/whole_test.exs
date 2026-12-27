@@ -268,7 +268,7 @@ defmodule Whittle.WholeTest do
       assert {:ok, "short", nil} = Long.ask(%{"kind" => "text"}, "short", &{:ok, &1})
       # A larger model reads more of it well.
       assert {:ok, ^text, nil} = Long.ask(%{"kind" => "text", "size" => "medium"}, text, &{:ok, &1})
-      assert {:ok, _, "Only the start" <> _} = Long.ask(%{"size" => "medium"}, text <> text, &{:ok, &1})
+      assert {:ok, _, "Only the start" <> _} = Long.ask(%{"size" => "medium"}, String.duplicate(text, 6), &{:ok, &1})
     end
 
     test "with whittle run reaches the model whole, or says what didn't", %{dir: dir} do
@@ -282,7 +282,7 @@ defmodule Whittle.WholeTest do
 
       for size <- ~w(tiny small medium), do: Engine.put(size, "openai", at: at)
       file = Path.join(dir, "long.txt")
-      File.write!(file, String.duplicate("line of it. ", 2_800) <> "THE-END")
+      File.write!(file, String.duplicate("line of it. ", 9_000) <> "THE-END")
       run = fn model -> CLI.command(["run", "--json", "--model", model, "--file", file, "--", "do it"]) end
 
       capture_io(fn -> send(me, {:out, run.("triage")}) end)
@@ -292,6 +292,7 @@ defmodule Whittle.WholeTest do
       assert asked =~ "THE-END" and asked =~ "long.txt contains: "
 
       mail()
+      File.write!(file, String.duplicate("line of it. ", 800) <> "THE-END")
       # One that writes it again gets every part of it, and nothing that isn't in it.
       capture_io(fn -> send(me, {:out, run.("plain")}) end)
       assert_received {:out, _}

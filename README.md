@@ -131,7 +131,7 @@ Each prompt goes to the smallest model that would do. Look-ups answer straight a
 
 **Long text and long chats.** Nothing is cut without saying so.
 
-- A small model that writes text again (`plain`) gets a long file in parts of up to 3,000 characters, up to 12 of them. One that writes a command gets the start, as the command runs on the whole file. Any other gets a file whole up to 8,000 characters (32,000 for a `medium` or `large` one), then its start and end, and Whittle says how many characters in the middle weren't read.
+- A small model that writes text again (`plain`) gets a long file in parts of up to 3,000 characters, up to 12 of them. One that writes a command gets the start, as the command runs on the whole file. Any other gets a file whole up to 8,000 characters (100,000 for a `medium` or `large` one), then its start and end, and Whittle says how many characters in the middle weren't read.
 - A chat with a large model is kept within what the model reads: its recipe's `context`, or 32,768 tokens when nothing says. Old tool results go first, then the oldest turns, then the middle of a message that's too long on its own. Each is kept as a ref, which the model can search with `expand`, and your editor shows what was left out as a thought. If the server still says it's too long, Whittle asks once more with less.
 - An answer that stops at the most a model may write says so, and ACP gets `max_tokens`. A tool call in one isn't run.
 
