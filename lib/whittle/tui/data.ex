@@ -32,6 +32,75 @@ defmodule Whittle.TUI.Data do
   @doc "A text's first line."
   def first_line(text), do: text |> String.split("\n", parts: 2) |> hd()
 
+  ## Jobs
+
+  @doc """
+  The jobs that are set, each with its `"runs"`, the latest first, then those
+  that are gone and still have some, with `"gone"`.
+  """
+  def jobs do
+    runs = Enum.group_by(Whittle.Jobs.Runs.all(), & &1["job"])
+    here = for job <- Whittle.Jobs.list(), do: Map.put(job, "runs", runs[job["id"]] || [])
+
+    gone =
+      for {id, [latest | _] = all} <- Map.drop(runs, Enum.map(here, & &1["id"])),
+          do: %{"id" => id, "kind" => latest["kind"], "what" => latest["what"], "gone" => true, "runs" => all, "latest" => latest}
+
+    here ++ Enum.sort_by(gone, & &1["latest"]["at"], :desc)
+  end
+
+  @doc "A job in full: what it does, all its latest run said, and how those before it went."
+  def job_lines(job) do
+    does = if job["gone"], do: [job["what"], "It's done, or was cancelled."], else: String.split(job["does"], "\n")
+    paused = if job["paused"], do: ["It's paused."], else: []
+
+    case job["runs"] do
+      [] ->
+        does ++ paused ++ ["", "It hasn't run yet."]
+
+      [run | before] ->
+        earlier = for r <- before, do: "#{when_ran(r)}  #{how(r)}  #{r["id"]}"
+
+        does ++
+          paused ++
+          ["" | tl(run_lines(run))] ++
+          if(earlier == [], do: [], else: ["", "Before that, each to read with whittle jobs show ID:" | earlier])
+    end
+  end
+
+  @doc "A run in full: what it was, when, how it went, all it said, and what it was refused."
+  def run_lines(run) do
+    refused = for r <- run["refused"] || [], line <- ["  " <> r["what"], "    " <> r["why"]], do: line
+
+    [run["what"], "#{when_ran(run)}, #{how(run)}", ""] ++
+      String.split(run["said"] || "It's still running.", "\n") ++
+      if(refused == [], do: [], else: ["", "Refused, as a job only looks:" | refused])
+  end
+
+  @doc "How a run went, in a few words."
+  def how(%{"state" => "running"}), do: "running"
+
+  def how(run) do
+    refused = length(run["refused"] || [])
+    how = if run["state"] == "done", do: "done", else: "failed"
+    took = if (run["ms"] || 0) >= 1000, do: " in #{div(run["ms"], 1000)} s", else: ""
+    how <> took <> if(refused > 0, do: ", #{refused} refused", else: "")
+  end
+
+  @doc "When a run was, by this Mac's clock."
+  def when_ran(run) do
+    {:ok, at, _} = DateTime.from_iso8601(run["at"])
+
+    at
+    |> DateTime.to_unix()
+    |> :calendar.system_time_to_local_time(:second)
+    |> NaiveDateTime.from_erl!()
+    |> Calendar.strftime("%a %-d %b %H:%M")
+  end
+
+  @doc "The start of what a job does, for where there's little room."
+  def short(what), do: if(String.length(what) > 50, do: String.slice(what, 0, 49) <> "…", else: what)
+
   ## Models
 
   @doc "A row for each model added here, or being built."

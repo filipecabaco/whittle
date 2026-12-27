@@ -20,7 +20,7 @@ defmodule Whittle.TUI.Draw do
   alias Whittle.Stats.Timeline
   alias Whittle.TUI.{Data, State}
 
-  @tabs [models: "Models", stats: "Stats", retro: "Retro", settings: "Settings", evals: "Evals", memory: "Memory"]
+  @tabs [models: "Models", stats: "Stats", retro: "Retro", settings: "Settings", evals: "Evals", memory: "Memory", jobs: "Jobs"]
 
   # A window narrower than this has the panels one above the other.
   @split 96
@@ -159,6 +159,7 @@ defmodule Whittle.TUI.Draw do
   defp busy(%{screen: :settings, settings: :loading}), do: [{"Reading the settings…", :muted}]
   defp busy(%{screen: :evals, evals: :loading}), do: [{"Reading the evals…", :muted}]
   defp busy(%{screen: :memory, memory: :loading}), do: [{"Reading the memory…", :muted}]
+  defp busy(%{screen: :jobs, jobs: :loading}), do: [{"Reading the jobs…", :muted}]
   defp busy(_), do: nil
 
   # A bar in the accent on a muted track, as the Stats screen's.
@@ -202,6 +203,9 @@ defmodule Whittle.TUI.Draw do
   end
 
   def keys(%{mode: {:details, _}, screen: :memory}), do: [{"▴▾", "scroll"}, {"x", "forget"}, {"esc", "back"}]
+
+  def keys(%{mode: {:details, _}, screen: :jobs} = s),
+    do: [{"▴▾", "scroll"}] ++ if(match?(%{"does" => _}, State.picked(s)), do: [{"x", "cancel it"}], else: []) ++ [{"esc", "back"}]
 
   def keys(%{mode: {:details, _}} = s) do
     act = if match?(%{state: :shared}, State.picked(s)), do: {"a", "add"}, else: {"d", "remove"}
@@ -255,6 +259,22 @@ defmodule Whittle.TUI.Draw do
   def keys(%{screen: :memory} = s) do
     acts = if State.picked(s), do: [{"enter", "read it"}, {"x", "forget"}, {"f", "one effort"}], else: []
     acts ++ [{"r", "reload"}, {"?", "keys"}, {"q", "quit"}]
+  end
+
+  def keys(%{screen: :jobs} = s) do
+    acts =
+      case State.picked(s) do
+        nil ->
+          []
+
+        %{"gone" => true} ->
+          [{"enter", "read it"}]
+
+        job ->
+          [{"enter", "read it"}, {"space", if(job["paused"], do: "resume", else: "pause")}, {"s", "do it now"}, {"x", "cancel"}]
+      end
+
+    acts ++ [{"n", "new job"}, {"?", "keys"}, {"q", "quit"}]
   end
 
   def keys(%{screen: :retro} = s) do
@@ -348,6 +368,7 @@ defmodule Whittle.TUI.Draw do
   defp screen(%{screen: :settings} = s, w, h), do: settings(s, w, h)
   defp screen(%{screen: :evals} = s, w, h), do: evals(s, w, h)
   defp screen(%{screen: :memory} = s, w, h), do: memory(s, w, h)
+  defp screen(%{screen: :jobs} = s, w, h), do: jobs(s, w, h)
 
   ## Models
 
@@ -1113,6 +1134,69 @@ defmodule Whittle.TUI.Draw do
     end
   end
 
+  ## Jobs
+
+  defp jobs(%{jobs: :loading}, w, h), do: [[panel("Jobs", w, h, [[{"Reading the jobs…", :muted}]])]]
+  defp jobs(%{jobs: {:error, why}}, w, h), do: [[panel("Jobs", w, h, Enum.map(wrap(why, w - 4), &[{&1, :warning}]))]]
+
+  defp jobs(%{jobs: []}, w, h) do
+    said =
+      "Nothing is scheduled. A job reminds you, looks something up, or has the large model read a folder or look online, and tells you in a notification. It can't change anything."
+
+    lines = Enum.map(wrap(said, w - 4), &[{&1, :plain}]) ++ [[], [{"n", :key}, {"  sets one", :muted}]]
+    [[panel("Jobs", w, h, lines)]]
+  end
+
+  # Each job, when it's next and how it last went; and the one picked, with all it said.
+  defp jobs(s, w, h) do
+    at = Map.get(s.at, :jobs, 0)
+    picked = State.picked(s)
+    list_h = min(length(s.jobs) + 2, max(div(h, 2), 4))
+    list_h = if h - list_h < 4, do: h, else: list_h
+    # How it went, when it's next, the mark and the spaces between.
+    what_w = max(w - 4 - 2 - 18 - 28, 12)
+
+    rows =
+      for {job, i} <- Enum.with_index(s.jobs) do
+        here? = i == at
+        {how, tone} = went(job)
+
+        [
+          if(here?, do: {"▍ ", :accent}, else: {"  ", :plain}),
+          {pad(cut(Data.first_line(job["what"]), what_w - 2), what_w), if(here?, do: :picked, else: :plain)},
+          {pad(cut(upcoming(job), 16), 18), :muted},
+          {how, tone}
+        ]
+      end
+
+    going = Enum.count(s.jobs, &(&1["gone"] != true and &1["paused"] != true))
+    list = panel("Jobs", w, list_h, window(rows, at, list_h - 2), aside: "#{going} going")
+
+    if h - list_h < 4 or picked == nil do
+      [[list]]
+    else
+      lines = picked |> Data.job_lines() |> Enum.flat_map(&wrap(&1, w - 4)) |> Enum.map(&[{&1, :plain}])
+      room = h - list_h - 2
+      # What doesn't fit is a key away, and it says so.
+      lines =
+        if length(lines) > room,
+          do: Enum.take(lines, room - 1) ++ [[{"… #{length(lines) - room + 1} more lines: ", :muted}, {"enter", :key}]],
+          else: lines
+
+      [[list], [panel("Job #{picked["id"]}", w, h - list_h, lines)]]
+    end
+  end
+
+  defp upcoming(%{"gone" => true}), do: "over"
+  defp upcoming(%{"paused" => true}), do: "paused"
+  defp upcoming(%{"next" => next}), do: next |> NaiveDateTime.from_iso8601!() |> Calendar.strftime("%a %-d %b %H:%M")
+
+  defp went(%{"latest" => nil}), do: {"not run yet", :muted}
+  defp went(%{"latest" => %{"state" => "failed"} = run}), do: {Data.how(run), :error}
+  defp went(%{"latest" => %{"refused" => [_ | _]} = run}), do: {Data.how(run), :warning}
+  defp went(%{"latest" => %{"state" => "done"} = run}), do: {Data.how(run), :success}
+  defp went(%{"latest" => run}), do: {Data.how(run), :plain}
+
   ## Evals
 
   defp evals(%{evals: :loading}, w, h), do: [[panel("Evals", w, h, [[{"Reading the evals…", :muted}]])]]
@@ -1504,6 +1588,16 @@ defmodule Whittle.TUI.Draw do
             {"", "to search: whittle memory search WORDS"}
           ])
 
+        :jobs ->
+          section.("Jobs", [
+            {"enter", "all it last said, and how it went before"},
+            {"n", "set a new one, once you've read what it does"},
+            {"space", "pause it, or set it going again"},
+            {"s", "do it now as well"},
+            {"x", "cancel it"},
+            {"", "to change one: whittle jobs change ID --when WHEN"}
+          ])
+
         :models ->
           section.("Models", [
             {"enter", "what it's for, examples, its checks and score"},
@@ -1550,7 +1644,7 @@ defmodule Whittle.TUI.Draw do
       end
 
     section.("Everywhere", [
-      {"1 2 3 4 5 6", "Models, Stats, Retro, Settings, Evals, Memory"},
+      {"1 to 7", "Models, Stats, Retro, Settings, Evals, Memory, Jobs"},
       {"▴▾  j k", "move; PgUp PgDn, g G: a page, the top, the end"},
       {"r", "read again"},
       {"T", "teach the orchestrator again"},

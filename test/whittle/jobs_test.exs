@@ -89,6 +89,32 @@ defmodule Whittle.JobsTest do
         do: assert(match?({:unsure, _}, Jobs.at(request, @now)), request)
   end
 
+  test "a job that opens with how often can say which stretch of time to look at" do
+    for {request, says, what} <- [
+          {"every friday at 4pm write up what I committed this week in this repo", "every friday at 16:00",
+           "write up what I committed this week in this repo"},
+          {"every weekday at 6pm summarise what I did today", "every weekday at 18:00", "summarise what I did today"},
+          {"every morning find sqlite releases, then compare them with the last one", "every morning at 9:00",
+           "find sqlite releases, then compare them with the last one"},
+          {"every monday list the issues closed in the last 7 days", "every monday at 9:00",
+           "list the issues closed in the last 7 days"}
+        ] do
+      assert {:ok, %{"says" => ^says}, rest} = Jobs.at(request, @now)
+      assert String.trim(rest) == what
+    end
+
+    # These could be how long to go on, or another time to do it.
+    for request <- [
+          "every day at 9 check the weather this week",
+          "every hour check the build today",
+          "every friday at 4pm write up what I did until the 20th",
+          "every friday write up what I did at 4pm and 6pm",
+          "every monday check the build next week",
+          "every monday at 9 remind me to stretch this week"
+        ],
+        do: assert({request, match?({:unsure, _}, Jobs.at(request, @now))} == {request, true})
+  end
+
   test "what to be reminded of is the request without when, or the asking" do
     for {request, what} <- [
           {"on the 20th at 9am remind me to pay rent", nil},
@@ -176,6 +202,69 @@ defmodule Whittle.JobsTest do
 
     assert Jobs.all() == []
     assert File.ls!(agents) == []
+  end
+
+  test "a request that opens with how often, and says what to do, is a job" do
+    for yes <- [
+          "every weekday at 9 summarise the news",
+          "Each night at 10, review the todos in this project",
+          "every monday and thursday at 4pm list open issues",
+          "every 2 hours check my battery",
+          "on the 1st of every month at 9 find new releases",
+          "every day at 9 how many PRs do I have open",
+          "every friday at 4pm write up what I did"
+        ],
+        do: assert(Jobs.again?(yes), yes)
+
+    for no <- [
+          "every day at 9 the build fails, why",
+          "every time I save, run the tests",
+          "each file needs a header",
+          "every test fails on monday",
+          "every weekday I walk to work",
+          "every 5 minutes the server restarts",
+          "write a function that runs every day at 9",
+          "every day",
+          "summarise the news every day"
+        ],
+        do: refute(Jobs.again?(no), no)
+
+    # It's what a model's route asks for, and then nothing else it sounds like counts.
+    rules = [{"later", [[["{again}"]]]}, {"github", [[["how many"], ["prs"]]]}]
+    assert Whittle.Plainly.wrong([[["{again}"]]]) == nil
+    assert Whittle.Plainly.find("every day at 9 how many prs do I have", rules) == "later"
+    assert Whittle.Plainly.find("how many prs do I have", rules, work: false) == "github"
+    assert Whittle.Plainly.said(%{"route" => %{"plainly" => [[["{again}"]]]}}) =~ "how often, and then what to do"
+  end
+
+  test "which job is meant is told by its words, and by whether it's paused" do
+    for r <- ["remind me every friday at 4pm to send my hours", "remind me every day at 8 to stretch"] do
+      {:ask, plan} = plan(r)
+      Kit.go(plan, &run/2)
+    end
+
+    ask = fn command, request -> Jobs.plan(command, request, nil, &run/2) end
+    assert {:ask, %{"id" => id}, "Pause: stretch" <> _} = ask.("pause", "pause the stretch reminder")
+    assert {:error, "Nothing is paused."} = ask.("resume", "resume the stretch reminder")
+    assert {:ok, "Paused" <> _} = Jobs.go("pause", %{"id" => id}, &run/2)
+    assert {:ask, %{"id" => ^id}, "Set going again: stretch" <> _} = ask.("resume", "resume it")
+    assert {:choose, [_, _]} = ask.("now", "run it now")
+    assert {:ok, %{"id" => ^id}} = ask.("last", "what did the stretch one say")
+    assert {:ok, "It hasn't run yet."} = Jobs.go("last", %{"id" => id}, &run/2)
+    assert {:ok, said} = Jobs.go("now", %{"id" => id}, &run/2)
+    assert said =~ "stretch"
+
+    for {request, hint} <- [
+          {"pause the standup reminder", "pause"},
+          {"stop the news job for now", "pause"},
+          {"resume the friday job", "resume"},
+          {"run the news job now", "now"},
+          {"what did my morning job say?", "last"},
+          {"stop the hourly battery check", "cancel"},
+          {"what's scheduled", "list"},
+          {"remind me to run now", "remind"}
+        ],
+        do: assert({request, Jobs.hint(request)} == {request, hint})
   end
 
   test "the right model is asked" do

@@ -187,6 +187,7 @@ defmodule Whittle.TUI.View do
   defp failed({:load, :settings}, why), do: {:settings, {:error, why}}
   defp failed({:load, :evals}, why), do: {:evals, {:error, why}}
   defp failed({:load, :memory}, why), do: {:memory, {:error, why}}
+  defp failed({:load, :jobs}, why), do: {:jobs, {:error, why}}
   defp failed({:setting, key, value}, why), do: {:set, key, value, {:error, why}}
   defp failed({:details, name}, why), do: {:details, name, {:error, why}}
   defp failed({:fetch, name, :details}, why), do: {:details, name, {:error, why}}

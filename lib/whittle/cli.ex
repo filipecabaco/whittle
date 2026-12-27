@@ -136,6 +136,15 @@ defmodule Whittle.CLI do
     whittle bad [ID] [NOTE]       or that it was bad
     whittle memory                what agents on this Mac remembered, newest first (recent EFFORT for one effort)
     whittle memory search WORDS   find memories, even misspelt (--effort NAME, --kind KIND; forget ID drops one)
+    whittle jobs                  what's scheduled, when it's next and how it last went (--json)
+    whittle jobs add WHEN WHAT    set one, after asking (--yes), such as:
+                                  whittle jobs add "every weekday at 9" "summarise what changed in this folder" --folder .
+                                  A small model does it if one can, else the large one. It only looks
+        --remind                  only remind you of it (--look for a small model, --ask for the large one)
+        --folder DIR              what the large model may read. Without it, it can look online and reads nothing
+    whittle jobs show ID          the whole answer of its latest run, or of a run (jobs history [ID] lists them)
+    whittle jobs run ID           do it now (pause ID, resume ID, cancel ID)
+    whittle jobs change ID        change it, after asking (--when WHEN, --what WHAT, --folder DIR)
     whittle update                get the shared adapters for your models and the orchestrator, again if one failed
 
   Started by apps
@@ -682,6 +691,7 @@ defmodule Whittle.CLI do
 
   # launchd runs this, at the time that was asked for.
   defp run(["job", "run", id]), do: Whittle.Jobs.run(id)
+  defp run(["jobs" | rest]), do: Whittle.Jobs.Command.run(rest, if(terminal?(), do: &yes?/1))
 
   defp run(["list", "--json"]), do: json(Whittle.App.list())
 

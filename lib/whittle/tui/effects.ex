@@ -22,7 +22,7 @@ defmodule Whittle.TUI.Effects do
   Long work reports how far it's got with `Whittle.Progress`, which
   `Whittle.TUI.View` shows. Each returns what `Whittle.TUI.State.got/2` takes.
   """
-  alias Whittle.{CLI, Lab, Models, Orchestrator, Preflight, Progress, Share}
+  alias Whittle.{CLI, Jobs, Lab, Models, Orchestrator, Preflight, Progress, Share}
   alias Whittle.TUI.Data
 
   def run({:load, :installed}), do: {:installed, Data.installed()}
@@ -49,6 +49,29 @@ defmodule Whittle.TUI.Effects do
     end
   rescue
     e -> {:memory, {:error, "Couldn't read memory.db: #{Exception.message(e)}"}}
+  end
+
+  def run({:load, :jobs}) do
+    {:jobs, Data.jobs()}
+  rescue
+    e -> {:jobs, {:error, "Couldn't read the jobs: #{Exception.message(e)}"}}
+  end
+
+  def run({:job, :pause, id}), do: {:job_said, Jobs.pause(id)}
+  def run({:job, :resume, id}), do: {:job_said, Jobs.resume(id)}
+  def run({:job, :cancel, id}), do: {:job_said, Jobs.cancel(id)}
+
+  def run({:draft_job, [at, what, folder]}),
+    do: {:drafted_job, Jobs.draft(%{"when" => at, "what" => what, "folder" => if(folder != "", do: Path.expand(folder))})}
+
+  def run({:set_job, job}),
+    do: {:job_said, with({:ok, job} <- Jobs.set(job), do: {:ok, "Set for #{job["when"]["says"]}."})}
+
+  def run({:job_now, id}) do
+    case Jobs.get(id) do
+      nil -> {:done, "That didn't work", {:error, "That job is gone."}, [:jobs]}
+      job -> {:job_ran, Jobs.now(job)}
+    end
   end
 
   def run({:forget_memory, id}) do

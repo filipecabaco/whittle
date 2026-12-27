@@ -22,6 +22,10 @@ defmodule Whittle.TUI.State do
   and effort. Space marks two rows to set side by side, such as one model at
   two efforts, and Enter shows how each case went, attempt by attempt.
 
+  The Jobs screen lists what's scheduled, and what jobs that are gone did.
+  Enter reads what one last said. Space pauses one or sets it going again, as
+  the same key puts it back; setting, doing one now and cancelling ask first.
+
   The Stats screen lists the latest sessions, and Enter opens one: each request
   with its steps against time. Enter there folds and unfolds the row picked,
   a request or an agent, and Esc goes back.
@@ -33,7 +37,7 @@ defmodule Whittle.TUI.State do
   """
   alias Whittle.TUI.Data
 
-  @screens [:models, :stats, :retro, :settings, :evals, :memory]
+  @screens [:models, :stats, :retro, :settings, :evals, :memory, :jobs]
   @page 10
 
   # The keys that start something that changes something, which wait while a job is going.
@@ -51,8 +55,9 @@ defmodule Whittle.TUI.State do
             settings: :loading,
             evals: :loading,
             memory: :loading,
+            jobs: :loading,
             effort: nil,
-            at: %{models: 0, stats: 0, retro: 0, settings: 0, evals: 0, memory: 0},
+            at: %{models: 0, stats: 0, retro: 0, settings: 0, evals: 0, memory: 0, jobs: 0},
             pair: [],
             marked: MapSet.new(),
             mode: :list,
@@ -87,6 +92,10 @@ defmodule Whittle.TUI.State do
 
   def memories(_), do: []
 
+  @doc "The jobs on the Jobs screen, once they're read (see `Whittle.TUI.Data.jobs/0`)."
+  def jobs(%__MODULE__{jobs: rows}) when is_list(rows), do: rows
+  def jobs(_), do: []
+
   @doc "The latest sessions on the Stats screen, once they're read (see `Whittle.Stats.Query.sessions/1`)."
   def sessions(%__MODULE__{stats: {:ok, %{sessions: list}}}), do: list
   def sessions(_), do: []
@@ -108,6 +117,7 @@ defmodule Whittle.TUI.State do
   def picked(%__MODULE__{screen: :settings} = s), do: Enum.at(settings(s), s.at.settings)
   def picked(%__MODULE__{screen: :evals} = s), do: Enum.at(evals(s), s.at.evals)
   def picked(%__MODULE__{screen: :memory} = s), do: Enum.at(memories(s), s.at.memory)
+  def picked(%__MODULE__{screen: :jobs} = s), do: Enum.at(jobs(s), Map.get(s.at, :jobs, 0))
   def picked(_), do: nil
 
   ## Keys
@@ -233,10 +243,20 @@ defmodule Whittle.TUI.State do
 
       k when k in ["Enter", "\t", "Tab"] ->
         cond do
-          String.trim(field.value) == "" -> {%{s | mode: {:input, Map.put(i, :error, "Say #{field.label}.")}}, []}
-          i.at < length(i.fields) - 1 -> {%{s | mode: {:input, %{i | at: i.at + 1} |> Map.delete(:error)}}, []}
-          i[:setting] -> change(%{s | mode: :list}, i.setting, String.trim(field.value))
-          true -> new_confirm(s, i)
+          String.trim(field.value) == "" and field[:optional] != true ->
+            {%{s | mode: {:input, Map.put(i, :error, "Say #{field.label}.")}}, []}
+
+          i.at < length(i.fields) - 1 ->
+            {%{s | mode: {:input, %{i | at: i.at + 1} |> Map.delete(:error)}}, []}
+
+          i[:setting] ->
+            change(%{s | mode: :list}, i.setting, String.trim(field.value))
+
+          i[:draft] ->
+            {%{s | mode: {:busy, "Working out when..."}}, [{:draft_job, Enum.map(i.fields, &String.trim(&1.value))}]}
+
+          true ->
+            new_confirm(s, i)
         end
 
       "ShiftTab" ->
@@ -285,7 +305,7 @@ defmodule Whittle.TUI.State do
     case k do
       "q" -> {s, [:quit]}
       "?" -> {%{s | mode: :help}, []}
-      n when n in ["1", "2", "3", "4", "5", "6"] -> go(s, Enum.at(@screens, String.to_integer(n) - 1))
+      n when n in ["1", "2", "3", "4", "5", "6", "7"] -> go(s, Enum.at(@screens, String.to_integer(n) - 1))
       t when t in ["\t", "Tab", "ArrowRight", "l"] -> go(s, next(s.screen, 1))
       t when t in ["ShiftTab", "ArrowLeft", "h"] -> go(s, next(s.screen, -1))
       "r" -> {%{s | flash: "Reading again..."}, reload(s.screen)}
@@ -329,7 +349,9 @@ defmodule Whittle.TUI.State do
 
   # Stats, Settings and Evals are read again each time they're shown.
   defp go(s, screen),
-    do: {%{s | screen: screen, flash: nil}, if(screen in [:stats, :settings, :evals, :memory], do: [{:load, screen}], else: [])}
+    do:
+      {%{s | screen: screen, flash: nil},
+       if(screen in [:stats, :settings, :evals, :memory, :jobs], do: [{:load, screen}], else: [])}
 
   defp next(screen, by) do
     i = Enum.find_index(@screens, &(&1 == screen))
@@ -344,7 +366,7 @@ defmodule Whittle.TUI.State do
 
   defp fold(folded, _), do: folded
 
-  defp move(%{screen: screen} = s, by) when screen in [:models, :stats, :retro, :settings, :evals, :memory] do
+  defp move(%{screen: screen} = s, by) when screen in [:models, :stats, :retro, :settings, :evals, :memory, :jobs] do
     count =
       length(
         %{
@@ -353,7 +375,8 @@ defmodule Whittle.TUI.State do
           retro: &retro_items/1,
           settings: &settings/1,
           evals: &evals/1,
-          memory: &memories/1
+          memory: &memories/1,
+          jobs: &jobs/1
         }[screen].(s)
       )
 
@@ -590,6 +613,60 @@ defmodule Whittle.TUI.State do
           yes: "forget it",
           effect: {:forget_memory, m.id},
           doing: "Forgetting..."
+        }
+
+        {%{s | mode: {:confirm, confirm}}, []}
+
+      _ ->
+        {s, []}
+    end
+  end
+
+  defp act(%{screen: :jobs} = s, "n") do
+    fields = [
+      %{label: "when, such as every weekday at 9", value: ""},
+      %{label: "what to look up or do", value: ""},
+      %{label: "a folder it may read, or nothing, and it can look online", value: "", optional: true}
+    ]
+
+    {%{s | mode: {:input, %{title: "A new job", fields: fields, at: 0, draft: true}}}, []}
+  end
+
+  defp act(%{screen: :jobs} = s, k) do
+    case {k, picked(s)} do
+      {_, nil} ->
+        {s, []}
+
+      {"Enter", job} ->
+        {%{s | mode: {:details, %{title: "Job #{job["id"]}", lines: Data.job_lines(job), scroll: 0}}}, []}
+
+      # It's gone, so there's only what it did.
+      {_, %{"gone" => true}} ->
+        {s, []}
+
+      {" ", job} ->
+        {s, [{:job, if(job["paused"], do: :resume, else: :pause), job["id"]}]}
+
+      {"s", job} ->
+        confirm = %{
+          title: "Do it now?",
+          lines: String.split(job["does"], "\n") ++ ["", "It's done once more, now, and still when it's set for."],
+          yes: "do it now",
+          effect: {:job_now, job["id"]},
+          doing: "Doing #{Data.short(job["what"])}",
+          job: true
+        }
+
+        {%{s | mode: {:confirm, confirm}}, []}
+
+      {"x", job} ->
+        confirm = %{
+          title: "Cancel this job?",
+          lines: String.split(job["does"], "\n") ++ ["", "What it did so far is kept for 30 days."],
+          yes: "cancel it",
+          no: "no, keep it",
+          effect: {:job, :cancel, job["id"]},
+          doing: "Cancelling..."
         }
 
         {%{s | mode: {:confirm, confirm}}, []}
@@ -867,6 +944,42 @@ defmodule Whittle.TUI.State do
     {clamp(%{s | memory: result, effort: if(left?, do: s.effort)}), []}
   end
 
+  # Read again, the same job stays picked, wherever it is now.
+  def got(s, {:jobs, result}) do
+    was = with %{"id" => id} <- picked(%{s | screen: :jobs}), do: id
+    s = %{s | jobs: result}
+    i = was && Enum.find_index(jobs(s), &(&1["id"] == was))
+    {clamp(if(i, do: %{s | at: Map.put(s.at, :jobs, i)}, else: s)), []}
+  end
+
+  def got(s, {:job_said, {:ok, said}}), do: {%{s | mode: :list, flash: said}, [{:load, :jobs}]}
+
+  def got(s, {:job_said, error}),
+    do: {%{s | mode: {:message, %{title: "That didn't work", lines: lines(error)}}}, [{:load, :jobs}]}
+
+  def got(s, {:drafted_job, {:ok, job, shown}}) do
+    confirm = %{
+      title: "Set this job?",
+      lines: String.split(shown, "\n"),
+      yes: "set it",
+      effect: {:set_job, job},
+      doing: "Setting it..."
+    }
+
+    {%{s | mode: {:confirm, confirm}}, []}
+  end
+
+  def got(s, {:drafted_job, error}), do: {%{s | mode: {:message, %{title: "Nothing was set", lines: lines(error)}}}, []}
+
+  # Done now, it's opened to read, unless something else is being looked at.
+  def got(s, {:job_ran, run}) do
+    if s.mode in [:list, :job],
+      do:
+        {%{s | job: nil, mode: {:details, %{title: "Job #{run["job"]}", lines: Data.run_lines(run), scroll: 0}}},
+         [{:load, :jobs}]},
+      else: {%{s | job: nil, flash: "#{Data.short(run["what"])}: #{Data.how(run)}."}, [{:load, :jobs}]}
+  end
+
   # A setting changed, or not, said so; read again either way, and Stats with what it notes.
   # A switch says which way it went; anything else, the first of what its command says.
   def got(s, {:set, key, value, result}) do
@@ -982,7 +1095,8 @@ defmodule Whittle.TUI.State do
       retro: s.at.retro |> min(length(retro_items(s)) - 1) |> max(0),
       settings: Map.get(s.at, :settings, 0) |> min(length(settings(s)) - 1) |> max(0),
       evals: Map.get(s.at, :evals, 0) |> min(length(evals(s)) - 1) |> max(0),
-      memory: Map.get(s.at, :memory, 0) |> min(length(memories(s)) - 1) |> max(0)
+      memory: Map.get(s.at, :memory, 0) |> min(length(memories(s)) - 1) |> max(0),
+      jobs: Map.get(s.at, :jobs, 0) |> min(length(jobs(s)) - 1) |> max(0)
     }
 
     %{s | at: at}
@@ -998,7 +1112,8 @@ defmodule Whittle.TUI.State do
   def progress(%__MODULE__{job: job} = s, updates),
     do: %{s | job: %{job | progress: Enum.reduce(updates, job.progress, &Whittle.Progress.read(&2, &1))}}
 
-  @doc "Every few seconds: the Stats screen reads again, while it's shown."
+  @doc "Every few seconds: the Stats and Jobs screens read again, while they're shown."
   def tick(%__MODULE__{screen: :stats, mode: :list} = s), do: {s, [{:load, :stats}]}
+  def tick(%__MODULE__{screen: :jobs, mode: :list} = s), do: {s, [{:load, :jobs}]}
   def tick(s), do: {s, []}
 end

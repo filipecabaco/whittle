@@ -18,7 +18,7 @@ defmodule Whittle.ACP.Together do
   alias Whittle.ACP.Tools
   alias Whittle.Stats
 
-  @not_theirs ~w(write_file edit_file update_plan question)
+  @not_theirs ~w(write_file edit_file update_plan question job_set)
 
   @doc """
   Runs `calls`, as `Whittle.ACP.Tools.run/2` takes them, `at_once` at a time:

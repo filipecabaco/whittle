@@ -33,6 +33,7 @@ defmodule Whittle.MCP do
     Decide,
     Desk,
     MCP.Agent,
+    Jobs,
     MCP.Evals,
     MCP.Memory,
     Models,
@@ -185,7 +186,9 @@ defmodule Whittle.MCP do
   ## Tools
 
   defp tools do
-    fixed() ++ Enum.map(model_tools(), & &1.spec) ++ [web_tool(), search_tool(), expand_tool()] ++ Memory.tools() ++ Evals.tools()
+    fixed() ++
+      Enum.map(model_tools(), & &1.spec) ++
+      [web_tool(), search_tool(), expand_tool()] ++ Jobs.Tools.tools() ++ Memory.tools() ++ Evals.tools()
   end
 
   defp fixed do
@@ -273,7 +276,7 @@ defmodule Whittle.MCP do
     ]
   end
 
-  @fixed ~w(small_model local_agent calculate pick_model list_models web_fetch web_search expand stop_large_models eval_brief eval_check)
+  @fixed ~w(small_model local_agent calculate pick_model list_models web_fetch web_search expand stop_large_models eval_brief eval_check jobs job_set)
 
   @doc """
   The small models with a tool of their own: each that could ever answer here
@@ -627,6 +630,23 @@ defmodule Whittle.MCP do
   end
 
   defp call("expand", _, _), do: wrong("Say which ref, in ref.")
+
+  defp call("jobs", args, _),
+    do: with({:ok, text, data} <- Jobs.Tools.look(args), do: right(text, data), else: ({:error, why} -> wrong(why)))
+
+  # Set only once the person says so, whatever auto mode says: whoever's asking here is another agent.
+  defp call("job_set", args, _) do
+    with {:ok, job, shown} <- Jobs.Tools.draft(args),
+         true <-
+           elicit("Another agent wants to set this job on this Mac:\n\n#{shown}") ||
+             {:error,
+              "The person didn't agree, or your client can't ask them, so nothing was set. They can set it themselves with whittle jobs add."},
+         {:ok, text, job} <- Jobs.Tools.set(job) do
+      right(text, job)
+    else
+      {:error, why} -> wrong(why)
+    end
+  end
 
   defp call("memory_" <> _ = name, args, _), do: Memory.call(name, args, Process.get({__MODULE__, :client}))
   defp call(name, args, _) when name in ~w(eval_brief eval_check), do: Evals.call(name, args)
