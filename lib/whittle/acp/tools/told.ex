@@ -117,17 +117,17 @@ defmodule Whittle.ACP.Tools.Told do
 
   defp about("memory_search"),
     do:
-      {"Searches the memory every agent on this Mac shares, by words, even misspelt, and by meaning: decisions, progress, facts and notes. Best first. effort is the session's folder name if left out; give \"\" for every effort.",
+      {"Searches the memory every agent on this Mac shares, by words, even misspelt, and by meaning: decisions, progress, facts and notes. Best first. effort is this session's if left out; give \"\" for every effort.",
        %{query: @string, effort: @string, kind: @kind, limit: @limit}, ["query"]}
 
   defp about("memory_recent"),
     do:
-      {"The newest memories in the memory every agent on this Mac shares. effort is the session's folder name if left out; give \"\" for every effort.",
+      {"The newest memories in the memory every agent on this Mac shares. effort is this session's if left out; give \"\" for every effort.",
        %{effort: @string, kind: @kind, limit: @limit}, []}
 
   defp about("memory_save"),
     do:
-      {"Keeps something in the memory every agent on this Mac shares, so the next one knows it. Write it to stand alone. kind is decision, progress, fact or note. efforts tags it, the session's folder name if left out. link is the id of one it follows on from; id changes one rather than keeping a new one. The person approves it first.",
+      {"Keeps something in the memory every agent on this Mac shares, so the next one knows it. Write it to stand alone. kind is decision, progress, fact or note. efforts tags it, with this session's if left out. link is the id of one it follows on from; id changes one rather than keeping a new one. The person approves it first.",
        %{
          text: @string,
          kind: @kind,
