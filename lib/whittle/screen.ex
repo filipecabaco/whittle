@@ -28,21 +28,6 @@ defmodule Whittle.Screen do
     end
   end
 
-  @doc "How many things were listed, or nil if it isn't a list."
-  def count(command, out) do
-    case table(command, out) do
-      {_, rows} -> length(rows)
-      nil -> if none?(out), do: 0
-    end
-  end
-
-  defp none?(out) do
-    out = String.trim(out)
-
-    out in ["[]", "", "Nothing to show."] or out =~ ~r/\ANo resources found/ or
-      (out =~ ~r/\A[A-Z][A-Z0-9 ()%\/-]*\z/ and out =~ "  ")
-  end
-
   defp pairs(out) do
     rows = for line <- lines(out), [name, value] <- [String.split(line, ": ", parts: 2)], do: %{"name" => name, "value" => value}
     if length(rows) == length(lines(out)), do: {["name", "value"], rows}

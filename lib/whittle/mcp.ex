@@ -562,7 +562,7 @@ defmodule Whittle.MCP do
   @doc "Whether a request, and what it's about, aren't too much for a small model."
   def fits?(request, data), do: byte_size(request) + byte_size(data || "") <= @most
 
-  # Those only Whittle asks, such as for widgets, aren't offered.
+  # Those only Whittle asks, such as to lay out an answer, aren't offered.
   defp names do
     inside = for m <- Models.all(), Capabilities.internal?(m), do: m["name"]
     for g <- Decide.all(), m <- g.models, m.name not in inside, do: m.name

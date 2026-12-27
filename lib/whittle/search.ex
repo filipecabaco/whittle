@@ -56,13 +56,13 @@ defmodule Whittle.Search do
   end
 
   defp where(request, run, repo) do
-    said = Regex.run(~r{(?<![\w/.])([A-Za-z0-9][\w-]*/[\w.-]*\w)(?![\w/])}, request)
+    said = List.first(Repos.said(request))
     by_name = Regex.run(~r/([A-Za-z0-9-]+)(?:'s)?\s+(?:github\s+)?(?:orgs?|organi[sz]ations?)\b/i, request)
     named = by_name && Enum.at(by_name, 1)
 
     cond do
       repo -> {:repo, repo}
-      said -> {:repo, Enum.at(said, 1)}
+      said -> {:repo, said}
       named && named =~ @owner && String.downcase(named) not in @not_owners -> {:owner, named}
       true -> known(request, run)
     end

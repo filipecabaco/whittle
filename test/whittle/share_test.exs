@@ -209,6 +209,89 @@ defmodule Whittle.ShareTest do
     assert {:ok, %{argv: ["gh", "pr", "view", "34" | _]}} = plan.("github", "pr", "show the pr in api", target: "34 Add: search")
   end
 
+  test "a repository given as owner/name is that one, never the one it was started from", %{dir: dir} do
+    for name <- ["git", "github"] do
+      {:ok, [model]} = Share.fetch(model_file(name))
+      Share.add(model)
+    end
+
+    Whittle.Repos.add(Path.join(dir, "code"))
+    here = "#{dir}/code/api"
+    File.mkdir_p!(Path.join(here, "lib/app"))
+
+    run = fn program, args ->
+      line = Enum.join([Path.basename(program) | args], " ")
+
+      cond do
+        line =~ "find " -> {"#{here}/.git\n#{dir}/code/elixir/.git\n", 0}
+        line =~ "--show-toplevel" -> {here <> "\n", 0}
+        line =~ "refs/heads/ana/login" -> {"abc\n", 0}
+        line =~ "rev-parse" -> {"", 1}
+        line =~ "code/api remote" -> {"git@github.com:me/api.git\n", 0}
+        line =~ "code/elixir remote" -> {"https://github.com/me/elixir\n", 0}
+        line =~ "--json number" -> {"12 Fix: login\n34 Add: search\n", 0}
+        true -> {"", 0}
+      end
+    end
+
+    plan = fn model, command, request, opts ->
+      Kit.plan(request, [model: model, pick: fn _, _ -> command end, run: run] ++ opts)
+    end
+
+    of = fn {_, %{argv: argv}} -> Enum.at(argv, Enum.find_index(argv, &(&1 == "-R")) + 1) end
+
+    # On GitHub: the one that's named, even with one of the same name on this Mac.
+    for {request, repo} <- [
+          {"latest CI runs in elixir-lang/elixir", "elixir-lang/elixir"},
+          {"latest CI/CD runs in elixir-lang/elixir.", "elixir-lang/elixir"},
+          {"runs of https://github.com/elixir-lang/elixir/actions", "elixir-lang/elixir"},
+          {"runs in elixir", "me/elixir"},
+          {"latest CI/CD runs", "me/api"},
+          {"runs on fix/login", "me/api"},
+          {"runs", "me/api"}
+        ],
+        do: assert({request, of.(plan.("github", "runs", request, []))} == {request, repo})
+
+    assert {:ok, %{argv: ["gh", "pr", "view", "12", "-R", "a/b"]}} = plan.("github", "pr", "show pr 12 in a/b", [])
+    assert {:error, "Ask about one repository at a time: a/b or c/d."} = plan.("github", "runs", "runs in a/b and c/d", [])
+
+    # In its folder: the copy on this Mac, or none.
+    path = fn {_, %{argv: ["git", "-C", path | _]}} -> path end
+    assert path.(plan.("git", "status", "status of ME/api", [])) == here
+    assert path.(plan.("git", "status", "status of me/elixir", [])) == "#{dir}/code/elixir"
+    assert path.(plan.("git", "status", "status", repo: "me/elixir")) == "#{dir}/code/elixir"
+    assert {:error, "elixir-lang/elixir isn't in the folders" <> _} = plan.("git", "status", "status of elixir-lang/elixir", [])
+    assert {:error, "elixir-lang/elixir isn't in" <> _} = plan.("git", "status", "status", repo: "elixir-lang/elixir")
+
+    # A folder in it, or a branch, isn't a repository.
+    assert path.(plan.("git", "status", "changes in lib/app", [])) == here
+    assert path.(plan.("git", "status", "changes on ana/login", [])) == here
+    assert {:ok, %{request: "changes in elixir on ana/x"} = found} = plan.("git", "status", "changes in elixir on ana/x", [])
+    assert found.repo == "#{dir}/code/elixir"
+  end
+
+  test "what's a repository in a request, and what only looks like one" do
+    said = &Whittle.Repos.said/1
+
+    assert said.("issues in elixir-lang/elixir, and phoenixframework/phoenix_live_view's prs") ==
+             ["elixir-lang/elixir", "phoenixframework/phoenix_live_view"]
+
+    assert said.("clone git@github.com:me/api.git") == ["me/api"]
+    assert said.("me/api and github.com/Me/API") == ["Me/API"]
+
+    for request <- [
+          "CI/CD runs",
+          "on 12/24",
+          "in ~/code/api",
+          "see ./lib/app",
+          "in a/b/c",
+          "runs on feat/x and origin/main",
+          ~s(open an issue titled "me/api is broken"),
+          "check https://example.com/a/b"
+        ],
+        do: assert({request, said.(request)} == {request, []})
+  end
+
   test "getting one from GitHub" do
     run = fn _, args, _ ->
       folder = Path.join(List.last(args), "models/git")
