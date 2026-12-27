@@ -112,6 +112,14 @@ defmodule Whittle.CLI do
     whittle connect SITE          connect a site in your browser, such as: whittle connect linear
     whittle connect SITE key      the same, with a key you make
     whittle disconnect SITE       sign out of it
+    whittle secret                the tokens saved for the large model's commands to use, and what each is for.
+                                  A model only ever sees the name, never the token
+    whittle secret add NAME       save one in your Keychain, from a page in your browser, such as:
+                                  whittle secret add GITHUB_TOKEN --program gh --site api.github.com
+                                  It's used without asking only for those; --header NAME if it goes in another header
+    whittle secret allow NAME     add a --site or --program to what it's for (remove NAME forgets it)
+    whittle secret run NAME -- PROGRAM ARGS
+                                  run a program it's for with it, hidden in what's printed
     whittle attach opencode       have opencode use Whittle's large models and tools, through whittle serve
                                   (also: pi). Shows what changes and asks first. --remove undoes it
     whittle attach mcp            what to add to an MCP app's settings so it uses whittle mcp
@@ -450,6 +458,8 @@ defmodule Whittle.CLI do
       do: Connect.close(host),
       else: {:error, "Say which site, such as: whittle disconnect linear"}
   end
+
+  defp run(["secret" | rest]), do: Whittle.Secrets.Command.run(rest, if(terminal?(), do: &yes?/1))
 
   defp run(["connector", "list"]) do
     {:ok,
