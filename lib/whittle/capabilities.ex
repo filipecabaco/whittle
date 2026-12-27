@@ -25,9 +25,9 @@ defmodule Whittle.Capabilities do
     },
     "jobs" => %{
       module: Jobs,
-      about: "scheduler, for reminders and looking things up later",
-      names: ~w(remind look list cancel),
-      looks: ~w(list)
+      about: "scheduler, for reminders, and for looking things up or having the large model do something later",
+      names: ~w(remind look list last cancel pause resume now),
+      looks: ~w(list last)
     },
     "calc" => %{
       module: Calc,

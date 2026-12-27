@@ -17,13 +17,16 @@ defmodule Whittle.Plainly do
   web address, and `{sum}`, a sum or unit conversion that Whittle's calculator
   reads whole, such as 17*23, 15% of 80 or 5 miles to km (see
   `Whittle.Calc.read/1`). Its words don't count, so they can't be what's said.
+  `{again}` is a request that opens with how often and then says what to do,
+  such as "every weekday at 9 summarise the news". What it does then is another
+  model's work, so one that's plainly for it is for no other, whatever else it says.
 
   Work on code or text is never plain, so whatever else is said that sounds like
   it settles nothing.
   """
-  alias Whittle.{Calc, Capabilities, Clock, Curl, Models, Share}
+  alias Whittle.{Calc, Capabilities, Clock, Curl, Jobs, Models, Share}
 
-  @placeholders ~w({place} {time} {address} {sum})
+  @placeholders ~w({place} {time} {address} {sum} {again})
   @most_rules 8
   @most_groups 4
   @most_said 24
@@ -137,6 +140,8 @@ defmodule Whittle.Plainly do
         length(words(said)) <= @most_words
 
   # One word alone, or one thing found, says too little.
+  # How often, and what to do, are two things.
+  defp loose?([["{again}"]]), do: false
   defp loose?([group]), do: Enum.any?(group, &(&1 in @placeholders or length(words(&1)) < 2))
   defp loose?(_), do: false
 
@@ -148,11 +153,17 @@ defmodule Whittle.Plainly do
   def find(request, models, opts \\ []) do
     said = heard(request)
 
-    case for({name, rules} <- models, Enum.any?(rules, &rule?(&1, said, opts)), uniq: true, do: name) do
+    plain = for {name, rules} <- models, rule <- rules, rule?(rule, said, opts), do: {name, again?(rule)}
+    first = if Enum.any?(plain, &elem(&1, 1)), do: Enum.filter(plain, &elem(&1, 1)), else: plain
+
+    case first |> Enum.map(&elem(&1, 0)) |> Enum.uniq() do
       [name] -> name
       _ -> nil
     end
   end
+
+  @doc "The one model whose rules say `{again}`, for a request that opens with how often, or nil."
+  def again(request, models), do: find(request, for({name, rules} <- models, do: {name, Enum.filter(rules, &again?/1)}))
 
   @doc "Whether a request says all of one of these rules."
   def match?(request, rules, opts \\ []), do: Enum.any?(rules, &rule?(&1, heard(request), opts))
@@ -172,9 +183,11 @@ defmodule Whittle.Plainly do
            end
          end) do
       nil -> false
-      used -> opts[:work] == false or not work?(said.words, used, rule)
+      used -> opts[:work] == false or again?(rule) or not work?(said.words, used, rule)
     end
   end
+
+  defp again?(rule), do: ["{again}"] in rule
 
   # Where in the words one of the group is said, or nil.
   defp group(group, said), do: Enum.find_value(group, &at(&1, said))
@@ -182,6 +195,7 @@ defmodule Whittle.Plainly do
   defp at("{place}", said), do: if(Clock.places(said.request) != [], do: MapSet.new())
   defp at("{time}", said), do: if(Clock.time?(said.request), do: MapSet.new())
   defp at("{address}", said), do: if(said.address, do: MapSet.new())
+  defp at("{again}", said), do: if(Jobs.again?(said.request), do: MapSet.new())
   defp at("{sum}", said), do: if(Calc.sum?(said.request), do: MapSet.new())
 
   defp at(phrase, said) do
@@ -284,6 +298,7 @@ defmodule Whittle.Plainly do
   defp shown("{time}"), do: "a time"
   defp shown("{address}"), do: "a web address"
   defp shown("{sum}"), do: "a sum or a conversion"
+  defp shown("{again}"), do: "how often, and then what to do"
   defp shown(said), do: inspect(said)
 
   defp more(group) when length(group) > 3, do: " (or #{length(group) - 3} more)"

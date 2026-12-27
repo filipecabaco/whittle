@@ -96,6 +96,8 @@ defmodule Whittle.Kit do
     said = words(request)
 
     cond do
+      # What's to be done again and again is a job, even one that writes something.
+      name = Plainly.again(request, Plainly.of(all())) -> name
       request =~ @wants_text -> nil
       name = Plainly.find(request, Plainly.of(all()), work: false) -> name
       kit = named(said) -> kit["name"]

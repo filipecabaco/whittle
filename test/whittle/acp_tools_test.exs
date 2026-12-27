@@ -594,6 +594,8 @@ defmodule Whittle.ACPToolsTest do
              "memory_recent",
              "memory_save",
              "memory_forget",
+             "jobs",
+             "job_set",
              "expand"
            ] =
              for(t <- last_large()["tools"], do: t["function"]["name"])
@@ -1488,6 +1490,7 @@ defmodule Whittle.ACPToolsTest do
       names = &for(t <- &1["tools"], do: t["function"]["name"])
       assert Enum.all?(~w(memory_search memory_recent memory_save memory_forget), &(&1 in names.(parent)))
       assert "memory_search" in names.(sub) and "memory_recent" in names.(sub)
+      refute "job_set" in names.(sub)
       refute "memory_save" in names.(sub) or "memory_forget" in names.(sub)
       assert hd(sub["messages"])["content"] =~ "You can't change it"
       assert [found, "There's no tool called memory_save."] = tool_said(sub_after)

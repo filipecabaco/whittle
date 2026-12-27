@@ -31,8 +31,13 @@ defmodule Whittle.ACP.Tools do
       it, so they ask first. Each takes the session's effort if it's given none
       (see `effort/1`). A sub-agent only reads it. The memory is Whittle's
       own, kept on this Mac: see `Whittle.Memory`.
+    * `jobs` lists what's scheduled on this Mac, so it goes ahead. `job_set`
+      sets one, so it asks first, with all it does. See `Whittle.Jobs.Tools`.
     * Each MCP server's tools, as `server__tool`. Those that don't say they
       only read ask first.
+
+  A scheduled job has nobody to ask, so `only`, the tools it may have, and
+  `unattended`, which judges what would ask, are given: see `Whittle.Jobs.Agent`.
 
   In auto mode what asks first goes ahead, but for what could lose something or
   show a key, which still asks: see `Whittle.Auto`.
@@ -51,6 +56,7 @@ defmodule Whittle.ACP.Tools do
     ACP.Web,
     Calc,
     Coordinator,
+    Jobs,
     Kit,
     MCP,
     Refs,
@@ -108,10 +114,13 @@ defmodule Whittle.ACP.Tools do
               {"memory_recent", true},
               {"memory_save", true},
               {"memory_forget", true},
+              {"jobs", true},
+              {"job_set", true},
               {"expand", true},
               {"skill", read? and skills != []}
             ],
             yes,
+            given[:only] == nil or name in given.only,
             do: name
 
       Map.merge(
@@ -161,7 +170,7 @@ defmodule Whittle.ACP.Tools do
   def nested(t, about),
     do: %{
       t
-      | builtin: t.builtin -- ["task", "memory_save", "memory_forget"],
+      | builtin: t.builtin -- ["task", "memory_save", "memory_forget", "job_set"],
         prefix: "#{t.prefix}Task (#{String.slice(about, 0, 40)}): "
     }
 
@@ -417,6 +426,22 @@ defmodule Whittle.ACP.Tools do
     end
   end
 
+  defp builtin("jobs", args, _), do: {:ok, %{do: {:jobs, args}, title: "Scheduled jobs", kind: "read", locations: [], ask: false}}
+
+  defp builtin("job_set", args, _) do
+    with {:ok, job, shown} <- Jobs.Tools.draft(args) do
+      {:ok,
+       %{
+         do: {:job, job},
+         title: "Schedule: #{String.slice(job["what"], 0, 100)}",
+         kind: "edit",
+         locations: [],
+         ask: "job_set",
+         content: words(shown)
+       }}
+    end
+  end
+
   # It reads only what was given already, so it goes ahead.
   defp builtin("expand", %{"ref" => ref} = args, _) when is_binary(ref) and ref != "" do
     asked = Map.take(args, ~w(question section lines jq))
@@ -449,6 +474,9 @@ defmodule Whittle.ACP.Tools do
 
   # The person says yes, once or always, or no.
   defp allowed(t, _, %{ask: false}), do: {:ok, t}
+
+  # With nobody there, as in a scheduled job, it's judged and never asked.
+  defp allowed(%{unattended: judge} = t, _, p), do: with(:ok <- judge.(p), do: {:ok, t}, else: ({:refuse, why} -> {:error, why}))
 
   # In auto mode it goes ahead, shown as not having asked, unless it could lose something (see `Whittle.Auto`).
   defp allowed(%{auto: true} = t, id, p) do
@@ -585,6 +613,20 @@ defmodule Whittle.ACP.Tools do
 
       other ->
         failed("Couldn't run it", other, t)
+    end
+  end
+
+  defp go(%{do: {:jobs, args}}, t, _) do
+    case Jobs.Tools.look(args) do
+      {:ok, text, _} -> {"completed", words(text), text, t}
+      {:error, why} -> {"failed", words(why), why, t}
+    end
+  end
+
+  defp go(%{do: {:job, job}}, t, _) do
+    case Jobs.Tools.set(job) do
+      {:ok, text, _} -> {"completed", words(text), text, t}
+      {:error, why} -> {"failed", words(why), why, t}
     end
   end
 
@@ -773,6 +815,9 @@ defmodule Whittle.ACP.Tools do
           {:error, why} ->
             failed("#{r.by} couldn't run it", {:error, why}, t)
         end
+
+      {:error, why} ->
+        {"failed", words(why), why, t}
 
       :no ->
         no = "The person said no, so #{r.by} ran nothing: #{shown}"

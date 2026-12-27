@@ -141,6 +141,8 @@ defmodule Whittle.ACP.Tools.Told do
       {"Removes a memory that's wrong or out of date, by its id, for every agent. The person approves it first.",
        %{id: %{type: "integer"}}, ["id"]}
 
+  defp about(name) when name in ["jobs", "job_set"], do: Whittle.Jobs.Tools.about(name)
+
   defp about("expand"),
     do:
       {"A result too big to give in full is kept by Whittle and given as a ref, such as [ref r1a2b3c4d5 · …], with its outline and how it starts. " <>

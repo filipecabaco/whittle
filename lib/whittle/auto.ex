@@ -53,6 +53,8 @@ defmodule Whittle.Auto do
 
   def why(%{do: {:mcp, _, _, _}} = p, _), do: if(p[:safe] != true, do: "that tool doesn't say it's safe to run")
   def why(%{do: {:memory, "memory_save", _}}, _), do: nil
+  # A job only looks (see `Whittle.Jobs`).
+  def why(%{do: {:job, _}}, _), do: nil
   def why(%{ask: "fetch:" <> _}, _), do: nil
   def why(%{ask: "web_search"}, _), do: nil
   def why(_, _), do: "Whittle can't tell what it does"

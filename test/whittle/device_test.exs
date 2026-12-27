@@ -103,9 +103,10 @@ defmodule Whittle.DeviceTest do
     assert Index.file("iphone") == "iphone.json" and Index.file("mac") == "index.json"
   end
 
-  test "a model in format 2 is read, and one newer still isn't" do
+  test "a model in format 3 is read, and one newer still isn't" do
     assert Index.readable?(%{"format" => 2})
-    refute Index.readable?(%{"format" => 3})
+    assert Index.readable?(%{"format" => 3})
+    refute Index.readable?(%{"format" => 4})
   end
 
   test "an iPhone's readings come from its app, laid out as a Mac's are" do

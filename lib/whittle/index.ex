@@ -34,7 +34,7 @@ defmodule Whittle.Index do
   @version 1
   # A model can be newer than the list it's in: format 2 is one that says its `devices`
   # and isn't for a Mac, which a Whittle from before devices must refuse.
-  @model_version 2
+  @model_version 3
   @biggest 500_000
   @biggest_folder 6_000_000
   @most_files 300

@@ -145,7 +145,7 @@ defmodule Whittle.TUITest do
       assert {%{screen: :stats}, [{:load, :stats}]} = State.key(s, "2")
       assert {%{screen: :retro}, []} = State.key(s, "3")
       assert {%{screen: :stats}, _} = State.key(s, "\t")
-      assert {%{screen: :memory}, [{:load, :memory}]} = State.key(s, "ShiftTab")
+      assert {%{screen: :jobs}, [{:load, :jobs}]} = State.key(s, "ShiftTab")
       assert {_, [:quit]} = State.key(s, "q")
       assert {%{mode: :help}, []} = State.key(s, "?")
       assert {%{mode: :list}, []} = State.key(%{s | mode: :help}, "x")
@@ -576,7 +576,9 @@ defmodule Whittle.TUITest do
     end
 
     test "the screen shown and the row picked are the ones in the accent" do
-      frame = Draw.frame(loaded(), {100, 20})
+      # A narrower window says only how many are added.
+      assert said(Draw.frame(loaded(), {100, 20})) =~ "2 added"
+      frame = Draw.frame(loaded(), {110, 20})
       assert {"Models", :picked} in frame.tabs
       assert {" 2 Stats", :muted} in frame.tabs
       assert said(frame) =~ "2 added,  3 more shared"
@@ -730,7 +732,7 @@ defmodule Whittle.TUITest do
 
     test "it draws each screen, and carries out what's agreed to" do
       me = self()
-      session = Breeze.Test.start!(View, size: {100, 24}, start_opts: [async: false, run: &ran(me, &1)])
+      session = Breeze.Test.start!(View, size: {110, 24}, start_opts: [async: false, run: &ran(me, &1)])
       on_exit(fn -> Breeze.Test.stop(session) end)
 
       assert text(session) =~ ~r/┌─ Models ─+┐┌─ jq ─+┐/u
