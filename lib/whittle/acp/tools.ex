@@ -28,8 +28,8 @@ defmodule Whittle.ACP.Tools do
       given, so it goes ahead.
     * `memory_search` and `memory_recent` read the memory every agent on this
       Mac shares, so they go ahead. `memory_save` and `memory_forget` change
-      it, so they ask first. Each takes the session's folder name as its effort
-      if it's given none. A sub-agent only reads it. The memory is Whittle's
+      it, so they ask first. Each takes the session's effort if it's given none
+      (see `effort/1`). A sub-agent only reads it. The memory is Whittle's
       own, kept on this Mac: see `Whittle.Memory`.
     * Each MCP server's tools, as `server__tool`. Those that don't say they
       only read ask first.
@@ -167,14 +167,17 @@ defmodule Whittle.ACP.Tools do
 
   @doc """
   The effort a session's memories are about when the model names none, as a
-  tag: the name of the git repository the session's folder is in, or else the
-  folder's own name.
+  tag: what the app said it's about (`topic`, "" for nothing in particular), or
+  the name of the git repository the session's folder is in, or else the folder's
+  own name.
   """
-  def effort(%{cwd: "/" <> _ = cwd}) do
+  def effort(%{topic: topic}) when is_binary(topic), do: tag(topic)
+  def effort(%{cwd: "/" <> _ = cwd}), do: cwd |> repository() |> Path.basename() |> tag()
+  def effort(_), do: nil
+
+  defp tag(name) do
     tag =
-      cwd
-      |> repository()
-      |> Path.basename()
+      name
       |> String.downcase()
       |> String.replace(~r/[^\p{L}\p{N}._-]+/u, "-")
       |> String.slice(0, 60)
@@ -182,8 +185,6 @@ defmodule Whittle.ACP.Tools do
 
     if tag != "", do: tag
   end
-
-  def effort(_), do: nil
 
   # The folder holding .git, at or above `dir`; `dir` itself if there's none.
   defp repository(dir), do: repository(dir, dir)

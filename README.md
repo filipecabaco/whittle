@@ -143,7 +143,7 @@ The large model works through what the app lends it. Whittle itself runs nothing
 - `write_file`, `edit_file` (one edit or several) and `run_command` ask you first, through the app, or only when they could lose something in [auto mode](#auto-mode).
 - `web_fetch` asks once for each site, and `web_search` for each search. Searches go to DuckDuckGo unless `whittle websearch URL` points them at your SearXNG (`--key-from FILE` if it wants a key, `whittle websearch duckduckgo` to go back).
 - `update_plan` shows a plan, `question` asks you something, `specialist` hands a narrow step to one of Whittle's small models, which goes up a size as above and says who answered and whether a program checked it (`small_model` is another name for it), and `task` hands a job to a helper with the same tools.
-- `memory_search` and `memory_recent` read the shared memory and go ahead; `memory_save` and `memory_forget` ask you first. The effort is the session's folder name unless the model names one. A `task` helper can only search. The large model is told when to use it, as MCP agents are.
+- `memory_search` and `memory_recent` read the shared memory and go ahead; `memory_save` and `memory_forget` ask you first. The effort is the name of the session's repository or folder, unless the model names one or the app opened the session with `"_meta": {"whittle": {"effort": "NAME"}}` (`""` for none). A `task` helper can only search. The large model is told when to use it, as MCP agents are.
 - MCP servers' tools: yours (below), and the app's web ones. Those that don't say they only read ask first.
 
 Paths stay in the session's folders.

@@ -529,6 +529,7 @@ defmodule Whittle.ACP do
       roots: here.roots,
       allowed: here.allowed,
       auto: here[:auto] != false and Whittle.Auto.on?(),
+      topic: here[:topic],
       mcp: for({name, {:ok, server}} <- here.mcp, into: %{}, do: {name, server}),
       pending: for({name, {:connecting, _}} <- here.mcp, do: name),
       skills: here.skills,
@@ -575,6 +576,8 @@ defmodule Whittle.ACP do
         allowed: MapSet.new(),
         # An app says when nobody asked, such as for what it does on its own: auto mode isn't for that.
         auto: if(get_in(params, ["_meta", "whittle", "auto"]) == false, do: false),
+        # What its memories are about, when the folder's name doesn't say.
+        topic: get_in(params, ["_meta", "whittle", "effort"]),
         skills: [],
         known: %{}
       }

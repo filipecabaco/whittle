@@ -1374,6 +1374,28 @@ defmodule Whittle.ACPToolsTest do
       {:ok, work: work}
     end
 
+    test "an app can say what a session's memories are about", %{work: work} do
+      {:ok, _} = Whittle.Auto.set(true)
+      Model.start([{:calls, [{"memory_save", %{text: "Oak, not pine"}}]}, {:text, "Kept."}])
+      {s, id} = session(@all, work, %{_meta: %{whittle: %{effort: "Kitchen Plans"}}})
+      {_, seen, "end_turn"} = prompt(s, id, "oak then", &files(&1, &2, "reject_once"))
+
+      assert [] = asked(seen, "session/request_permission")
+      assert {:ok, [%{id: kept, efforts: ["kitchen-plans"]}]} = Whittle.Memory.recent()
+      # An app finds what was kept by this, to show it and take it back.
+      assert Enum.any?(
+               updates(seen, "tool_call_update"),
+               &match?(%{"title" => "Remember [kitchen-plans]: Oak, not pine", "_meta" => _}, &1)
+             )
+
+      assert Enum.any?(
+               updates(seen, "tool_call_update"),
+               &match?(%{"status" => "completed", "content" => [%{"content" => %{"text" => "Remembered, as " <> _}}]}, &1)
+             )
+
+      assert is_integer(kept)
+    end
+
     test "searching and the latest ask nothing; saving and forgetting ask, as edits do", %{work: work} do
       {:ok, old, _} = Whittle.Memory.save(%{"text" => "Picked SQLite for the memory", "efforts" => ["my-project"]})
       {:ok, other, _} = Whittle.Memory.save(%{"text" => "SQLite elsewhere", "efforts" => ["elsewhere"]})
@@ -1481,6 +1503,9 @@ defmodule Whittle.ACPToolsTest do
     assert ACP.Tools.effort(%{cwd: "/x/.hidden"}) == "hidden"
     assert ACP.Tools.effort(%{cwd: "/"}) == nil
     assert ACP.Tools.effort(%{cwd: nil}) == nil
+    assert ACP.Tools.effort(%{cwd: "/x/large", topic: "Kitchen Plans"}) == "kitchen-plans"
+    assert ACP.Tools.effort(%{cwd: "/x/large", topic: ""}) == nil
+    assert ACP.Tools.effort(%{cwd: "/x/large", topic: nil}) == "large"
   end
 
   test "a sub-agent stops after 15 steps", %{dir: dir} do
