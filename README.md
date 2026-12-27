@@ -140,7 +140,7 @@ Each prompt goes to the smallest model that would do. Look-ups answer straight a
 The large model works through what the app lends it. Whittle itself runs nothing and writes nothing. Its tools:
 
 - `read_file`, `list_files`, `search` and `skill` read, and go ahead.
-- `write_file`, `edit_file` (one edit or several) and `run_command` ask you first, through the app.
+- `write_file`, `edit_file` (one edit or several) and `run_command` ask you first, through the app, or only when they could lose something in [auto mode](#auto-mode).
 - `web_fetch` asks once for each site, and `web_search` for each search. Searches go to DuckDuckGo unless `whittle websearch URL` points them at your SearXNG (`--key-from FILE` if it wants a key, `whittle websearch duckduckgo` to go back).
 - `update_plan` shows a plan, `question` asks you something, `specialist` hands a narrow step to one of Whittle's small models, which goes up a size as above and says who answered and whether a program checked it (`small_model` is another name for it), and `task` hands a job to a helper with the same tools.
 - `memory_search` and `memory_recent` read the shared memory and go ahead; `memory_save` and `memory_forget` ask you first. The effort is the session's folder name unless the model names one. A `task` helper can only search. The large model is told when to use it, as MCP agents are.
@@ -247,7 +247,7 @@ The brief is `priv/evals/BRIEF.md`, with the format filled in from the rules the
 
 ## What asks first
 
-A person agrees to changes, going online and connecting. Another model can't agree for them.
+A person agrees to connecting an account, and to anything that could lose something. Another model can't agree for them. The rest goes ahead in [auto mode](#auto-mode), which is on at first; what follows is what asks with it off.
 
 - Looking runs straight away, so it must change nothing. Anything else asks first, each time, unless Whittle knows it's harmless. Adding a model shows every command it has. Models can only use `git`, `gh`, `docker`, `kubectl`, `orb`, `supabase` and `curl` (to get an https address), with `jq` to pick out what matters, and the parts of Whittle on its list in `lib/whittle/capabilities.ex`.
 - `small_model`, and each model's own tool, over MCP, only looks. `web_search` and `web_fetch` go online, and are always offered.
@@ -256,6 +256,19 @@ A person agrees to changes, going online and connecting. Another model can't agr
 - Over ACP, the large model's reads in the session's folders go ahead. Writes, edits, commands, MCP tools that don't say they only read, web fetches (for each site) and web searches are put to you by the app: once, always for that tool in this session, or no. A no is told to the model, which carries on without it. Paths outside the session's folders, in hidden folders such as `.git`, or in `~/Library` are refused, with links and `..` followed first.
 - Whittle only looks for Git repositories in the folders you name: `whittle folders ~/code`.
 - A repository's own settings can have Git run programs. Every Git command Whittle runs switches those off: `-c core.fsmonitor=false -c core.pager=cat -c diff.external= -c core.hooksPath=/dev/null`, with `GIT_CONFIG_NOSYSTEM=1` where Whittle runs it. With `diff.external` empty, a plain `git diff` fails rather than run something, so a model's diff needs `--no-ext-diff`.
+
+### Auto mode
+
+**Auto mode**, on unless you run `whittle auto off` (`on` to go back), lets commands and changes go ahead without asking, in `whittle run` and in every app that uses `whittle acp`. These still ask, and say why:
+
+- deleting, or writing over a file that's there (`edit_file` goes ahead, `write_file` over a file doesn't)
+- throwing away work in Git: `reset --hard`, `clean`, a forced push, deleting a branch
+- dropping data, containers or what's running elsewhere, and publishing or deploying
+- `sudo`, stopping programs, and changing how this Mac works
+- running what was just downloaded, and reading keys or passwords
+- an MCP tool that doesn't say it's safe, and connecting an account, which always asks
+
+Whittle reads each command as a shell would, through quotes, `&&`, `$(…)`, `sh -c`, `xargs` and `find -exec`, and asks when it can't tell what one does. It reads the command, not what the command runs: `make clean`, or a script, can delete files, and those go ahead. It's a guard against accidents, not a sandbox. An app can say that nobody just asked for a session, and then auto mode isn't used: Whittle Assistant does for widgets that refresh themselves.
 
 ## Looking back
 

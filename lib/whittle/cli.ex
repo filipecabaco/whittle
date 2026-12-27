@@ -211,6 +211,9 @@ defmodule Whittle.CLI do
                                   how much it thinks first when it answers you or an agent: none, low, medium,
                                   high or xhigh, or default (medium for a model with levels, else none).
                                   Whittle's own work always asks for the least
+    whittle auto                  whether commands and changes go ahead without asking (on, off). It's on at first.
+                                  It still asks before what could lose something: deleting, writing over a
+                                  file, git reset --hard, dropping data, sudo, reading keys, publishing
     whittle websearch             where the agent searches the web
     whittle websearch URL         have it search with your SearXNG (--key-from FILE), not DuckDuckGo
                                   (whittle websearch duckduckgo to go back)
@@ -344,7 +347,7 @@ defmodule Whittle.CLI do
   defp run(["add", source, "--json"]), do: with({:ok, preview} <- Whittle.App.preview(source), do: json(preview))
   defp run(["add", source, "--agree", agree]), do: with({:ok, said} <- Whittle.App.add(source, agree), do: {:ok, noted(said)})
   # The commands that change a setting, under settings too: whittle settings engine idle 30.
-  defp run(["settings", setting | rest]) when setting in ~w(engine large websearch folders decider orchestrator),
+  defp run(["settings", setting | rest]) when setting in ~w(auto engine large websearch folders decider orchestrator),
     do: run([setting | rest])
 
   defp run(["settings", "idle" | rest]), do: run(["engine", "idle" | rest])
@@ -910,6 +913,10 @@ defmodule Whittle.CLI do
 
   defp run(["rules" | _]), do: {:error, "Try: whittle rules, rules learn, or rules remove [NAME]"}
   defp run(["decider" | _]), do: {:error, Decider.removed()}
+
+  defp run(["auto"]), do: {:ok, Whittle.Auto.said()}
+  defp run(["auto", on_off]) when on_off in ["on", "off"], do: Whittle.Auto.set(on_off == "on")
+  defp run(["auto" | _]), do: {:error, "Try: whittle auto, whittle auto on or whittle auto off"}
 
   defp run(["orchestrator"]), do: {:ok, Orchestrator.said()}
   defp run(["orchestrator", on_off]) when on_off in ["on", "off"], do: Orchestrator.set(on_off == "on")
@@ -1650,6 +1657,8 @@ defmodule Whittle.CLI do
     io = %{
       go: fn plan -> with :ok <- connected(plan, opts[:json]), do: Kit.go(plan) end,
       ask: &ask/2,
+      # An app is told what would ask, and decides: a widget asks again on its own.
+      goes: &(!opts[:json] and Whittle.Auto.goes?(&1)),
       agree: fn shown -> opts[:yes] == true or (!opts[:json] and yes?("#{shown}\nRun it? [y/N] ")) end,
       say: &IO.puts(:stderr, &1),
       raw: opts[:raw] == true
@@ -1852,12 +1861,18 @@ defmodule Whittle.CLI do
 
   defp doing({:ok, plan}, _, json), do: did(plan, json)
   defp doing({:ask, plan}, true, json), do: did(plan, json)
-  defp doing({:ask, plan}, _, true), do: {:ok, JSON.encode!(Map.merge(told(plan), %{status: "ask"}))}
+  # `auto` says auto mode would have let it go ahead. It's the app that knows whether a person just asked for it.
+  defp doing({:ask, plan}, _, true),
+    do: {:ok, JSON.encode!(Map.merge(told(plan), %{status: "ask", auto: Whittle.Auto.goes?(plan)}))}
 
   defp doing({:ask, plan}, _, _) do
-    case IO.gets("#{Kit.shown(plan)}\nRun it? [y/N] ") do
-      "y" <> _ -> did(plan, nil)
-      _ -> {:ok, "Nothing changed."}
+    if Whittle.Auto.goes?(plan) do
+      did(plan, nil)
+    else
+      case IO.gets("#{Kit.shown(plan)}\nRun it? [y/N] ") do
+        "y" <> _ -> did(plan, nil)
+        _ -> {:ok, "Nothing changed."}
+      end
     end
   end
 

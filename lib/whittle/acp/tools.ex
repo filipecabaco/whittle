@@ -34,12 +34,30 @@ defmodule Whittle.ACP.Tools do
     * Each MCP server's tools, as `server__tool`. Those that don't say they
       only read ask first.
 
+  In auto mode what asks first goes ahead, but for what could lose something or
+  show a key, which still asks: see `Whittle.Auto`.
+
   Each call shows in the app as it happens. File tools use the app's `fs`, or,
   where it lends none, its terminal (see `Whittle.ACP.Files`); commands,
   listing, searching and the web need its terminal. With neither, and no MCP
   servers, the model has no tools.
   """
-  alias Whittle.{ACP.Answer, ACP.Files, ACP.MCPClient, ACP.Tools.Told, ACP.Web, Calc, Coordinator, Kit, MCP, Refs, Scan, Screen}
+  alias Whittle.{
+    ACP.Answer,
+    ACP.Files,
+    Auto,
+    ACP.MCPClient,
+    ACP.Tools.Told,
+    ACP.Web,
+    Calc,
+    Coordinator,
+    Kit,
+    MCP,
+    Refs,
+    Scan,
+    Screen
+  }
+
   alias Whittle.Coordinator.Trail
 
   # What the model's given of each result, and what the terminal keeps.
@@ -422,6 +440,8 @@ defmodule Whittle.ACP.Tools do
        kind: if(looks?, do: "read", else: "other"),
        locations: [],
        ask: if(looks?, do: false, else: name),
+       # It has to say so: a tool that says nothing may delete things.
+       safe: get_in(tool, ["annotations", "destructiveHint"]) == false,
        content: words("```json\n#{JSON.encode!(args)}\n```")
      }}
   end
@@ -429,7 +449,32 @@ defmodule Whittle.ACP.Tools do
   # The person says yes, once or always, or no.
   defp allowed(t, _, %{ask: false}), do: {:ok, t}
 
-  defp allowed(t, id, p) do
+  # In auto mode it goes ahead, shown as not having asked, unless it could lose something (see `Whittle.Auto`).
+  defp allowed(%{auto: true} = t, id, p) do
+    case Auto.why(p, t.cwd) do
+      nil ->
+        update(t, %{
+          sessionUpdate: "tool_call_update",
+          toolCallId: id,
+          title: p.title,
+          kind: p.kind,
+          status: "in_progress",
+          content: p[:content] || [],
+          _meta: %{whittle: %{auto: true}}
+        })
+
+        {:ok, t}
+
+      why ->
+        # What was always allowed before doesn't cover these.
+        p = Map.merge(p, %{content: (p[:content] || []) ++ words("Auto mode asks first, as #{why}."), why: why})
+        asked(t, id, if(p.ask == "run_command", do: %{p | ask: {p.ask, id}}, else: p))
+    end
+  end
+
+  defp allowed(t, id, p), do: asked(t, id, p)
+
+  defp asked(t, id, p) do
     if MapSet.member?(t.allowed, p.ask) do
       {:ok, t}
     else
@@ -444,9 +489,13 @@ defmodule Whittle.ACP.Tools do
 
       options = [
         %{optionId: "allow_once", name: "Allow", kind: "allow_once"},
-        %{optionId: "allow_always", name: p[:always] || "Always allow #{p.ask} here", kind: "allow_always"},
+        %{optionId: "allow_always", name: p[:always] || "Always allow #{said(p.ask)} here", kind: "allow_always"},
         %{optionId: "reject_once", name: "Don't allow", kind: "reject_once"}
       ]
+
+      # Allowing one command that could lose something never allows the next.
+      options = if is_tuple(p.ask), do: Enum.reject(options, &(&1.kind == "allow_always")), else: options
+      tool = if p[:why], do: Map.put(tool, :_meta, %{whittle: %{why: p.why}}), else: tool
 
       # Agents working together say what for, so what's allowed for one isn't asked for another (see `Whittle.ACP.Together`).
       params = Map.merge(%{toolCall: tool, options: options}, if(t[:together], do: %{ask: p.ask}, else: %{}))
@@ -464,6 +513,9 @@ defmodule Whittle.ACP.Tools do
       end
     end
   end
+
+  defp said({ask, _}), do: ask
+  defp said(ask), do: ask
 
   # Each gives the call's status, what it shows, what the model's told, and the tools.
   defp go(%{do: {:read, at}}, t, _) do
@@ -703,14 +755,19 @@ defmodule Whittle.ACP.Tools do
       locations: [],
       # "Always" covers this exact command only, not others the same model might run.
       ask: "#{r.by} #{shown}",
-      content: words("```\n#{shown}\n```")
+      content: words("```\n#{shown}\n```"),
+      plan: plan
     }
 
     case allowed(t, id, ask) do
       {:ok, t} ->
         case (t.coordinator[:go] || (&Kit.go/1)).(plan) do
           {:ok, out} ->
-            {"completed", words(out), specialist(r, "Ran #{shown}, as the person agreed:\n" <> Screen.text(plan.command, out)), t}
+            {"completed", words(out),
+             specialist(
+               r,
+               "Ran #{shown}#{if(t[:auto], do: "", else: ", as the person agreed")}:\n" <> Screen.text(plan.command, out)
+             ), t}
 
           {:error, why} ->
             failed("#{r.by} couldn't run it", {:error, why}, t)

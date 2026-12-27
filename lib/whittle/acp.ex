@@ -406,6 +406,7 @@ defmodule Whittle.ACP do
               work = %{
                 prompt: params["prompt"],
                 cwd: here.cwd,
+                auto: here[:auto],
                 pending: here.pending,
                 decision: decision,
                 coordinator: coordinator(s),
@@ -527,6 +528,7 @@ defmodule Whittle.ACP do
       folders: here.folders,
       roots: here.roots,
       allowed: here.allowed,
+      auto: here[:auto] != false and Whittle.Auto.on?(),
       mcp: for({name, {:ok, server}} <- here.mcp, into: %{}, do: {name, server}),
       pending: for({name, {:connecting, _}} <- here.mcp, do: name),
       skills: here.skills,
@@ -571,6 +573,8 @@ defmodule Whittle.ACP do
         roots: Folders.roots(folders),
         mcp: mcp,
         allowed: MapSet.new(),
+        # An app says when nobody asked, such as for what it does on its own: auto mode isn't for that.
+        auto: if(get_in(params, ["_meta", "whittle", "auto"]) == false, do: false),
         skills: [],
         known: %{}
       }

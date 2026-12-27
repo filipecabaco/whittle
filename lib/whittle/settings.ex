@@ -25,6 +25,7 @@ defmodule Whittle.Settings do
       },
       websearch: Web.searxng() || %{"searxng" => nil},
       folders: Repos.folders(),
+      auto: Whittle.Auto.on?(),
       orchestrator: %{on: Orchestrator.on?(), adapter: adapter()},
       serve_specialists: Service.Specialists.on?(),
       stats: %{on: stats.on, keep_days: stats.days}
@@ -55,6 +56,8 @@ defmodule Whittle.Settings do
        "whittle settings idle MINUTES, or whittle stop now"},
       {"large", large(s.large), "whittle large add NAME KIND MODEL, default NAME, effort NAME LEVEL, remove NAME"},
       {"websearch", if(url = s.websearch["searxng"], do: url, else: "DuckDuckGo"), "whittle websearch URL (or duckduckgo)"},
+      {"auto", if(s.auto, do: "on: asks only before what could lose something", else: "off: asks before each command or change"),
+       "whittle auto #{on_off(!s.auto)}"},
       {"folders", if(s.folders == [], do: "none yet", else: Enum.join(s.folders, ", ")), "whittle folders FOLDER"},
       {"orchestrator", orchestrator(s.orchestrator), "whittle orchestrator #{on_off(!s.orchestrator.on)}, or teach"},
       {"specialists", "#{on_off(s.serve_specialists)}, for whittle serve's /v1",

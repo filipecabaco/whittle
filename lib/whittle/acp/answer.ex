@@ -4,6 +4,7 @@ defmodule Whittle.ACP.Answer do
     ACP,
     ACP.Together,
     ACP.Tools,
+    Auto,
     Capabilities,
     Connect,
     Coordinator,
@@ -51,6 +52,7 @@ defmodule Whittle.ACP.Answer do
   was tried. Without one, what went wrong is said.
   """
   def give(%{prompt: prompt} = work, main) do
+    Process.put({__MODULE__, :auto}, work[:auto])
     {words, files} = read(prompt)
     say = &send(main, {:update, self(), &1})
 
@@ -623,7 +625,19 @@ defmodule Whittle.ACP.Answer do
 
   defp act({:ok, plan}, _, _, main), do: run(plan, main)
 
-  defp act({:ask, plan}, _, _, main) do
+  defp act({:ask, plan}, _, _, main),
+    do: if(Process.get({__MODULE__, :auto}) != false and Auto.goes?(plan), do: run(plan, main), else: asked(plan, main))
+
+  defp act({:choose, plan, names}, _, _, main) do
+    # The next thing that's said may be one of these.
+    send(main, {:pending, self(), %{plan: plan, names: names}})
+    more = if length(names) > 20, do: "\n\nAnd #{length(names) - 20} more. You can name any of them.", else: ""
+    say(main, "Which one?\n\n" <> (names |> Enum.take(20) |> Enum.map_join("\n", &"- #{plain(&1)}")) <> more)
+  end
+
+  defp act({_, why}, _, _, main), do: say(main, plain(why))
+
+  defp asked(plan, main) do
     call(main, title(plan), plan.kit["name"], "execute", Kit.shown(plan), "pending")
 
     options = [
@@ -654,15 +668,6 @@ defmodule Whittle.ACP.Answer do
         say(main, "Nothing changed.")
     end
   end
-
-  defp act({:choose, plan, names}, _, _, main) do
-    # The next thing that's said may be one of these.
-    send(main, {:pending, self(), %{plan: plan, names: names}})
-    more = if length(names) > 20, do: "\n\nAnd #{length(names) - 20} more. You can name any of them.", else: ""
-    say(main, "Which one?\n\n" <> (names |> Enum.take(20) |> Enum.map_join("\n", &"- #{plain(&1)}")) <> more)
-  end
-
-  defp act({_, why}, _, _, main), do: say(main, plain(why))
 
   defp run(plan, main) do
     call(main, title(plan), plan.kit["name"], kind(plan), Kit.shown(plan))

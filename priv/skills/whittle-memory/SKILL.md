@@ -20,4 +20,4 @@ Every agent on this Mac shares one memory, through `whittle mcp` and the large m
 - progress, `[yaah]`: "Settings pane done and tested; next is the keyboard shortcuts, in lib/yaah/keys.ex."
 - fact, `[whittle]`: "Tests need port 8093 free; a running `whittle orchestrator teach` holds it."
 
-In `whittle acp`, saving and forgetting ask the person first, and the effort is the session's folder name unless you name one. Sub-agents only search.
+In `whittle acp`, forgetting asks the person first, and so does saving with auto mode off, and the effort is the session's folder name unless you name one. Sub-agents only search.
