@@ -52,6 +52,7 @@ defmodule Whittle.Capabilities do
     "jq" => %{kind: "tool", about: "picks things out of JSON", asked: true},
     "clean" => %{kind: "tool", about: "hides private things in text", asked: true},
     "screen" => %{kind: "tool", about: "lays out answers for apps", asked: false},
+    # Whittle Assistant makes widgets now. Kept so a widget-maker someone added still reads.
     "widget" => %{kind: "tool", about: "chooses what a widget shows", asked: false},
     "shell" => %{kind: "command", about: "writes one jq or curl command", asked: true}
   }
@@ -150,7 +151,7 @@ defmodule Whittle.Capabilities do
   defp program(%{"run" => [p | _]}) when is_binary(p), do: Path.basename(p)
   defp program(_), do: nil
 
-  @doc "Whether only Whittle asks it, as for an app's widgets. Nobody else can name it."
+  @doc "Whether only Whittle asks it, as to lay out an answer for an app. Nobody else can name it."
   def internal?(%{"kind" => "tool", "own" => own}), do: @models[own][:asked] == false
   def internal?(_), do: false
 

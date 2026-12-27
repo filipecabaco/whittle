@@ -35,7 +35,6 @@ defmodule Whittle.CLI do
     Skills,
     Stats,
     Teacher,
-    Widgets,
     Worker
   }
 
@@ -147,7 +146,6 @@ defmodule Whittle.CLI do
                                   a tool for each small model, such as timezone, small_model to pick one,
                                   calculate, the shared memory, web_search and web_fetch
     whittle acp                   for editors and apps that speak the Agent Client Protocol
-    whittle widget "REQUEST"      fill one of four widgets apps show, with anything Whittle can look up (--slot 1 to 4)
     whittle clean < FILE          hide private things in text (--json)
 
   Comparing large models
@@ -629,40 +627,9 @@ defmodule Whittle.CLI do
   defp run(["websearch" | _]),
     do: {:error, "Try: whittle websearch https://searx.example/ --key-from FILE, or whittle websearch duckduckgo"}
 
-  defp run(["widget", "slots"]), do: {:ok, Widgets.all() |> Map.new(fn {slot, w} -> {slot, w["request"]} end) |> JSON.encode!()}
-  defp run(["widget", "draw", slot]), do: drawn(Widgets.draw(slot))
-
-  defp run(["widget", "clear", slot]) do
-    Widgets.clear(slot)
-    {:ok, "Cleared."}
-  end
-
-  defp run(["widget" | rest]) do
-    case OptionParser.parse(rest,
-           strict: [slot: :integer, json: :boolean, model: :string, command: :string, target: :string, repo: :string]
-         ) do
-      {opts, [request], []} ->
-        case Widgets.make(request, opts[:slot], Keyword.take(opts, [:model, :command, :target, :repo])) do
-          {:ok, slot, names} ->
-            message = "Whittle #{slot} now shows #{names |> List.wrap() |> Enum.join(", ")}."
-            {:ok, if(opts[:json], do: JSON.encode!(%{status: "done", message: message}), else: message)}
-
-          {:choose, plan, names} ->
-            doing({:choose, plan, names}, nil, opts[:json])
-
-          # What people ask for and can't have is what to add next.
-          {:error, "A widget can't show" <> _ = why} ->
-            Missed.add("Widget: #{request}")
-            {:error, why}
-
-          error ->
-            error
-        end
-
-      _ ->
-        {:error, ~s(Try: whittle widget "battery and disk")}
-    end
-  end
+  # Widgets are Whittle Assistant's.
+  defp run(["widget" | _]),
+    do: {:error, "Widgets are made by Whittle Assistant now: whittle-assistant widget help. To get it: whittle attach raycast"}
 
   defp run(["memory"]), do: run(["memory", "recent"])
 
@@ -1882,9 +1849,6 @@ defmodule Whittle.CLI do
         with {:ok, data} <- sample(file, text), do: ask.(data)
     end
   end
-
-  defp drawn({:error, _} = error), do: error
-  defp drawn(card), do: {:ok, JSON.encode!(card)}
 
   defp doing({:ok, plan}, _, json), do: did(plan, json)
   defp doing({:ask, plan}, true, json), do: did(plan, json)

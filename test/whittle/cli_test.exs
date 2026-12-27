@@ -132,7 +132,7 @@ defmodule Whittle.CLITest do
 
     # What apps and scripts run is still there, and still works.
     for command <-
-          ["whittle list", "whittle stats", "whittle widget", "whittle clean", "whittle serve", "whittle mcp"] ++
+          ["whittle list", "whittle stats", "whittle clean", "whittle serve", "whittle mcp"] ++
             ["whittle acp", "whittle memory", "whittle update", "whittle good", "whittle retro"],
         do: assert(all =~ command)
 

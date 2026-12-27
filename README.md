@@ -87,7 +87,7 @@ Whittle has no models of its own. Every one is added, the same way, from the sha
 | --- | --- | --- | --- | --- |
 | Looking things up on this Mac | | `bluetooth`, `docker`, `k8s`, `mac`, `maths`, `schedule`, `timezone` | | |
 | Looking things up online | | `curl` | | |
-| Saying or sorting a few words | | `emoji`, `namer`, `screen-maker`, `widget-maker` | `plain`, `triage` | |
+| Saying or sorting a few words | | `emoji`, `namer`, `screen-maker` | `plain`, `triage` | |
 | Picking apart or tidying data | | `jq`, `leak-guard` | `to-json` | |
 | Writing code | | `shell-helper` | | |
 
@@ -95,7 +95,7 @@ Whittle has no models of its own. Every one is added, the same way, from the sha
 
 The index has more, for `whittle add`: `git`, `github`, `linear` and `supabase`; two chains, `repo-stats` and `web-summary`; and models that write code with the large model and try it in a lab: `elixir`, `rust`, `sql`, `typescript` and `react` (see [Sharing](#sharing)).
 
-Also: `whittle widget "battery and disk"` fills one of four widgets that apps show, from what's listed in `lib/whittle/readings.ex`. `whittle run "how many" --file data.json` picks things out of JSON with `jq` (`--file -` reads the JSON from stdin). `whittle clean < FILE` hides private things in text before you share it. Those three lean on code that's part of Whittle, and work once a model for each is added: `widget-maker`, `jq` and `leak-guard`. Models you add, and everything Whittle writes, are in `~/.whittle`.
+Also: `whittle run "how many" --file data.json` picks things out of JSON with `jq` (`--file -` reads the JSON from stdin). `whittle clean < FILE` hides private things in text before you share it. Both lean on code that's part of Whittle, and work once a model for each is added: `jq` and `leak-guard`. Widgets are made by [Whittle Assistant](https://github.com/filipecabaco/whittle-assistant). Models you add, and everything Whittle writes, are in `~/.whittle`.
 
 Some of the starter set use parts of Whittle that a model can't bring itself: its clock, its scheduler and its calculator, this Mac's readings and controls (volume, sleep, the screen), its curl, and its JSON picker, cleaner and the layouts it gives apps. A model names one in its model.json, such as `"own": "clock"`, and only those on Whittle's list (`lib/whittle/capabilities.ex`) can be named. Whittle, not the model, says which of their commands only look. A model's `route` says how a request finds it: its group, what the sorter is told it's for, with a few requests, and words that leave no doubt, such as `"asks": ["plain words"]`, or `"plainly": [[["what time", "time is it"], ["{place}"]]]`, which settle a request before any model is asked.
 
@@ -181,7 +181,6 @@ Whittle is only the harness: installing it installs no apps. Apps built on it us
 - `whittle stats sessions --json`: the latest sessions, as `[{id, request, at, last_at, via, client, title, asked, ms, failed, calls, tools, agents, tokens_in, tokens_out, times}]`, where `times` is how often a request asked on its own was asked, as a widget that refreshes does. `whittle stats session ID --json`: one of them, by its `id` or the number of any request in it, with its `requests`. Each has its `rows` to draw against its `ms`, as `{n, parent, depth, kind, label, model, tool, effort, start_ms, ms, wait_ms, tokens_in, tokens_out, tokens_cached, outcome, error, calls, tools, last}`, `placed`, false when only their order is known, and `hints`, `[{what, says}]`.
 - `whittle clean --json`, with the text on stdin: `{text, hidden, warning}`, with private things replaced by labels such as `[EMAIL 1]`, and how many of each kind were hidden.
 - `whittle retro --json`: `{missed}`, the numbered requests no model was right for. `whittle retro teach NAME N...`, `retro new NAME N... --about "..."` and `retro forget N...` act on them, printing a line of text.
-- `whittle widget --json [--slot 1-4] -- REQUEST`: fills a widget slot, `{status, message}`, or `choose`. `whittle widget slots`: `{"1": REQUEST, ...}`. `whittle widget draw N`: what slot N shows, `{template, request, ...}`, where `template` is `empty`, `status`, `stats`, `gauges`, `list` or `timer`. `whittle widget clear N` empties it (text).
 
 ## Engines
 

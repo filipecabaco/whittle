@@ -1,7 +1,7 @@
 defmodule Whittle.Readings do
   @moduledoc """
-  Everything a widget can show. This list is the guardrail: a widget names
-  things from it, and nothing a model writes is ever run.
+  What can be read from this Mac for a model with `"read"`. This list is the
+  guardrail: a model names things from it, and nothing it writes is ever run.
 
   Each is read with fixed commands. None changes anything, or uses the network.
   """
