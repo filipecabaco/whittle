@@ -263,6 +263,12 @@ defmodule Whittle.JobsAgentTest do
     assert [%{"state" => "failed"}, %{"state" => "done"}] = Runs.all("ab12")
   end
 
+  test "runs that start at the same moment are each kept, in order" do
+    job = %{"id" => "ab12", "kind" => "remind", "what" => "x", "when" => %{}}
+    for n <- 1..20, do: Runs.finish(Runs.start(job), %{ok: true, said: "#{n}"})
+    assert Enum.map(Runs.all("ab12"), & &1["said"]) == Enum.map(20..1//-1, &to_string/1)
+  end
+
   test "the latest 50 runs are kept, and one cut off says so" do
     job = %{"id" => "ab12", "kind" => "remind", "what" => "x", "when" => %{}}
 

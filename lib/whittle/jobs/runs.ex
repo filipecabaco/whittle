@@ -19,7 +19,7 @@ defmodule Whittle.Jobs.Runs do
   @doc "Notes that a job started, `timed` when it's because its time came. `finish/2` says how it went."
   def start(job, timed \\ false) do
     at = DateTime.utc_now()
-    order = at |> DateTime.to_unix(:millisecond) |> to_string() |> String.pad_leading(14, "0")
+    order = free(job["id"], DateTime.to_unix(at, :millisecond))
 
     run = %{
       "id" => "#{job["id"]}-#{order}",
@@ -36,6 +36,12 @@ defmodule Whittle.Jobs.Runs do
     write(run)
     prune(job["id"])
     run
+  end
+
+  # When it started, or the next moment no other run of the job has, so one never writes over another.
+  defp free(job, ms) do
+    order = ms |> to_string() |> String.pad_leading(14, "0")
+    if File.exists?(Path.join(dir(), "#{job}-#{order}.json")), do: free(job, ms + 1), else: order
   end
 
   @doc "How a run went: `said`, whether it went well, `ok`, and what it was `refused`."
