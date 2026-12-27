@@ -28,10 +28,11 @@ defmodule Whittle.ACP.Prompt do
   @image_most 8_000_000
   @images 4
 
-  defstruct request: "", before: [], handoff: nil, instructions: [], files: [], images: []
+  defstruct request: "", rest: "", before: [], handoff: nil, instructions: [], files: [], images: []
 
   @typedoc """
-  `request`, what was asked; `before`, text that came before it, unmarked;
+  `request`, what was asked, as much as is needed to decide who takes it; `rest`,
+  what it goes on to say after that, for the large model; `before`, text that came before it, unmarked;
   `handoff`, `%{from: name, text: what was said}` or nil; `instructions`, for
   the agent; `files`, as `Whittle.ACP.Attached.files/1` gives them: `{uri, text}`,
   text nil for a link and `:binary` for an embedded file that isn't text;
@@ -39,6 +40,7 @@ defmodule Whittle.ACP.Prompt do
   """
   @type t :: %__MODULE__{
           request: String.t(),
+          rest: String.t(),
           before: [String.t()],
           handoff: %{from: String.t(), text: String.t()} | nil,
           instructions: [String.t()],
@@ -61,11 +63,14 @@ defmodule Whittle.ACP.Prompt do
         _ -> {List.last(runs), Enum.drop(runs, -1)}
       end
 
+    {request, rest} = request |> String.trim() |> String.split_at(@request_most)
+
     %__MODULE__{
-      request: request |> String.trim() |> String.slice(0, @request_most),
+      request: request,
+      rest: rest,
       before: for(t <- before, t = String.trim(t), t != "", do: t),
       handoff: marked |> Enum.filter(&match?({:handoff, _}, &1)) |> List.last() |> handoff(),
-      instructions: for({:instructions, t} <- marked, do: String.slice(String.trim(t), 0, @instructions_most)),
+      instructions: for({:instructions, t} <- marked, do: t |> String.trim() |> start(@instructions_most)),
       files: files,
       images: images(blocks)
     }
@@ -107,6 +112,9 @@ defmodule Whittle.ACP.Prompt do
     end)
   end
 
+  defp start(t, most),
+    do: if(String.length(t) > most, do: String.slice(t, 0, most) <> "\n[Whittle cut it here, at #{most} characters.]", else: t)
+
   defp handoff(nil), do: nil
 
   defp handoff({:handoff, t}) do
@@ -126,6 +134,6 @@ defmodule Whittle.ACP.Prompt do
   def earlier(_), do: nil
 
   @doc "What was asked, with the text that came before it, as the large model is given it."
-  def words(%__MODULE__{before: before, request: request}),
-    do: Enum.join(before ++ [request], "\n\n") |> String.trim()
+  def words(%__MODULE__{before: before, request: request, rest: rest}),
+    do: Enum.join(before ++ [request <> rest], "\n\n") |> String.trim()
 end

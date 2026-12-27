@@ -27,9 +27,21 @@ defmodule Whittle.Cleaner do
     {"SECRET", ~r/\b(?=[\w\/+]*[a-z])(?=[\w\/+]*[A-Z])(?=[\w\/+]*\d)[\w\/+]{28,}\b/}
   ]
 
+  # The most it takes, in characters: more would take minutes.
+  @longest 200_000
+
   # The model is asked about this many words.
   @most 200
   @dates ~w(monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december)
+
+  @doc "`text`, if it isn't too long to clean whole. A part of it left out would look like all of it, cleaned."
+  def fits(text) do
+    if String.length(text) > @longest,
+      do:
+        {:error,
+         "That's too long to clean at once: it takes #{@longest} characters, and this has #{String.length(text)}. Clean it in pieces."},
+      else: :ok
+  end
 
   @doc "Returns `%{text, hidden, warning}`. `judge` says whether each `{line, words}` is private."
   def clean(text, judge \\ &judge/1) do
@@ -46,7 +58,15 @@ defmodule Whittle.Cleaner do
 
         {:ok, verdicts} ->
           found = for {{_, words}, verdict} <- Enum.zip(now, verdicts), private?(words, verdict, common), do: words
-          {found, if(later != [], do: "Only the start was checked for names.")}
+          # One it said neither of is hidden if it's an unusual word, but it was never judged.
+          odd = Enum.count(verdicts, &match?({nil, _}, &1))
+
+          {found,
+           cond do
+             later != [] -> "Only the start was checked for names."
+             odd > 0 -> "The model didn't say whether #{odd} of #{length(now)} names are private, so look over what's left."
+             true -> nil
+           end}
 
         {:error, _} ->
           {[], "Names weren't checked, because the model didn't run."}
@@ -174,6 +194,16 @@ defmodule Whittle.Cleaner do
   defp real?("SECRET", "[" <> _), do: false
   defp real?(_, _), do: true
 
+  # The 300 characters the words are in: a line can be a whole page.
+  defp around(line, words) do
+    [before | _] = String.split(line, words, parts: 2)
+    from = max(String.length(before) + String.length(words) - 200, 0)
+
+    if String.length(line) <= 300 or String.length(before) + String.length(words) <= 300,
+      do: String.slice(line, 0, 300),
+      else: String.slice(line, from, 300)
+  end
+
   defp judge(asked) do
     with %{} = model <- Whittle.Capabilities.model("clean") || {:error, "No model that hides private things has been added."},
          fields = %{
@@ -182,7 +212,7 @@ defmodule Whittle.Cleaner do
            instructions: model["instructions"],
            labels: model["labels"],
            examples: model["examples"],
-           inputs: Enum.map(asked, fn {line, words} -> "Text: #{String.slice(line, 0, 300)}\nMarked: #{words}" end)
+           inputs: Enum.map(asked, fn {line, words} -> "Text: #{around(line, words)}\nMarked: #{words}" end)
          },
          {:ok, %{"results" => results}} <- Worker.with(&Worker.call(&1, "predict", fields)),
          do: {:ok, Enum.map(results, &{&1["label"], &1["confidence"]})}

@@ -250,6 +250,7 @@ defmodule Whittle.Service do
         {:error, why} -> json(conn, 422, %{error: why})
       end
     else
+      {:more, _, conn} -> json(conn, 413, %{error: "That's too much for a small model."})
       _ -> json(conn, 400, %{error: "Send JSON with a request."})
     end
   end

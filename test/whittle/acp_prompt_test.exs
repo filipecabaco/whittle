@@ -98,6 +98,17 @@ defmodule Whittle.ACP.PromptTest do
       assert {:small, _, %{model: "timezone"}} = ACP.route([text("refactor everything"), text("what time is it in sf?")], s)
       assert {:large, "notes\n\nrefactor the parser", nil} = ACP.route([text("notes"), text("refactor the parser")], s)
     end
+
+    test "a long request reaches the large model whole, and only its start is decided on" do
+      s = %{sort: fn _ -> nil end}
+      long = "refactor this: " <> String.duplicate("line of code\n", 1_000) <> "and keep the tests"
+      p = Prompt.split([text(long)])
+      assert String.length(p.request) == 4_000
+      assert p.request <> p.rest == long
+      assert Prompt.words(p) == long
+      assert {:large, ^long, nil} = ACP.route([text("/large " <> long)], s)
+      assert {:large, ^long, nil} = ACP.route([text(long)], s)
+    end
   end
 
   ## A session

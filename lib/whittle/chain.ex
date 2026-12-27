@@ -18,14 +18,13 @@ defmodule Whittle.Chain do
   splits a request into steps itself: a chain runs when it's picked, as any
   model is, or named.
   """
-  alias Whittle.{Cleaner, Jq, Kit, Models, Screen, Share, Shell}
+  alias Whittle.{Cleaner, Jq, Kit, Long, Models, Screen, Share, Shell}
 
   @most_steps 6
   # As much as small_model takes, and no more is passed from one step to the next.
   @most 200_000
-  # What goes into a step's request, and what a model that answers is told.
+  # What goes into a step's request.
   @in_request 500
-  @told 2000
   @places ~w({request} {repo} {data})
 
   def most_steps, do: @most_steps
@@ -188,10 +187,19 @@ defmodule Whittle.Chain do
     case Models.get(name) do
       {:ok, %{"kind" => "cli"}} -> s.request |> io.plan.(model: name) |> planned(s, io, raw)
       {:ok, %{"kind" => "tool", "own" => "jq"}} -> picked(s, io, raw)
-      {:ok, %{"kind" => "tool", "own" => "clean"}} -> {:ok, Cleaner.clean(String.slice(s.data || s.request, 0, 100_000)).text}
+      {:ok, %{"kind" => "tool", "own" => "clean"}} -> cleaned(s.data || s.request, io)
       {:ok, %{"kind" => "tool"}} -> {:error, "#{name} only works for Whittle itself."}
-      {:ok, _} -> with {:ok, %{answer: answer}} <- io.ask.(s.request, model: name, data: told(s.data)), do: {:ok, answer}
+      {:ok, m} -> told(m, s, io)
       error -> error
+    end
+  end
+
+  # What it couldn't check is said, as the next step can't tell.
+  defp cleaned(text, io) do
+    with :ok <- Cleaner.fits(text) do
+      found = Cleaner.clean(text)
+      if found.warning, do: io.say.(found.warning)
+      {:ok, found.text}
     end
   end
 
@@ -221,18 +229,26 @@ defmodule Whittle.Chain do
     end
   end
 
-  # A model that answers is told some of it, as with --file.
-  defp told(nil), do: nil
+  # A model that answers is told it as with --file (see `Whittle.Long`).
+  defp told(m, %{data: data} = s, io) do
+    ask = fn said -> with {:ok, %{answer: answer}} <- io.ask.(s.request, model: s.model, data: said), do: {:ok, answer} end
 
-  defp told(data) do
-    short =
-      try do
-        if match?({:ok, v} when is_map(v) or is_list(v), JSON.decode(data)), do: Shell.shorten(data), else: data
-      rescue
-        _ -> data
+    if data == nil do
+      ask.(nil)
+    else
+      with {:ok, answer, note} <- Long.ask(m, shortened(data), &ask.("What the step before gave: #{&1}")) do
+        if note, do: io.say.("#{s.n}. #{note}")
+        {:ok, answer}
       end
+    end
+  end
 
-    "What the step before gave: #{String.slice(short, 0, @told)}"
+  defp shortened(data) do
+    try do
+      if match?({:ok, v} when is_map(v) or is_list(v), JSON.decode(data)), do: Shell.shorten(data), else: data
+    rescue
+      _ -> data
+    end
   end
 
   @doc "Whether a model is a chain whose steps are ready, so it can be offered."

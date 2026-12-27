@@ -51,10 +51,16 @@ defmodule Whittle.ACPToolsTest do
             elem(chunk(conn, "data: #{JSON.encode!(%{choices: [%{delta: part}]})}\n\n"), 1)
           end)
 
+        conn =
+          if match?({:cut, _}, step),
+            do: elem(chunk(conn, "data: #{JSON.encode!(%{choices: [%{delta: %{}, finish_reason: "length"}]})}\n\n"), 1),
+            else: conn
+
         elem(chunk(conn, "data: [DONE]\n\n"), 1)
       end
     end
 
+    defp chunks({:cut, step}), do: chunks(step)
     defp chunks({:text, words}), do: [%{content: words}]
 
     # Each call's name first, then its arguments in two parts.
@@ -532,6 +538,16 @@ defmodule Whittle.ACPToolsTest do
     assert Enum.any?(updates(seen, "agent_message_chunk"), &(&1["content"]["text"] == "ok"))
     {_, _, "end_turn"} = prompt(s, id, "again", &files/2, 3)
     refute Map.has_key?(last_large(), "tools")
+  end
+
+  test "a tool call in an answer that was cut off isn't run, and the model's told", %{dir: dir} do
+    Model.start([{:cut, {:calls, [{"run_command", %{command: "echo half"}}]}}, {:text, "Smaller, then."}])
+    {s, id} = session(@all, dir)
+    {_, seen, "end_turn"} = prompt(s, id, "make it", &files/2)
+    assert asked(seen, "session/request_permission") == [] and asked(seen, "terminal/create") == []
+
+    assert [_, _, %{"role" => "assistant", "content" => "(cut off)"}, %{"content" => "That stopped at the most" <> _}] =
+             last_large()["messages"]
   end
 
   test "a result too big for the model's context comes as a ref, kept whole, and expand reads it again", %{dir: dir} do

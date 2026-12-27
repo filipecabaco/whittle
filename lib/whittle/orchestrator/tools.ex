@@ -60,7 +60,7 @@ defmodule Whittle.Orchestrator.Tools do
 
   @doc "The person's message: the request, and what it's about, if anything."
   def user(request, nil), do: %{"role" => "user", "content" => request}
-  def user(request, data), do: %{"role" => "user", "content" => "#{request}\n\nAttached:\n#{String.slice(data, 0, 2000)}"}
+  def user(request, data), do: %{"role" => "user", "content" => "#{request}\n\nAttached:\n#{Whittle.Long.sample(data)}"}
 
   @doc """
   The tools, OpenAI-style: the specialists', then `memory_search` and

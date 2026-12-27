@@ -7,7 +7,7 @@ defmodule Whittle.Talk do
     case Ladder.run(model, request, &write(port, &1, request)) do
       {:ok, text, %{unchecked: []}} -> {:ok, text}
       {:ok, text, %{unchecked: list}} -> {:ok, "#{text}\n\nWhittle couldn't check: #{Enum.join(list, ", ")}."}
-      {:wrong, _, _, _} -> {:error, "#{model["name"]} couldn't answer this."}
+      {:wrong, _, why, _} -> {:error, "#{model["name"]} couldn't answer this#{if why == Harness.cut(), do: ": #{why}"}."}
       error -> error
     end
   end

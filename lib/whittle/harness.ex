@@ -230,7 +230,10 @@ defmodule Whittle.Harness do
       if fields[:model] == Models.larger(),
         do: Teacher.answer(fields, input),
         else:
-          with({:ok, %{"texts" => [text]}} <- Worker.call(port, "generate", Map.put(fields, :inputs, [input])), do: {:ok, text})
+          with(
+            {:ok, %{"texts" => [text]} = said} <- Worker.call(port, "generate", Map.put(fields, :inputs, [input])),
+            do: {if(said["cut"] == [true], do: :cut, else: :ok), text}
+          )
     end
   end
 
@@ -238,7 +241,7 @@ defmodule Whittle.Harness do
   Has a model answer, and put right what's wrong.
 
   `ask` is given what to say and any instructions in place of its own, and returns
-  `{:ok, text}` or an error. Options: `:names`, for what's on the list, `:first`,
+  `{:ok, text}`, `{:cut, text}` when it stopped at the most it may write, or an error. Options: `:names`, for what's on the list, `:first`,
   an answer it's given already, `:help`, which is given what's wrong and returns
   any advice, and `:check`, for tests.
 
@@ -276,12 +279,27 @@ defmodule Whittle.Harness do
     end
   end
 
+  # It'd write as much again, so it isn't asked to. What the checks keep may not need the
+  # end, such as the first line of a ramble.
+  defp right({:cut, text}, checks, _, _, _, _, opts, info) do
+    ending = text |> String.trim() |> String.slice(-40..-1//1)
+
+    with {:ok, answer, unchecked} <- pass(checks, text, opts), false <- String.contains?(answer, ending) do
+      {:ok, answer, %{info | unchecked: Enum.uniq(info.unchecked ++ unchecked)}}
+    else
+      _ -> {:wrong, text, cut(), info}
+    end
+  end
+
   defp right({:unsuited, why}, checks, left, request, say, ask, opts, info) when left > 0,
     do:
       ask.("#{request}\n\nYour last answer was wrong: #{why}", say)
       |> right(checks, left - 1, request, say, ask, opts, %{info | tries: info.tries + 1})
 
   defp right(error, _, _, _, _, _, _, _), do: error
+
+  @doc "What's wrong with an answer that stopped at the most a model may write."
+  def cut, do: "it reached the most it can write, so the end is missing"
 
   defp again(request, text, why, help) do
     advice = help && help.(why)
@@ -290,7 +308,7 @@ defmodule Whittle.Harness do
     #{request}
 
     An earlier answer was wrong:
-    #{String.slice(text, 0, 5000)}
+    #{Whittle.Long.first(text, 5000)}
 
     What was wrong with it: #{why}
     #{if advice, do: "\nThis may help:\n#{advice}\n"}
