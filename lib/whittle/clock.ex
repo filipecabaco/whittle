@@ -447,6 +447,16 @@ defmodule Whittle.Clock do
     end
   end
 
+  @doc """
+  The places whose time now an answer gives, `[%{name, zone}]`, so an app can
+  keep each going rather than show when it asked. `[]` for any other answer,
+  such as a time that was converted.
+  """
+  def live(command, data, run) when command in ["now", "places"],
+    do: for({name, zone} <- here_last(data.places, run), is_binary(zone), do: %{name: name, zone: zone})
+
+  def live(_, _, _), do: []
+
   defp names(places), do: Enum.map_join(places, " and ", &elem(&1, 0))
 
   # Your own time comes too, to compare.

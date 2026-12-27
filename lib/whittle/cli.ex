@@ -2007,7 +2007,13 @@ defmodule Whittle.CLI do
       text = if plan[:raw], do: output, else: Screen.text(plan.command, output)
 
       if json do
-        {:ok, JSON.encode!(Map.merge(told(plan), %{status: "done", output: text, view: Screen.view(plan, output)}))}
+        {:ok,
+         JSON.encode!(
+           plan
+           |> told()
+           |> Map.merge(%{status: "done", output: text, view: Screen.view(plan, output)})
+           |> Map.merge(clocks(plan))
+         )}
       else
         IO.puts(:stderr, "#{plan.kit["name"]}: #{Kit.shown(plan)}")
         {:ok, text}
@@ -2016,6 +2022,9 @@ defmodule Whittle.CLI do
   end
 
   # Enough to ask for the same thing again, once it's agreed to.
+  # The time somewhere, with its zones, so an app can keep it going.
+  defp clocks(plan), do: with([_ | _] = clocks <- Kit.clocks(plan), do: %{clocks: clocks}, else: (_ -> %{}))
+
   defp told(plan) do
     %{
       model: plan.kit["name"],

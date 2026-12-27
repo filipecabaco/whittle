@@ -177,6 +177,11 @@ defmodule Whittle.Kit do
     end
   end
 
+  @doc "The places whose time now `plan` gives, with their zones (`Whittle.Clock.live/3`). `[]` for any other plan."
+  def clocks(plan, run \\ &run/2)
+  def clocks(%{own: Clock, data: data, command: %{"name" => name}}, run), do: Clock.live(name, data, run)
+  def clocks(_, _), do: []
+
   # What came back from the web, picked apart if it's JSON.
   defp came(%{command: %{"curl" => "save"}}, _, _), do: {:ok, "Saved in Downloads."}
 
