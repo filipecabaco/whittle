@@ -176,16 +176,19 @@ defmodule Whittle.Skills do
   The skills an agent can use, from the `SKILL.md` files found in
   `.agents/skills`, `.claude/skills` and `.pi/agent/skills` under its folders
   and the home folder, each as `{file, text}`, as `%{name, description, dir}`.
+  One from a Claude Code plugin is `{file, text, plugin}`, and named `plugin:name`.
 
   They're given in this order, and the first of a name wins: the session's
   folders, as given (its own first), then home; in each, `.agents`, `.claude`,
-  then `.pi`; and in one place, by folder name. So a project's skill wins over
+  then `.pi`; and in one place, by folder name. Plugins' come last. So a project's skill wins over
   one at home. `Whittle.ACP.SkillFinder` finds and reads them through the app.
   """
   def pick(read) do
-    for {file, text} <- read,
+    for found <- read,
+        {file, text, plugin} = with({file, text} <- found, do: {file, text, nil}),
         about = about(text),
-        name = about["name"] || file |> Path.dirname() |> Path.basename(),
+        own = about["name"] || file |> Path.dirname() |> Path.basename(),
+        name = if(plugin, do: "#{plugin}:#{own}", else: own),
         reduce: [] do
       acc ->
         if Enum.any?(acc, &(&1.name == name)),

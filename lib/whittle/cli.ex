@@ -253,6 +253,8 @@ defmodule Whittle.CLI do
     whittle orchestrator agents   in an editor or app, split a request that's several things to look up between
                                   agents, and have the large model write one answer from what they found (on, off;
                                   score says how often it's split as it should be)
+    whittle orchestrator skills score
+                                  how often it chooses the skill that suits a request, and none when none does
     whittle orchestrator teach    teach the medium model an adapter for it, from what your specialists say, at most
                                   90 minutes. It's kept only if it then scores as above (--apply turns it on too;
                                   --write makes what it's taught from again; --score scores the last one again)
@@ -954,6 +956,8 @@ defmodule Whittle.CLI do
   defp run(["orchestrator", "agents"]), do: {:ok, Orchestrator.Split.said()}
   defp run(["orchestrator", "agents", on_off]) when on_off in ["on", "off"], do: Orchestrator.Split.set(on_off == "on")
   defp run(["orchestrator", "agents", "score"]), do: Orchestrator.Split.score()
+
+  defp run(["orchestrator", "skills", "score"]), do: Orchestrator.Advice.score()
 
   defp run(["orchestrator", "score" | rest]) do
     case OptionParser.parse(rest, strict: [apply: :boolean]) do

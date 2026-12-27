@@ -1,5 +1,6 @@
 defmodule Whittle.ACP.Tools.Told do
   @moduledoc "What the large model is told of its tools (see `Whittle.ACP.Tools`): each one's description and arguments, and its system message."
+  alias Whittle.Orchestrator.Advice
 
   @doc "The tools, as the model is offered them."
   def offered(nil), do: []
@@ -205,7 +206,7 @@ defmodule Whittle.ACP.Tools.Told do
 
     skills =
       if "skill" in t.builtin,
-        do: "\n\nSkills you can read with the skill tool, when one fits the work:\n" <> listed(t.skills),
+        do: "\n\nSkills you can read with the skill tool, when one fits the work:\n" <> listed(t.skills, t[:wanted]),
         else: ""
 
     "You're the large model on this Mac, working in an editor or app for Whittle. You have these tools: #{Enum.join(names, ", ")}. " <>
@@ -328,11 +329,15 @@ defmodule Whittle.ACP.Tools.Told do
   end
 
   # However many skills there are, the list stays short: each with its
-  # description while they fit, then only names, then only how many more.
+  # description while they fit, then only names, then only how many more. Those
+  # closest to what the chat's about come first, so they're the ones described.
   @described 6000
   @named 2000
 
-  defp listed(skills) do
+  defp listed(skills, wanted) do
+    near = if is_binary(wanted), do: Advice.near(skills, String.slice(wanted, 0, 2000)), else: []
+    skills = near ++ (skills -- near)
+
     {lines, _} =
       Enum.reduce(skills, {[], 0}, fn s, {lines, used} ->
         about = String.slice(s.description, 0, 200)
