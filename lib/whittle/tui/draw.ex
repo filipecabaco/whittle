@@ -18,9 +18,18 @@ defmodule Whittle.TUI.Draw do
   alias Whittle.Progress
   alias Whittle.Eval.Report
   alias Whittle.Stats.Timeline
-  alias Whittle.TUI.{Data, State}
+  alias Whittle.TUI.{ChatDraw, ChatState, Data, State}
 
-  @tabs [models: "Models", stats: "Stats", retro: "Retro", settings: "Settings", evals: "Evals", memory: "Memory", jobs: "Jobs"]
+  @tabs [
+    models: "Models",
+    stats: "Stats",
+    retro: "Retro",
+    settings: "Settings",
+    evals: "Evals",
+    memory: "Memory",
+    jobs: "Jobs",
+    chat: "Chat"
+  ]
 
   # A window narrower than this has the panels one above the other.
   @split 96
@@ -94,12 +103,14 @@ defmodule Whittle.TUI.Draw do
 
   defp pieces_text(pieces), do: Enum.map_join(pieces, fn {text, _} -> text end)
 
-  @lead "  whittle   "
+  # Its name goes first where the window has no room for it and every screen.
+  @tabs_wide @tabs |> Enum.map(fn {_, label} -> String.length(label) + 4 end) |> Enum.sum()
+  defp lead(w), do: if(w >= @tabs_wide + 13, do: "  whittle   ", else: " ")
 
   # The top line: whittle, the screens, and on the right how many models there are.
   defp tabs(s, w) do
     left =
-      [{"  whittle", :bold}, {"   ", :plain}] ++
+      [{lead(w), :bold}] ++
         Enum.flat_map(Enum.with_index(@tabs, 1), fn {{screen, label}, n} ->
           if screen == s.screen,
             do: [{" #{n} ", :bold}, {label, :picked}, {" ", :plain}],
@@ -116,7 +127,7 @@ defmodule Whittle.TUI.Draw do
   # Under the top line, a rule, heavier and in blue under the screen shown: its mark.
   defp rule(s, w) do
     {at, wide} =
-      Enum.reduce_while(Enum.with_index(@tabs, 1), String.length(@lead), fn {{screen, label}, n}, at ->
+      Enum.reduce_while(Enum.with_index(@tabs, 1), String.length(lead(w)), fn {{screen, label}, n}, at ->
         wide = String.length(" #{n} #{label}")
         if screen == s.screen, do: {:halt, {at, wide}}, else: {:cont, at + wide + 1}
       end)
@@ -159,6 +170,14 @@ defmodule Whittle.TUI.Draw do
   defp busy(%{screen: :settings, settings: :loading}), do: [{"Reading the settings…", :muted}]
   defp busy(%{screen: :evals, evals: :loading}), do: [{"Reading the evals…", :muted}]
   defp busy(%{screen: :memory, memory: :loading}), do: [{"Reading the memory…", :muted}]
+
+  defp busy(%{screen: :chat, chat: c}) do
+    case ChatState.talk(c) do
+      %{turn: doing} when is_binary(doing) -> [{doing, :muted}]
+      _ -> nil
+    end
+  end
+
   defp busy(%{screen: :jobs, jobs: :loading}), do: [{"Reading the jobs…", :muted}]
   defp busy(_), do: nil
 
@@ -173,6 +192,8 @@ defmodule Whittle.TUI.Draw do
   @doc "The keys the bottom line names, for what's on the screen, as `{key, what it does}`."
   def keys(%{mode: {:busy, _}}), do: []
   def keys(%{mode: :job}), do: [{"esc", "hide it, it carries on"}]
+  # Letters are written there, so p doesn't show how far a job's got.
+  def keys(%{mode: :list, screen: :chat} = s), do: chat_keys(s.chat, ChatState.talk(s.chat))
   def keys(%{mode: :list, job: %{}} = s), do: [{"p", "progress"} | keys(%{s | job: nil})]
   def keys(%{mode: :help}), do: [{"any key", "back"}]
   def keys(%{mode: {:message, _}}), do: [{"any key", "back"}]
@@ -318,8 +339,26 @@ defmodule Whittle.TUI.Draw do
 
   ## Screens
 
-  # A panel: its title, what's on the right of the title, its size with the border, and its lines.
-  defp panel(title, w, h, lines, opts \\ []) do
+  defp chat_keys(%{pick: %{}}, _), do: [{"▴▾", "pick"}, {"enter", "choose"}, {"esc", "back"}]
+
+  defp chat_keys(%{focus: :list}, _),
+    do: [{"enter", "open"}, {"n", "new"}, {"f", "other folders"}, {"m", "model"}, {"e", "effort"}, {"?", "keys"}, {"q", "quit"}]
+
+  defp chat_keys(_, %{asks: [_ | _]}), do: [{"▴▾", "pick"}, {"enter", "answer"}, {"PgDn", "read on"}, {"esc", "no"}]
+  defp chat_keys(_, %{turn: turn}) when is_binary(turn), do: [{"esc", "stop"}, {"▴▾", "scroll"}, {"^g", "what steps gave"}]
+
+  defp chat_keys(_, _),
+    do: [
+      {"enter", "send"},
+      {"^j", "new line"},
+      {"▴▾", "scroll"},
+      {"^g", "what steps gave"},
+      {"esc", "your chats"},
+      {"tab", "next screen"}
+    ]
+
+  @doc "A panel: its title, what's on the right of the title, its size with the border, and its lines."
+  def panel(title, w, h, lines, opts \\ []) do
     inner = w - 4
     rows = max(h - 2, 0)
 
@@ -369,6 +408,7 @@ defmodule Whittle.TUI.Draw do
   defp screen(%{screen: :evals} = s, w, h), do: evals(s, w, h)
   defp screen(%{screen: :memory} = s, w, h), do: memory(s, w, h)
   defp screen(%{screen: :jobs} = s, w, h), do: jobs(s, w, h)
+  defp screen(%{screen: :chat} = s, w, h), do: ChatDraw.panels(s.chat, w, h)
 
   ## Models
 
@@ -1598,6 +1638,21 @@ defmodule Whittle.TUI.Draw do
             {"", "to change one: whittle jobs change ID --when WHEN"}
           ])
 
+        :chat ->
+          section.("Chat, while you write", [
+            {"enter", "send it; ctrl+j starts a new line"},
+            {"esc", "stop an answer, or go to your chats"},
+            {"▴▾ PgUp PgDn", "scroll what was said"},
+            {"ctrl+g", "all that each step showed and printed"},
+            {"/  tab", "ask one model by its name, or /large"}
+          ]) ++
+            [[]] ++
+            section.("Chat, in your chats", [
+              {"enter  n", "open the one picked, or start a new one"},
+              {"f", "every folder's chats, or only this one's"},
+              {"m  e", "the large model here, and how much it thinks first"}
+            ])
+
         :models ->
           section.("Models", [
             {"enter", "what it's for, examples, its checks and score"},
@@ -1644,7 +1699,7 @@ defmodule Whittle.TUI.Draw do
       end
 
     section.("Everywhere", [
-      {"1 to 7", "Models, Stats, Retro, Settings, Evals, Memory, Jobs"},
+      {"1 to 8", "Models, Stats, Retro, Settings, Evals, Memory, Jobs, Chat"},
       {"▴▾  j k", "move; PgUp PgDn, g G: a page, the top, the end"},
       {"r", "read again"},
       {"T", "teach the orchestrator again"},
@@ -1729,10 +1784,10 @@ defmodule Whittle.TUI.Draw do
 
   ## Pieces
 
-  # The rows around the one picked, as many as fit.
-  defp window(rows, _, h) when length(rows) <= h or h <= 0, do: Enum.take(rows, max(h, 0))
+  @doc "The rows around the one picked, as many as fit."
+  def window(rows, _, h) when length(rows) <= h or h <= 0, do: Enum.take(rows, max(h, 0))
 
-  defp window(rows, at, h) do
+  def window(rows, at, h) do
     top = (at - div(h, 2)) |> min(length(rows) - h) |> max(0)
     Enum.slice(rows, top, h)
   end

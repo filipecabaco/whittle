@@ -4,7 +4,7 @@ defmodule Whittle.TUI.Data do
   Mac (`installed/0`, `retro/0`, `settings/0`, `evals/0`) are kept apart from those that
   only shape what they're given, which are tested without any of it.
   """
-  alias Whittle.{Decide, Missed, Models}
+  alias Whittle.{ACP, Decide, Missed, Models, Teacher}
   alias Whittle.Large.Effort
   alias Whittle.Reads.Adapter
 
@@ -520,6 +520,27 @@ defmodule Whittle.TUI.Data do
 
   defp hints(r),
     do: for(h <- r.hints, do: %{key: {:hint, r.id, h.what}, what: :hint, folds: false, folded: false, request: r, says: h.says})
+
+  ## Chats
+
+  @doc """
+  What the Chat screen starts from, in the folder `here`: the chats kept, the
+  latest first, the large models to pick from and how much they can think, and
+  what a prompt can start with after a `/`.
+  """
+  def chats(here) do
+    kept =
+      for s <- ACP.Sessions.list(nil), do: %{id: s.sessionId, title: s.title, cwd: s.cwd, at: s.updatedAt}
+
+    %{
+      here: here,
+      kept: kept,
+      large: Teacher.all() |> Map.keys() |> Enum.sort(),
+      default: Teacher.default(),
+      efforts: Effort.scale(),
+      commands: for(c <- ACP.commands(), do: %{name: c.name, about: c.description || ""})
+    }
+  end
 
   ## Words and numbers
 

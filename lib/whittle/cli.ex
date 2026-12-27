@@ -61,8 +61,9 @@ defmodule Whittle.CLI do
 
   @help """
   #{@intro}
-    whittle                       open the TUI: your models, what Whittle did and missed, settings, evals and memory
+    whittle                       open the TUI: your models, what Whittle did and missed, settings, jobs and chat
     whittle run "REQUEST"         ask (--model NAME, --file FILE, --json; whittle help run for more)
+    whittle chat                  chat in this folder, with your earlier chats beside it
     whittle setup                 download what's missing, and add the starter models
     whittle check                 what's ready, and what to do next
     whittle add NAME              add a model (search WORDS finds one, remove NAME drops it)
@@ -78,6 +79,9 @@ defmodule Whittle.CLI do
   #{@intro}
   Everyday
     whittle                       in a terminal, the TUI (whittle tui); from a script, this help
+    whittle chat                  chat in this folder, in the terminal, with your earlier chats beside it. A small
+                                  model answers if one does that, else the large model, which can use the folder
+                                  and asks before it changes anything (Esc goes to your chats, ? for the keys)
     whittle run "REQUEST"         answer a request, or run a command with a model you've added
                                   Start it with /large, or /large:NAME, for a large model: whittle run "/large hello"
         --model NAME              use this small model
@@ -115,8 +119,8 @@ defmodule Whittle.CLI do
     whittle help COMMAND          just that command (whittle help build, whittle help settings)
 
   In the TUI too, kept as commands for scripts and --json
-    whittle tui                   your models, what Whittle did, what it missed, settings, evals and memory, a screen
-                                  each, in the terminal (whittle on its own opens it too). Add, remove and teach
+    whittle tui                   your models, what Whittle did, what it missed, settings, evals, memory, jobs and chat,
+                                  a screen each, in the terminal (whittle on its own opens it too). Add, remove and teach
                                   from there, and install what a lab needs, each asked first, with a bar for
                                   long work (? for the keys, q to quit)
     whittle list                  show your models, by what they're for and what they need (--json)
@@ -366,6 +370,7 @@ defmodule Whittle.CLI do
   defp run([version]) when version in ["version", "--version"], do: IO.puts(Application.spec(:whittle, :vsn))
 
   defp run(["tui"]), do: Whittle.TUI.run()
+  defp run(["chat"]), do: Whittle.TUI.run(screen: :chat)
 
   defp run(["list"]) do
     drafts =

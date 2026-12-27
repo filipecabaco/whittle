@@ -1,0 +1,425 @@
+defmodule Whittle.TUIChatTest do
+  # Its chats are kept in WHITTLE_HOME, and a function stands in for the large model.
+  use ExUnit.Case
+  alias Whittle.{ACP, Models}
+  alias Whittle.ACP.Tools
+  alias Whittle.TUI.{Chat, ChatDraw, ChatState, Data, Draw, State, View}
+
+  setup do
+    home = Whittle.TestEnv.home("tui chat", models: [])
+    folder = Path.join(home, "work")
+    File.mkdir_p!(folder)
+    {:ok, folder: folder}
+  end
+
+  defp found(folder, more \\ %{}) do
+    Map.merge(
+      %{here: folder, kept: [], large: ["big", "bigger"], default: "big", efforts: ["low", "high"], commands: []},
+      more
+    )
+  end
+
+  defp on_chat(folder, more \\ %{}),
+    do: %State{screen: :chat, size: {120, 30}} |> State.got({:chats, found(folder, more)}) |> elem(0)
+
+  defp keys(s, keys), do: Enum.reduce(keys, {s, []}, fn k, {s, _} -> State.key(s, k) end)
+  defp typed(s, text), do: s |> keys(String.graphemes(text)) |> elem(0)
+  defp got(s, events), do: Enum.reduce(events, s, &elem(State.got(&2, {:chat, &1}), 0))
+  defp talk(s), do: ChatState.talk(s.chat)
+
+  defp drawn(s, size \\ {120, 30}),
+    do: Draw.frame(s, size).rows |> Draw.screen_lines() |> Enum.map_join("\n", fn line -> Enum.map_join(line, &elem(&1, 0)) end)
+
+  defp text(words), do: %{"sessionUpdate" => "agent_message_chunk", "content" => %{"type" => "text", "text" => words}}
+
+  defp ask(id \\ "a1", content \\ []) do
+    %{
+      id: id,
+      call: %{"title" => "Run rm notes.txt", "content" => content},
+      options: [
+        %{"optionId" => "allow_once", "name" => "Allow", "kind" => "allow_once"},
+        %{"optionId" => "reject_once", "name" => "Don't allow", "kind" => "reject_once"}
+      ]
+    }
+  end
+
+  describe "writing" do
+    test "letters are written, not keys, and Enter sends them in the folder it's in", %{folder: folder} do
+      s = folder |> on_chat() |> typed("quit 1 S?")
+      assert %{before: "quit 1 S?"} = talk(s)
+      assert s.mode == :list and s.screen == :chat
+
+      {s, [{:chat, {:new, ^folder, "quit 1 S?", %{}}}]} = State.key(s, "Enter")
+      assert %{before: "", turn: turn, title: "quit 1 S?"} = talk(s)
+      assert is_binary(turn)
+      assert drawn(s) =~ "▸ quit 1 S?"
+
+      # One at a time: what's written meanwhile stays.
+      {s, []} = s |> typed("more") |> State.key("Enter")
+      assert s.flash =~ "still answering"
+      assert talk(s).before == "more"
+
+      s =
+        got(s, [
+          {:opened, :new, "id1", %{"model" => "big"}},
+          {:said, "id1", [text("Hel"), text("lo")]},
+          {:done, "id1", "end_turn"}
+        ])
+
+      assert s.chat.shown == "id1"
+      assert [{:whittle, "Hello"}, {:you, _}] = talk(s).said
+      assert {_, [{:chat, {:prompt, "id1", ^folder, "more"}}]} = State.key(s, "Enter")
+    end
+
+    test "the line is edited as in a shell", %{folder: folder} do
+      s = folder |> on_chat() |> typed("one two")
+
+      for {ks, before, rest} <- [
+            {["^a", "X"], "X", "one two"},
+            {["ArrowLeft", "Backspace"], "one t", "o"},
+            {["WordLeft"], "one ", "two"},
+            {["^w"], "one ", ""},
+            {["^u"], "", ""},
+            {["WordLeft", "^k"], "one ", ""},
+            {["Home", "Delete", "End"], "ne two", ""},
+            {["NewLine", "a", "Home"], "one two\n", "a"}
+          ] do
+        assert %{before: ^before, after: ^rest} = s |> keys(ks) |> elem(0) |> talk()
+      end
+    end
+
+    test "a paste is text, however it comes, and is never sent or taken for keys", %{folder: folder} do
+      assert {:key, {:text, "a\rb"}} = View.pasted(nil, "200~a\rb\e[201~")
+      assert {:more, one} = View.pasted(nil, "200~a")
+      assert {:more, two} = View.pasted(one, "Enter")
+      assert {:more, three} = View.pasted(two, "d")
+      assert {:key, {:text, "a\nd"} = pasted} = View.pasted(three, "201~")
+
+      {s, []} = folder |> on_chat() |> State.key(pasted)
+      assert talk(s).before == "a\nd"
+      {s, []} = State.key(s, {:text, "\e[31mred\e[0m\tx\r\ny\a"})
+      assert talk(s).before == "a\ndred    x\ny"
+      # Elsewhere it's nothing at all.
+      assert {%State{mode: :list}, []} = State.key(%State{}, {:text, "dy"})
+    end
+
+    test "keys come as the terminal has them" do
+      assert View.key(%{"ctrlKey" => true, "key" => "j"}) == "NewLine"
+      assert View.key(%{"shiftKey" => true, "key" => "Enter"}) == "NewLine"
+      assert View.key("\e\r") == "NewLine"
+      assert View.key(%{"ctrlKey" => true, "key" => "d"}) == "^d"
+      assert View.key(%{"altKey" => true, "key" => "ArrowLeft"}) == "WordLeft"
+      assert View.key(%{"ctrlKey" => true, "key" => "i"}) == "\t"
+      # Several at once: a line and its Enter, or a paste the terminal didn't mark.
+      assert View.key("hello\r") == {:line, "hello"}
+      assert View.key("one\rtwo\r") == {:text, "one\rtwo\r"}
+      assert View.key("200~one\rtwo") == "200~one\rtwo"
+      assert {:more, "a\r"} = View.pasted("", View.key("a\r"))
+      assert {:key, {:text, "ab\r"}} = View.pasted("a", View.key("b\r\e[201~"))
+      for name <- ["ArrowUp", "Enter", "F1"], do: assert(View.key(name) == name)
+    end
+
+    test "/ offers what can be asked by name, and Tab takes the first", %{folder: folder} do
+      commands = [%{name: "to-json", about: "makes JSON"}, %{name: "large", about: "the large one"}]
+      s = folder |> on_chat(%{commands: commands}) |> typed("/l")
+      assert drawn(s) =~ "/large"
+      refute drawn(s) =~ "/to-json"
+      {s, []} = State.key(s, "\t")
+      assert talk(s).before == "/large "
+      # With none to take, it's the next screen, as everywhere.
+      assert {%State{screen: :models}, _} = State.key(s, "\t")
+    end
+  end
+
+  describe "asking" do
+    setup %{folder: folder} do
+      s = folder |> on_chat() |> typed("go")
+      {s, _} = State.key(s, "Enter")
+      {:ok, s: got(s, [{:opened, :new, "id1", %{}}, {:ask, "id1", ask()}])}
+    end
+
+    test "nothing typed agrees to anything: an answer is picked first", %{s: s} do
+      assert drawn(s) =~ "Run rm notes.txt"
+      assert Draw.frame(s, {120, 30}).busy == "Waiting for you"
+      for k <- ["y", "a", "1", " ", {:text, "y\n"}], do: assert({%{chat: %{}}, []} = State.key(s, k))
+
+      {s, []} = State.key(s, "Enter")
+      assert [_] = talk(s).asks
+      assert s.flash =~ "arrows"
+
+      {yes, [{:chat, {:answer, "a1", "allow_once"}}]} = keys(s, ["ArrowDown", "Enter"])
+      assert talk(yes).asks == []
+      assert drawn(yes) =~ "You said: Allow, to: Run rm notes.txt"
+
+      assert {_, [{:chat, {:answer, "a1", "reject_once"}}]} = keys(s, ["ArrowDown", "ArrowDown", "Enter"])
+      assert {no, [{:chat, {:answer, "a1", nil}}]} = State.key(s, "Escape")
+      assert talk(no).asks == []
+    end
+
+    test "all of a change can be read before answering", %{s: s} do
+      new = Enum.map_join(1..80, "\n", &"row #{&1}")
+      diff = %{"type" => "diff", "path" => "/x/notes.txt", "oldText" => "old", "newText" => new}
+      s = got(s, [{:unask, "a1"}, {:ask, "id1", ask("a2", [diff])}])
+      text = drawn(s)
+      assert text =~ "- old" and text =~ "+ row 1" and text =~ ~r/lines 1-\d+ of 82/
+      assert text =~ "Don't allow"
+
+      {_, seen} =
+        Enum.reduce(1..12, {s, text}, fn _, {s, seen} ->
+          {s, []} = State.key(s, "PageDown")
+          {s, seen <> drawn(s)}
+        end)
+
+      for n <- 1..80, do: assert(seen =~ ~r/\+ row #{n}\b/)
+    end
+
+    test "the next is picked afresh, so one Enter never answers two", %{s: s} do
+      s = got(s, [{:ask, "id1", ask("a2")}])
+      assert drawn(s) =~ "and 1 more to answer"
+      {s, [{:chat, {:answer, "a1", "allow_once"}}]} = keys(s, ["ArrowDown", "Enter"])
+      assert {%{flash: "Pick" <> _}, []} = State.key(s, "Enter")
+    end
+
+    test "quitting with an answer going asks first", %{s: s} do
+      s = got(s, [{:unask, "a1"}])
+      {s, []} = State.key(s, "Tab" |> then(fn _ -> "\t" end))
+      {s, []} = State.key(s, "q")
+      assert {:confirm, %{effect: :quit}} = s.mode
+      assert {_, [:quit]} = State.key(s, "y")
+    end
+  end
+
+  describe "the chats" do
+    test "are this folder's, then every one, and opening one carries on where it was", %{folder: folder} do
+      now = DateTime.to_iso8601(DateTime.utc_now())
+      kept = [%{id: "k1", title: "Mine", cwd: folder, at: now}, %{id: "k2", title: "Other", cwd: "/else", at: now}]
+      s = on_chat(folder, %{kept: kept})
+      text = drawn(s)
+      assert text =~ "New chat" and text =~ "Mine" and text =~ "1 more in other folders"
+      refute text =~ "Other"
+
+      {s, []} = keys(s, ["Escape", "f", "ArrowDown", "ArrowDown"])
+      assert drawn(s) =~ "Other"
+      {s, [{:chat, {:open, "k2", "/else"}}]} = State.key(s, "Enter")
+      assert s.chat.focus == :write
+
+      user = %{"sessionUpdate" => "user_message_chunk", "content" => %{"text" => "before"}}
+      call = %{"sessionUpdate" => "tool_call", "toolCallId" => "c", "title" => "search", "status" => "completed"}
+
+      gave = %{
+        "sessionUpdate" => "tool_call_update",
+        "toolCallId" => "c",
+        "status" => "completed",
+        "content" => [%{"content" => %{"text" => "it gave this"}}]
+      }
+
+      s = got(s, [{:said, "k2", [user, call, gave, text("and after")]}, {:opened, "k2", "k2", %{"model" => "bigger"}}])
+      text = drawn(s)
+      assert text =~ "before" and text =~ "✓ search" and text =~ "and after" and text =~ "bigger"
+      refute text =~ "it gave this"
+      {s, []} = State.key(s, "^g")
+      assert drawn(s) =~ "it gave this"
+      # From the chats, the numbers are the screens again.
+      assert {%State{screen: :models}, _} = keys(s, ["Escape", "1"])
+    end
+
+    test "one left while it's answering carries on, and the list says when it asks", %{folder: folder} do
+      {s, _} = folder |> on_chat() |> typed("first") |> State.key("Enter")
+      s = got(s, [{:opened, :new, "id1", %{}}])
+      # Esc would stop it, so the screen's left with Tab.
+      {s, []} = keys(%{s | chat: %{s.chat | focus: :list}}, ["n"])
+      assert s.chat.shown == :new and talk(s).said == []
+      assert drawn(s) =~ ~r/first +going/
+      s = got(s, [{:ask, "id1", ask()}])
+      assert drawn(s) =~ ~r/first +asks you/
+      assert talk(s).asks == []
+    end
+
+    test "which large model, and how much it thinks, are picked for the chat", %{folder: folder} do
+      {s, []} = folder |> on_chat() |> keys(["Escape", "m", "ArrowDown", "Enter"])
+      assert drawn(s) =~ "bigger"
+      {s, []} = keys(s, ["Escape", "e", "ArrowDown", "Enter"])
+      assert drawn(s) =~ "thinking low"
+      assert {_, [{:chat, {:new, _, "hi", %{"model" => "bigger", "effort" => "low"}}}]} = s |> typed("hi") |> State.key("Enter")
+    end
+
+    test "nothing's cut without saying, at any size", %{folder: folder} do
+      long = Enum.map_join(1..200, "\n", &"line #{&1}")
+      {s, _} = folder |> on_chat() |> typed("go") |> State.key("Enter")
+      s = got(s, [{:opened, :new, "id1", %{}}, {:said, "id1", [text(long)]}])
+      assert drawn(s) =~ "line 200"
+
+      up = s |> keys(List.duplicate("PageUp", 60)) |> elem(0)
+      assert drawn(up) =~ "line 1 "
+      # It holds still as more is said, which it says, and isn't scrolled past the top.
+      more = got(up, [{:said, "id1", [text("\nand more")]}])
+      assert drawn(more) =~ "line 1 " and drawn(more) =~ "more was said below"
+      down = more |> keys(List.duplicate("PageDown", 25)) |> elem(0)
+      assert drawn(down) =~ "and more"
+
+      for {w, h} = size <- [{40, 10}, {60, 14}, {80, 24}, {96, 30}, {200, 60}],
+          s <- [s, up, %{s | chat: %{s.chat | focus: :list}}] do
+        frame = Draw.frame(s, size)
+        lines = Draw.screen_lines(frame.rows)
+        assert length(lines) == h - 3
+        for l <- [frame.tabs, frame.rule | lines], do: assert(l |> Enum.map_join(&elem(&1, 0)) |> Draw.width() == w)
+      end
+    end
+
+    test "paths are from the chat's folder, and a list's lines line up", %{folder: folder} do
+      step = %{"sessionUpdate" => "tool_call", "toolCallId" => "c", "title" => "Read #{folder}/a/b.txt", "status" => "completed"}
+      all = %{step | "toolCallId" => "d", "title" => "List #{folder}"}
+      item = "- one two three four five six seven eight nine ten eleven twelve thirteen **fourteen fifteen sixteen seventeen**"
+      {s, _} = folder |> on_chat() |> typed("go") |> State.key("Enter")
+      text = s |> got([{:opened, :new, "id1", %{}}, {:said, "id1", [step, all, text(item)]}]) |> drawn()
+      assert text =~ "✓ Read a/b.txt" and text =~ "✓ List this folder"
+      assert text =~ ~r/│ - one .*\n.*│   \w/u
+      refute text =~ "**"
+    end
+
+    test "how long ago" do
+      now = ~U[2026-12-27 12:00:00Z]
+
+      for {at, said} <- [
+            {"2026-12-27T11:59:30Z", "now"},
+            {"2026-12-27T11:15:00Z", "45m"},
+            {"2026-12-26T13:00:00Z", "23h"},
+            {"2026-12-20T12:00:00Z", "7d"}
+          ],
+          do: assert(ChatDraw.ago(at, now) == said)
+    end
+  end
+
+  describe "with Whittle behind it" do
+    defp start(large) do
+      pid = Chat.start(self(), large: large, sort: fn _ -> nil end)
+      on_exit(fn -> Process.exit(pid, :kill) end)
+      pid
+    end
+
+    # Each event until the one that ends what was asked.
+    defp events(acc \\ []) do
+      receive do
+        {:tui, {:chat, event}} when elem(event, 0) in [:done, :failed, :ask] -> Enum.reverse([event | acc])
+        {:tui, {:chat, event}} -> events([event | acc])
+      after
+        10_000 -> flunk("nothing more came after #{inspect(Enum.reverse(acc))}")
+      end
+    end
+
+    defp say(main, words), do: send(main, {:update, self(), ACP.text(words)})
+
+    test "a chat is asked, kept, listed, and opened again", %{folder: folder} do
+      pid = start(fn work, main -> say(main, "You said #{work.message}, after #{length(work.history)}.") end)
+      Chat.tell(pid, {:new, folder, "/large hello", %{}})
+      assert [{:opened, :new, id, _} | rest] = events()
+      assert {:done, ^id, "end_turn"} = List.last(rest)
+
+      assert [%{"content" => %{"text" => "You said hello, after 0."}}] =
+               for({:said, ^id, us} <- rest, u <- us, u["sessionUpdate"] =~ "agent", do: u)
+
+      assert %{kept: [%{id: ^id, title: "hello", cwd: ^folder}], commands: commands} = Data.chats(folder)
+      assert Enum.any?(commands, &(&1.name == "large"))
+
+      # Another, as after a restart, opens it first, and shows nothing twice.
+      again = start(fn work, main -> say(main, "After #{length(work.history)}.") end)
+      Chat.tell(again, {:prompt, id, folder, "/large more"})
+      said = for {:said, ^id, us} <- events(), %{"content" => %{"text" => t}} <- us, do: t
+      assert said == ["After 2."]
+
+      Chat.tell(again, {:open, id, folder})
+      Chat.tell(again, {:open, "whittle-0000000000000000", folder})
+      events = events()
+      replayed = for {:said, ^id, us} <- events, %{"content" => %{"text" => t}} <- us, do: t
+      assert replayed == ["hello", "You said hello, after 0.", "more", "After 2."]
+      assert {:failed, "whittle-0000000000000000", "There's no session" <> _} = List.last(events)
+    end
+
+    test "a command runs in the chat's folder only once it's agreed to, and what it printed is shown", %{folder: folder} do
+      large = fn work, main ->
+        t = Tools.new(work.tools, main)
+        call = %{name: "run_command", arguments: JSON.encode!(%{command: "pwd; rm -f gone.txt; exit 3", why: "to look"})}
+        {_said, _} = Tools.run(call, t)
+        say(main, "Finished.")
+      end
+
+      File.write!(Path.join(folder, "gone.txt"), "x")
+      pid = start(large)
+      Chat.tell(pid, {:new, folder, "/large go", %{}})
+      assert {:ask, id, ask} = List.last(events())
+      assert File.exists?(Path.join(folder, "gone.txt"))
+      Chat.tell(pid, {:answer, ask.id, nil})
+      refute Enum.any?(events(), &(elem(&1, 0) == :ran))
+      assert File.exists?(Path.join(folder, "gone.txt"))
+
+      Chat.tell(pid, {:prompt, id, folder, "/large again"})
+      assert {:ask, ^id, ask} = List.last(events())
+      yes = Enum.find(ask.options, &(&1["kind"] == "allow_once"))
+      Chat.tell(pid, {:answer, ask.id, yes["optionId"]})
+      after_yes = events()
+      assert {:ran, ^id, _, %{"exitCode" => 3}, out, false} = Enum.find(after_yes, &(elem(&1, 0) == :ran))
+      assert Whittle.ACP.Folders.real(String.trim(out)) == Whittle.ACP.Folders.real(folder)
+      refute File.exists?(Path.join(folder, "gone.txt"))
+    end
+
+    test "Esc stops the answer, and the program it was running", %{folder: folder} do
+      large = fn work, main ->
+        Tools.terminal(Tools.new(work.tools, main), "/bin/sh", ["-c", "echo $$ > pid; sleep 60"], nil)
+        say(main, "never")
+      end
+
+      pid = start(large)
+      Chat.tell(pid, {:new, folder, "/large go", %{}})
+      file = Path.join(folder, "pid")
+      program = wait_for(fn -> with {:ok, p} when p != "" <- File.read(file), do: String.trim(p), else: (_ -> nil) end)
+      assert_received {:tui, {:chat, {:opened, :new, id, _}}}
+      Chat.tell(pid, {:stop, id})
+      assert {:done, ^id, "cancelled"} = List.last(events())
+      wait_for(fn -> elem(System.cmd("ps", ["-p", program]), 1) != 0 end)
+    end
+
+    test "it ends with the screen, and one that breaks says so", %{folder: folder} do
+      view = spawn(fn -> receive(do: (:end -> :ok)) end)
+      pid = Chat.start(view, large: fn _, _ -> :ok end, sort: fn _ -> nil end)
+      ref = Process.monitor(pid)
+      send(view, :end)
+      assert_receive {:DOWN, ^ref, _, _, :shutdown}, 2_000
+
+      {s, _} = folder |> on_chat() |> typed("go") |> State.key("Enter")
+      s = got(s, [{:broke, "x"}])
+      assert talk(s).turn == nil and drawn(s) =~ "wasn't finished"
+    end
+
+    test "it's all drawn and answered through the screen itself", %{folder: folder} do
+      run = fn
+        {:load, :chat} -> {:chats, found(folder)}
+        {:load, :installed} -> {:installed, []}
+        _ -> :nothing
+      end
+
+      large = fn _, main -> say(main, "Hello **there**.") end
+
+      session =
+        Breeze.Test.start!(View,
+          size: {110, 24},
+          start_opts: [screen: :chat, async: false, run: run, chat: [large: large, sort: fn _ -> nil end]]
+        )
+
+      on_exit(fn -> Breeze.Test.stop(session) end)
+      for c <- String.graphemes("/large q"), do: Breeze.Test.input(session, c)
+      Breeze.Test.input(session, "Enter")
+      wait_for(fn -> Breeze.Test.render_text!(session) =~ "Hello there." end)
+      text = Breeze.Test.render_text!(session)
+      assert text =~ "▸ /large q" and text =~ "8 Chat"
+      assert [_] = Models.home() |> Path.join("acp/sessions/*.json") |> Path.wildcard()
+    end
+
+    defp wait_for(found, tries \\ 200) do
+      cond do
+        it = found.() -> it
+        tries == 0 -> flunk("it never happened")
+        true -> Process.sleep(25) && wait_for(found, tries - 1)
+      end
+    end
+  end
+end
