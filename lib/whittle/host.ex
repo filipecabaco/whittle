@@ -21,6 +21,31 @@ defmodule Whittle.Host do
   end
 
   @doc """
+  Waits for a program opened with `open/3` to end, or for `:stop`, which ends
+  it: how it ended, the last `most` bytes of what it printed, as an ACP
+  terminal keeps it, and whether the start of that is gone.
+  """
+  def collect(port, most), do: collect(port, "", false, most)
+
+  defp collect(port, out, cut, most) do
+    receive do
+      {^port, {:data, data}} ->
+        out = out <> data
+        over = byte_size(out) - 2 * most
+        if over > 0, do: collect(port, latest(out, most), true, most), else: collect(port, out, cut, most)
+
+      {^port, {:exit_status, status}} ->
+        {%{"exitCode" => status}, out |> latest(most) |> String.replace_invalid(), cut or byte_size(out) > most}
+
+      :stop ->
+        close(port)
+        {%{"signal" => "SIGTERM"}, out |> latest(most) |> String.replace_invalid(), cut or byte_size(out) > most}
+    end
+  end
+
+  defp latest(out, most), do: binary_part(out, max(byte_size(out) - most, 0), min(byte_size(out), most))
+
+  @doc """
   Starts a model server that outlives this Whittle, through `priv/keep.sh`:
   it stops itself once nobody has used it for `idle` seconds, judged by when
   `log`, where what it says goes, last changed. `env` is added to its

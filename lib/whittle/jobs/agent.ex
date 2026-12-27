@@ -243,27 +243,8 @@ defmodule Whittle.Jobs.Agent do
         port: [:stderr_to_stdout, cd: s.cwd]
       )
 
-    send(main, {:ended, id, collect(port, "", false, p.outputByteLimit)})
+    send(main, {:ended, id, Host.collect(port, p.outputByteLimit)})
   end
-
-  # The latest of what it prints, as an app's terminal keeps it, saying when the start is gone.
-  defp collect(port, out, cut, most) do
-    receive do
-      {^port, {:data, data}} ->
-        out = out <> data
-        over = byte_size(out) - 2 * most
-        if over > 0, do: collect(port, latest(out, most), true, most), else: collect(port, out, cut, most)
-
-      {^port, {:exit_status, status}} ->
-        {%{"exitCode" => status}, out |> latest(most) |> String.replace_invalid(), cut or byte_size(out) > most}
-
-      :stop ->
-        Host.close(port)
-        {%{"signal" => "SIGTERM"}, out |> latest(most) |> String.replace_invalid(), cut or byte_size(out) > most}
-    end
-  end
-
-  defp latest(out, most), do: binary_part(out, max(byte_size(out) - most, 0), min(byte_size(out), most))
 
   @doc "The sandbox its programs run in: no network with a folder, and nothing of yours to read without one."
   def profile(folder, scratch) do

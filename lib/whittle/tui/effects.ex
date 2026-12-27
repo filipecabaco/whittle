@@ -57,6 +57,8 @@ defmodule Whittle.TUI.Effects do
     e -> {:jobs, {:error, "Couldn't read the jobs: #{Exception.message(e)}"}}
   end
 
+  def run({:load, :chat}), do: {:chats, Data.chats(File.cwd!())}
+
   def run({:job, :pause, id}), do: {:job_said, Jobs.pause(id)}
   def run({:job, :resume, id}), do: {:job_said, Jobs.resume(id)}
   def run({:job, :cancel, id}), do: {:job_said, Jobs.cancel(id)}

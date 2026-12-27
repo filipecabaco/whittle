@@ -890,7 +890,8 @@ defmodule Whittle.ACP do
   defp commands(s, session),
     do: tap(s, &update(&1, session, %{sessionUpdate: "available_commands_update", availableCommands: commands()}))
 
-  defp commands do
+  @doc "What a prompt can start with after a `/`: the small models that can be asked by name, and `large`."
+  def commands do
     models = for m <- Models.all(), m["kind"] in ["cli", "text", "command", "writer"] or jq?(m), do: m
 
     large = %{

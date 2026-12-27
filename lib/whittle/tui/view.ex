@@ -12,18 +12,34 @@ defmodule Whittle.TUI.View do
   and what it reports with `Whittle.Progress`, comes back as how far a job
   has got, for the dialog that shows it, or the bottom line once that's hidden.
 
-  `mount/2` takes `run:`, in place of `Whittle.TUI.Effects.run/1`, and
-  `async: false`, to carry effects out at once, for tests.
+  The Chat screen's effects go to `Whittle.TUI.Chat`, in the order they came,
+  which is started when it's first needed, and again if it stops.
+
+  `mount/2` takes `screen:`, the one to open on, and for tests `run:`, in place
+  of `Whittle.TUI.Effects.run/1`, `async: false`, to carry effects out at once,
+  and `chat:`, what `Whittle.TUI.Chat.start/2` is given.
   """
   use Breeze.View
   import Breeze.Blocks
-  alias Whittle.TUI.{Draw, Effects, Output, State}
+  alias Whittle.TUI.{Chat, Draw, Effects, Output, State}
 
   @every 5_000
+  # What a terminal says a paste ends with.
+  @pasted "\e[201~"
 
   def mount(opts, term) do
-    {state, effects} = State.start()
-    term = assign(term, state: state, run: opts[:run] || (&Effects.run/1), async: Keyword.get(opts, :async, true))
+    {state, effects} = State.start(opts[:screen] || :models)
+
+    term =
+      assign(term,
+        state: state,
+        run: opts[:run] || (&Effects.run/1),
+        async: Keyword.get(opts, :async, true),
+        chat: nil,
+        chat_opts: opts[:chat] || [],
+        pasting: nil
+      )
+
     if term.assigns.async, do: Process.send_after(self(), :tick, @every)
     {:ok, carry(term, effects)}
   end
@@ -104,16 +120,61 @@ defmodule Whittle.TUI.View do
   end
 
   def handle_event(:input, event, term) do
-    {state, effects} = State.key(term.assigns.state, key(event))
+    case pasted(term.assigns.pasting, key(event)) do
+      {:more, so_far} ->
+        {:noreply, assign(term, pasting: so_far)}
+
+      # Typed faster than it's read, a line and its Enter come as one.
+      {:key, {:line, text}} ->
+        with {:noreply, term} <- pressed({:text, text}, assign(term, pasting: nil)), do: pressed("Enter", term)
+
+      {:key, key} ->
+        pressed(key, assign(term, pasting: nil))
+    end
+  end
+
+  # Esc on a dialog comes as Breeze's modal closing.
+  def handle_event("closed", _, term), do: handle_event(:input, "Escape", term)
+  def handle_event(_, _, term), do: {:noreply, term}
+
+  defp pressed(key, term) do
+    %{state: state} = term.assigns
+    {state, effects} = State.key(%{state | size: size(term, state.size)}, key)
 
     if :quit in effects,
       do: {:stop, term},
       else: {:noreply, term |> assign(state: state) |> carry(effects)}
   end
 
-  # Esc on a dialog comes as Breeze's modal closing.
-  def handle_event("closed", _, term), do: handle_event(:input, "Escape", term)
-  def handle_event(_, _, term), do: {:noreply, term}
+  defp size(%{terminal: %{size: %{width: w, height: h}}}, _), do: {w, h}
+  defp size(_, size), do: size
+
+  @doc """
+  What's pasted comes between two marks, in one part or several, so none of it
+  is taken for a key: `{:more, so_far}` until the end of it, then `{:key,
+  {:text, all}}`. Anything else is the key it is.
+  """
+  def pasted(nil, "200~" <> text), do: pasted("", text)
+  def pasted(nil, key), do: {:key, key}
+
+  def pasted(so_far, part) do
+    part = %{"Enter" => "\n", "NewLine" => "\n", "201~" => @pasted}[part] || part
+
+    part =
+      case part do
+        {:line, text} -> text <> "\r"
+        {:text, text} -> text
+        key -> key
+      end
+
+    case String.split(so_far <> part, @pasted, parts: 2) do
+      [all, _] -> {:key, {:text, all}}
+      [so_far] -> {:more, so_far}
+    end
+  end
+
+  def handle_info({:DOWN, _, :process, pid, why}, %{assigns: %{chat: pid}} = term),
+    do: handle_info({:tui, {:chat, {:broke, inspect(why)}}}, assign(term, chat: nil))
 
   def handle_info({:tui, found}, term) do
     {state, effects} = State.got(term.assigns.state, found)
@@ -135,16 +196,48 @@ defmodule Whittle.TUI.View do
   def key(%{"key" => key} = event) do
     cond do
       event["ctrlKey"] && key == "i" -> "\t"
-      key in ["\d", "\b"] -> "Backspace"
+      event["__batched_printable__"] && String.length(key) > 1 -> {:text, key}
+      key in ["\d", "\b", "Backspace"] -> "Backspace"
+      key == "Enter" and (event["shiftKey"] || event["altKey"]) -> "NewLine"
+      event["ctrlKey"] && key == "j" -> "NewLine"
+      key in ["ArrowLeft", "ArrowRight"] and (event["ctrlKey"] || event["altKey"]) -> "Word" <> String.trim_leading(key, "Arrow")
+      event["ctrlKey"] && key =~ ~r/\A[a-z]\z/ -> "^" <> key
       key == "Space" -> " "
       true -> key
+    end
+  end
+
+  # Option with Enter or an arrow, as a terminal that sends Esc for it has them.
+  def key(key) when key in ["\e\r", "\n"], do: "NewLine"
+  def key("\eb"), do: "WordLeft"
+  def key("\ef"), do: "WordRight"
+  def key("\d"), do: "Backspace"
+  def key("\e" <> _ = key), do: key
+  def key("200~" <> _ = key), do: key
+
+  # Several keys at once, with a line break in them. Only one line that ends in Enter is sent;
+  # more is a paste from a terminal that doesn't mark one.
+  def key(key) when is_binary(key) and byte_size(key) > 1 do
+    case String.split(key, ["\r\n", "\r", "\n"]) do
+      [_] -> key
+      _ -> several(key)
     end
   end
 
   def key(key) when is_binary(key), do: key
   def key(_), do: ""
 
+  defp several(key) do
+    case String.split(key, "\r") do
+      [line, ""] -> if String.contains?(line, ["\n", @pasted]), do: {:text, key}, else: {:line, line}
+      _ -> {:text, key}
+    end
+  end
+
   defp carry(term, []), do: term
+
+  # In the order they came, as what's asked in a chat and then stopped must be.
+  defp carry(term, [{:chat, what} | effects]), do: what |> tell(term) |> carry(effects)
 
   defp carry(%{assigns: %{async: false}} = term, effects) do
     Enum.reduce(effects, term, fn effect, term ->
@@ -154,6 +247,8 @@ defmodule Whittle.TUI.View do
   end
 
   defp carry(term, effects) do
+    {chat, effects} = Enum.split_with(effects, &match?({:chat, _}, &1))
+    term = Enum.reduce(chat, term, fn {_, what}, term -> tell(what, term) end)
     view = self()
     run = term.assigns.run
 
@@ -168,6 +263,20 @@ defmodule Whittle.TUI.View do
       end)
     end
 
+    term
+  end
+
+  defp tell(what, term) do
+    term =
+      if term.assigns.chat do
+        term
+      else
+        pid = Chat.start(self(), term.assigns.chat_opts)
+        Process.monitor(pid)
+        assign(term, chat: pid)
+      end
+
+    Chat.tell(term.assigns.chat, what)
     term
   end
 
@@ -188,6 +297,7 @@ defmodule Whittle.TUI.View do
   defp failed({:load, :evals}, why), do: {:evals, {:error, why}}
   defp failed({:load, :memory}, why), do: {:memory, {:error, why}}
   defp failed({:load, :jobs}, why), do: {:jobs, {:error, why}}
+  defp failed({:load, :chat}, why), do: {:flash, "Couldn't read your chats: #{why}"}
   defp failed({:setting, key, value}, why), do: {:set, key, value, {:error, why}}
   defp failed({:details, name}, why), do: {:details, name, {:error, why}}
   defp failed({:fetch, name, :details}, why), do: {:details, name, {:error, why}}

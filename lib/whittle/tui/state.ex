@@ -30,14 +30,17 @@ defmodule Whittle.TUI.State do
   with its steps against time. Enter there folds and unfolds the row picked,
   a request or an agent, and Esc goes back.
 
+  The Chat screen is `Whittle.TUI.ChatState`'s. What's typed there is written,
+  not a key, until Esc goes to the chats down its side.
+
   Long work, a job, shows how far it's got in a dialog (`progress/2` takes
   what it reports). Esc hides it, and it carries on, with how far it's got
   at the bottom, until it's done and says so; nothing else that changes
   anything starts meanwhile, and quitting asks first, as it would stop it.
   """
-  alias Whittle.TUI.Data
+  alias Whittle.TUI.{ChatState, Data}
 
-  @screens [:models, :stats, :retro, :settings, :evals, :memory, :jobs]
+  @screens [:models, :stats, :retro, :settings, :evals, :memory, :jobs, :chat]
   @page 10
 
   # The keys that start something that changes something, which wait while a job is going.
@@ -56,6 +59,8 @@ defmodule Whittle.TUI.State do
             evals: :loading,
             memory: :loading,
             jobs: :loading,
+            chat: %ChatState{},
+            size: {100, 30},
             effort: nil,
             at: %{models: 0, stats: 0, retro: 0, settings: 0, evals: 0, memory: 0, jobs: 0},
             pair: [],
@@ -68,8 +73,11 @@ defmodule Whittle.TUI.State do
 
   def screens, do: @screens
 
-  @doc "The first state, and what to load for it."
-  def start, do: {%__MODULE__{}, [{:load, :installed}, {:load, :index}, {:load, :stats}, {:load, :retro}]}
+  @doc "The first state, on `screen`, and what to load for it."
+  def start(screen \\ :models) do
+    more = if screen in [:models, :stats, :retro], do: [], else: [{:load, screen}]
+    {%__MODULE__{screen: screen}, more ++ [{:load, :installed}, {:load, :index}, {:load, :stats}, {:load, :retro}]}
+  end
 
   @doc "The models on the Models screen, as the filter has them."
   def models(%__MODULE__{installed: installed, index: index, filter: filter}),
@@ -262,6 +270,9 @@ defmodule Whittle.TUI.State do
       "ShiftTab" ->
         {%{s | mode: {:input, %{i | at: max(i.at - 1, 0)}}}, []}
 
+      {:text, text} ->
+        {put_field(s, i, field.value <> (text |> String.split() |> Enum.join(" "))), []}
+
       <<_::utf8>> = char when char >= " " ->
         {put_field(s, i, field.value <> char), []}
 
@@ -270,10 +281,23 @@ defmodule Whittle.TUI.State do
     end
   end
 
+  # What's written in a chat comes first, before any key means something else.
+  def key(%__MODULE__{mode: :list, screen: :chat} = s, k) do
+    case ChatState.key(s.chat, k, s.size) do
+      :pass -> chat_key(s, k)
+      {chat, effects} -> chatted(s, chat, effects)
+    end
+  end
+
+  # Pasted anywhere else but where something's written, it's nothing, and never keys.
+  def key(s, {:text, _}), do: {s, []}
+
   # On Retro, Enter asks to teach, forget or ask the large model, so it waits too.
-  def key(%__MODULE__{mode: :list, job: %{doing: doing}} = s, k)
-      when k in ["q", "p"] or k in @changes or (k == "Enter" and s.screen in [:retro, :settings]) or
-             (k == " " and s.screen == :settings) do
+  def key(%__MODULE__{mode: :list} = s, k), do: listed(s, k)
+
+  defp listed(%{job: %{doing: doing}} = s, k)
+       when k in ["q", "p"] or k in @changes or (k == "Enter" and s.screen in [:retro, :settings]) or
+              (k == " " and s.screen == :settings) do
     case k do
       "p" ->
         {%{s | mode: :job}, []}
@@ -301,11 +325,11 @@ defmodule Whittle.TUI.State do
     end
   end
 
-  def key(%__MODULE__{mode: :list} = s, k) do
+  defp listed(s, k) do
     case k do
-      "q" -> {s, [:quit]}
+      "q" -> quit(s)
       "?" -> {%{s | mode: :help}, []}
-      n when n in ["1", "2", "3", "4", "5", "6", "7"] -> go(s, Enum.at(@screens, String.to_integer(n) - 1))
+      n when n in ["1", "2", "3", "4", "5", "6", "7", "8"] -> go(s, Enum.at(@screens, String.to_integer(n) - 1))
       t when t in ["\t", "Tab", "ArrowRight", "l"] -> go(s, next(s.screen, 1))
       t when t in ["ShiftTab", "ArrowLeft", "h"] -> go(s, next(s.screen, -1))
       "r" -> {%{s | flash: "Reading again..."}, reload(s.screen)}
@@ -320,6 +344,40 @@ defmodule Whittle.TUI.State do
       k when k in ["End", "G"] -> {move(s, 1_000_000), []}
       _ -> act(s, k)
     end
+  end
+
+  # A chat that's being answered ends with it, so that's asked first.
+  defp quit(s) do
+    case ChatState.going(s.chat) do
+      0 ->
+        {s, [:quit]}
+
+      n ->
+        lines = [
+          "#{Data.plural(n, "chat")} still being answered. Quitting stops that, and what's asked and answered there since isn't kept."
+        ]
+
+        confirm = %{
+          title: "Quit while it's still answering?",
+          lines: lines,
+          yes: "quit, and stop it",
+          effect: :quit,
+          doing: "Quitting..."
+        }
+
+        {%{s | mode: {:confirm, confirm}}, []}
+    end
+  end
+
+  # What every screen does with a key, but for those that would start something from a letter.
+  defp chat_key(%{chat: %{focus: :write}} = s, k) when k in ["\t", "ShiftTab"], do: listed(s, k)
+  defp chat_key(%{chat: %{focus: :list}} = s, k), do: listed(s, k)
+  defp chat_key(s, _), do: {s, []}
+
+  # What it says at the bottom is one of its effects.
+  defp chatted(s, chat, effects) do
+    {said, effects} = Enum.split_with(effects, &match?({:flash, _}, &1))
+    {%{s | chat: chat, flash: with([{:flash, said} | _] <- said, do: said, else: (_ -> nil))}, effects}
   end
 
   # No to teaching says how to get it back.
@@ -351,7 +409,7 @@ defmodule Whittle.TUI.State do
   defp go(s, screen),
     do:
       {%{s | screen: screen, flash: nil},
-       if(screen in [:stats, :settings, :evals, :memory, :jobs], do: [{:load, screen}], else: [])}
+       if(screen in [:stats, :settings, :evals, :memory, :jobs, :chat], do: [{:load, screen}], else: [])}
 
   defp next(screen, by) do
     i = Enum.find_index(@screens, &(&1 == screen))
@@ -950,6 +1008,13 @@ defmodule Whittle.TUI.State do
     s = %{s | jobs: result}
     i = was && Enum.find_index(jobs(s), &(&1["id"] == was))
     {clamp(if(i, do: %{s | at: Map.put(s.at, :jobs, i)}, else: s)), []}
+  end
+
+  def got(s, {:chats, found}), do: {%{s | chat: ChatState.loaded(s.chat, found)}, []}
+
+  def got(s, {:chat, event}) do
+    {chat, effects} = ChatState.got(s.chat, event)
+    {%{s | chat: chat}, effects}
   end
 
   def got(s, {:job_said, {:ok, said}}), do: {%{s | mode: :list, flash: said}, [{:load, :jobs}]}
