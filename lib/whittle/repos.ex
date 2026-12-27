@@ -64,6 +64,42 @@ defmodule Whittle.Repos do
     for {^longest, repo} <- found, do: repo
   end
 
+  @doc """
+  The repositories a request gives as owner/name, or as an address on GitHub.
+  Things written the same way aren't: "CI/CD", a branch such as fix/login, a
+  date, or anything in quotes, which is what to write or look for.
+  """
+  def said(request) do
+    text = String.replace(request, ~r/"[^"]*"|“[^”]*”/u, " ")
+    linked = Regex.scan(~r{\bgithub\.com[/:]([A-Za-z0-9][\w-]*/[\w.-]*\w)}, text, capture: :all_but_first)
+    written = Regex.scan(~r{(?<![\w/.:@~-])([A-Za-z0-9][\w-]*/[\w.-]*\w)(?![\w/])}, text, capture: :all_but_first)
+
+    (linked ++ Enum.reject(written, fn [name] -> other?(name) end))
+    |> Enum.map(fn [name] -> String.replace_suffix(name, ".git", "") end)
+    |> Enum.uniq_by(&String.downcase/1)
+  end
+
+  @pairs ~w(ci/cd and/or pass/fail passed/failed read/write yes/no on/off in/out input/output i/o open/closed
+            opened/closed added/removed login/logout start/stop client/server tcp/ip n/a w/o his/her he/she)
+  @branches ~w(feat feature fix bugfix hotfix chore release docs test refactor ci build perf style origin upstream
+               refs heads dependabot renovate)
+
+  defp other?(name) do
+    name = String.downcase(name)
+    [owner, _] = String.split(name, "/")
+    name in @pairs or owner in @branches or name =~ ~r{\A\d+/\d+\z}
+  end
+
+  @doc "The one on this Mac that's owner/name on GitHub, as its path, or nil."
+  def local(repos, slug, run) do
+    slug = String.downcase(slug)
+
+    # The folder is nearly always called the same, so those are looked at first.
+    repos
+    |> Enum.sort_by(fn {_, path} -> String.downcase(Path.basename(path)) != Path.basename(slug) end)
+    |> Enum.find_value(fn {_, path} -> if String.downcase(slug(path, run) || "") == slug, do: path end)
+  end
+
   defp plain(text), do: text |> String.downcase() |> String.replace(~r/[^a-z0-9]+/, " ") |> String.trim()
 
   @doc "Its owner/name on GitHub, or nil."

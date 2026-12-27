@@ -663,12 +663,52 @@ defmodule Whittle.Kit do
   defp slug?(text), do: if(text =~ ~r{\A[A-Za-z0-9][\w-]*/[\w.-]*\w\z}, do: text)
   defp local_path(name, run), do: Enum.find_value(Repos.all(run), name, fn {n, path} -> if n == name, do: path end)
 
-  # The one that's named, or else the one this was started from.
+  # The one that's named, or else the one this was started from. One given as
+  # owner/name is that one or none: never another in its place.
   defp repo(plan, run) do
-    if plan.repo && slug?(plan.repo) && uses?(plan, ["{slug}"]) && not uses?(plan, ["{repo}"]),
-      do: {:ok, Map.put(plan, :slug, plan.repo)},
-      else: find_repo(plan, run)
+    said = if plan.repo, do: List.wrap(slug?(plan.repo)), else: Repos.said(plan.request)
+
+    cond do
+      said == [] or not uses?(plan, ["{repo}", "{slug}"]) -> find_repo(plan, run)
+      uses?(plan, ["{repo}"]) -> on_mac(plan, said, run)
+      match?([_], said) -> {:ok, Map.put(plan, :slug, hd(said))}
+      true -> {:error, one_at_a_time(said)}
+    end
   end
+
+  # A command in the repository's folder needs it to be on this Mac.
+  defp on_mac(plan, said, run) do
+    repos = Repos.all(run, plan.kit["holds"])
+    here = Repos.here(run)
+    known = if here, do: [{Path.basename(here), here} | repos], else: repos
+    rest = Enum.reduce(said, plan.request, &String.replace(&2, &1, " "))
+
+    paths =
+      for name <- said,
+          path = Enum.find_value(repos, fn {n, p} -> if n == name, do: p end) || Repos.local(known, name, run),
+          uniq: true,
+          do: path
+
+    cond do
+      match?([_], paths) -> slug(%{plan | repo: hd(paths)}, run)
+      paths != [] -> {:error, one_at_a_time(said)}
+      plan.repo == nil and Repos.named(repos, rest) != [] -> find_repo(%{plan | request: rest}, run) |> asked(plan)
+      plan.repo == nil and here != nil and Enum.all?(said, &inside?(here, &1, run)) -> find_repo(plan, run)
+      true -> {:error, "#{hd(said)} isn't in the folders Whittle looks in. To add one: whittle folders ~/code"}
+    end
+  end
+
+  defp asked({:choose, found, names}, plan), do: {:choose, %{found | request: plan.request}, names}
+  defp asked({:ok, found}, plan), do: {:ok, %{found | request: plan.request}}
+  defp asked(error, _), do: error
+
+  # "lib/app" can be a folder in this repository, and "ana/login" a branch.
+  defp inside?(here, name, run) do
+    File.exists?(Path.join(here, name)) or
+      match?({_, 0}, run.(Share.program("git"), ["-C", here, "rev-parse", "--verify", "--quiet", "refs/heads/" <> name]))
+  end
+
+  defp one_at_a_time(said), do: "Ask about one repository at a time: #{Enum.join(said, " or ")}."
 
   defp find_repo(plan, run) do
     if uses?(plan, ["{repo}", "{slug}"]) do
