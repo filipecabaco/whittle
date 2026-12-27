@@ -172,8 +172,14 @@ defmodule Whittle.ACPToolsTest do
   # The app, with a terminal that runs what it's given here, and files read from here.
   defp app("terminal/create", p) do
     n = System.unique_integer([:positive])
-    Process.put({:terminal, "t#{n}"}, System.cmd(p["command"], p["args"], stderr_to_stdout: true, cd: p["cwd"]))
-    %{terminalId: "t#{n}"}
+
+    # As an app says of a program that isn't there, such as macOS's plutil on Linux.
+    if System.find_executable(p["command"]) do
+      Process.put({:terminal, "t#{n}"}, System.cmd(p["command"], p["args"], stderr_to_stdout: true, cd: p["cwd"]))
+      %{terminalId: "t#{n}"}
+    else
+      {:error, "There's no #{p["command"]}."}
+    end
   end
 
   defp app("terminal/wait_for_exit", p), do: %{exitCode: elem(Process.get({:terminal, p["terminalId"]}), 1)}
@@ -1796,6 +1802,8 @@ defmodule Whittle.ACPToolsTest do
     assert s.asked == %{}
   end
 
+  # plutil, which reads its settings, is macOS's.
+  @tag :macos
   test "the skills of Claude Code's plugins are found, when the plugin is on, and nothing else in its settings is read", %{
     dir: dir
   } do
