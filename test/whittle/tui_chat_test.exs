@@ -131,6 +131,54 @@ defmodule Whittle.TUIChatTest do
     end
   end
 
+  describe "opening on it" do
+    test "a new chat says how to look round and how to leave", %{folder: folder} do
+      s = on_chat(folder)
+      assert drawn(s) =~ "Ask for anything"
+      assert {"tab", "next screen"} in Draw.frame(s, {120, 30}).keys and {"^c", "quit"} in Draw.frame(s, {120, 30}).keys
+    end
+
+    test "with no models it says how to add some, not to ask", %{folder: folder} do
+      none = drawn(on_chat(folder, %{large: [], default: nil, commands: [%{name: "large", about: "the large one"}]}))
+      assert none =~ "whittle setup"
+      refute none =~ "Ask for anything"
+
+      # One small model can answer something.
+      assert drawn(on_chat(folder, %{large: [], commands: [%{name: "jq", about: "queries"}]})) =~ "Ask for anything"
+      # Nor before they're read.
+      refute drawn(%State{screen: :chat}) =~ "whittle setup"
+    end
+
+    test "whittle on its own opens it, and Tab goes on to the models" do
+      run = fn effect -> if effect == {:load, :chat}, do: {:chats, found("/tmp")}, else: {:ok, nil} end
+      session = Breeze.Test.start!(View, size: {120, 24}, start_opts: [async: false, run: run])
+      on_exit(fn -> Breeze.Test.stop(session) end)
+      assert Breeze.Test.render_text!(session) =~ "Chats here"
+      # As the terminal sends it, through Breeze, which would keep it for itself.
+      Breeze.Test.input(session, "\t")
+      refute Breeze.Test.render_text!(session) =~ "Chats here"
+      Breeze.Test.input(session, "ShiftTab")
+      assert Breeze.Test.render_text!(session) =~ "Chats here"
+    end
+  end
+
+  test "Tab goes from field to field in a dialog, and Shift+Tab back" do
+    run = fn effect -> if effect == {:load, :jobs}, do: {:jobs, []}, else: {:ok, nil} end
+    session = Breeze.Test.start!(View, size: {120, 24}, start_opts: [screen: :jobs, async: false, run: run])
+    on_exit(fn -> Breeze.Test.stop(session) end)
+
+    Breeze.Test.input(session, "n")
+    # Drawn before Tab, as Breeze does when it's running.
+    assert Breeze.Test.render_text!(session) =~ "A new job"
+    Breeze.Test.input(session, "w")
+    for k <- ["\t", "z"], do: Breeze.Test.input(session, k)
+    refute Breeze.Test.render_text!(session) =~ "wz"
+    for k <- ["ShiftTab", "z"], do: Breeze.Test.input(session, k)
+    assert Breeze.Test.render_text!(session) =~ "wz"
+    Breeze.Test.input(session, "Escape")
+    refute Breeze.Test.render_text!(session) =~ "A new job"
+  end
+
   describe "asking" do
     setup %{folder: folder} do
       s = folder |> on_chat() |> typed("go")
@@ -220,7 +268,7 @@ defmodule Whittle.TUIChatTest do
       {s, []} = State.key(s, "^g")
       assert drawn(s) =~ "it gave this"
       # From the chats, the numbers are the screens again.
-      assert {%State{screen: :models}, _} = keys(s, ["Escape", "1"])
+      assert {%State{screen: :models}, _} = keys(s, ["Escape", "2"])
     end
 
     test "one left while it's answering carries on, and the list says when it asks", %{folder: folder} do
@@ -275,6 +323,10 @@ defmodule Whittle.TUIChatTest do
       assert text =~ "✓ Read a/b.txt" and text =~ "✓ List this folder"
       assert text =~ ~r/│ - one .*\n.*│   \w/u
       refute text =~ "**"
+      # The line under it all says what's being done the same way.
+      {s, _} = folder |> on_chat() |> typed("go") |> State.key("Enter")
+      s = got(s, [{:opened, :new, "id1", %{}}, {:said, "id1", [%{step | "status" => "in_progress"}]}])
+      refute s |> Draw.frame({110, 30}) |> inspect(limit: :infinity, printable_limit: :infinity) =~ "Read #{folder}"
     end
 
     test "how long ago" do
@@ -410,7 +462,7 @@ defmodule Whittle.TUIChatTest do
       Breeze.Test.input(session, "Enter")
       wait_for(fn -> Breeze.Test.render_text!(session) =~ "Hello there." end)
       text = Breeze.Test.render_text!(session)
-      assert text =~ "▸ /large q" and text =~ "8 Chat"
+      assert text =~ "▸ /large q" and text =~ "1 Chat"
       assert [_] = Models.home() |> Path.join("acp/sessions/*.json") |> Path.wildcard()
     end
 

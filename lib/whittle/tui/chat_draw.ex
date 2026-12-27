@@ -89,7 +89,7 @@ defmodule Whittle.TUI.ChatDraw do
     inner = w - 4
     under = under(c, t, inner, h)
     room = max(h - 2 - length(under), 1)
-    said = said(t, inner, room, t.scroll)
+    said = if t.said == [] and nobody?(c), do: nobody(inner), else: said(t, inner, room, t.scroll)
     title = if t.title, do: one_line(t.title), else: "New chat"
     Draw.panel(title, w, h, said ++ List.duplicate([], max(room - length(said), 0)) ++ under, aside: folder(t.cwd))
   end
@@ -113,13 +113,25 @@ defmodule Whittle.TUI.ChatDraw do
   @doc "How many lines what's asked about has, in a window `w` wide."
   def asked_about(ask, w), do: length(content(ask.call["content"], if(w >= @split, do: w - @side, else: w) - 6))
 
+  # With no model of any size here, nothing could answer.
+  defp nobody?(c), do: c.loaded and c.large == [] and Enum.all?(c.commands, &(&1.name == "large"))
+
+  defp nobody(w) do
+    [
+      {"No models here yet, so nothing can answer. In your shell, this adds the starter set:", :muted},
+      {"", :muted},
+      {"whittle setup", :plain}
+    ]
+    |> Enum.flat_map(fn {text, tone} -> text |> Draw.wrap(w) |> Enum.map(&[{&1, tone}]) end)
+  end
+
   # The `room` lines that are `up` from the end. The latest is first, so only what shows is laid out.
   defp said(%{said: []} = t, w, _, _) do
     if t.turn do
       []
     else
       [
-        "Ask for anything. A small model answers if one does that, and the large model takes the rest: it can read this folder, run commands and look online, and it asks before it changes anything.",
+        "Ask for anything. A small model answers if one does that, and the large model takes the rest: it can read this folder, run commands and look online, and it asks before anything that could lose something.",
         "",
         "/large asks the large model, and / and a model's name asks that one."
       ]
@@ -173,10 +185,12 @@ defmodule Whittle.TUI.ChatDraw do
       end
 
     detail = if t.steps, do: detail(step, w - 4), else: []
-    lead(step.title |> one_line() |> here(t.cwd), w, {mark, tone}, :muted) ++ Enum.map(detail, &[{"    ", :plain} | &1])
+    lead(step(step.title, t.cwd), w, {mark, tone}, :muted) ++ Enum.map(detail, &[{"    ", :plain} | &1])
   end
 
-  # Paths in the chat's folder as they are from there, which is how they're read.
+  @doc "What a step does, on one line, with paths in the chat's folder as they are from there."
+  def step(title, cwd), do: title |> one_line() |> here(cwd)
+
   defp here(text, "/" <> _ = cwd),
     do: text |> String.replace(cwd <> "/", "") |> String.replace(~r/#{Regex.escape(cwd)}(?=\s|\z)/u, "this folder")
 
@@ -386,7 +400,7 @@ defmodule Whittle.TUI.ChatDraw do
     text
     |> String.replace(~r/\r\n?/, "\n")
     |> String.replace("\t", "    ")
-    |> String.replace(~r/\e\[[0-9;?]*[A-Za-z~]|\e\][^\a\e]*(?:\a|\e\\)|(?!\n)\p{Cc}/u, "")
+    |> Whittle.Output.plain()
   end
 
   defp one_line(text), do: text |> tidy() |> String.split() |> Enum.join(" ")

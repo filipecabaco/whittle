@@ -1,7 +1,7 @@
 defmodule Whittle.TUI do
   @moduledoc """
-  `whittle tui`, or `whittle` on its own in a terminal: your models, what
-  Whittle did, and what it missed, in the terminal, a screen each. The
+  `whittle tui`, or `whittle` on its own in a terminal: a chat, your
+  models, what Whittle did, and what it missed, a screen each. The
   screens are `Whittle.TUI.View`, drawn by `Whittle.TUI.Draw` from
   `Whittle.TUI.State`, with Breeze.
 
@@ -27,11 +27,11 @@ defmodule Whittle.TUI do
   @doc """
   Runs it until q or Ctrl+C, and puts the terminal back as it was. `:tty`,
   given `:stdin` or `:stdout`, says whether it's a terminal, for tests.
-  `:screen` is the one it opens on, such as `:chat`.
+  `:screen` is the one it opens on, such as `:stats`, instead of the chat.
   """
   def run(opts \\ []) do
     case refused(opts) do
-      nil -> start(opts[:screen] || :models)
+      nil -> start(opts[:screen])
       why -> {:error, why}
     end
   end

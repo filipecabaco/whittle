@@ -5,7 +5,18 @@ defmodule Whittle.Output do
   @noise ~r/\A(A new version of Supabase|We recommend updating|Cannot find project ref|Stopped services|Connecting to|Using workdir|Initiali[sz]ing|Try rerunning)/
   @private ~r/key|secret|jwt|token|password/i
 
+  @doc """
+  Text without a terminal's own codes, such as colours, links and cursor moves,
+  which show as `[32m` wherever it isn't a terminal that reads it. Lines and tabs stay.
+  """
+  def plain(text) do
+    text
+    |> String.replace_invalid()
+    |> String.replace(~r/\e\[[0-9;?<=>]*[A-Za-z~]|\e\][^\a\e]*(?:\a|\e\\)|(?![\n\r\t])\p{Cc}/u, "")
+  end
+
   def tidy(out, program, command, request) do
+    out = plain(out)
     out = if program == "supabase", do: supabase(out), else: out
     if command["fields"], do: pick(out, command, request), else: out
   end

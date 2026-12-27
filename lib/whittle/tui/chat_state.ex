@@ -296,7 +296,7 @@ defmodule Whittle.TUI.ChatState do
     text
     |> String.replace(~r/\r\n?/, "\n")
     |> String.replace("\t", "    ")
-    |> String.replace(~r/\e\[[0-9;?]*[A-Za-z~]|(?!\n)\p{Cc}/u, "")
+    |> Whittle.Output.plain()
   end
 
   ## What's found, and what Whittle says

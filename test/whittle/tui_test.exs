@@ -138,12 +138,14 @@ defmodule Whittle.TUITest do
 
   describe "keys" do
     test "it starts by reading everything, and switches screens with numbers and Tab" do
-      assert {%State{screen: :models}, effects} = State.start()
+      assert {%State{screen: :chat}, effects} = State.start()
+      assert {:load, :chat} in effects
       assert {:load, :installed} in effects and {:load, :index} in effects and {:load, :stats} in effects
 
       s = loaded()
-      assert {%{screen: :stats}, [{:load, :stats}]} = State.key(s, "2")
-      assert {%{screen: :retro}, []} = State.key(s, "3")
+      assert {%{screen: :chat}, [{:load, :chat}]} = State.key(s, "1")
+      assert {%{screen: :stats}, [{:load, :stats}]} = State.key(s, "3")
+      assert {%{screen: :retro}, []} = State.key(s, "4")
       assert {%{screen: :stats}, _} = State.key(s, "\t")
       assert {%{screen: :chat}, [{:load, :chat}]} = State.key(s, "ShiftTab")
       assert {_, [:quit]} = State.key(s, "q")
@@ -350,7 +352,7 @@ defmodule Whittle.TUITest do
       assert {%{taught: true} = left, []} = State.got(s, {:retro, @retro})
       # Leaving Retro asks.
       {left, []} = State.key(left, "x")
-      assert {%{taught: false, screen: :models}, [:teach_offers]} = State.key(left, "1")
+      assert {%{taught: false, screen: :models}, [:teach_offers]} = State.key(left, "2")
 
       # None left: it asks now, and what's offered waits for what's shown to be answered.
       only_large = %{@retro | groups: tl(@retro.groups)}
@@ -580,7 +582,7 @@ defmodule Whittle.TUITest do
       assert said(Draw.frame(loaded(), {110, 20})) =~ "2 added"
       frame = Draw.frame(loaded(), {120, 20})
       assert {"Models", :picked} in frame.tabs
-      assert {" 2 Stats", :muted} in frame.tabs
+      assert {" 3 Stats", :muted} in frame.tabs
       assert said(frame) =~ "2 added,  3 more shared"
       [[list, card]] = frame.rows
       assert [{name, :picked}] = for(l <- list.lines, {t, :picked} <- l, do: {t, :picked})
@@ -732,7 +734,7 @@ defmodule Whittle.TUITest do
 
     test "it draws each screen, and carries out what's agreed to" do
       me = self()
-      session = Breeze.Test.start!(View, size: {110, 24}, start_opts: [async: false, run: &ran(me, &1)])
+      session = Breeze.Test.start!(View, size: {110, 24}, start_opts: [screen: :models, async: false, run: &ran(me, &1)])
       on_exit(fn -> Breeze.Test.stop(session) end)
 
       assert text(session) =~ ~r/┌─ Models ─+┐┌─ jq ─+┐/u
@@ -740,14 +742,14 @@ defmodule Whittle.TUITest do
       assert text(session) =~ ~r/Needs\s+no model/
       assert text(session) =~ "2 added"
 
-      Breeze.Test.input(session, "2")
-      assert text(session) =~ "No stats here."
       Breeze.Test.input(session, "3")
+      assert text(session) =~ "No stats here."
+      Breeze.Test.input(session, "4")
       assert text(session) =~ ~r/▍ timezone   1 request/u
       assert text(session) =~ ~r/○\s+4  what time is it in lisbon  2 times/u
       assert text(session) =~ "enter teach timezone it"
 
-      Breeze.Test.input(session, "1")
+      Breeze.Test.input(session, "2")
       Breeze.Test.input(session, "d")
       assert text(session) =~ ~r/┌─ Remove jq\? ─+┐/u
       refute_received {:ran, {:remove, _}}
@@ -760,7 +762,7 @@ defmodule Whittle.TUITest do
 
     test "Esc on a question changes nothing" do
       me = self()
-      session = Breeze.Test.start!(View, size: {100, 24}, start_opts: [async: false, run: &ran(me, &1)])
+      session = Breeze.Test.start!(View, size: {100, 24}, start_opts: [screen: :models, async: false, run: &ran(me, &1)])
       on_exit(fn -> Breeze.Test.stop(session) end)
 
       Breeze.Test.input(session, "d")
@@ -772,7 +774,7 @@ defmodule Whittle.TUITest do
     end
 
     test "it reflows when the window is resized" do
-      session = Breeze.Test.start!(View, size: {100, 24}, start_opts: [async: false, run: &found/1])
+      session = Breeze.Test.start!(View, size: {100, 24}, start_opts: [screen: :models, async: false, run: &found/1])
       on_exit(fn -> Breeze.Test.stop(session) end)
       assert text(session) =~ ~r/┐┌─ jq/u
 
@@ -784,7 +786,7 @@ defmodule Whittle.TUITest do
     end
 
     test "q stops it, and so does Ctrl+C, which Whittle.TUI binds for every screen" do
-      session = Breeze.Test.start!(View, start_opts: [async: false, run: &found/1])
+      session = Breeze.Test.start!(View, start_opts: [screen: :models, async: false, run: &found/1])
       on_exit(fn -> Breeze.Test.stop(session) end)
       assert {:stop, _, _} = Breeze.Test.input(session, "q")
     end
@@ -1191,8 +1193,8 @@ defmodule Whittle.TUITest do
                :url
     end
 
-    test "4 shows it, read each time, and Tab gets there too" do
-      assert {%{screen: :settings}, [{:load, :settings}]} = State.key(loaded(), "4")
+    test "5 shows it, read each time, and Tab gets there too" do
+      assert {%{screen: :settings}, [{:load, :settings}]} = State.key(loaded(), "5")
       assert {%{screen: :settings}, [{:load, :settings}]} = State.key(loaded(screen: :retro), "\t")
       assert {%{screen: :evals}, [{:load, :evals}]} = State.key(on_settings(), "\t")
       assert {%{flash: "Reading again..."}, [{:load, :settings}]} = State.key(on_settings(), "r")
@@ -1308,10 +1310,10 @@ defmodule Whittle.TUITest do
           found(effect)
       end
 
-      session = Breeze.Test.start!(View, size: {100, 24}, start_opts: [async: false, run: run])
+      session = Breeze.Test.start!(View, size: {100, 24}, start_opts: [screen: :models, async: false, run: run])
       on_exit(fn -> Breeze.Test.stop(session) end)
 
-      Breeze.Test.input(session, "4")
+      Breeze.Test.input(session, "5")
       assert text(session) =~ ~r/┌─ Settings ─+┐┌─ orchestrator ─+┐/u
       assert text(session) =~ ~r/▍ orchestrator\s+○ off/u
       Breeze.Test.input(session, "Enter")
@@ -1434,8 +1436,8 @@ defmodule Whittle.TUITest do
   end
 
   describe "evals" do
-    test "5 shows them, read each time, and Tab and Shift+Tab get there too" do
-      assert {%{screen: :evals}, [{:load, :evals}]} = State.key(loaded(), "5")
+    test "6 shows them, read each time, and Tab and Shift+Tab get there too" do
+      assert {%{screen: :evals}, [{:load, :evals}]} = State.key(loaded(), "6")
       assert {%{screen: :evals}, [{:load, :evals}]} = State.key(loaded(screen: :settings), "\t")
       assert {%{screen: :memory}, [{:load, :memory}]} = State.key(on_evals([]), "\t")
       assert {%{screen: :settings}, [{:load, :settings}]} = State.key(on_evals([]), "ShiftTab")
@@ -1661,7 +1663,7 @@ defmodule Whittle.TUITest do
       assert narrow =~ ~r/tools\s+● 3\/4 \(75%\)\s+1\/4 \(25%\)/u
     end
 
-    test "the view shows them when 5 is pressed" do
+    test "the view shows them when 6 is pressed" do
       evaluated("qwen", @qwen_tools, @qwen_speed)
 
       run = fn
@@ -1669,10 +1671,10 @@ defmodule Whittle.TUITest do
         effect -> found(effect)
       end
 
-      session = Breeze.Test.start!(View, size: {120, 30}, start_opts: [async: false, run: run])
+      session = Breeze.Test.start!(View, size: {120, 30}, start_opts: [screen: :models, async: false, run: run])
       on_exit(fn -> Breeze.Test.stop(session) end)
 
-      Breeze.Test.input(session, "5")
+      Breeze.Test.input(session, "6")
       assert text(session) =~ ~r/▍ ○ qwen/u
       assert text(session) =~ ~r/┌─ qwen\s\S?\s?effort not kept ─+┐/u
       Breeze.Test.input(session, "Enter")

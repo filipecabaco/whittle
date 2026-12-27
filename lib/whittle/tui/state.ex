@@ -40,7 +40,8 @@ defmodule Whittle.TUI.State do
   """
   alias Whittle.TUI.{ChatState, Data}
 
-  @screens [:models, :stats, :retro, :settings, :evals, :memory, :jobs, :chat]
+  # In the order of their numbers. The first is the one it opens on.
+  @screens [:chat, :models, :stats, :retro, :settings, :evals, :memory, :jobs]
   @page 10
 
   # The keys that start something that changes something, which wait while a job is going.
@@ -74,7 +75,7 @@ defmodule Whittle.TUI.State do
   def screens, do: @screens
 
   @doc "The first state, on `screen`, and what to load for it."
-  def start(screen \\ :models) do
+  def start(screen \\ hd(@screens)) do
     more = if screen in [:models, :stats, :retro], do: [], else: [{:load, screen}]
     {%__MODULE__{screen: screen}, more ++ [{:load, :installed}, {:load, :index}, {:load, :stats}, {:load, :retro}]}
   end

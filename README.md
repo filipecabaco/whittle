@@ -40,11 +40,11 @@ Then:
     whittle chat                                              # chat in this folder, with your earlier chats beside it
     whittle list                                              # every model, by what it's for
     whittle show to-json                                      # one model: examples, checks and score
-    whittle                                                   # in a terminal: models, stats, retro, settings, evals, memory, jobs and chat (or whittle tui)
+    whittle                                                   # in a terminal: a chat, and your models, stats, settings, evals, memory and jobs (or whittle tui)
 
 `whittle help` lists only the everyday commands:
 
-    whittle                       open the TUI: your models, what Whittle did and missed, settings, jobs and chat
+    whittle                       open the TUI: a chat first, then your models, what Whittle did and missed, settings and jobs
     whittle run "REQUEST"         ask (--model NAME, --file FILE, --json; whittle help run for more)
     whittle chat                  chat in this folder, with your earlier chats beside it
     whittle setup                 download what's missing, and add the starter models
@@ -146,7 +146,7 @@ The large model works through what the app lends it. Whittle itself writes nothi
 - `web_fetch` asks once for each site, and `web_search` for each search. Searches go to DuckDuckGo unless `whittle websearch URL` points them at your SearXNG (`--key-from FILE` if it wants a key, `whittle websearch duckduckgo` to go back).
 - `run_command` with `secrets`, and `web_request`, use a token you saved, by its name. They're only there once you've saved one: see [Tokens for commands](#tokens-for-commands).
 - `update_plan` shows a plan, `question` asks you something, `specialist` hands a narrow step to one of Whittle's small models, which goes up a size as above and says who answered and whether a program checked it (`small_model` is another name for it), and `task` hands a job to a helper with the same tools.
-- `memory_search` and `memory_recent` read the shared memory and go ahead; `memory_save` and `memory_forget` ask you first. The effort is the name of the session's repository or folder, unless the model names one or the app opened the session with `"_meta": {"whittle": {"effort": "NAME"}}` (`""` for none). A `task` helper can only search. The large model is told when to use it, as MCP agents are.
+- `memory_search` and `memory_recent` read the shared memory and go ahead; `memory_save` and `memory_forget` ask you first. The effort is the name of the session's repository or folder, unless the model names one or the app opened the session with `"_meta": {"whittle": {"effort": "NAME"}}` (`""` for none). An app that keeps its own chats can add `"listed": false`, and Whittle leaves the session out of `session/list` and the terminal's list. A `task` helper can only search. The large model is told when to use it, as MCP agents are.
 - `jobs` lists the [scheduled jobs](#scheduled-jobs) and goes ahead; `job_set` sets one, and asks you first, with all it does.
 - MCP servers' tools: yours (below), and the app's web ones. Those that don't say they only read ask first.
 
@@ -311,8 +311,9 @@ Only words change, kept in `~/.whittle/tuned`, never a model's checks. Nothing i
 
 ### In the terminal
 
-`whittle tui`, or `whittle` on its own in a terminal, shows eight screens, switched with 1 to 8 or Tab; `?` lists the keys, and q or Ctrl+C quits and puts the terminal back as it was. Run from a script, a pipe or CI, `whittle` on its own prints the help, as `whittle help` does.
+`whittle tui`, or `whittle` on its own in a terminal, opens on a chat, the first of eight screens. Tab goes to the next, and 1 to 8 to any of them, once Esc has taken you from writing to your list of chats; `?` lists the keys there, and q or Ctrl+C quits and puts the terminal back as it was. Run from a script, a pipe or CI, `whittle` on its own prints the help, as `whittle help` does.
 
+- Chat: a chat with Whittle in the folder you're in. `whittle chat` opens it too. See [Chat in the terminal](#chat-in-the-terminal).
 - Models: every model added here and every one in the shared index, each with what it's for, its kind, the size it needs, its score and its reader's adapter (shared, taught here, or none). Enter shows what `whittle show` does, and what it can run. `a` adds a shared one, `d` removes one, each the way `whittle add` and `whittle remove` do, after you've read what it does and said yes. One with a lab shows all `whittle add` shows about what its lab runs, to scroll through with the arrows before saying yes, and a chain whose steps aren't added shows and asks about them with it.
 - Stats: what `whittle stats` shows for the last 7 days, read again every 5 seconds, with the latest sessions. Enter opens one, as `whittle stats session` shows it: each request's steps against its time, agents side by side, and what stands out. Enter there folds and unfolds a request, or an agent's own calls. It only reads.
 - Retro: the requests no model was right for, by the model that might take them, and the models whose answers failed their checks. `t` has a model take one, `n` starts a new model from it, and `f` forgets it, as `whittle retro teach`, `new` and `forget` do, each after a yes.
@@ -320,7 +321,6 @@ Only words change, kept in `~/.whittle/tuned`, never a model's checks. Nothing i
 - Evals: a row for each large model `whittle eval` scored on this Mac at each effort, such as `glimmer · low` and `glimmer · xhigh`; runs from before the effort was kept are `glimmer · effort not kept`. Each suite comes from the newest finished run of that model and effort that has it, so a run with `--suite json` alone doesn't hide the rest, and a row made from more than one run says which. `now` marks the row at the effort the model answers at now. Each row has when, on which Mac, each suite's pass rate and how fast it writes. Under them, two rows are side by side, as `whittle eval compare` sets them, with the better number marked: the newest two, or two marked with space, which can be one model at two efforts. When the two thought at different efforts, it says so. Enter shows each case, attempt by attempt, and what went wrong, with the effort it ran at. It only reads `evals.db`: an eval loads the model and takes minutes, so it's run in a terminal, with `whittle eval NAME`.
 - Memory: what agents on this Mac have saved in the shared memory: how much each effort has, the newest first, and the picked one in full with what it follows on from. Enter reads it, `f` shows one effort at a time, and `x` forgets it, after a yes. To search, `whittle memory search WORDS`.
 - Jobs: what's scheduled, when each is next, how it last went and all it said. `n` sets a new one and `s` does one now, each after a yes; space pauses one or sets it going again; `x` cancels it, after a yes. See [Scheduled jobs](#scheduled-jobs).
-- Chat: a chat with Whittle in the folder you're in, which `whittle chat` opens straight away. See [Chat in the terminal](#chat-in-the-terminal).
 
 Once something's done, what it leaves to do is offered there, a question at a time, and only done with `y`:
 

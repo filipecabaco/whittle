@@ -61,7 +61,7 @@ defmodule Whittle.CLI do
 
   @help """
   #{@intro}
-    whittle                       open the TUI: your models, what Whittle did and missed, settings, jobs and chat
+    whittle                       open the TUI: a chat first, then your models, what Whittle did and missed, settings and jobs
     whittle run "REQUEST"         ask (--model NAME, --file FILE, --json; whittle help run for more)
     whittle chat                  chat in this folder, with your earlier chats beside it
     whittle setup                 download what's missing, and add the starter models

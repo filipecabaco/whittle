@@ -36,3 +36,7 @@ create = true
 [[mounts]]
 host = "/usr/share/dict"
 ro = true
+
+# The terminal itself, which lib/whittle/tui.ex tells to mark what's pasted.
+[[mounts]]
+host = "/dev/tty"
