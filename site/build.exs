@@ -10,8 +10,23 @@ home = Path.join(System.tmp_dir!(), "whittle_site_#{System.unique_integer([:posi
 File.mkdir_p!(home)
 System.put_env("WHITTLE_HOME", home)
 
+# GitHub now and then says 503 for a file that's there, so it's asked again, twice at most.
+online = fn ask ->
+  Enum.reduce_while([5_000, 15_000, nil], nil, fn wait, _ ->
+    case ask.() do
+      {:error, "GitHub said 5" <> _ = why} when wait != nil ->
+        IO.puts("#{why}. Asking again in #{div(wait, 1000)} s.")
+        Process.sleep(wait)
+        {:cont, nil}
+
+      said ->
+        {:halt, said}
+    end
+  end)
+end
+
 for name <- Whittle.Setup.starter() do
-  {:ok, [model]} = Whittle.Share.fetch(name)
+  {:ok, [model]} = online.(fn -> Whittle.Share.fetch(name) end)
   {:ok, _} = Whittle.Share.add(model, lab: :agreed)
 end
 
@@ -83,7 +98,7 @@ examples = [
   }
 ]
 
-{:ok, shared} = Whittle.Index.all()
+{:ok, shared} = online.(&Whittle.Index.all/0)
 # Those listed with an adapter shared with them, which `whittle add` downloads with them.
 adapted = for e <- shared, is_map(e["adapter"]), do: e["name"]
 
