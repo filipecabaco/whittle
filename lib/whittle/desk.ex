@@ -67,9 +67,14 @@ defmodule Whittle.Desk do
 
   defp pick(text, data, raw) do
     case Jq.ask(text, data, &System.cmd(&1, &2, stderr_to_stdout: true)) do
-      {:ok, _, out} -> {:ok, if(raw, do: String.trim(out), else: out |> Jq.shown() |> String.slice(0, 20_000))}
+      {:ok, _, out} -> {:ok, if(raw, do: String.trim(out), else: out |> Jq.shown() |> most())}
       error -> error
     end
+  end
+
+  defp most(out) do
+    left = String.length(out) - 20_000
+    if left > 0, do: "#{String.slice(out, 0, 20_000)}\n[… #{left} more characters. Pick out less of it.]", else: out
   end
 
   # Each step is asked of its model as small_model would ask it, told what the one before gave.
@@ -91,9 +96,11 @@ defmodule Whittle.Desk do
     do: match?({:ok, %{"kind" => "tool", "own" => own}} when own in ["jq", "clean"], opts[:get].(name))
 
   defp clean(data) do
-    found = Cleaner.clean(String.slice(data, 0, 100_000))
-    hidden = Enum.map_join(found.hidden, ", ", fn {kind, n} -> "#{n} #{String.downcase(kind)}" end)
-    {:ok, String.trim("#{found.text}\n\nHidden: #{if hidden == "", do: "nothing", else: hidden}. #{found.warning}")}
+    with :ok <- Cleaner.fits(data) do
+      found = Cleaner.clean(data)
+      hidden = Enum.map_join(found.hidden, ", ", fn {kind, n} -> "#{n} #{String.downcase(kind)}" end)
+      {:ok, String.trim("#{found.text}\n\nHidden: #{if hidden == "", do: "nothing", else: hidden}. #{found.warning}")}
+    end
   end
 
   ## Those that run commands

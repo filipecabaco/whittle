@@ -49,8 +49,11 @@ defmodule Whittle.ACP do
   alias Whittle.Large.Effort
 
   @version 1
-  # Turns of a session the large model is given, the latest, and those kept.
+  # Turns of a session the large model is given, the latest, and those kept. As they go ten at a time, a
+  # prompt starts as the last one did most turns, so its server needn't read it all again. If they're long,
+  # it's given fewer (see `Whittle.Large.Fit`).
   @kept 20
+  @at_once 10
   @stored 200
 
   @doc "Serves until the other end goes away."
@@ -501,7 +504,8 @@ defmodule Whittle.ACP do
 
   # What the large model's given: what was said before, and the tools the app lends it.
   defp large_work(s, here, message, name, images) do
-    history = here.history |> Enum.take(-@kept) |> List.flatten()
+    old = max(length(here.history) - @kept, 0)
+    history = here.history |> Enum.drop(div(old, @at_once) * @at_once) |> List.flatten()
 
     %{
       message: message,
@@ -779,8 +783,9 @@ defmodule Whittle.ACP do
   def route(prompt, s) do
     p = Prompt.split(prompt)
     {words, files} = {p.request, p.files}
-    # What was asked is all that's routed. The large model's given what came before it too.
-    message = &message(Enum.join(p.before ++ [&1], "\n\n"), files)
+    # What was asked is all that's routed, and only the start of it if it's long. The large model's
+    # given all of it, and what came before it too.
+    message = &message(Enum.join(p.before ++ [&1 <> p.rest], "\n\n"), files)
 
     cond do
       m = Regex.run(@large, words) ->

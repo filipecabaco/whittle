@@ -527,7 +527,7 @@ defmodule Whittle.ACP.Tools do
             go(%{p | do: {:exec, argv, then}}, t, id)
 
           {status, said} ->
-            {status, words(String.slice(said, 0, 4000)), said, t}
+            {status, words(Whittle.Long.first(said, 4000)), said, t}
         end
 
       other ->
@@ -589,7 +589,7 @@ defmodule Whittle.ACP.Tools do
     case said do
       {:ok, text, allowed} ->
         text = if text =~ ~r/\S/, do: text, else: "The task gave no answer."
-        {"completed", words(String.slice(text, 0, 4000)), text, %{t | allowed: allowed}}
+        {"completed", words(Whittle.Long.first(text, 4000)), text, %{t | allowed: allowed}}
 
       {:error, why, allowed} ->
         why = "The task failed: " <> why

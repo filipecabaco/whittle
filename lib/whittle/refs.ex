@@ -407,7 +407,7 @@ defmodule Whittle.Refs do
         b = min(b, a + @most_lines - 1)
 
         text = whole(db, id) |> String.split("\n") |> Enum.slice((a - 1)..(b - 1)//1) |> Enum.join("\n")
-        if text == "", do: {:error, "It has #{total} lines."}, else: {:ok, String.slice(text, 0, @most * 3)}
+        if text == "", do: {:error, "It has #{total} lines."}, else: {:ok, Whittle.Long.first(text, @most * 3)}
 
       _ ->
         {:error, "Give lines as a range, such as 120-180."}
@@ -505,10 +505,10 @@ defmodule Whittle.Refs do
       body = Enum.map_join(same, "\n", fn [_, t] -> t end)
       if heading == "" or String.starts_with?(String.trim_leading(body), "#"), do: body, else: "## #{heading}\n\n#{body}"
     end)
-    |> String.slice(0, @most * 2)
+    |> Whittle.Long.first(@most * 2)
   end
 
-  defp capped({:ok, out}), do: {:ok, String.slice(Jq.shown(out), 0, @most * 2)}
+  defp capped({:ok, out}), do: {:ok, Whittle.Long.first(Jq.shown(out), @most * 2)}
   defp capped(error), do: error
 
   @small ~w(a an i is it of in on to the and for with what how does are was were from that this which who why when where into about have has its it's do me my say says)

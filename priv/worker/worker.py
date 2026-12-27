@@ -30,7 +30,7 @@ import numpy as np  # noqa: E402
 import mlx.nn as nn  # noqa: E402
 import mlx.optimizers as optim  # noqa: E402
 from mlx.utils import tree_flatten, tree_map  # noqa: E402
-from mlx_lm import generate as mlx_generate, load  # noqa: E402
+from mlx_lm import load, stream_generate  # noqa: E402
 from mlx_lm.models.cache import make_prompt_cache  # noqa: E402
 from mlx_lm.tuner.utils import linear_to_lora_layers  # noqa: E402
 
@@ -685,7 +685,7 @@ def started(name, adapter, system, examples):
 def generate(request):
     """Writes a reply to each input. Always takes the likeliest word, so runs repeat exactly."""
     model, tokenizer = get_model(request["model"], request.get("adapter"))
-    inputs, texts, began = request["inputs"], [], time.time()
+    inputs, texts, cut, began = request["inputs"], [], [], time.time()
     examples = request.get("examples", [])
     for text in inputs:
         prompt = encode(tokenizer, request["instructions"], text, examples)
@@ -695,10 +695,15 @@ def generate(request):
         # Only when the prompt does start with it, and leaves something to read.
         if start and len(prompt) > len(start[0]) and prompt[: len(start[0])] == start[0]:
             prompt, read = prompt[len(start[0]) :], {"prompt_cache": copy.deepcopy(start[1])}
-        texts.append(mlx_generate(model, tokenizer, prompt=prompt, max_tokens=request.get("most", 200), **read))
+        said, part = "", None
+        for part in stream_generate(model, tokenizer, prompt=prompt, max_tokens=request.get("most", 200), **read):
+            said += part.text
+        texts.append(said)
+        # It stopped because that was the most it may write, not because it was done.
+        cut.append(part is not None and part.finish_reason == "length")
         if len(texts) % 10 == 0:
             reply(request["id"], event="progress", done=len(texts), total=len(inputs))
-    reply(request["id"], ok=True, texts=texts, seconds=round(time.time() - began, 1), peak_gb=round(mx.get_peak_memory() / 1e9, 2))
+    reply(request["id"], ok=True, texts=texts, cut=cut, seconds=round(time.time() - began, 1), peak_gb=round(mx.get_peak_memory() / 1e9, 2))
 
 
 # Qwen3-Embedding's recipe: a query is told what it's for, a document is embedded as it is.

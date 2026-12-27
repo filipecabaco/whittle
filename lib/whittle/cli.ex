@@ -1,6 +1,6 @@
 defmodule Whittle.CLI do
   @moduledoc "The `whittle` command."
-  alias Whittle.Large.Effort
+  alias Whittle.Large.{Effort, Fit}
 
   alias Whittle.{
     ACP,
@@ -15,6 +15,7 @@ defmodule Whittle.CLI do
     Harness,
     Jq,
     Kit,
+    Long,
     Look,
     Maker,
     Missed,
@@ -1526,7 +1527,12 @@ defmodule Whittle.CLI do
       Runner.started()
       o = Orchestrator.run(request, [entry: :run, data: data] ++ if(opts[:effort], do: [effort: false], else: []))
       facts = Enum.map(o.facts, &Orchestrator.Tools.fact/1)
-      {by, said} = if o.kind == :answer, do: {"orchestrator", {:ok, o.text}}, else: {"large", large(request, o, opts[:effort])}
+
+      {by, said} =
+        if o.kind == :answer,
+          do: {"orchestrator", {:ok, o.text}},
+          else: {"large", large(request, o, opts[:effort], text, opts[:file])}
+
       thought = if o.kind == :hand, do: thought(o, opts[:effort])
 
       shown =
@@ -1556,6 +1562,9 @@ defmodule Whittle.CLI do
 
   @large_said "Answer the person's request. They're asking on their own Mac, running macOS, where Whittle runs: " <>
                 "answer for macOS only, never Windows or Linux."
+
+  # The most it writes to answer, in tokens, with what it thinks first.
+  @large_most 2000
 
   # How much the large model thinks first, and who said: `%{effort, effort_by}`, with the level as
   # it's sent. --effort is the person's; else the orchestrator's choice; else the model's default.
@@ -1587,7 +1596,7 @@ defmodule Whittle.CLI do
   defp effort_given(level) when level in [nil | @efforts], do: :ok
   defp effort_given(_), do: {:error, "Say how much the large model thinks first with --effort: #{Enum.join(@efforts, ", ")}."}
 
-  defp large(request, o, effort) do
+  defp large(request, o, effort, text, file) do
     note = Orchestrator.note(o)
 
     cond do
@@ -1602,11 +1611,18 @@ defmodule Whittle.CLI do
         # As much thinking first as was said, or the orchestrator chose, else the model's default for a person.
         engine = Teacher.engine(o.large)
         effort = effort || o.effort || Effort.default(engine)
-        asked = [%{role: "system", content: system}, %{role: "user", content: request}]
+        about = if is_binary(file) and is_binary(text), do: "\n\n#{named(file)}:\n```\n#{text}\n```"
+        asked = [%{role: "system", content: system}, %{role: "user", content: "#{request}#{about}"}]
+        # What it can't look up again is only said to be missing.
+        {asked, left} = Fit.fit(asked, [], Fit.limit(engine), @large_most, keep: false)
+        if left, do: IO.puts(:stderr, "That's more than the large model reads at once, so it's given the start and end.")
 
-        case Teacher.ask(asked, most: 2000, model: o.large, effort: effort) do
-          text when is_binary(text) -> {:ok, String.trim(text)}
-          _ -> {:error, "The large model didn't say anything."}
+        case Teacher.whole(asked, most: @large_most, model: o.large, effort: effort) do
+          {said, cut?} when is_binary(said) ->
+            {:ok, String.trim(said) <> if(cut?, do: "\n\n[It stopped here, at the most it writes at once.]", else: "")}
+
+          _ ->
+            {:error, "The large model didn't say anything."}
         end
     end
   rescue
@@ -1639,7 +1655,7 @@ defmodule Whittle.CLI do
 
       Teacher.all() != %{} ->
         unless opts[:json], do: IO.puts(:stderr, "#{name} had no command for it, so the large model took it")
-        said = large(request, %Orchestrator.Outcome{request: request}, opts[:effort])
+        said = large(request, %Orchestrator.Outcome{request: request}, opts[:effort], text, opts[:file])
         if opts[:json], do: with({:ok, a} <- said, do: {:ok, JSON.encode!(%{model: "large", answer: a})}), else: said
 
       true ->
@@ -1653,8 +1669,13 @@ defmodule Whittle.CLI do
 
   # What's piped in is what the leak guard hides things in.
   defp cleaned(name, text, opts) do
-    found = Cleaner.clean(text)
-    if opts[:json], do: {:ok, JSON.encode!(%{model: name, answer: found.text})}, else: {:ok, found.text}
+    with :ok <- Cleaner.fits(text) do
+      found = Cleaner.clean(text)
+      # Names it didn't check are said: without that, it looks as if they were.
+      note = if found.warning, do: %{note: found.warning}, else: %{}
+      if note != %{} and !opts[:json], do: IO.puts(:stderr, found.warning)
+      if opts[:json], do: {:ok, JSON.encode!(Map.merge(%{model: name, answer: found.text}, note))}, else: {:ok, found.text}
+    end
   end
 
   # Each step as it would run alone, asking before a change unless --yes said to go ahead.
@@ -1828,14 +1849,37 @@ defmodule Whittle.CLI do
   end
 
   defp answered(request, name, text, opts) do
-    with {:ok, data} <- sample(opts[:file], text),
-         {:ok, result} <- ask(request, model: name, data: data, decision: opts[:decision]) do
+    with {:ok, result} <- asked(request, name, text, opts) do
       if opts[:json] do
         {:ok, JSON.encode!(result)}
       else
         if opts[:model] == nil, do: IO.puts(:stderr, result.model)
+        if result[:note], do: IO.puts(:stderr, result.note)
         {:ok, result.answer}
       end
+    end
+  end
+
+  # With a file, it's given as suits the model (see `Whittle.Long`), and `note` says what of it wasn't read.
+  defp asked(request, name, text, opts) do
+    ask = &ask(request, model: name, data: &1, decision: opts[:decision])
+
+    case {opts[:file], Models.get(name || "")} do
+      {nil, _} ->
+        ask.(nil)
+
+      {file, {:ok, model}} ->
+        # One that writes it again would write the label too.
+        about = if model["only"] == "text", do: & &1, else: &"#{named(file)} contains: #{&1}"
+
+        with {:ok, text} <- shortened(file, text),
+             {:ok, answer, note} <-
+               Long.ask(model, text, &with({:ok, r} <- ask.(about.(&1)), do: {:ok, r.answer})) do
+          {:ok, Map.merge(%{model: name, answer: answer}, if(note, do: %{note: note}, else: %{}))}
+        end
+
+      {file, _} ->
+        with {:ok, data} <- sample(file, text), do: ask.(data)
     end
   end
 
@@ -2156,8 +2200,15 @@ defmodule Whittle.CLI do
   defp sample(nil, _), do: {:ok, nil}
 
   defp sample(file, text) do
-    short = if String.ends_with?(file, ".json") or (file == "-" and json?(text)), do: Shell.shorten(text), else: text
-    {:ok, "#{if file == "-", do: "What was piped in", else: file} contains: #{String.slice(short, 0, 2000)}"}
+    with {:ok, short} <- shortened(file, text), do: {:ok, "#{named(file)} contains: #{Long.sample(short)}"}
+  end
+
+  defp named("-"), do: "What was piped in"
+  defp named(file), do: file
+
+  # JSON as its first entry, which says what the rest are like.
+  defp shortened(file, text) do
+    {:ok, if(String.ends_with?(file, ".json") or (file == "-" and json?(text)), do: Shell.shorten(text), else: text)}
   rescue
     _ -> {:error, "#{file} isn't valid JSON."}
   end

@@ -99,6 +99,11 @@ defmodule Whittle.TeacherTest do
     assert serve =~ "(deny network*)"
     assert serve =~ "HF_HUB_OFFLINE=1"
     # Tests start /usr/bin/false in its place.
+    # On a free port, as whoever runs this may have a model of their own at 8093.
+    {:ok, socket} = :gen_tcp.listen(0, ip: {127, 0, 0, 1})
+    {:ok, port} = :inet.port(socket)
+    :gen_tcp.close(socket)
+    {:ok, _} = Teacher.add("qwen", "mlx", model: "mlx-community/Qwen3.5-9B-MLX-4bit", port: port)
     assert {:error, "The large model isn't ready. The model server stopped" <> _} = Teacher.ready("qwen")
   end
 

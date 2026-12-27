@@ -264,22 +264,34 @@ defmodule Whittle.Teacher do
   Its answer to `messages`. Options: `:model`, `:temperature`, `:most`,
   `:wait` and `:effort`, how much it thinks first (`Whittle.Large.Effort`):
   the lowest unless said, as this is how Whittle asks for its own work.
+  An answer that reached `:most` ends there: `whole/2` says when it did.
   """
   def ask(messages, opts \\ []) do
+    {text, _} = whole(messages, opts)
+    text
+  end
+
+  @doc "The same, as `{text, cut?}`: whether it stopped at the most it may write, so its end is missing."
+  def whole(messages, opts \\ []) do
     {:ok, url, engine} = up(opts[:model])
     body = %{model: name(url, engine), messages: messages, temperature: opts[:temperature] || 0, max_tokens: opts[:most] || 3500}
     thinking = Effort.fields(engine, opts[:effort] || Effort.lowest(engine))
     req = [receive_timeout: opts[:wait] || 180_000, thinking: thinking] ++ Engine.auth(engine)
     level = opts[:effort] || Effort.lowest(engine)
     {:ok, reply} = Whittle.Stats.large(engine["name"], [effort: level], fn _ -> OpenAI.chat(url, body, req) end)
-    get_in(reply, ["choices", Access.at(0), "message", "content"])
+    choice = get_in(reply, ["choices", Access.at(0)]) || %{}
+    {get_in(choice, ["message", "content"]), OpenAI.cut?(choice)}
   end
+
+  @doc "The most tokens an answer that streams may be."
+  def most, do: @stream_most
 
   @doc """
   Has it answer as it writes, offered `tools` (OpenAI-style): see
   `Whittle.Engine.OpenAI.stream/4`. A server that turns tools away is asked
   again without them, and, once that works, isn't offered them again while
-  Whittle runs. `model` names a large model; nil is the default. `effort` is
+  Whittle runs. A request that's too long for the model isn't that: it says so.
+  `model` names a large model; nil is the default. `effort` is
   how much it thinks first (`Whittle.Large.Effort`); nil is the model's
   default, as this answers a person or an agent.
   """
@@ -298,14 +310,14 @@ defmodule Whittle.Teacher do
         end
 
         case OpenAI.stream(url, if(tools == [], do: body, else: Map.put(body, :tools, tools)), req, said) do
-          {:error, "the model server said 400" <> _} = error when tools != [] ->
-            case OpenAI.stream(url, body, req, said) do
-              {:ok, _} = ok ->
-                :persistent_term.put({__MODULE__, :no_tools, Map.delete(engine, "name")}, true)
-                ok
-
-              _ ->
-                error
+          {:error, "the model server said 400" <> _ = why} = error when tools != [] ->
+            with false <- OpenAI.too_long?(why),
+                 {:ok, _} = ok <- OpenAI.stream(url, body, req, said) do
+              # Only one that says it's the tools is never offered them again.
+              if why =~ ~r/tool|function/i, do: :persistent_term.put({__MODULE__, :no_tools, Map.delete(engine, "name")}, true)
+              ok
+            else
+              _ -> error
             end
 
           reply ->
@@ -331,8 +343,9 @@ defmodule Whittle.Teacher do
     with :ok <- ready() do
       messages = OpenAI.messages(fields[:instructions], fields[:examples] || [], request)
 
-      case ask(messages, most: max(fields[:most] || 200, 1000), wait: 110_000) do
-        text when is_binary(text) -> {:ok, text}
+      case whole(messages, most: max(fields[:most] || 200, 1000), wait: 110_000) do
+        {text, true} when is_binary(text) -> {:cut, text}
+        {text, _} when is_binary(text) -> {:ok, text}
         _ -> {:error, "The large model didn't say anything."}
       end
     end

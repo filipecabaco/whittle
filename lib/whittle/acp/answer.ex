@@ -10,6 +10,7 @@ defmodule Whittle.ACP.Answer do
     Engine.Lease,
     Jq,
     Kit,
+    Long,
     Models,
     Orchestrator,
     Runner,
@@ -19,6 +20,8 @@ defmodule Whittle.ACP.Answer do
   }
 
   alias Whittle.Coordinator.Trail
+  alias Whittle.Engine.OpenAI
+  alias Whittle.Large.Fit
 
   @most 50
   # Why what the orchestrator found in a follow-up isn't the answer.
@@ -113,8 +116,14 @@ defmodule Whittle.ACP.Answer do
             send(main, {:stop_reason, self(), "max_turn_requests"})
             kept(main, new)
 
+          {:cut, new, _} ->
+            say(main, "\n\nWhittle stopped it there: that's the most it writes at once. Say go on, and it carries on.")
+            send(main, {:stop_reason, self(), "max_tokens"})
+            kept(main, new)
+
+          # What it had written before it broke isn't the answer, so this starts apart from it.
           {:error, why, _} ->
-            say(main, why)
+            say(main, if(Process.get({__MODULE__, :wrote}), do: "\n\n#{why}", else: why))
         end
     end
   end
@@ -227,9 +236,17 @@ defmodule Whittle.ACP.Answer do
     opts = %{model: model, steps: @task_steps, said: fn _ -> :ok end}
 
     case Lease.hold(Teacher.engine(model), "a sub-agent", fn -> loop(messages, [], tools, opts, 1) end) do
-      {:ok, new, tools} -> {:ok, last(new), tools.allowed}
-      {:stopped, new, tools} -> {:ok, last(new) <> "\n\n[The task was stopped after #{@task_steps} steps.]", tools.allowed}
-      {:error, why, tools} -> {:error, why, tools.allowed}
+      {:ok, new, tools} ->
+        {:ok, last(new), tools.allowed}
+
+      {:stopped, new, tools} ->
+        {:ok, last(new) <> "\n\n[The task was stopped after #{@task_steps} steps.]", tools.allowed}
+
+      {:cut, new, tools} ->
+        {:ok, last(new) <> "\n\n[It stopped here, at the most it writes at once: the rest is missing.]", tools.allowed}
+
+      {:error, why, tools} ->
+        {:error, why, tools.allowed}
     end
   end
 
@@ -240,6 +257,8 @@ defmodule Whittle.ACP.Answer do
   defp streamed(main) do
     fn
       {:text, t} ->
+        Process.put({__MODULE__, :wrote}, true)
+
         if t =~ ~r/\S/ and Process.delete({__MODULE__, :gap}), do: say(main, "\n\n" <> t), else: say(main, t)
 
       {:thought, t} ->
@@ -252,9 +271,18 @@ defmodule Whittle.ACP.Answer do
     gap = Enum.any?(new, &(&1.role == "assistant" and (&1.content || "") =~ ~r/\S/))
     Process.put({__MODULE__, :gap}, gap)
 
-    case Teacher.stream(messages ++ new, opts.said, Tools.offered(tools), opts.model, opts[:effort]) do
+    case sent(messages ++ new, tools, opts) do
       {:ok, %{calls: [_ | _], text: text}} when n >= opts.steps ->
         {:stopped, new ++ [%{role: "assistant", content: text}], tools}
+
+      # A call that was cut off may not say all it meant to, so none of them is run.
+      {:ok, %{calls: [_ | _], text: text, cut: true}} when tools != nil ->
+        asked =
+          "That stopped at the most you can write at once, before your tool call was whole, so nothing was run. Do it in smaller steps."
+
+        # Some models' templates take no empty message.
+        text = if text =~ ~r/\S/, do: text, else: "(cut off)"
+        loop(messages, new ++ [%{role: "assistant", content: text}, %{role: "user", content: asked}], tools, opts, n + 1)
 
       {:ok, %{calls: [_ | _] = calls, text: text}} when tools != nil ->
         calls = Enum.with_index(calls, fn c, i -> %{c | id: c.id || "call-#{n}-#{i}"} end)
@@ -268,12 +296,50 @@ defmodule Whittle.ACP.Answer do
 
         loop(messages, new ++ [%{role: "assistant", content: text, tool_calls: tool_calls} | results], tools, opts, n + 1)
 
-      {:ok, %{text: text}} ->
-        {:ok, new ++ [%{role: "assistant", content: text}], tools}
+      {:ok, %{text: text} = said} ->
+        {if(said.cut, do: :cut, else: :ok), new ++ [%{role: "assistant", content: text}], tools}
 
       {:error, why} ->
         {:error, why, tools}
     end
+  end
+
+  # Asks with what fits in what the model reads (see `Whittle.Large.Fit`). How much that is may only be
+  # known once its server turns one away, so then it's asked once more, with less, by the server's own count.
+  defp sent(messages, tools, opts) do
+    offered = Tools.offered(tools)
+    limit = Process.get({__MODULE__, :limit}) || Fit.limit(Teacher.engine(opts.model) || %{})
+    ask = fn messages -> Teacher.stream(messages, opts.said, offered, opts.model, opts[:effort]) end
+    fitted = fitted(messages, tools, offered, limit, opts)
+
+    with {:error, why} = error <- ask.(fitted), true <- OpenAI.too_long?(why) || error do
+      guessed = Fit.tokens(fitted) + Fit.tokens(offered)
+
+      less =
+        case OpenAI.tokens_said(why) do
+          {was, reads} when was > 0 -> trunc(reads * min(guessed / was, 1) * 0.9)
+          _ -> div(min(guessed, limit), 2)
+        end
+
+      Process.put({__MODULE__, :limit}, less)
+
+      with {:error, why} = error <- ask.(fitted(messages, tools, offered, less, opts)), true <- OpenAI.too_long?(why) || error do
+        {:error,
+         "That's more than the large model can read at once, even with everything older left out. Ask about a smaller piece, or start a new chat."}
+      end
+    end
+  end
+
+  # The person sees what was left out as a thought, once a turn, so it's never taken for the answer.
+  defp fitted(messages, tools, offered, limit, opts) do
+    {messages, left} = Fit.fit(messages, offered, limit, Teacher.most(), keep: tools != nil and "expand" in tools.builtin)
+
+    if left && Process.get({__MODULE__, :left}) != left do
+      Process.put({__MODULE__, :left}, left)
+      opts.said.({:thought, left <> "\n"})
+    end
+
+    messages
   end
 
   # What it did with its tools is kept for next time, as well as what it said.
@@ -513,16 +579,29 @@ defmodule Whittle.ACP.Answer do
     end
   end
 
-  defp data([{name, text} | _]), do: "#{name} contains: #{String.slice(text, 0, 2000)}"
-  defp data(_), do: nil
+  # What it's about, for whoever decides or looks into it: what each file is like.
+  defp data([]), do: nil
+  defp data(files), do: Enum.map_join(files, "\n\n", fn {name, text} -> "#{name} contains: #{Long.sample(text)}" end)
 
   # The model named, so the runner doesn't decide.
   defp write(words, which, files, main) do
     start()
 
-    case Runner.ask(words, [data: data(files)] ++ which) do
+    ask = fn data -> with {:ok, %{answer: answer}} <- Runner.ask(words, [data: data] ++ which), do: {:ok, answer} end
+    name = which[:model]
+
+    said =
+      case {files, Models.get(name)} do
+        {[], _} -> with {:ok, answer} <- ask.(nil), do: {:ok, answer, nil}
+        # One that writes it again would write its name too.
+        {[{_, text}], {:ok, %{"only" => "text"} = model}} -> Long.ask(model, text, ask)
+        {files, {:ok, model}} -> Long.ask(model, Enum.map_join(files, "\n\n", fn {n, text} -> "#{n} contains: #{text}" end), ask)
+        {_, error} -> error
+      end
+
+    case said do
       # What a writer writes is meant to look as it wrote it, and a command is one to run.
-      {:ok, %{model: name, answer: answer}} -> say(main, shaped(name, answer))
+      {:ok, answer, note} -> say(main, Enum.join([shaped(name, answer) | List.wrap(note)], "\n\n"))
       {:error, why} -> say(main, plain(why))
     end
   end
@@ -698,7 +777,7 @@ defmodule Whittle.ACP.Answer do
 
       _ ->
         if command["run"] != nil or String.contains?(out, "\n") or String.length(out) > 200,
-          do: fenced(String.slice(out, 0, 8000), ""),
+          do: fenced(Long.first(out, 8000), ""),
           else: plain(out)
     end
   end

@@ -7,6 +7,8 @@ Read `priv/skills/whittle-model/SKILL.md` before you build or change a model, or
 - **Ask for the least**, which is reading.
 - **A person agrees** to changes, going online and connecting. Never do it for them. The one exception is `whittle mcp`'s `web_search` and `web_fetch`: they're always offered, since the agent using them is already working for the person, and they fail at once when the Mac isn't online.
 - Don't loosen a check, or its test, to get a model through. Ask.
+- **Never cut anything without saying so.** Text a model or a person will use is given whole, refused, or cut with a line that says how much is missing. Use `Whittle.Long` for small models, `Whittle.Large.Fit` for large ones and `Whittle.Refs` to keep the rest. An answer that stopped at its limit, or a stream that broke, isn't an answer.
+- A change to what `whittle acp` or `whittle run --json` takes or gives can break Whittle Assistant. Its `cli/test/together_test.exs` runs the two together: `WHITTLE_SOURCE=PATH mix test --only whittle`.
 
 Check with `whittle verify FILE` and `mix test`.
 

@@ -24,17 +24,20 @@ defmodule Whittle.Engine.OpenAI do
       messages = messages(fields[:instructions], fields[:examples] || [], text)
 
       case ask(url, engine, %{messages: messages, max_tokens: fields[:most] || 200}) do
-        {:ok, %{"choices" => [%{"message" => %{"content" => said}} | _]}} ->
+        {:ok, %{"choices" => [%{"message" => %{"content" => said}} = choice | _]}} ->
           if rem(n, 10) == 0, do: on_event.(%{"event" => "progress", "done" => n, "total" => length(inputs)})
-          {:cont, {:ok, [unthought(said) | texts]}}
+          {:cont, {:ok, [{unthought(said), cut?(choice)} | texts]}}
 
         other ->
           {:halt, failed(other)}
       end
     end)
     |> case do
-      {:ok, texts} -> {:ok, %{"texts" => Enum.reverse(texts)}}
-      error -> error
+      {:ok, said} ->
+        {:ok, said |> Enum.reverse() |> Enum.unzip() |> then(fn {texts, cut} -> %{"texts" => texts, "cut" => cut} end)}
+
+      error ->
+        error
     end
   end
 
@@ -51,7 +54,7 @@ defmodule Whittle.Engine.OpenAI do
       case reply do
         {:ok, %{"choices" => [choice | _]}} ->
           {best, confidence} = pick(choice, letters)
-          {:cont, {:ok, [%{"label" => Enum.at(names, best), "confidence" => confidence} | results], plain}}
+          {:cont, {:ok, [%{"label" => best && Enum.at(names, best), "confidence" => confidence} | results], plain}}
 
         other ->
           {:halt, failed(other)}
@@ -86,7 +89,8 @@ defmodule Whittle.Engine.OpenAI do
   defp plain?(engine), do: :persistent_term.get({__MODULE__, :plain, engine}, false)
 
   @doc false
-  # The letters' chances among themselves, from what the server says was likeliest.
+  # The letters' chances among themselves, from what the server says was likeliest: `{which, chance}`,
+  # and `{nil, 0.0}` when it said something that isn't one of them.
   def pick(choice, letters) do
     seen =
       for %{"token" => t, "logprob" => lp} <- get_in(choice, ["logprobs", "content", Access.at(0), "top_logprobs"]) || [],
@@ -101,7 +105,7 @@ defmodule Whittle.Engine.OpenAI do
     case Enum.max_by(seen, &elem(&1, 1), fn -> nil end) do
       {letter, p} -> {Enum.find_index(letters, &(&1 == letter)), Float.round(p / Enum.sum(Map.values(seen)), 4)}
       # A server that doesn't say how likely: what it said, with nothing known.
-      nil -> {Enum.find_index(letters, &(&1 == said)) || 0, 0.0}
+      nil -> {Enum.find_index(letters, &(&1 == said)), 0.0}
     end
   end
 
@@ -144,15 +148,39 @@ defmodule Whittle.Engine.OpenAI do
     end
   end
 
+  @doc "Whether a server's choice stopped because it reached the most it may write, not because it was done."
+  def cut?(%{"finish_reason" => "length"}), do: true
+  def cut?(_), do: false
+
+  # How servers say a request is longer than the model can read. A limit on how often it's asked isn't that.
+  @too_long ~r/\A(?!.*(rate limit|too many requests)).*(context (size|length|window)|exceed_context|(prompt|input|request|messages?)[^.]{0,60}(too long|too large|exceed)|too many tokens|maximum number of tokens)/is
+
+  @doc "Whether a server turned a request away for being longer than the model can read."
+  def too_long?("the model server said " <> <<code::binary-size(3)>> <> ": " <> why) when code in ~w(400 413 422 500),
+    do: why =~ @too_long
+
+  def too_long?(_), do: false
+
+  @doc "How many tokens a server said a request was, and how many it reads: `{was, reads}`, or nil. llama.cpp says."
+  def tokens_said(why) do
+    case Regex.run(~r/\((\d+) tokens\)[^(]*\((\d+) tokens\)/, why) do
+      [_, was, reads] -> {String.to_integer(was), String.to_integer(reads)}
+      _ -> nil
+    end
+  end
+
   @doc """
   The same, for an answer as it's written, also without thinking first unless
   `req` says (`thinking:`, as for `chat/3`). `said`
   is given each part, as `{:text, words}`, or `{:thought, words}` from a model
   that thinks all the same.
-  Returns `{:ok, %{text: all_it_wrote, calls: tool_calls, usage:, timings:}}`,
+  Returns `{:ok, %{text: all_it_wrote, calls: tool_calls, usage:, timings:, cut:}}`,
   each call put together from its parts as `%{id, name, arguments}`, `usage`
   and `timings` as the server said them last (llama.cpp says `timings`), or
-  nil, or `{:error, why}`.
+  nil, and `cut` whether it stopped at the most it may write, or
+  `{:error, why}`. An error the server sends partway, or an answer that stops
+  with neither a reason nor the end of the stream, is an error too: what it
+  wrote before that isn't the answer.
   """
   def stream(url, body, req, said) do
     {thinking, req} = Keyword.pop(req, :thinking, @unthinking)
@@ -169,6 +197,10 @@ defmodule Whittle.Engine.OpenAI do
               case part do
                 {:call, i, delta} ->
                   {text, Map.update(calls, i, call(%{id: nil, name: nil, arguments: ""}, delta), &call(&1, delta)), resp}
+
+                # The end of the stream says nothing more about why.
+                {:meta, :ended, why} ->
+                  {text, calls, Req.Response.put_private(resp, :ended, Req.Response.get_private(resp, :ended) || why)}
 
                 {:meta, key, value} ->
                   {text, calls, Req.Response.put_private(resp, key, value)}
@@ -193,7 +225,14 @@ defmodule Whittle.Engine.OpenAI do
         calls = resp |> Req.Response.get_private(:calls, %{}) |> Enum.sort() |> Enum.map(&elem(&1, 1))
         text = IO.iodata_to_binary(Req.Response.get_private(resp, :text, []))
         {usage, timings} = {Req.Response.get_private(resp, :usage), Req.Response.get_private(resp, :timings)}
-        {:ok, %{text: text, calls: calls, usage: usage, timings: timings}}
+        ended = Req.Response.get_private(resp, :ended)
+        broke = Req.Response.get_private(resp, :broke)
+
+        cond do
+          broke -> {:error, "the model server stopped partway: #{why(broke)}"}
+          ended == nil -> {:error, "the model server stopped before its answer was done"}
+          true -> {:ok, %{text: text, calls: calls, usage: usage, timings: timings, cut: ended == "length"}}
+        end
 
       {:ok, %{status: status, body: said}} ->
         {:error, "the model server said #{status}: #{why(decoded(said))}"}
@@ -209,14 +248,22 @@ defmodule Whittle.Engine.OpenAI do
     %{id: acc.id || delta["id"], name: acc.name || f["name"], arguments: acc.arguments <> (f["arguments"] || "")}
   end
 
-  defp part("data: " <> json) do
-    case JSON.decode(json) do
-      {:ok, %{} = chunk} -> meta(chunk) ++ delta(chunk)
+  defp part("data:" <> json) do
+    case json |> String.trim() |> decoded() do
+      "[DONE]" -> [{:meta, :ended, "stop"}]
+      %{"error" => said} = chunk when said != nil -> [{:meta, :broke, chunk}]
+      %{} = chunk -> meta(chunk) ++ delta(chunk) ++ ended(chunk)
       _ -> []
     end
   end
 
+  # llama.cpp has sent an error partway as an event of its own.
+  defp part("error:" <> json), do: [{:meta, :broke, %{"error" => json |> String.trim() |> decoded()}}]
   defp part(_), do: []
+
+  # Why it stopped comes with the last part, before [DONE].
+  defp ended(%{"choices" => [%{"finish_reason" => why} | _]}) when is_binary(why), do: [{:meta, :ended, why}]
+  defp ended(_), do: []
 
   # How many tokens, and how fast, if the server says: usage in a chunk of its
   # own at the end, when asked for, and llama.cpp's timings with the last part.

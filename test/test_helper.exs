@@ -154,7 +154,13 @@ defmodule Whittle.FakeLarge do
     end
   end
 
-  defp write(conn, _, _, []), do: conn
+  # As a real server does, it says when it's done.
+  defp write(conn, _, _, []) do
+    case chunk(conn, "data: [DONE]\n\n") do
+      {:ok, conn} -> conn
+      {:error, _} -> conn
+    end
+  end
 
   defp write(conn, test, wait?, [part | rest]) do
     case chunk(conn, "data: #{JSON.encode!(%{choices: [%{delta: %{content: part}}]})}\n\n") do
