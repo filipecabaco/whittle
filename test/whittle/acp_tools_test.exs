@@ -1740,7 +1740,11 @@ defmodule Whittle.ACPToolsTest do
     assert s.sessions[id].skills == :finding
     s = found(s, id, fn m, p -> tap(app(m, p), fn _ -> Process.put(:app, [{m, p} | Process.get(:app, [])]) end) end)
 
-    assert [%{"command" => program, "args" => args, "cwd" => ^dir}] = for({"terminal/create", p} <- Process.get(:app), do: p)
+    # Whether Claude Code has any plugins is asked first, and with none, nothing more of them.
+    assert [%{"command" => program, "args" => args, "cwd" => ^dir}, %{"command" => "/usr/bin/plutil", "args" => asked}] =
+             for({"terminal/create", p} <- Process.get(:app), do: p)
+
+    assert List.last(asked) == Path.join(home, ".claude/plugins/installed_plugins.json")
     assert program in [Files.rg(), "/usr/bin/find"]
     for root <- [dir, home], place <- Whittle.Skills.places(), do: assert(Path.join(root, place) in args)
 
@@ -1792,12 +1796,174 @@ defmodule Whittle.ACPToolsTest do
     assert s.asked == %{}
   end
 
-  test "without the app's terminal and fs there are no skills, and nothing's asked", %{dir: dir} do
+  test "the skills of Claude Code's plugins are found, when the plugin is on, and nothing else in its settings is read", %{
+    dir: dir
+  } do
+    home = Application.get_env(:whittle, :home)
+    claude = Path.join(home, ".claude")
+    on_exit(fn -> File.rm_rf!(claude) end)
+
+    plugin = fn name ->
+      at = Path.join(claude, "plugins/cache/shop/#{name}/1.0.0")
+      File.mkdir_p!(Path.join(at, "skills/bake"))
+
+      File.write!(
+        Path.join(at, "skills/bake/SKILL.md"),
+        "---\nname: bake\ndescription: Bakes with #{name}.\n---\nBody of #{name}"
+      )
+
+      at
+    end
+
+    installed = %{
+      "oven@shop" => [%{"scope" => "user", "installPath" => plugin.("oven")}],
+      "off@shop" => [%{"scope" => "user", "installPath" => plugin.("off")}],
+      "unsaid@shop" => [%{"scope" => "user", "installPath" => plugin.("unsaid")}],
+      "here@shop" => [%{"scope" => "project", "projectPath" => dir, "installPath" => plugin.("here")}],
+      "there@shop" => [%{"scope" => "project", "projectPath" => "/elsewhere", "installPath" => plugin.("there")}],
+      "outside@shop" => [%{"scope" => "user", "installPath" => Path.join(dir, "outside")}]
+    }
+
+    File.write!(Path.join(claude, "plugins/installed_plugins.json"), JSON.encode!(%{version: 2, plugins: installed}))
+    on = Map.new(~w(oven off there outside), &{"#{&1}@shop", true})
+    File.write!(Path.join(claude, "settings.json"), JSON.encode!(%{env: %{KEY: "demo-not-a-key"}, enabledPlugins: on}))
+    File.mkdir_p!(Path.join(dir, ".claude"))
+    # The project's settings win over the home folder's.
+    File.write!(
+      Path.join(dir, ".claude/settings.json"),
+      JSON.encode!(%{enabledPlugins: %{"off@shop" => false, "here@shop" => true}})
+    )
+
+    {s, id} = opened(@all, dir, %{})
+    told = self()
+
+    s =
+      found(s, id, fn m, p ->
+        said = app(m, p)
+        send(told, {:told, m, p, said})
+        said
+      end)
+
+    assert Enum.map(s.sessions[id].skills, &{&1.name, &1.description}) == [
+             {"here:bake", "Bakes with here."},
+             {"oven:bake", "Bakes with oven."}
+           ]
+
+    refute inspect(all_told([]), limit: :infinity, printable_limit: :infinity) =~ "demo-not-a-key"
+
+    Model.start([{:calls, [{"skill", %{name: "oven:bake"}}]}, {:text, "ok"}])
+    {_, _, "end_turn"} = prompt(s, id, "use it", &files/2)
+    assert ["Body of oven"] = tool_said(last_large())
+  end
+
+  describe "with the orchestrator on, the skill that suits what's asked" do
+    setup %{dir: dir} do
+      {:ok, _} = Whittle.Orchestrator.set(true)
+      {:ok, asked} = Agent.start_link(fn -> [] end)
+
+      Application.put_env(:whittle, :advice_chat, fn messages, [], _ ->
+        case List.last(messages)["content"] do
+          "Skill: " <> _ ->
+            {:ok, %{text: ~s({"fits": true}), calls: []}}
+
+          said ->
+            Agent.update(asked, &(&1 ++ [said]))
+            {:ok, %{text: Application.get_env(:whittle, :advice_said), calls: []}}
+        end
+      end)
+
+      on_exit(fn -> for k <- [:advice_chat, :advice_said], do: Application.delete_env(:whittle, k) end)
+
+      for {name, about} <- [{"bread", "Baking bread: dough and ovens."}, {"boats", "Building wooden boats."}] do
+        at = Path.join(dir, ".claude/skills/#{name}")
+        File.mkdir_p!(at)
+        File.write!(Path.join(at, "SKILL.md"), "---\nname: #{name}\ndescription: #{about}\n---\nAll about #{name}.")
+      end
+
+      {:ok, asked: fn -> Agent.get_and_update(asked, &{&1, []}) end}
+    end
+
+    test "is read before the large model starts, and once in a chat", %{dir: dir, asked: asked} do
+      Application.put_env(:whittle, :advice_said, ~s({"skill": "bread"}))
+      Model.start([{:text, "Done."}])
+      {s, id} = session(@all, dir)
+      {s, seen, "end_turn"} = prompt(s, id, "bake bread dough in the ovens", &files/2)
+
+      assert [said] = asked.()
+      assert said =~ "- bread: Baking bread" and said =~ "Request: bake bread dough in the ovens"
+      first = last_large()
+      assert ["All about bread."] = tool_said(first)
+      assert Enum.any?(updates(seen, "tool_call"), &(&1["title"] == "Skill bread"))
+      # The closest is listed first.
+      assert hd(first["messages"])["content"] =~ ~r/skill tool.*\n- bread: .*\n- boats: /
+
+      {_, seen, "end_turn"} = prompt(s, id, "now bake more bread", &files/2)
+      assert [_] = asked.()
+      refute Enum.any?(updates(seen, "tool_call"), &(&1["title"] == "Skill bread"))
+      assert ["All about bread."] = tool_said(last_large())
+    end
+
+    test "is none when the medium model says so, names another, or an app asked not to", %{dir: dir, asked: asked} do
+      Model.start([{:text, "Done."}])
+
+      for said <- [~s({"skill": null}), ~s({"skill": "cakes"}), "bread, I think"] do
+        Application.put_env(:whittle, :advice_said, said)
+        {s, id} = session(@all, dir)
+        {_, _, "end_turn"} = prompt(s, id, "bake bread", &files/2)
+        assert [_] = asked.()
+        assert tool_said(last_large()) == []
+      end
+
+      Application.put_env(:whittle, :advice_said, ~s({"skill": "bread"}))
+      {s, id} = session(@all, dir, %{_meta: %{whittle: %{skills: false}}})
+      {_, _, "end_turn"} = prompt(s, id, "bake bread", &files/2)
+      assert asked.() == []
+
+      {:ok, _} = Whittle.Orchestrator.set(false)
+      {s, id} = session(@all, dir)
+      {_, _, "end_turn"} = prompt(s, id, "bake bread", &files/2)
+      assert asked.() == []
+    end
+  end
+
+  defp all_told(so_far) do
+    receive do
+      {:told, _, _, _} = m -> all_told([m | so_far])
+    after
+      0 -> so_far
+    end
+  end
+
+  test "an app that lends only its terminal has skills too, found and read through it", %{dir: dir} do
+    for {name, about} <- [{"a", "A."}, {"b", "B.\nmore: ==> x <=="}, {"c", "Ünïcode."}] do
+      at = Path.join(dir, ".claude/skills/#{name}")
+      File.mkdir_p!(at)
+      File.write!(Path.join(at, "SKILL.md"), "---\nname: #{name}\ndescription: #{about}\n---\nBody of #{name}")
+    end
+
+    {s, id} = opened(%{terminal: true}, dir, %{})
+
+    s =
+      found(s, id, fn "terminal/" <> _ = m, p ->
+        if m == "terminal/create", do: Process.put(:ran, [p["command"] | Process.get(:ran, [])])
+        app(m, p)
+      end)
+
+    assert Enum.map(s.sessions[id].skills, &{&1.name, &1.description}) == [{"a", "A."}, {"b", "B."}, {"c", "Ünïcode."}]
+    # However many there are, one command reads them.
+    assert Enum.count(Process.get(:ran), &(&1 == "/usr/bin/head")) == 1
+
+    Model.start([{:calls, [{"skill", %{name: "b"}}]}, {:text, "ok"}])
+    {_, _, "end_turn"} = prompt(s, id, "use it", &app/2)
+    assert ["Body of b"] = tool_said(last_large())
+  end
+
+  test "without the app's terminal there are no skills, and nothing's asked", %{dir: dir} do
     write = Path.join(dir, ".claude/skills/demo")
     File.mkdir_p!(write)
     File.write!(Path.join(write, "SKILL.md"), "---\nname: demo\n---\nBody")
 
-    for caps <- [%{fs: %{readTextFile: true}}, %{terminal: true}, %{}] do
+    for caps <- [%{fs: %{readTextFile: true}}, %{}] do
       {s, id} = opened(caps, dir, %{})
       assert s.sessions[id].skills == [] and s.finding == %{}
       refute_receive {:call, _, _, _, _}, 50

@@ -124,7 +124,7 @@ defmodule Whittle.ACP.Tools do
               {"jobs", true},
               {"job_set", true},
               {"expand", true},
-              {"skill", read? and skills != []}
+              {"skill", (read? or terminal?) and skills != []}
             ],
             yes,
             given[:only] == nil or name in given.only,
@@ -646,7 +646,7 @@ defmodule Whittle.ACP.Tools do
   end
 
   defp go(%{do: {:skill, path}}, t, _) do
-    case client(t, "fs/read_text_file", %{path: path}) do
+    case read(t, path) do
       {:ok, %{"content" => content}} when is_binary(content) ->
         {"completed", [], Regex.replace(~r/\A---\r?\n.*?\r?\n---\r?\n/s, content, ""), t}
 

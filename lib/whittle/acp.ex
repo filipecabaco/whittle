@@ -411,7 +411,8 @@ defmodule Whittle.ACP do
                 pending: here.pending,
                 decision: decision,
                 coordinator: coordinator(s),
-                escalate: if(Teacher.all() != %{}, do: {s.large, large_work(s, here, message, nil, images)}),
+                escalate:
+                  if(Teacher.all() != %{}, do: {s.large, large_work(s, here, message, nil, images) |> wanted(here, params)}),
                 # The orchestrator may choose the large model only where the default would be
                 # used, and only on a session's first turn, so it doesn't switch model partway.
                 choose_large: not is_map_key(Teacher.all(), here[:model]) and here.history == [],
@@ -438,6 +439,7 @@ defmodule Whittle.ACP do
                     straight(s.large),
                     s
                     |> large_work(here, message, name, images)
+                    |> wanted(here, params)
                     |> Map.merge(%{attached: attached, asked: asked(params["prompt"])})
                   )
           end
@@ -521,6 +523,9 @@ defmodule Whittle.ACP do
     }
   end
 
+  # What the person typed, which a skill is chosen by (`Whittle.Orchestrator.Advice`).
+  defp wanted(work, here, params), do: if(here[:advice] == false, do: work, else: Map.put(work, :wanted, asked(params["prompt"])))
+
   # What the app lends a session's turn.
   defp lent(s, here) do
     %{
@@ -582,6 +587,8 @@ defmodule Whittle.ACP do
         # An app that keeps its own chats, with its own words around what was asked, can leave them out of the list.
         listed: get_in(params, ["_meta", "whittle", "listed"]) != false,
         skills: [],
+        # An app can say that what it asks here, in words of its own, needs no skill chosen for it.
+        advice: get_in(params, ["_meta", "whittle", "skills"]) != false,
         known: %{}
       }
 
@@ -601,9 +608,10 @@ defmodule Whittle.ACP do
     if SkillFinder.can?(s.caps) do
       main = self()
       %{cwd: cwd, folders: folders} = s.sessions[session]
+      caps = s.caps
       # Tests have a home of their own.
       home = Application.get_env(:whittle, :home, System.user_home!())
-      pid = spawn_link(fn -> send(main, {:skills, self(), SkillFinder.find(main, cwd, folders, home)}) end)
+      pid = spawn_link(fn -> send(main, {:skills, self(), SkillFinder.find(main, caps, cwd, folders, home)}) end)
       s = put_in(s.sessions[session].skills, :finding)
       %{s | finding: Map.put(s.finding, pid, %{session: session, terminals: []})}
     else

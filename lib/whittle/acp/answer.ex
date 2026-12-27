@@ -23,6 +23,7 @@ defmodule Whittle.ACP.Answer do
   alias Whittle.Coordinator.Trail
   alias Whittle.Engine.OpenAI
   alias Whittle.Large.Fit
+  alias Whittle.Orchestrator.Advice
 
   @most 50
   # Why what the orchestrator found in a follow-up isn't the answer.
@@ -76,6 +77,11 @@ defmodule Whittle.ACP.Answer do
   agent first (`Whittle.ACP.Together`), and the model is given what they said as
   if it had called `task` for each, so it writes the one answer, and can still
   look up what they left out.
+
+  With the orchestrator on, and skills in the session, the medium model chooses
+  the one that suits what was asked (`work.wanted`), if any does
+  (`Whittle.Orchestrator.Advice`), and it's read before the model starts, as if
+  it had called `skill` for it.
   """
   def large(%{message: message} = work, main) do
     model = work[:model]
@@ -91,6 +97,7 @@ defmodule Whittle.ACP.Answer do
         tools =
           if Teacher.tools?(model), do: Tools.new(work[:tools] && Map.merge(work.tools, %{model: model, task: work[:task]}), main)
 
+        tools = tools && Map.put(tools, :wanted, first_asked(work))
         jobs = if tools && "task" in tools.builtin, do: work[:jobs] || [], else: []
         # What was said before the chat was handed over comes before what the app adds.
         system =
@@ -106,7 +113,9 @@ defmodule Whittle.ACP.Answer do
 
         opts = %{model: model, effort: work[:effort], steps: @steps, said: streamed(main)}
 
+        {advice, tools} = advised(work, tools)
         {found, tools} = agents(jobs, tools, model, work[:helped] == true)
+        found = advice ++ found
         step = if found == [], do: 1, else: 2
 
         case Lease.hold(Teacher.engine(model), "an ACP turn", fn -> loop(messages, found, tools, opts, step) end) do
@@ -128,6 +137,39 @@ defmodule Whittle.ACP.Answer do
             say(main, if(Process.get({__MODULE__, :wrote}), do: "\n\n#{why}", else: why))
         end
     end
+  end
+
+  # What the chat started with, which orders the skills listed. Not what's asked now: the list is at the
+  # top of all the model reads, and were it in another order each time, all of it would be read again.
+  defp first_asked(work) do
+    first = Enum.find(work[:history] || [], &((&1[:role] || &1["role"]) == "user"))
+    said = first && (first[:content] || first["content"])
+    if is_binary(said), do: said, else: work[:wanted]
+  end
+
+  # The skill that suits what was asked, read: `{the call and what it gave, the tools}`.
+  defp advised(%{wanted: wanted} = work, %{builtin: builtin, skills: skills} = tools) when is_binary(wanted) do
+    with true <- "skill" in builtin and Orchestrator.on?(),
+         name when is_binary(name) <- Advice.of(wanted, skills, read_already(work[:history] || [])) do
+      call = %{id: "advice-1", name: "skill", arguments: JSON.encode!(%{name: name})}
+      {said, tools} = Tools.run(call, tools)
+      asked = %{id: call.id, type: "function", function: Map.take(call, [:name, :arguments])}
+      {[%{role: "assistant", content: "", tool_calls: [asked]}, %{role: "tool", tool_call_id: call.id, content: said}], tools}
+    else
+      _ -> {[], tools}
+    end
+  end
+
+  defp advised(_, tools), do: {[], tools}
+
+  # The skills a chat has read, from the calls in it, as they are here or as they're kept.
+  defp read_already(history) do
+    for m <- history,
+        call <- m[:tool_calls] || m["tool_calls"] || [],
+        f = call[:function] || call["function"] || %{},
+        (f[:name] || f["name"]) == "skill",
+        {:ok, %{"name" => name}} <- [JSON.decode(f[:arguments] || f["arguments"] || "")],
+        do: name
   end
 
   # Each job done by an agent, before the model that writes the answer is held: `{what it's given, the tools}`.
