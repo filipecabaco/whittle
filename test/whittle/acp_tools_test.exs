@@ -1956,6 +1956,16 @@ defmodule Whittle.ACPToolsTest do
                     }}
 
     assert is_binary(listed["updatedAt"])
+    # One an app keeps itself isn't listed, however it's named, but opens for whoever has its id.
+    was = file |> File.read!() |> JSON.decode!()
+
+    for more <- [%{"listed" => false}, %{"title" => "You are Whittle Assistant, on someone's Mac. Answer plainly"}] do
+      File.write!(file, JSON.encode!(Map.merge(was, more)))
+      say(s, %{id: 9, method: "session/list", params: %{cwd: dir}})
+      assert_receive {:sent, %{"id" => 9, "result" => %{"sessions" => []}}}
+    end
+
+    File.write!(file, JSON.encode!(was))
     s = say(s, %{id: 2, method: "session/list", params: %{cwd: "/elsewhere"}})
     assert_receive {:sent, %{"id" => 2, "result" => %{"sessions" => []}}}
 
@@ -1964,7 +1974,7 @@ defmodule Whittle.ACPToolsTest do
 
     assert [
              %{"sessionUpdate" => "user_message_chunk", "content" => %{"text" => "read a"}},
-             %{"sessionUpdate" => "tool_call", "title" => "read_file", "status" => "completed"},
+             %{"sessionUpdate" => "tool_call", "title" => "Read " <> _, "status" => "completed"},
              %{"sessionUpdate" => "tool_call_update", "content" => [%{"content" => %{"text" => "A"}}]},
              %{"sessionUpdate" => "agent_message_chunk", "content" => %{"text" => "It says A."}}
              | _

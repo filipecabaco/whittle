@@ -25,6 +25,7 @@ defmodule Whittle.ACP.Sessions do
           cwd: here.cwd,
           folders: here.folders,
           title: here[:title] || title(here.history),
+          listed: here[:listed] != false,
           updated: DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601(),
           model: here[:model],
           # How much the large model thinks first, if it was picked.
@@ -74,12 +75,19 @@ defmodule Whittle.ACP.Sessions do
     for {k, v} <- m, k in ~w(role content tool_calls tool_call_id), into: %{}, do: {String.to_existing_atom(k), v}
   end
 
-  @doc "Those kept, in `cwd` if it's given, latest first, as ACP lists them. Files that aren't one are left out."
+  # How Whittle Assistant's own began before it could say not to list them.
+  @apps_own ["You are Whittle Assistant, on someone's Mac.", "A widget on a Mac shows what a small model answers"]
+
+  @doc """
+  Those kept, in `cwd` if it's given, latest first, as ACP lists them. Files that
+  aren't one are left out, and so are those an app said not to list.
+  """
   def list(cwd) do
     for file <- Path.wildcard(Path.join(dir(), "whittle-*.json")),
         id = Path.basename(file, ".json"),
         id =~ @id,
         %{"id" => ^id, "cwd" => "/" <> _ = at} = kept <- [Models.read_json(file, %{})],
+        kept["listed"] != false and not String.starts_with?(to_string(kept["title"]), @apps_own),
         cwd in [nil, at] do
       %{
         sessionId: id,
@@ -112,7 +120,15 @@ defmodule Whittle.ACP.Sessions do
     calls =
       for %{"id" => id, "function" => %{"name" => name} = f} <- List.wrap(m[:tool_calls]), is_binary(id) and is_binary(name) do
         input = with a when is_binary(a) <- f["arguments"], {:ok, %{} = a} <- JSON.decode(a), do: a, else: (_ -> %{})
-        %{sessionUpdate: "tool_call", toolCallId: id, title: name, kind: "other", status: "completed", rawInput: input}
+
+        %{
+          sessionUpdate: "tool_call",
+          toolCallId: id,
+          title: title(name, input),
+          kind: "other",
+          status: "completed",
+          rawInput: input
+        }
       end
 
     said ++ calls
@@ -129,6 +145,24 @@ defmodule Whittle.ACP.Sessions do
     ]
 
   defp shown(_), do: []
+
+  # What a call did, much as it was said when it was made. One that isn't known by its input has its name.
+  defp title("run_command", %{"command" => c}) when is_binary(c), do: "Run " <> String.slice(c, 0, 200)
+  defp title("read_file", %{"path" => p}) when is_binary(p), do: "Read " <> p
+  defp title("write_file", %{"path" => p}) when is_binary(p), do: "Write " <> p
+  defp title("edit_file", %{"path" => p}) when is_binary(p), do: "Edit " <> p
+  defp title("list_files", %{"path" => p}) when is_binary(p), do: "List " <> p
+
+  defp title("search", %{"pattern" => p} = i) when is_binary(p),
+    do: "Search #{if is_binary(i["path"]), do: i["path"] <> " "}for #{String.slice(p, 0, 100)}"
+
+  defp title("web_search", %{"query" => q}) when is_binary(q), do: "Search the web: " <> String.slice(q, 0, 100)
+  defp title("web_fetch", %{"url" => u}) when is_binary(u), do: "Fetch " <> String.slice(u, 0, 200)
+  defp title("expand", %{"ref" => r}) when is_binary(r), do: "Read more of " <> String.slice(r, 0, 20)
+  defp title("memory_search", %{"query" => q}) when is_binary(q), do: "Search memory: " <> String.slice(q, 0, 100)
+  defp title("calculate", %{"expression" => e}) when is_binary(e), do: "Work out " <> String.slice(e, 0, 100)
+  defp title("skill", %{"name" => n}) when is_binary(n), do: "Skill " <> n
+  defp title(name, _), do: name
 
   defp dir, do: Path.join([Models.home(), "acp", "sessions"])
   defp file(id), do: Path.join(dir(), id <> ".json")

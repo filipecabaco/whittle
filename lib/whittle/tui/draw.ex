@@ -21,14 +21,14 @@ defmodule Whittle.TUI.Draw do
   alias Whittle.TUI.{ChatDraw, ChatState, Data, State}
 
   @tabs [
+    chat: "Chat",
     models: "Models",
     stats: "Stats",
     retro: "Retro",
     settings: "Settings",
     evals: "Evals",
     memory: "Memory",
-    jobs: "Jobs",
-    chat: "Chat"
+    jobs: "Jobs"
   ]
 
   # A window narrower than this has the panels one above the other.
@@ -173,7 +173,7 @@ defmodule Whittle.TUI.Draw do
 
   defp busy(%{screen: :chat, chat: c}) do
     case ChatState.talk(c) do
-      %{turn: doing} when is_binary(doing) -> [{doing, :muted}]
+      %{turn: doing} = t when is_binary(doing) -> [{ChatDraw.step(doing, t.cwd), :muted}]
       _ -> nil
     end
   end
@@ -346,6 +346,10 @@ defmodule Whittle.TUI.Draw do
 
   defp chat_keys(_, %{asks: [_ | _]}), do: [{"▴▾", "pick"}, {"enter", "answer"}, {"PgDn", "read on"}, {"esc", "no"}]
   defp chat_keys(_, %{turn: turn}) when is_binary(turn), do: [{"esc", "stop"}, {"▴▾", "scroll"}, {"^g", "what steps gave"}]
+
+  # Nothing's been said yet, so there's nothing to scroll: how to look round, and how to leave.
+  defp chat_keys(_, %{said: []}),
+    do: [{"enter", "send"}, {"/", "ask one model"}, {"tab", "next screen"}, {"esc", "your chats"}, {"^c", "quit"}]
 
   defp chat_keys(_, _),
     do: [
@@ -1699,7 +1703,7 @@ defmodule Whittle.TUI.Draw do
       end
 
     section.("Everywhere", [
-      {"1 to 8", "Models, Stats, Retro, Settings, Evals, Memory, Jobs, Chat"},
+      {"1 to 8", Enum.map_join(@tabs, ", ", &elem(&1, 1))},
       {"▴▾  j k", "move; PgUp PgDn, g G: a page, the top, the end"},
       {"r", "read again"},
       {"T", "teach the orchestrator again"},

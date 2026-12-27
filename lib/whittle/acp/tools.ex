@@ -665,6 +665,8 @@ defmodule Whittle.ACP.Tools do
   defp go(%{do: {:run, command}}, t, id) do
     case terminal(t, "/bin/sh", ["-c", command], id) do
       {:ok, ended, output, shown} ->
+        output = Whittle.Output.plain(output)
+
         case ended do
           :timeout -> {"failed", shown, output <> "\n[stopped: it took too long]", t}
           %{"exitCode" => 0} -> {"completed", shown, output <> "\n[exit code 0]", t}

@@ -28,7 +28,7 @@ defmodule Whittle.TUI.View do
   @pasted "\e[201~"
 
   def mount(opts, term) do
-    {state, effects} = State.start(opts[:screen] || :models)
+    {state, effects} = if screen = opts[:screen], do: State.start(screen), else: State.start()
 
     term =
       assign(term,
@@ -48,7 +48,7 @@ defmodule Whittle.TUI.View do
     assigns = assign(assigns, frame: Draw.frame(assigns.state, assigns.breeze.terminal))
 
     ~H"""
-    <box class={"w-#{@frame.width} h-#{@frame.height}"}>
+    <box id="screen" implicit={Whittle.TUI.EveryKey} focusable class={"w-#{@frame.width} h-#{@frame.height}"}>
       <.line pieces={@frame.tabs} width={@frame.width} />
       <.line pieces={@frame.rule} width={@frame.width} />
       <box class={"w-#{@frame.width} h-#{@frame.height - 3} overflow-hidden"}>
@@ -57,7 +57,7 @@ defmodule Whittle.TUI.View do
       <.footer frame={@frame} />
       <.modal :if={@frame.dialog} id="dialog" br-change="closed" width={@frame.dialog.width} height={@frame.dialog.height} dim class="border-line bg-none">
         <:title> {@frame.dialog.title} </:title>
-        <box class="pt-1 pl-2">
+        <box id="in-dialog" implicit={Whittle.TUI.EveryKey} focusable class="pt-1 pl-2">
           <.line :for={l <- @frame.dialog.lines} pieces={l} width={@frame.dialog.width - 6} />
         </box>
       </.modal>

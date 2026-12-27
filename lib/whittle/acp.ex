@@ -341,6 +341,7 @@ defmodule Whittle.ACP do
              model: kept["model"],
              effort: if(Effort.level?(kept["effort"]), do: kept["effort"]),
              title: kept["title"],
+             listed: kept["listed"] != false,
              earlier: if(is_binary(kept["earlier"]), do: kept["earlier"])
            }) do
       for update <- Sessions.replay(kept["turns"]), do: update(s, kept["id"], update)
@@ -578,6 +579,8 @@ defmodule Whittle.ACP do
         auto: if(get_in(params, ["_meta", "whittle", "auto"]) == false, do: false),
         # What its memories are about, when the folder's name doesn't say.
         topic: get_in(params, ["_meta", "whittle", "effort"]),
+        # An app that keeps its own chats, with its own words around what was asked, can leave them out of the list.
+        listed: get_in(params, ["_meta", "whittle", "listed"]) != false,
         skills: [],
         known: %{}
       }

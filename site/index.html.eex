@@ -38,6 +38,7 @@
     </a>
     <nav aria-label="Sections">
       <a href="#routing">Routing</a>
+      <a href="#terminal">Terminal</a>
       <a href="#better">Getting better</a>
       <a href="#models">Agents</a>
       <a href="#make">Make and share</a>
@@ -113,7 +114,44 @@
       </div>
     </section>
 
-    <section id="better" class="band tint">
+    <section id="terminal" class="band tint">
+      <div class="wrap split">
+        <div class="head">
+          <h2>Chat in your terminal.</h2>
+          <p>Run <code>whittle</code> in a folder and you're in a chat. A small model answers if one does what you ask, and the large model takes the rest: it reads the folder, runs commands and looks online. Your earlier chats are beside it, and nothing else needs setting up.</p>
+          <pre class="code">cd your-project
+whittle</pre>
+        </div>
+        <dl class="tools">
+          <dt><code>/large</code>, <code>/git</code></dt><dd>Ask the large model, or one small model by its name. Tab completes it.</dd>
+          <dt><code>ctrl g</code></dt><dd>What each step gave: the file it read, or all a command printed.</dd>
+          <dt><code>esc</code></dt><dd>Stops an answer. Again, and you're in the list of chats: <code>n</code> starts one, and <code>f</code> shows every folder's.</dd>
+          <dt><code>m</code>, <code>e</code></dt><dd>Which large model this chat uses, and how much it thinks first.</dd>
+          <dt><code>tab</code></dt><dd>The other screens: your models, stats, what no agent was right for, settings, evals, memory and jobs.</dd>
+        </dl>
+      </div>
+      <div class="wrap">
+        <figure class="duo-shot wide">
+          <img class="for-light" src="assets/tui/chat-light.webp" width="2000" height="1232" loading="lazy" alt="Whittle's chat in a terminal, with three earlier chats beside it. Asked which file decides what a command could lose, the large model searches the folder, reads danger.ex, and says it looks for deletion, overwriting files, discarding Git work, dropping data and more.">
+          <img class="for-dark" src="assets/tui/chat-dark.webp" width="2000" height="1232" loading="lazy" alt="The same chat in a dark terminal.">
+          <figcaption>A chat about Whittle's own code, answered by Glimmer on this Mac. Each tick is something it did to find out.</figcaption>
+        </figure>
+        <div class="pair">
+          <figure class="duo-shot">
+          <img class="for-light" src="assets/tui/ask-light.webp" width="2000" height="1232" loading="lazy" alt="Asked to delete a folder, the small model for commands isn't allowed rm, so the large model takes it. It finds the folder, and Whittle asks before it runs rm: Auto mode asks first, as it deletes files. Allow, or Don't allow.">
+          <img class="for-dark" src="assets/tui/ask-dark.webp" width="2000" height="1232" loading="lazy" alt="The same question in a dark terminal.">
+          <figcaption>Most commands go ahead. One that could lose something waits for you.</figcaption>
+          </figure>
+          <figure class="duo-shot">
+          <img class="for-light" src="assets/tui/jobs-light.webp" width="2000" height="1232" loading="lazy" alt="The Jobs screen: four scheduled jobs with when each runs next. The one picked asks for what's new in SQLite every Monday at 9:00, and its last answer is below it, with a link.">
+          <img class="for-dark" src="assets/tui/jobs-dark.webp" width="2000" height="1232" loading="lazy" alt="The same jobs in a dark terminal.">
+          <figcaption>Scheduled jobs. This one looks online every Monday, and what it found is kept.</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section id="better" class="band">
       <div class="wrap split">
         <div class="head">
           <h2>They get better on your Mac.</h2>
@@ -131,9 +169,9 @@
       </div>
       <div class="wrap">
         <figure class="duo-shot wide">
-          <img class="for-light" src="assets/tui/session-light.webp" width="1968" height="1028" loading="lazy" alt="Whittle in a terminal, showing one session of 2 minutes with 11 model calls and 6 tool calls. The decision and the medium model take 3 seconds, then Glimmer hands the work to three agents, which take 30, 34 and 49 seconds one after another, and Glimmer puts their answers together.">
-          <img class="for-dark" src="assets/tui/session-dark.webp" width="1968" height="1028" loading="lazy" alt="The same session in a dark terminal: three agents, one after another, take most of its 2 minutes.">
-          <figcaption>One session in <code>whittle tui</code>. The three agents took most of its 2 minutes. They were asked for at the same time, but ran one after another.</figcaption>
+          <img class="for-light" src="assets/tui/session-light.webp" width="2000" height="1232" loading="lazy" alt="Whittle in a terminal, showing one session of 2 minutes with 11 model calls and 6 tool calls. The decision and the medium model take 3 seconds, then Glimmer hands the work to three agents, which take 30, 34 and 49 seconds one after another, and Glimmer puts their answers together.">
+          <img class="for-dark" src="assets/tui/session-dark.webp" width="2000" height="1232" loading="lazy" alt="The same session in a dark terminal: three agents, one after another, take most of its 2 minutes.">
+          <figcaption>One session, on the Stats screen. The three agents took most of its 2 minutes. They were asked for at the same time, but ran one after another.</figcaption>
         </figure>
       </div>
     </section>
@@ -289,15 +327,15 @@
       <div class="wrap split">
         <div class="head">
           <h2>Whittle Assistant: panels and a chat.</h2>
-          <p>A separate app on top of Whittle. You name panels and fill them with widgets that each ask one of your models, sized in columns and rows, and as often as you choose. Chats take anything else: have several going, drop in pictures, PDFs and text files, and pin an answer to a panel. It also shows Whittle itself: its checks, models, memory and settings. It only uses Whittle's commands and <code>whittle acp</code>. <a href="https://filipecabaco.github.io/whittle-assistant/">Whittle Assistant's site</a> has the install.</p>
+          <p>A separate app on top of Whittle. You name panels and fill them with widgets that each ask one of your models, sized in columns and rows, and as often as you choose. Chats take anything else: have several going, drop in pictures, PDFs and text files, and pin an answer to a panel. Projects keep a brief, a folder and what's remembered. It also has Whittle's scheduled jobs, tokens, models, memory and settings. It only uses Whittle's commands and <code>whittle acp</code>. <a href="https://filipecabaco.github.io/whittle-assistant/">Whittle Assistant's site</a> has the install.</p>
         </div>
         <div class="duo">
           <figure class="duo-shot back">
-            <img class="for-light" src="assets/assistant/panel-light.webp" width="1400" height="691" loading="lazy" alt="A panel called My Machine: CPU, memory and swap, the battery as a gauge, the disk, the last restart, and the time in Tokyo and Lisbon, each a widget of its own size.">
+            <img class="for-light" src="assets/assistant/panel-light.webp" width="1400" height="691" loading="lazy" alt="A panel called My Machine: CPU, memory and the battery as gauges, swap, the disk, the last restart, and the time in Tokyo and Lisbon, each a widget of its own size.">
             <img class="for-dark" src="assets/assistant/panel-dark.webp" width="1400" height="691" loading="lazy" alt="">
           </figure>
           <figure class="duo-shot front">
-            <img class="for-light" src="assets/assistant/chat-light.webp" width="1400" height="691" loading="lazy" alt="A chat, one of three in the sidebar: the time in Tokyo and Lisbon from the timezone model, with a Pin to My Machine button, and what an attached picture is for, from the large model.">
+            <img class="for-light" src="assets/assistant/chat-light.webp" width="1400" height="691" loading="lazy" alt="A chat: the time in Tokyo and Lisbon from the timezone model, with a Pin to My Machine button, and what the window in an attached picture is asking, from the large model.">
             <img class="for-dark" src="assets/assistant/chat-dark.webp" width="1400" height="691" loading="lazy" alt="">
           </figure>
         </div>

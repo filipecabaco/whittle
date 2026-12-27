@@ -26,7 +26,7 @@ defmodule Whittle.TUIJobsTest do
   test "with none, it says what a job is" do
     assert drawn(on_jobs()) =~ "Nothing is scheduled"
     assert {"n", "new job"} in Draw.keys(on_jobs())
-    assert {%State{screen: :jobs}, [{:load, :jobs}]} = State.key(%State{}, "7")
+    assert {%State{screen: :jobs}, [{:load, :jobs}]} = State.key(%State{}, "8")
   end
 
   test "jobs are listed with when they're next, how they went, and all they said" do
