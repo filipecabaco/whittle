@@ -69,12 +69,19 @@ defmodule Whittle.Connect do
     end
   end
 
+  @doc "Asks for a token to save, as `Whittle.Secrets` keeps them, on a page of its own: `:ok` or `{:error, why}`. `open` is for tests."
+  def token(s, open \\ nil) do
+    save = fn _, value -> Whittle.Secrets.save(Map.put(s, :value, value)) end
+    page(s.name, token: s, save: save, check: fn _, value -> Whittle.Secrets.value(value) end, open: open)
+  end
+
   # `:open`, `:save`, `:check` and `:wait` are for tests.
   defp page(host, opts) do
     ref = make_ref()
 
     page = %{
       host: host,
+      token: opts[:token],
       secret: Base.url_encode64(:crypto.strong_rand_bytes(24), padding: false),
       to: self(),
       ref: ref,
@@ -98,9 +105,9 @@ defmodule Whittle.Connect do
 
       receive do
         {^ref, :saved} -> :ok
-        {^ref, :cancelled} -> {:error, "#{name(host)} wasn't connected."}
+        {^ref, :cancelled} -> {:error, "#{name(host)} wasn't #{did(opts[:token])}."}
       after
-        opts[:wait] || @wait -> {:error, "#{name(host)} wasn't connected in time. Try again."}
+        opts[:wait] || @wait -> {:error, "#{name(host)} wasn't #{did(opts[:token])} in time. Try again."}
       end
     after
       # So what's said last gets there.
@@ -145,7 +152,7 @@ defmodule Whittle.Connect do
 
     cond do
       said["cancel"] ->
-        conn = html(conn, 200, done("Not connected", "You can close this page."))
+        conn = html(conn, 200, done(if(page.token, do: "Not saved", else: "Not connected"), "You can close this page."))
         send(page.to, {page.ref, :cancelled})
         conn
 
@@ -155,7 +162,7 @@ defmodule Whittle.Connect do
 
       true ->
         with :ok <- page.check.(page.host, key), :ok <- page.save.(page.host, key) do
-          conn = html(conn, 200, done("#{name(page.host)} is connected", "You can close this page and go back."))
+          conn = html(conn, 200, done("#{name(page.host)} is #{did(page.token)}", "You can close this page and go back."))
           send(page.to, {page.ref, :saved})
           conn
         else
@@ -182,6 +189,21 @@ defmodule Whittle.Connect do
   def say(conn, status, title, words), do: html(conn, status, done(title, words))
 
   defp html(conn, status, body), do: conn |> put_resp_content_type("text/html") |> send_resp(status, body)
+
+  defp did(token), do: if(token, do: "saved", else: "connected")
+
+  defp form(%{token: %{} = s}, wrong) do
+    layout("Save #{text(s.name)}", """
+    <h1>Save #{text(s.name)}</h1>
+    <form method="post" autocomplete="off">
+      <label for="key">Paste the token here</label>
+      <input id="key" name="key" type="password" autofocus autocomplete="off" spellcheck="false">
+      #{if wrong, do: ~s(<p class="wrong" role="alert">#{text(wrong)}</p>), else: ""}
+      <div class="row"><button>Save</button><button class="plain" name="cancel" value="1">Cancel</button></div>
+    </form>
+    <p class="small">It's saved in your Mac's Keychain. Without asking you, it can be #{text(Whittle.Secrets.for_what(s))}. For anything else, Whittle asks first. Models only ever see its name.</p>
+    """)
+  end
 
   defp form(page, wrong) do
     known = (Connectors.get(page.host) || %{})["key"] || %{}

@@ -119,7 +119,7 @@ defmodule Whittle.MCP do
       protocolVersion: if(params["protocolVersion"] in @versions, do: params["protocolVersion"], else: hd(@versions)),
       capabilities: %{tools: %{}},
       serverInfo: %{name: "whittle", version: to_string(Application.spec(:whittle, :vsn))},
-      instructions: instructions() <> "\n\n" <> Whittle.Memory.guidance()
+      instructions: instructions() <> "\n\n" <> Whittle.Memory.guidance() <> "\n\n" <> Whittle.Secrets.guidance()
     }
   end
 

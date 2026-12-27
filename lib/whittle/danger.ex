@@ -87,6 +87,35 @@ defmodule Whittle.Danger do
     {:ask, why} -> why
   end
 
+  @doc """
+  The program a line runs, if that's all it does: one program by its plain name,
+  with nothing a shell fills in, no files it reads or writes, and no second
+  command. Or nil.
+  """
+  def one(line) do
+    with true <- String.valid?(line) and not (line =~ ~r/[\x00-\x08\x0b-\x1f\x7f]/),
+         {[%{words: [%{text: name} | _] = words, outs: [], ins: [], fed: nil}], []} <- read(line),
+         true <- name =~ ~r/\A[a-z0-9][a-z0-9._+-]*\z/ and Enum.all?(words, &(&1.sure and not &1.glob)) do
+      name
+    else
+      _ -> nil
+    end
+  catch
+    {:ask, _} -> nil
+  end
+
+  @doc "Whether a program can run anything, or send anything anywhere, so that being for it is being for everything."
+  def anything?(program) do
+    p = program(program)
+
+    p in @shells or p in @code or p in @as_root or p in @secret or p in @readers or is_map_key(@wrappers, p) or
+      p =~ ~r/\A(?:python|ruby|perl|php|lua)[\d.]+\z/ or
+      p in ~w(curl wget nc ncat netcat socat telnet ssh scp sftp rsync awk gawk mawk find fd make just mise open osascript eval source tee)
+  end
+
+  @doc "Whether a variable of that name changes which programs run, or how."
+  def steers?(name), do: name <> "=" =~ @runs or name in ~w(HOME USER TMPDIR LANG TERM CDPATH CURL_HOME SSL_CERT_FILE)
+
   @doc "Why a file shouldn't be changed without asking: it's one that has keys, or says what runs. Or nil."
   def file(path) do
     cond do
@@ -645,7 +674,10 @@ defmodule Whittle.Danger do
 
   # Whittle's own switches are the person's: this one, what it's connected to, and what it runs.
   defp special(p, texts, _, _, _) when p in ~w(whittle whittle-assistant),
-    do: if(Enum.any?(texts, &(&1 in ~w(auto connect mcp add settings engine forget))), do: ask("it changes what Whittle may do"))
+    do:
+      if(Enum.any?(texts, &(&1 in ~w(auto connect mcp add settings engine forget secret))),
+        do: ask("it changes what Whittle may do")
+      )
 
   defp special(_, _, _, _, _), do: :ok
 

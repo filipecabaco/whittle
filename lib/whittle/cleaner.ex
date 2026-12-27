@@ -6,7 +6,7 @@ defmodule Whittle.Cleaner do
   with a capital letter, and a small model says whether each is private. The model
   only answers yes or no, so it can't change the text. Nothing is saved.
   """
-  alias Whittle.{Models, Worker}
+  alias Whittle.{Models, Secrets, Worker}
 
   # In order: the first to match wins, so a key in a link is hidden as a key.
   @patterns [
@@ -15,7 +15,13 @@ defmodule Whittle.Cleaner do
     {"SECRET",
      ~r/\b(?:sk|pk|rk)[-_][\w-]{16,}|\bgh[pousr]_\w{20,}|\bgithub_pat_\w{20,}|\bglpat-[\w-]{16,}|\bxox[a-z]-[\w-]{10,}|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bAIza[\w-]{30,}|\blin_(?:api|oauth)_\w{16,}|\bsbp_\w{20,}|\bsb_secret_\w{10,}|\bhf_\w{20,}|\bnpm_\w{20,}/},
     {"SECRET",
-     ~r/(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)["']?\s*[:=]\s*["']?\K[^\s"',;]{4,}/i},
+     ~r/(?:password|passwd|pwd|passphrase|secret|token|api[ _-]?key|access[ _-]?key|private[ _-]?key)["']?\s*[:=]\s*["']?\K[^\s"',;]{4,}/i},
+    # As people say it: "my github token is …", "password …". What follows has a digit in it, so it isn't
+    # a word, and it isn't a name such as GITHUB_TOKEN_2, which is what a memory should say.
+    {"SECRET",
+     ~r/\b(?:password|passphrase|passcode|secret|token|(?:api|access|private|secret)[ _-]?key)\s+(?:is|was)(?:\s+now)?:?\s+["'`“]?\K(?!(?-i:[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)(?![\w-]))(?=[^\s"'`”,;]*\d)[^\s"'`”,;]{8,}(?<!\.)/iu},
+    {"SECRET",
+     ~r/\b(?:password|passphrase|passcode|token|(?:api|access|private|secret)[ _-]?key)\s+["'`“]?\K(?!(?-i:[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)(?![\w-]))(?=[^\s"'`”,;\/.]*\d)(?=[^\s"'`”,;\/.]*[a-z])[^\s"'`”,;\/.]{8,}/iu},
     {"SECRET", ~r/\b(?:bearer|basic)\s+\K[\w.~+\/=-]{8,}/i},
     {"SECRET", ~r{://[^\s:/@]+:\K[^\s/@]+(?=@)}},
     {"EMAIL", ~r/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/u},
@@ -91,17 +97,30 @@ defmodule Whittle.Cleaner do
   end
 
   @doc """
-  Hides every kind of key and secret the patterns know, and nothing else, for
-  text that's kept, such as a memory. Names, addresses and numbers stay.
+  Hides every kind of key and secret the patterns know, and the tokens a person
+  saved (`Whittle.Secrets`) whatever they look like, and nothing else, for text
+  that's kept, such as a memory. Names, addresses and numbers stay.
   Returns the text and how many were hidden.
   """
   def secrets(text) do
+    {text, saved} = saved(text)
+
     {text, seen} =
       @patterns
       |> Enum.filter(&(elem(&1, 0) in ["KEY", "SECRET"]))
       |> Enum.reduce({text, %{}}, &hide_pattern/2)
 
-    {text, map_size(seen)}
+    {text, map_size(seen) + saved}
+  end
+
+  # Nothing shorter than a token can have one in it.
+  defp saved(text) when byte_size(text) < 8, do: {text, 0}
+
+  defp saved(text) do
+    Enum.reduce(Secrets.all(), {text, 0}, fn s, {text, n} ->
+      hidden = Secrets.hide(text, [s])
+      {hidden, if(hidden == text, do: n, else: n + 1)}
+    end)
   end
 
   # Runs of words with capitals, and any house number before them. An everyday

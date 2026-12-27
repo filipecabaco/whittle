@@ -117,7 +117,7 @@ Whittle isn't tied to one app. Apps that speak ACP, such as yaah and Zed, run `w
 - `stop_large_models` stops each large model Whittle started that's loaded, to free its memory; each starts again when it's next asked. The small models, `whittle serve` and servers you run yourself keep running.
 - `web_search` searches DuckDuckGo, or your SearXNG if you've set one with `whittle websearch URL`, and gives up to 10 results, each with its title, address and a line from it. Its address is checked and pinned as a fetch's is.
 - `web_fetch` gets a public https page as readable text, at most 20,000 characters, with its title and the address it came from. With `question`, only the paragraphs with the question's words come back, under their headings: the page's own words, nothing written by a model. It has the large model's checks: a GET, nothing on this Mac or a private network, each name looked up and pinned, redirects followed only within the same site, and a page that isn't there is an error. Both are always offered. When this Mac has no network (no interface that's up with an address that isn't link-local), they fail at once instead of waiting for curl to time out.
-- `memory_save`, `memory_search`, `memory_recent` and `memory_forget` keep one memory that every agent on this Mac shares: decisions, progress, facts and notes, each tagged with the efforts it's about, and linked to another if it follows on. It's in `~/.whittle/memory.db`, which only you can read, and keys and tokens are hidden before anything is kept. Search finds words even misspelt (SQLite full-text search in three-letter pieces) and, once `whittle setup memory` has downloaded its embedding model (mlx-community/Qwen3-Embedding-0.6B-4bit-DWQ, Apache 2.0, about 350 MB), by meaning: the last token's hidden state, normalized, with the query told it's a question looking for notes and memories embedded as they are. Vectors are made when something's searched, and those another model made are made again. A memory only meaning finds must be close enough (a cosine of at least 0.48, `@similar` in `lib/whittle/memory.ex`), so unrelated ones aren't given just for being nearest. Without it, memories still save and words still find them, and `whittle check` says so. The server's instructions, and the `whittle-memory` skill in `priv/skills/`, tell agents when to use it: search at the start of an effort, save decisions with their reasons, progress at stopping points and facts others need, tag the effort, never save secrets, and forget what's wrong. `whittle memory` lists the newest, `whittle memory search WORDS` searches, and `whittle memory forget ID` drops one.
+- `memory_save`, `memory_search`, `memory_recent` and `memory_forget` keep one memory that every agent on this Mac shares: decisions, progress, facts and notes, each tagged with the efforts it's about, and linked to another if it follows on. It's in `~/.whittle/memory.db`, which only you can read, and keys and tokens are hidden before anything is kept. Search finds words even misspelt (SQLite full-text search in three-letter pieces) and, once `whittle setup memory` has downloaded its embedding model (mlx-community/Qwen3-Embedding-0.6B-4bit-DWQ, Apache 2.0, about 350 MB), by meaning: the last token's hidden state, normalized, with the query told it's a question looking for notes and memories embedded as they are. Vectors are made when something's searched, and those another model made are made again. A memory only meaning finds must be close enough (a cosine of at least 0.48, `@similar` in `lib/whittle/memory.ex`), so unrelated ones aren't given just for being nearest. Without it, memories still save and words still find them, and `whittle check` says so. The server's instructions, and the `whittle-memory` skill in `priv/skills/`, tell agents when to use it: search at the start of an effort, save decisions with their reasons, progress at stopping points and facts others need, tag the effort, never save secrets, and forget what's wrong. A token saved with `whittle secret` is never kept either, whatever it looks like, and saving one hides it in the memories there already. `whittle memory` lists the newest, `whittle memory search WORDS` searches, and `whittle memory forget ID` drops one.
 
 Every answer ends with which model gave it and how long it took, such as `(timezone, on this Mac, 3 ms)`, and says the same in `structuredContent` as `model` and `ms`.
 
@@ -139,11 +139,12 @@ Each prompt goes to the smallest model that would do. Look-ups answer straight a
 
 **PDFs and pictures.** On a Mac, the words in them are read by macOS itself, with nothing to download: a PDF's own text, and text recognition for a picture or a scanned page. Which it is goes by the file's ending or type. "What does this say", "copy the text" and the like, asked of a picture in the chat, are answered with those words and no model, in about half a second. Anything else about a picture goes to the large model, which is shown it if it sees images (PNG and JPEG), and is given only the words, and told so, if it doesn't. macOS says how sure it is of each line: when it isn't sure of one, a model that sees is shown the picture instead, and without one Whittle says which lines to check. It can be sure and wrong about very small text. A file the app links to is read in the app's terminal, only in the session's folders, and there and in one the app embeds, a picture is only ever its words. The large model's `read_file` reads them the same way. Up to 200 pages of a PDF are read, and up to 10 scanned ones; Whittle says when it stopped short. `whittle run "copy the text" --file scan.pdf` does it too (`lib/whittle/scan.ex`).
 
-The large model works through what the app lends it. Whittle itself runs nothing and writes nothing. Its tools:
+The large model works through what the app lends it. Whittle itself writes nothing, and runs only what uses a [saved token](#tokens-for-commands). Its tools:
 
 - `read_file`, `list_files`, `search` and `skill` read, and go ahead.
 - `write_file`, `edit_file` (one edit or several) and `run_command` ask you first, through the app, or only when they could lose something in [auto mode](#auto-mode).
 - `web_fetch` asks once for each site, and `web_search` for each search. Searches go to DuckDuckGo unless `whittle websearch URL` points them at your SearXNG (`--key-from FILE` if it wants a key, `whittle websearch duckduckgo` to go back).
+- `run_command` with `secrets`, and `web_request`, use a token you saved, by its name. They're only there once you've saved one: see [Tokens for commands](#tokens-for-commands).
 - `update_plan` shows a plan, `question` asks you something, `specialist` hands a narrow step to one of Whittle's small models, which goes up a size as above and says who answered and whether a program checked it (`small_model` is another name for it), and `task` hands a job to a helper with the same tools.
 - `memory_search` and `memory_recent` read the shared memory and go ahead; `memory_save` and `memory_forget` ask you first. The effort is the name of the session's repository or folder, unless the model names one or the app opened the session with `"_meta": {"whittle": {"effort": "NAME"}}` (`""` for none). A `task` helper can only search. The large model is told when to use it, as MCP agents are.
 - `jobs` lists the [scheduled jobs](#scheduled-jobs) and goes ahead; `job_set` sets one, and asks you first, with all it does.
@@ -269,6 +270,7 @@ A person agrees to connecting an account, and to anything that could lose someth
 - dropping data, containers or what's running elsewhere, and publishing or deploying
 - `sudo`, stopping programs, and changing how this Mac works
 - running what was just downloaded, and reading keys or passwords
+- giving a [saved token](#tokens-for-commands) to a program or site it isn't for
 - an MCP tool that doesn't say it's safe, and connecting an account, which always asks
 
 Whittle reads each command as a shell would, through quotes, `&&`, `$(…)`, `sh -c`, `xargs` and `find -exec`, and asks when it can't tell what one does. It reads the command, not what the command runs: `make clean`, or a script, can delete files, and those go ahead. It's a guard against accidents, not a sandbox. An app can say that nobody just asked for a session, and then auto mode isn't used: Whittle Assistant does for widgets that refresh themselves.
@@ -411,6 +413,34 @@ Linear is connected by signing in, in your browser, the first time it's needed. 
     whittle disconnect linear
 
 Signing in is OAuth with PKCE, so there's no app secret to steal. GitHub and Supabase are read with `gh` and `supabase`, which have their own.
+
+### Tokens for commands
+
+Some work needs a token of yours, such as a deploy with `fly` or a call to an API. Save it once, under the name its program looks for:
+
+    whittle secret add GITHUB_TOKEN --program gh --site api.github.com
+    whittle secret                                                 # what's saved, and what each is for
+    whittle secret allow GITHUB_TOKEN --site uploads.github.com    # add to what it's for
+    whittle secret remove GITHUB_TOKEN
+
+`add` opens a page in your browser to paste it in. It's kept in the Keychain, along with what it's for. Don't paste one in a chat: a chat is saved, and the model reads it.
+
+The large model is told the names and what each is for, never the tokens. It uses one in two ways:
+
+- `run_command` with `secrets`: the program finds the token in its environment, under its name.
+- `web_request`: Whittle makes the request itself, over https, with the token in the `Authorization` header (`--header X-Api-Key` when you save it, for a site that wants another). It doesn't follow redirects.
+
+Whittle runs both itself, so the app isn't given the token either. In what comes back, the token is hidden, as `[GITHUB_TOKEN, hidden by Whittle]`: as it is, in base64, in hex and in a web address, and any 12 characters or more in a row of those. The large model's other tools hide it too, such as in a file it reads.
+
+In [auto mode](#auto-mode), a token goes ahead for what it's for: one of its programs, run on its own, or one of its sites. A pipe, a variable or a second command asks first, as something else could read the token. So does deleting, and changing something online with `PUT`, `PATCH` or `DELETE`. A `POST` to one of its sites goes ahead, unless it says it deletes or cancels something. A [scheduled job](#scheduled-jobs) can't use one.
+
+A program you give a token to can do anything with it, so Whittle turns down the ones that run or send whatever they're told, such as `sh`, `python3` or `curl`. If a program writes a token some other way, such as backwards, it isn't found to be hidden. Give a token the least access it needs, where you make it.
+
+To use one yourself, from a script or from another agent: `whittle secret run GITHUB_TOKEN -- gh repo list`. Agents that use `whittle mcp` are told the names and this command, and the `whittle-secrets` skill in `priv/skills/` says it in full.
+
+A saved token is also hidden in all that Whittle keeps: the memory agents share, stats, refs and eval results. Saving one hides it in the memories that have it already.
+
+For apps: over ACP, a call that uses a token says which in `"_meta": {"whittle": {"secrets": ["GITHUB_TOKEN"]}}`, so having allowed a command isn't taken for allowing it a token. `whittle secret --json` lists them, `whittle secret add NAME --stdin` reads the token from its input, and `whittle secret allow NAME --yes` is for once the person has agreed. `--only` makes what's given all it's for.
 
 ### Connectors
 

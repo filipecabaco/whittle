@@ -38,6 +38,10 @@ defmodule Whittle.Auto do
   still ask when auto mode is on, or nil. What isn't known here asks.
   """
   def why(%{plan: plan}, _), do: plan(plan)
+  # A saved token goes only where the person said it may (see `Whittle.Secrets.Use`).
+  def why(%{outside: why}, _) when is_binary(why), do: why
+  def why(%{do: {:with_secrets, command, _}}, folder), do: Danger.why(command, folder)
+  def why(%{do: {:web_request, _, _}}, _), do: nil
   def why(%{do: {:run, command}}, folder), do: Danger.why(command, folder)
   def why(%{warning: warning}, _) when is_binary(warning), do: "what it writes may have a key in it"
 

@@ -10,7 +10,7 @@ Every agent on this Mac shares one memory, through `whittle mcp` and the large m
 - When you start on an effort, search it first (memory_search, or memory_recent for the latest).
 - Save, with memory_save: decisions with their reasons, progress when you stop, and facts others will need.
 - Write each so it stands alone, as whoever reads it won't have this conversation.
-- Never save secrets: keys, tokens, passwords.
+- Never save secrets: keys, tokens, passwords, or part of one. If work needs one, say which by its name, such as GITHUB_TOKEN, and what it's for.
 - Tag each with its effort, such as the project's name.
 - When one is wrong or out of date, forget it with memory_forget, or save it again with its id.
 

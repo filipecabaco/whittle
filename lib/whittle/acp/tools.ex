@@ -1,16 +1,20 @@
 defmodule Whittle.ACP.Tools do
   @moduledoc """
   The tools the app lends the large model in an ACP session. Whittle reads,
-  writes and runs nothing itself: each is asked of the app, over ACP, or of the
-  app's MCP servers. Commands run in the app's terminal are built by Whittle,
-  as a program and its arguments, except `run_command`, which the person
-  approves.
+  writes and runs nothing itself, but for what uses a saved token: each is asked
+  of the app, over ACP, or of the app's MCP servers. Commands run in the app's
+  terminal are built by Whittle, as a program and its arguments, except
+  `run_command`, which the person approves.
 
     * `read_file`, `list_files`, `search` and `skill` read, so they go ahead.
       `write_file` and `edit_file` (one edit or several) ask first, with the
       whole change, and warn if what the model wrote looks like it has a key
       or token in it. See `Whittle.ACP.Files`.
     * `run_command` asks first.
+    * `run_command` with `secrets`, and `web_request`, use a token the person
+      saved, by its name. Whittle runs these itself, so the app isn't given the
+      token either, and hides it in what comes back. In auto mode they go ahead
+      only for what the token is for: see `Whittle.Secrets.Use`.
     * `web_fetch` asks first for each site, and `web_search` for each search,
       with what's searched for, as either leaves this Mac. See `Whittle.ACP.Web`.
     * `update_plan` shows the plan in the app.
@@ -61,7 +65,8 @@ defmodule Whittle.ACP.Tools do
     MCP,
     Refs,
     Scan,
-    Screen
+    Screen,
+    Secrets
   }
 
   alias Whittle.Coordinator.Trail
@@ -88,6 +93,7 @@ defmodule Whittle.ACP.Tools do
     terminal? = given.caps["terminal"] == true
     mcp = Map.merge(given.mcp, waited(given.pending))
     skills = skills(given[:skills])
+    secrets = if terminal?, do: Secrets.all(), else: []
 
     lent =
       for {name, server} <- Enum.sort(mcp), tool <- server.tools, into: %{} do
@@ -105,6 +111,7 @@ defmodule Whittle.ACP.Tools do
               {"run_command", terminal?},
               {"web_fetch", terminal?},
               {"web_search", terminal?},
+              {"web_request", Enum.any?(secrets, &(&1.sites != []))},
               {"update_plan", true},
               {"specialist", true},
               {"calculate", true},
@@ -125,10 +132,13 @@ defmodule Whittle.ACP.Tools do
 
       Map.merge(
         %{skills: [], model: nil, prefix: "", task: nil, coordinator: []},
-        Map.merge(given, %{main: main, builtin: builtin, lent: lent, skills: skills})
+        Map.merge(given, %{main: main, builtin: builtin, lent: lent, skills: skills, secrets: for_what(secrets)})
       )
     end
   end
+
+  # Never the values.
+  defp for_what(secrets), do: Enum.map(secrets, &{&1.name, Secrets.for_what(&1)})
 
   @doc "Whether an app lends anything to look things up with, before its servers are waited for."
   def lent?(%{caps: caps} = given),
@@ -248,9 +258,17 @@ defmodule Whittle.ACP.Tools do
            {:ok, t} <- allowed(t, id, %{p | title: title}) do
         with_raw(go(p, t, id))
       else
-        {:error, why} -> {"failed", words(why), why, t, nil}
-        :no -> {"refused", words("The person said no."), "The person said no.", t, nil}
+        {:error, why} ->
+          {"failed", words(why), why, t, nil}
+
+        # Why a token had to be asked about, so the next try is one it's for.
+        :no ->
+          why = if shown[:outside], do: " Whittle had to ask, as #{shown.outside}.", else: ""
+          {"refused", words("The person said no."), "The person said no." <> why, t, nil}
       end
+
+    # A saved token can turn up anywhere, such as in a file it was also written to.
+    {said, content} = without(t, said, content)
 
     # Set once it's over, so it's this tool's and not that of one run inside it.
     Process.put({__MODULE__, :status}, status)
@@ -269,6 +287,18 @@ defmodule Whittle.ACP.Tools do
     # What an agent found is all the model has of it, so it's given in full.
     {if(t[:together] && call.name == "task", do: cut(said), else: referred(said, call.name)), t}
   end
+
+  defp without(%{secrets: [_ | _]}, said, content) do
+    secrets = Secrets.all()
+
+    {Secrets.hide(said, secrets),
+     Enum.map(content, fn
+       %{content: %{text: text} = c} = shown -> %{shown | content: %{c | text: Secrets.hide(text, secrets)}}
+       shown -> shown
+     end)}
+  end
+
+  defp without(_, said, content), do: {said, content}
 
   # A result too big for the model's context is kept whole, and it's given a
   # ref to expand (see `Whittle.Refs`). What expand gives back is already
@@ -297,9 +327,59 @@ defmodule Whittle.ACP.Tools do
 
   defp plan(name, args, t) do
     cond do
-      name in t.builtin -> builtin(name, args, t)
-      Map.has_key?(t.lent, name) -> lent(name, args, t)
-      true -> {:error, "There's no tool called #{name}."}
+      name in ["write_file", "edit_file"] and Secrets.hidden?(JSON.encode!(args)) ->
+        {:error,
+         "That has a hidden token in it, which would take the place of the real one. Change only the lines around it, with edit_file."}
+
+      name in t.builtin ->
+        builtin(name, args, t)
+
+      Map.has_key?(t.lent, name) ->
+        lent(name, args, t)
+
+      true ->
+        {:error, "There's no tool called #{name}."}
+    end
+  end
+
+  defp builtin("run_command", %{"command" => command, "secrets" => names}, _)
+       when is_binary(command) and command != "" and names not in [nil, []] do
+    with {:ok, secrets} <- Secrets.Use.named(names) do
+      names = Enum.map(secrets, & &1.name)
+      listed = Secrets.Use.listed(secrets)
+
+      {:ok,
+       %{
+         do: {:with_secrets, command, names},
+         title: "Run with #{listed}: " <> String.slice(command, 0, 200),
+         kind: "execute",
+         locations: [],
+         # Allowing every command isn't allowing it a token.
+         ask: "run_command with #{listed}",
+         secrets: names,
+         outside: Secrets.Use.outside(command, secrets),
+         content: words("```sh\n#{command}\n```\n\nIt's given #{listed}, from your Keychain.")
+       }}
+    end
+  end
+
+  defp builtin("web_request", args, _) do
+    with {:ok, r} <- Secrets.Use.request(args),
+         {:ok, [secret]} <- Secrets.Use.named([args["secret"]]) do
+      sends = if r.body, do: "\n\nIt sends:\n\n```\n#{r.body}\n```", else: ""
+      headers = Enum.map_join(r.headers, fn {k, v} -> "\n#{k}: #{v}" end)
+
+      {:ok,
+       %{
+         do: {:web_request, r, secret.name},
+         title: "#{r.method} #{String.slice(r.url, 0, 200)}",
+         kind: "other",
+         locations: [],
+         ask: "web_request with #{secret.name}",
+         secrets: [secret.name],
+         outside: Secrets.Use.outside_site(r, secret),
+         content: words("#{r.method} #{r.url}#{headers}\n\nIt's sent with #{secret.name}, from your Keychain.#{sends}")
+       }}
     end
   end
 
@@ -489,7 +569,7 @@ defmodule Whittle.ACP.Tools do
           kind: p.kind,
           status: "in_progress",
           content: p[:content] || [],
-          _meta: %{whittle: %{auto: true}}
+          _meta: %{whittle: Map.merge(%{auto: true}, about(p))}
         })
 
         {:ok, t}
@@ -497,8 +577,14 @@ defmodule Whittle.ACP.Tools do
       why ->
         # What was always allowed before doesn't cover these.
         p = Map.merge(p, %{content: (p[:content] || []) ++ words("Auto mode asks first, as #{why}."), why: why})
-        asked(t, id, if(p.ask == "run_command", do: %{p | ask: {p.ask, id}}, else: p))
+        asked(t, id, if(p.ask == "run_command" or p[:outside], do: %{p | ask: {p.ask, id}}, else: p))
     end
+  end
+
+  # What a token isn't for asks each time, whatever was always allowed before.
+  defp allowed(t, id, %{outside: why} = p) when is_binary(why) do
+    p = Map.merge(p, %{ask: {p.ask, id}, content: (p[:content] || []) ++ words("Whittle points out that #{why}."), why: why})
+    asked(t, id, p)
   end
 
   defp allowed(t, id, p), do: asked(t, id, p)
@@ -524,7 +610,8 @@ defmodule Whittle.ACP.Tools do
 
       # Allowing one command that could lose something never allows the next.
       options = if is_tuple(p.ask), do: Enum.reject(options, &(&1.kind == "allow_always")), else: options
-      tool = if p[:why], do: Map.put(tool, :_meta, %{whittle: %{why: p.why}}), else: tool
+      more = Map.merge(if(p[:why], do: %{why: p.why}, else: %{}), about(p))
+      tool = if more != %{}, do: Map.put(tool, :_meta, %{whittle: more}), else: tool
 
       # Agents working together say what for, so what's allowed for one isn't asked for another (see `Whittle.ACP.Together`).
       params = Map.merge(%{toolCall: tool, options: options}, if(t[:together], do: %{ask: p.ask}, else: %{}))
@@ -542,6 +629,10 @@ defmodule Whittle.ACP.Tools do
       end
     end
   end
+
+  # Which saved tokens it's given, so an app doesn't take it for the same command without them.
+  defp about(%{secrets: names}), do: %{secrets: names}
+  defp about(_), do: %{}
 
   defp said({ask, _}), do: ask
   defp said(ask), do: ask
@@ -584,6 +675,35 @@ defmodule Whittle.ACP.Tools do
 
       other ->
         failed("Couldn't run it", other, t)
+    end
+  end
+
+  # Whittle runs these itself: the app is never given the token.
+  defp go(%{do: {:with_secrets, command, names}}, t, _) do
+    with {:ok, secrets} <- Secrets.Use.named(names) do
+      {ended, out} = Secrets.Use.run(command, secrets, t.cwd)
+
+      {status, how} =
+        case ended do
+          %{"exitCode" => 0} -> {"completed", "exit code 0"}
+          %{"exitCode" => code} -> {"failed", "exit code #{code}"}
+          :timeout -> {"failed", "stopped: it took too long"}
+          :unstarted -> {"failed", "not run"}
+          _ -> {"failed", "stopped"}
+        end
+
+      {status, words("```\n#{Whittle.Long.first(out, 4000)}\n```"), "#{out}\n[#{how}]", t}
+    else
+      {:error, why} -> {"failed", words(why), why, t}
+    end
+  end
+
+  defp go(%{do: {:web_request, r, name}}, t, _) do
+    with {:ok, [secret]} <- Secrets.Use.named([name]) do
+      {status, out} = Secrets.Use.send(r, secret, t.cwd)
+      {if(status in 200..299, do: "completed", else: "failed"), words("```\n#{Whittle.Long.first(out, 4000)}\n```"), out, t}
+    else
+      {:error, why} -> {"failed", words(why), why, t}
     end
   end
 

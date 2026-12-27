@@ -5,7 +5,8 @@ defmodule Whittle.Memory do
   efforts it's about, and linked to another if it follows on from it.
 
   It's kept in memory.db in Whittle's folder, which only you can read. Keys and
-  tokens are hidden before anything is kept, by `Whittle.Cleaner.secrets/1`.
+  tokens are hidden before anything is kept, by `Whittle.Cleaner.secrets/1`,
+  and a token that's saved later is hidden in what was kept before (`hide/1`).
 
   Search goes two ways, merged by reciprocal rank fusion:
 
@@ -23,7 +24,7 @@ defmodule Whittle.Memory do
       memories aren't given just for being nearest.
   """
   alias Exqlite.Sqlite3
-  alias Whittle.{Cleaner, Models, Setup, Worker}
+  alias Whittle.{Cleaner, Models, Secrets, Setup, Worker}
 
   @kinds ~w(fact decision progress note)
   @most 4_000
@@ -91,7 +92,7 @@ defmodule Whittle.Memory do
       "When you start on an effort, search it first (memory_search, or memory_recent for the latest).",
       "Save, with memory_save: decisions with their reasons, progress when you stop, and facts others will need.",
       "Write each so it stands alone, as whoever reads it won't have this conversation.",
-      "Never save secrets: keys, tokens, passwords.",
+      "Never save secrets: keys, tokens, passwords, or part of one. If work needs one, say which by its name, such as GITHUB_TOKEN, and what it's for.",
       "Tag each with its effort, such as the project's name.",
       "When one is wrong or out of date, forget it with memory_forget, or save it again with its id."
     ]
@@ -156,6 +157,30 @@ defmodule Whittle.Memory do
         end
       end)
     end
+  end
+
+  @doc """
+  Hides a saved token in every memory that has it, for one that was remembered
+  before it was saved. Returns how many had it.
+  """
+  def hide(secret) do
+    db(fn db ->
+      # What's taken out is wiped from the file, not only let go of.
+      all(db, "pragma secure_delete = on", [])
+      kept = all(db, "select id, text from memories", [])
+
+      changed = for [id, text] <- kept, hidden = Secrets.hide(text, [secret]), hidden != text, do: {id, hidden}
+      # The date stays: nothing new is known.
+      for {id, text} <- changed,
+          do: run(db, "update memories set text = ?, vector = null, vector_model = null where id = ?", [text, id])
+
+      if changed != [] do
+        run(db, "insert into memories_fts(memories_fts) values ('optimize')", [])
+        all(db, "pragma wal_checkpoint(truncate)", [])
+      end
+
+      length(changed)
+    end)
   end
 
   @doc "The newest first, by when they last changed. Options: `:effort`, `:kind`, `:limit`."
