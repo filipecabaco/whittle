@@ -10,6 +10,8 @@ System.put_env("WHITTLE_HOME", Path.join(System.tmp_dir!(), "whittle_test_#{Syst
 Application.put_env(:whittle, :resolve, fn _ -> [] end)
 Application.put_env(:whittle, :home, Path.join(System.get_env("WHITTLE_HOME"), "home"))
 System.put_env("HF_HOME", Path.join(System.get_env("WHITTLE_HOME"), "hf"))
+# Nor does a change go ahead without asking, but in auto mode's own tests.
+{:ok, _} = Whittle.Auto.set(false)
 ExUnit.after_suite(fn _ -> File.rm_rf!(System.get_env("WHITTLE_HOME")) end)
 
 defmodule Whittle.TestEnv do
@@ -26,6 +28,8 @@ defmodule Whittle.TestEnv do
     put(%{"WHITTLE_HOME" => dir})
     on_exit(fn -> File.rm_rf!(dir) end)
     models(Keyword.get(opts, :models, Whittle.Setup.starter()))
+    # What asks is tested with everything asking; auto mode's own tests turn it on.
+    {:ok, _} = Whittle.Auto.set(opts[:auto] == true)
     dir
   end
 

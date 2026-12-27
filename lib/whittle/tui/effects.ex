@@ -232,10 +232,11 @@ defmodule Whittle.TUI.Effects do
 
   @doc """
   Changes a setting on the Settings screen with what its command calls, so it's
-  checked the same way and says the same: `whittle orchestrator on|off`, `mcp
+  checked the same way and says the same: `whittle auto on|off`, `orchestrator on|off`, `mcp
   web`, `serve specialists`, `stats on|off` and `keep DAYS`, `engine idle
   MINUTES`, `large default NAME`, `large effort NAME LEVEL` (the default's) and `websearch URL|duckduckgo`.
   """
+  def set(:auto, on) when is_boolean(on), do: Whittle.Auto.set(on)
   def set(:orchestrator, on) when is_boolean(on), do: Orchestrator.set(on)
   def set(:serve_specialists, on) when is_boolean(on), do: Whittle.Service.Specialists.set(on)
   def set(:stats, on) when is_boolean(on), do: Whittle.Stats.set(on)

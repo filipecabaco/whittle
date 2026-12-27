@@ -1141,6 +1141,7 @@ defmodule Whittle.TUITest do
   ## Settings
 
   @all %{
+    auto: false,
     engine: %{"tiny" => %{"kind" => "mlx"}, "medium" => %{"kind" => "mlx"}},
     engine_idle_minutes: 60,
     large: %{default: nil, models: %{}},
@@ -1165,6 +1166,7 @@ defmodule Whittle.TUITest do
                orchestrator: :toggle,
                serve_specialists: :toggle,
                stats: :toggle,
+               auto: :toggle,
                stats_keep: :choose,
                engine_idle: :choose,
                websearch: :choose,
@@ -1192,7 +1194,7 @@ defmodule Whittle.TUITest do
       assert {%{screen: :settings}, [{:load, :settings}]} = State.key(loaded(screen: :retro), "\t")
       assert {%{screen: :evals}, [{:load, :evals}]} = State.key(on_settings(), "\t")
       assert {%{flash: "Reading again..."}, [{:load, :settings}]} = State.key(on_settings(), "r")
-      assert {%{at: %{settings: 7}}, []} = State.key(on_settings(), "PageDown") |> elem(0) |> State.key("k")
+      assert {%{at: %{settings: 8}}, []} = State.key(on_settings(), "PageDown") |> elem(0) |> State.key("k")
     end
 
     test "Enter or space switches one that's on or off, at once, as its command does" do
@@ -1221,7 +1223,7 @@ defmodule Whittle.TUITest do
 
       assert m.title == "Engine idle didn't change" and m.lines == ["Give the minutes, from 1 to 1440."]
       assert {%{settings: [_ | _] = rows}, []} = State.got(%State{}, {:settings, Data.settings(@all)})
-      assert length(rows) == 9
+      assert length(rows) == 10
     end
 
     test "a number is chosen from a few, or typed" do
@@ -1248,7 +1250,7 @@ defmodule Whittle.TUITest do
       assert {%{mode: {:busy, _}}, [{:setting, :websearch, "https://s.example"}]} = State.key(s, "Enter")
 
       assert {_, [{:setting, :websearch, :duckduckgo}]} =
-               keys(on_settings(%{@all | websearch: %{"searxng" => "x"}}, 5), ["Enter", "k", "Enter"])
+               keys(on_settings(%{@all | websearch: %{"searxng" => "x"}}, 6), ["Enter", "k", "Enter"])
     end
 
     test "one changed in a terminal says the command, and nothing changes while a job runs" do

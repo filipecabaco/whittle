@@ -206,7 +206,7 @@ defmodule Whittle.Chain do
   defp planned({:ok, plan}, s, io, raw), do: went(plan, s, io, raw)
 
   defp planned({:ask, plan}, s, io, raw) do
-    if io.agree.(Kit.shown(plan)),
+    if (io[:goes] && io.goes.(plan)) || io.agree.(Kit.shown(plan)),
       do: went(plan, s, io, raw),
       else: {:declined, %{step: s.n, model: s.model, shown: Kit.shown(plan)}}
   end

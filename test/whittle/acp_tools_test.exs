@@ -448,6 +448,74 @@ defmodule Whittle.ACPToolsTest do
     assert ["x"] = tool_said(last_large())
   end
 
+  test "in auto mode only what could lose something asks, and says why", %{dir: dir} do
+    {:ok, _} = Whittle.Auto.set(true)
+    old = Path.join(dir, "old.txt")
+    new = Path.join(dir, "new.txt")
+    File.write!(old, "kept")
+
+    Model.start([
+      {:calls, [{"run_command", %{command: "echo hi"}}]},
+      {:calls, [{"run_command", %{command: "ls && rm old.txt"}}]},
+      {:calls, [{"run_command", %{command: "rm other.txt"}}]},
+      {:calls, [{"write_file", %{path: new, content: "new"}}]},
+      {:calls, [{"write_file", %{path: old, content: "lost"}}]},
+      {:calls, [{"write_file", %{path: Path.join(dir, ".env"), content: "A=1"}}]},
+      {:text, "Done."}
+    ])
+
+    {s, id} = session(@all, dir)
+
+    client = fn
+      "terminal/create", %{"args" => ["-c", command]} -> %{terminalId: command}
+      "terminal/wait_for_exit", _ -> %{exitCode: 0}
+      "terminal/output", _ -> %{output: "hi\n", truncated: false}
+      "terminal/release", _ -> %{}
+      # Even an app that says always, when it wasn't offered, is asked again.
+      method, %{"toolCall" => %{"title" => "Run ls" <> _}} = p -> files(method, p, "allow_always")
+      method, p -> files(method, p, "reject_once")
+    end
+
+    {_, seen, "end_turn"} = prompt(s, id, "go", client)
+
+    assert [first, second, over, env] = asked(seen, "session/request_permission")
+    assert %{"title" => "Run ls && rm old.txt", "_meta" => %{"whittle" => %{"why" => "it deletes files"}}} = first["toolCall"]
+    assert List.last(first["toolCall"]["content"])["content"]["text"] == "Auto mode asks first, as it deletes files."
+    assert Enum.map(first["options"], & &1["optionId"]) == ["allow_once", "reject_once"]
+    assert second["toolCall"]["title"] == "Run rm other.txt"
+    assert over["toolCall"]["_meta"]["whittle"]["why"] == "it writes over a whole file"
+    assert env["toolCall"]["_meta"]["whittle"]["why"] =~ "keys"
+
+    # What didn't ask says so, with what it did.
+    ran = for %{"_meta" => %{"whittle" => %{"auto" => true}}} = u <- updates(seen, "tool_call_update"), do: u
+
+    assert [%{"title" => "Run echo hi", "content" => [%{"content" => %{"text" => "```sh\necho hi\n```"}}]}, %{"kind" => "edit"}] =
+             ran
+
+    ran = for(%{"args" => [_, c]} <- asked(seen, "terminal/create"), do: c)
+    assert "echo hi" in ran and "ls && rm old.txt" in ran and "rm other.txt" not in ran
+    assert File.read!(old) == "kept"
+    assert File.read!(new) == "new"
+    refute File.exists?(Path.join(dir, ".env"))
+  end
+
+  test "a session an app opened for nobody asks for everything, auto mode or not", %{dir: dir} do
+    {:ok, _} = Whittle.Auto.set(true)
+    Model.start([{:calls, [{"run_command", %{command: "echo hi"}}]}, {:text, "No."}])
+    {s, id} = session(@all, dir, %{_meta: %{whittle: %{auto: false}}})
+    {_, seen, "end_turn"} = prompt(s, id, "go", &files(&1, &2, "reject_once"))
+    assert [_] = asked(seen, "session/request_permission")
+    assert [] = asked(seen, "terminal/create")
+
+    # And no app can turn it on for itself.
+    {:ok, _} = Whittle.Auto.set(false)
+    stop_supervised!(:model)
+    Model.start([{:calls, [{"run_command", %{command: "echo hi"}}]}, {:text, "No."}])
+    {s, id} = session(@all, dir, %{_meta: %{whittle: %{auto: true}}})
+    {_, seen, "end_turn"} = prompt(s, id, "go", &files(&1, &2, "reject_once"))
+    assert [_] = asked(seen, "session/request_permission")
+  end
+
   test "a command runs in the app's terminal, and its output comes back", %{dir: dir} do
     Model.start([{:calls, [{"run_command", %{command: "echo hi"}}]}, {:text, "It said hi."}])
     {s, id} = session(@all, dir)

@@ -158,6 +158,7 @@ defmodule Whittle.CLITest do
           {"engine idle", "whittle settings idle MINUTES"},
           {"large", "whittle large add"},
           {"websearch", "whittle websearch URL"},
+          {"auto", "whittle auto on"},
           {"folders", "whittle folders FOLDER"},
           {"orchestrator", "whittle orchestrator on"},
           {"specialists", "whittle serve specialists off"},
@@ -171,7 +172,7 @@ defmodule Whittle.CLITest do
     json = JSON.decode!(said.(["settings", "--json"]))
 
     assert Map.keys(json) |> Enum.sort() ==
-             ~w(engine engine_idle_minutes folders large orchestrator serve_specialists stats websearch)
+             ~w(auto engine engine_idle_minutes folders large orchestrator serve_specialists stats websearch)
 
     assert json["engine"] == %{"tiny" => %{"kind" => "mlx"}, "medium" => %{"kind" => "mlx"}}
     assert json["engine_idle_minutes"] == 60

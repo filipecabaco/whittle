@@ -8,6 +8,7 @@ defmodule Whittle.MCPAgentTest do
     File.mkdir_p!(work)
     Whittle.TestEnv.put(%{"WHITTLE_HOME" => Path.join(dir, "home")})
     Whittle.TestEnv.models()
+    {:ok, _} = Whittle.Auto.set(false)
     on_exit(fn -> File.rm_rf!(dir) end)
 
     Process.flag(:trap_exit, true)

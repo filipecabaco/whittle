@@ -244,6 +244,16 @@ defmodule Whittle.TUI.Data do
         command: "whittle stats on, or off"
       },
       %{
+        key: :auto,
+        name: "auto",
+        kind: :toggle,
+        on: all.auto,
+        value: on_off(all.auto),
+        about:
+          "Commands and changes go ahead without asking. It still asks before what could lose something: deleting, writing over a file, dropping data, sudo, reading keys, publishing. What a script does isn't read.",
+        command: "whittle auto on, or off"
+      },
+      %{
         key: :stats_keep,
         name: "stats kept",
         kind: :choose,
