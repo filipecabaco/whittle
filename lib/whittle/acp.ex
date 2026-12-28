@@ -537,6 +537,8 @@ defmodule Whittle.ACP do
       auto: here[:auto] != false and Whittle.Auto.on?(),
       topic: here[:topic],
       mcp: for({name, {:ok, server}} <- here.mcp, into: %{}, do: {name, server}),
+      own: here.own,
+      broken: for({name, {:error, why}} <- here.mcp, name in here.own, do: {name, why}),
       pending: for({name, {:connecting, _}} <- here.mcp, do: name),
       skills: here.skills,
       known: here.known,
@@ -567,7 +569,14 @@ defmodule Whittle.ACP do
             into: %{},
             do: {name, server}
 
-      own = for {name, server} <- Whittle.MCPServers.all(), into: %{}, do: {name, Whittle.MCPServers.given(name, server)}
+      # An app can do without them for what they're no use to, as each is started for the session.
+      without? = get_in(params, ["_meta", "whittle", "servers"]) == false
+
+      own =
+        for {name, server} <- Whittle.MCPServers.all(),
+            not without?,
+            into: %{},
+            do: {name, Whittle.MCPServers.given(name, server)}
 
       mcp =
         for {name, server} <- Map.merge(own, theirs), into: %{} do
@@ -579,6 +588,8 @@ defmodule Whittle.ACP do
         folders: folders,
         roots: Folders.roots(folders),
         mcp: mcp,
+        # The person's, whose names the app didn't take.
+        own: Map.keys(own) -- Map.keys(theirs),
         allowed: MapSet.new(),
         # An app says when nobody asked, such as for what it does on its own: auto mode isn't for that.
         auto: if(get_in(params, ["_meta", "whittle", "auto"]) == false, do: false),

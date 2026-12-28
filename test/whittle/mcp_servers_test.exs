@@ -78,6 +78,96 @@ defmodule Whittle.MCPServersTest do
     assert {:error, _} = MCPServers.preview("a", ["no-such-program-here"])
   end
 
+  test "a program is given a saved token in its environment, and it's hidden in what it says", %{program: program} do
+    value = "made-up-Value+0123456789"
+
+    Application.put_env(:whittle, :secrets_keychain, fn
+      {:get, "FAKE_TOKEN"} ->
+        with(nil <- Process.get(:kept), do: :error, else: (v -> {:ok, v}))
+
+      {:put, "FAKE_TOKEN", v} ->
+        Process.put(:kept, v)
+        :ok
+    end)
+
+    on_exit(fn -> Application.delete_env(:whittle, :secrets_keychain) end)
+
+    File.write!(
+      program,
+      File.read!(program) |> String.replace(~s("HEY"), ~s("$FAKE_TOKEN")) |> String.replace(~S(\"HEY\"), ~S(\"$FAKE_TOKEN\"))
+    )
+
+    server = %{"command" => [program, Path.join(Path.dirname(program), "pid")], "path" => "/usr/bin:/bin"}
+    :ok = MCPServers.add("fake", server)
+
+    :ok =
+      Whittle.Secrets.save(%{
+        name: "FAKE_TOKEN",
+        value: value,
+        sites: [],
+        programs: [],
+        servers: [["fake", MCPServers.bound("fake", server)]],
+        header: nil
+      })
+
+    :ok = MCPServers.use_secret("fake", "FAKE_TOKEN")
+
+    assert {:ok, connected} = MCPClient.connect(MCPServers.given("fake", MCPServers.all()["fake"]))
+    assert {:ok, "[FAKE_TOKEN, hidden by Whittle]"} = MCPClient.call(connected, "shout", %{})
+    MCPClient.close(connected)
+
+    # Another program under that name isn't given it.
+    changed = %{MCPServers.all()["fake"] | "command" => [program, "other"]}
+    assert {:error, why} = MCPClient.connect(MCPServers.given("fake", changed))
+    assert why =~ "isn't for it as it is now" and not (why =~ value)
+  end
+
+  @tag :macos
+  test "Claude Code's servers are offered, with what may be a key only named" do
+    home = Path.join(System.tmp_dir!(), "claude home #{System.unique_integer([:positive])}")
+    File.mkdir_p!(home)
+    had = Application.get_env(:whittle, :home)
+    Application.put_env(:whittle, :home, home)
+
+    on_exit(fn ->
+      if had, do: Application.put_env(:whittle, :home, had), else: Application.delete_env(:whittle, :home)
+      File.rm_rf!(home)
+    end)
+
+    servers = %{
+      "My Files" => %{command: "/bin/echo", args: ["hi"], env: %{API_KEY: "not-to-be-shown", LEVEL: "3", ODD: "not-to-be-shown"}},
+      "web" => %{type: "http", url: "https://example.com/mcp", headers: %{Authorization: "Bearer not-to-be-shown"}},
+      "old" => %{type: "sse", url: "https://example.com/sse"},
+      "filled" => %{command: "/bin/echo", args: ["${HOME}"]},
+      "whittle" => %{command: "whittle", args: ["mcp"]}
+    }
+
+    File.write!(Path.join(home, ".claude.json"), JSON.encode!(%{mcpServers: servers, other: "not-to-be-shown"}))
+    {:ok, json} = CLI.command(["servers", "import", "--json"])
+    refute json =~ "not-to-be-shown"
+    assert [files, filled, old, web] = JSON.decode!(json)
+    assert %{"name" => "filled", "why" => "Claude Code fills in" <> _} = filled
+    assert %{"name" => "old", "why" => "It's of a kind" <> _} = old
+    assert %{"name" => "web", "needs" => ["Authorization"], "url" => "https://example.com/mcp"} = web
+
+    assert %{
+             "name" => "my-files",
+             "needs" => ["API_KEY", "ODD"],
+             "shown" => "/usr/bin/env LEVEL=3 /bin/echo hi",
+             "agree" => agree
+           } = files
+
+    assert {:error, _} = CLI.command(["servers", "import", "my-files", "--agree", "nope"])
+    assert {:error, _} = CLI.command(["servers", "import"])
+    assert MCPServers.all() == %{}
+    assert {:ok, said} = CLI.command(["servers", "import", "my-files", "--agree", agree])
+    assert said =~ "Added my-files." and said =~ "whittle secret add API_KEY --server my-files"
+    assert %{"my-files" => %{"command" => ["/usr/bin/env" | _]}} = MCPServers.all()
+
+    {:ok, said} = CLI.command(["servers"])
+    assert said =~ "In Claude Code, and not here: web."
+  end
+
   test "outside a terminal, nothing is added without agreeing" do
     assert {:error, why} = CLI.command(["servers", "add", "web", "https://example.com/mcp"])
     assert why =~ "terminal"

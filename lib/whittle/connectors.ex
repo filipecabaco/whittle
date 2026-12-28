@@ -377,37 +377,50 @@ defmodule Whittle.Connectors do
   def register(host, back, post \\ &post_json/2) do
     o = oauth(host)
     name = get(host)["name"]
+    or_key = "Connect it with a key instead: whittle connect #{get(host)["short"]} key"
 
+    case registered(o.register, o.scope, back, post) do
+      {:ok, id} ->
+        keep_client(host, id)
+        {:ok, id}
+
+      {:error, :secret} ->
+        {:error, "#{name} gave Whittle a secret, which it doesn't keep. #{or_key}"}
+
+      {:error, :odd} ->
+        {:error, "#{name} gave Whittle an odd id, so it wasn't kept."}
+
+      {:error, :no} ->
+        {:error, "#{name} wouldn't let Whittle register. #{or_key}"}
+
+      {:error, :unreachable} ->
+        {:error, "Couldn't reach #{name}. Try again."}
+    end
+  end
+
+  @doc "Registers at `url`, asking for `scope`, or nil for none named: `{:ok, id}`, or `{:error, :secret | :odd | :no | :unreachable}`."
+  def registered(url, scope, back, post \\ &post_json/2) do
     body = %{
       client_name: "Whittle",
       redirect_uris: [back],
       grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
-      token_endpoint_auth_method: "none",
-      scope: o.scope
+      token_endpoint_auth_method: "none"
     }
 
-    case post.(o.register, body) do
+    case post.(url, if(scope, do: Map.put(body, :scope, scope), else: body)) do
       {:ok, status, %{"client_id" => id} = got} when status in [200, 201] and is_binary(id) ->
         cond do
-          is_binary(got["client_secret"]) and got["client_secret"] != "" ->
-            {:error,
-             "#{name} gave Whittle a secret, which it doesn't keep. Connect it with a key instead: whittle connect #{get(host)["short"]} key"}
-
-          not (id =~ ~r/\A[!-~]{1,200}\z/) ->
-            {:error, "#{name} gave Whittle an odd id, so it wasn't kept."}
-
-          true ->
-            keep_client(host, id)
-            {:ok, id}
+          is_binary(got["client_secret"]) and got["client_secret"] != "" -> {:error, :secret}
+          not (id =~ ~r/\A[!-~]{1,200}\z/) -> {:error, :odd}
+          true -> {:ok, id}
         end
 
       {:ok, _, _} ->
-        {:error,
-         "#{name} wouldn't let Whittle register. Connect it with a key instead: whittle connect #{get(host)["short"]} key"}
+        {:error, :no}
 
       _ ->
-        {:error, "Couldn't reach #{name}. Try again."}
+        {:error, :unreachable}
     end
   end
 
@@ -521,7 +534,8 @@ defmodule Whittle.Connectors do
     _ -> nil
   end
 
-  defp get_json(url) do
+  @doc false
+  def get_json(url) do
     case Req.get(url, redirect: false, retry: false, receive_timeout: 10_000) do
       {:ok, %{status: status, body: body}} -> {:ok, status, decoded(body)}
       _ -> :unreachable

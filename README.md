@@ -159,10 +159,21 @@ Paths stay in the session's folders.
     whittle servers add docs https://example.com/mcp
     whittle servers add files -- npx -y @modelcontextprotocol/server-filesystem ~/notes
     whittle servers
+    whittle servers import                        # choose from those you have in Claude Code
+    whittle servers login docs                    # sign in to a web one, in your browser
+    whittle secret add DOCS_TOKEN --server files  # or save a token for one that takes a token
     whittle servers test files
     whittle servers remove files
 
-A server given as a program runs on your Mac, as you, while a session uses it. So `add` shows what it would run and asks first, and only your list can make Whittle start one: a program an app or a model names is left out. No keys go in the list, so a command or address with one in it is turned down. A web server that needs signing in can't be added yet.
+A server given as a program runs on your Mac, as you, while a session uses it. So `add` shows what it would run and asks first, and only your list can make Whittle start one: a program an app or a model names is left out. No keys go in the list, so a command or address with one in it is turned down.
+
+`import` shows each server you have in Claude Code for all your projects, and asks about each. Settings and headers that may be keys aren't copied: it says what they're called, so you can save them. Servers in one project's `.mcp.json`, those a plugin brings and those that use SSE aren't offered.
+
+`login` signs in with OAuth and PKCE, as the [MCP spec](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization) says, to servers that let an app register itself without a secret. It says where you'll sign in and what it asks for before your browser opens, and leaves out what looks like more than reading, unless you add `--all` or the server says it's needed. What it's given only works at that server, and is kept in your Keychain, along with where the next one comes from. `whittle servers logout NAME`, or removing the server, signs out.
+
+A token saved with `--server` is sent to a web server in its `Authorization` header (or `--header NAME`), and given to a program in its environment under its name. It's only for that server exactly as it is when you agree: with another address or command under that name, it isn't given until you allow it again. It's hidden in what the server says back. A program that has a token can do what it likes with it.
+
+The large model is told which servers there are, what their tools are called, and which couldn't be connected and why. When your servers have few tools (up to 6,000 bytes of descriptions), each is offered as a tool of its own. With more, that would take up much of what a local model can read, so it has two instead: `mcp_tools` says how a server's tools are used, and `mcp_call` uses one, which asks about that one tool. With the orchestrator on, the medium model chooses the server a request is for, if any, before it asks a specialist, so "what's assigned to me?" goes to your issue tracker and not to a small model that knows nothing of it. `whittle orchestrator servers score` scores that on `priv/orchestrator/servers.json`: 21 of 21 requests that a server suits got it, and 19 of 23 that none does got none, in about a quarter of a second each. One chosen without need only costs the large model some reading. Scheduled jobs don't have your servers, and an app can leave them out of a session with `"_meta": {"whittle": {"servers": false}}` in `session/new`.
 
 **yaah** speaks ACP: add `whittle acp` as an agent. What it adds to the system prompt, such as its guide to its UI tools, goes to the large model, and so do its files, terminal and MCP tools, asking you first.
 
@@ -423,6 +434,7 @@ Some work needs a token of yours, such as a deploy with `fly` or a call to an AP
     whittle secret add GITHUB_TOKEN --program gh --site api.github.com
     whittle secret                                                 # what's saved, and what each is for
     whittle secret allow GITHUB_TOKEN --site uploads.github.com    # add to what it's for
+    whittle secret add TRACKER_TOKEN --server tracker              # for one of your MCP servers
     whittle secret remove GITHUB_TOKEN
 
 `add` opens a page in your browser to paste it in. It's kept in the Keychain, along with what it's for. Don't paste one in a chat: a chat is saved, and the model reads it.

@@ -38,6 +38,9 @@ You can't save one or change what it's for. Tell the person what to run, with th
 
     whittle secret add GITHUB_TOKEN --program gh --site api.github.com
     whittle secret allow GITHUB_TOKEN --site uploads.github.com
+    whittle secret add TRACKER_TOKEN --server tracker
+
+The last is for an MCP server they've added (`whittle servers`). If it's a web one, `whittle servers login tracker` is better, where it works.
 
 In Whittle Assistant it's in Settings, under Tokens. If a site lets Whittle sign in (`whittle connector list`), that's better than a token.
 

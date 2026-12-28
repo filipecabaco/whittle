@@ -20,6 +20,14 @@ defmodule Whittle.Orchestrator.Advice do
   (`Whittle.ACP.Answer.large/2`). Any doubt, or an answer that isn't a name it
   was given, means none, and the model can still look for one itself.
 
+  The person's MCP servers are chosen from in the same way (`server/4`), when
+  they have too many tools for the large model to be shown them all: the one
+  chosen has its tools listed for it before it starts, as if it had called
+  `mcp_tools`. There are seldom more than a few, so words only shortlist them
+  when there are more than 8. It isn't asked if the one it chose really fits:
+  what a server is for is plain, and asked twice it turned down requests that
+  named it.
+
   It's asked only while the orchestrator is on (`whittle orchestrator on`).
   """
   alias Whittle.{Models, Router}
@@ -27,6 +35,7 @@ defmodule Whittle.Orchestrator.Advice do
 
   @near 8
   @about 300
+  @about_server 600
   @wait 10_000
   # Longer is something pasted, or an app's own instructions, whose words say little of the kind of work.
   @longest 2000
@@ -41,6 +50,12 @@ defmodule Whittle.Orchestrator.Advice do
   @fits """
   A skill is a page of advice for one kind of work. Say whether doing the request is that kind of work, going only by what the request says. It is not when the request is a quick look, a question or a small step that anyone could do without advice, when it only shares a word, or when the skill is about a product or project the request does not name.
   Reply with JSON only: {"fits": true} or {"fits": false}\
+  """
+
+  @server_system """
+  You choose the server that suits a request, if one does. A server is a program with tools of its own, such as for a browser, a database or an issue tracker. Another model does the request, and is shown the tools of the server you choose first.
+  Choose one only when the request needs what that server's tools do or know. The other model can already read, write and search files, run commands, use Git, do sums, tell the time, read a web page's text and search the web, so none is needed for those, unless the request names the server.
+  Reply with JSON only: {"server": "NAME"} or {"server": null}\
   """
 
   @doc "The `skills` (each `%{name, description}`) whose words are closest to `request`, closest first, `most` at most."
@@ -58,64 +73,89 @@ defmodule Whittle.Orchestrator.Advice do
   of the medium model, for tests.
   """
   def of(request, skills, given \\ [], opts \\ []) do
+    if asks?(request), do: pick(request, near(skills, request), given, {"skill", @system, @fits, @about}, opts)
+  end
+
+  @doc """
+  The MCP server for `request` out of `servers` (each `%{name, description}`),
+  by name, or nil. The rest as `of/4`.
+  """
+  def server(request, servers, given \\ [], opts \\ []) do
+    if asks?(request) do
+      near = if length(servers) > @near, do: near(servers, request), else: servers
+      pick(request, near, given, {"server", @server_system, nil, @about_server}, opts)
+    end
+  end
+
+  defp asks?(request), do: is_binary(request) and String.length(request) <= @longest
+
+  defp pick(_, [], _, _, _), do: nil
+
+  defp pick(request, near, given, {kind, system, fits, about}, opts) do
     chat = opts[:chat] || Application.get_env(:whittle, :advice_chat) || (&Server.chat/3)
 
-    with true <- is_binary(request) and String.length(request) <= @longest,
-         [_ | _] = near <- near(skills, request),
-         {:ok, %{text: text}} <- chat.(messages(request, near), [], @wait),
-         name when is_binary(name) <- chosen(text),
-         %{} = skill <- Enum.find(near, &(&1.name == name and name not in given)),
-         {:ok, %{text: text}} <- chat.(fits(request, skill), [], @wait),
-         {:ok, %{"fits" => true}} <- JSON.decode(bare(text)) do
+    with {:ok, %{text: text}} <- chat.(messages(request, near, kind, system, about), [], @wait),
+         name when is_binary(name) <- chosen(text, kind),
+         %{} = one <- Enum.find(near, &(&1.name == name and name not in given)),
+         true <- fits == nil or fits?(chat, fits(request, one, kind, fits)) do
       name
     else
       _ -> nil
     end
   end
 
-  defp messages(request, near) do
-    list =
-      Enum.map_join(near, "\n", &"- #{&1.name}: #{&1.description |> String.replace(~r/\s+/, " ") |> String.slice(0, @about)}")
+  defp fits?(chat, messages) do
+    with {:ok, %{text: text}} <- chat.(messages, [], @wait),
+         {:ok, %{"fits" => fits}} <- JSON.decode(bare(text)),
+         do: fits == true,
+         else: (_ -> false)
+  end
+
+  defp messages(request, near, kind, system, about) do
+    list = Enum.map_join(near, "\n", &"- #{&1.name}: #{&1.description |> String.replace(~r/\s+/, " ") |> String.slice(0, about)}")
 
     [
-      %{"role" => "system", "content" => @system},
-      %{"role" => "user", "content" => "Skills:\n#{list}\n\nRequest: #{request}"}
+      %{"role" => "system", "content" => system},
+      %{"role" => "user", "content" => "#{String.capitalize(kind)}s:\n#{list}\n\nRequest: #{request}"}
     ]
   end
 
-  defp fits(request, skill) do
+  defp fits(request, one, kind, fits) do
     [
-      %{"role" => "system", "content" => @fits},
-      %{"role" => "user", "content" => "Skill: #{skill.name}: #{skill.description}\n\nRequest: #{request}"}
+      %{"role" => "system", "content" => fits},
+      %{"role" => "user", "content" => "#{String.capitalize(kind)}: #{one.name}: #{one.description}\n\nRequest: #{request}"}
     ]
   end
 
   # Without the fence some models put round JSON.
   defp bare(text), do: text |> to_string() |> String.trim() |> String.replace(~r/\A```\w*\s*|\s*```\z/, "")
 
-  defp chosen(text) do
-    with {:ok, %{"skill" => name}} <- JSON.decode(bare(text)), do: name
+  defp chosen(text, kind) do
+    with {:ok, %{^kind => name}} <- JSON.decode(bare(text)), do: name
   end
 
   ## Scoring
 
-  @doc "What it's scored on, from `priv/orchestrator/skills.json`: made-up skills, and requests with those that would do, `[]` for none."
-  def cases do
-    %{"skills" => skills, "requests" => rows} =
-      [Models.priv(), "orchestrator", "skills.json"] |> Path.join() |> File.read!() |> JSON.decode!()
+  @doc "What it's scored on, from `priv/orchestrator/skills.json`, or `servers.json` for `\"server\"`: made-up ones, and requests with those that would do, `[]` for none."
+  def cases(kind \\ "skill") do
+    %{"requests" => rows} =
+      all =
+      [Models.priv(), "orchestrator", kind <> "s.json"] |> Path.join() |> File.read!() |> JSON.decode!()
 
-    {for(%{"name" => n, "description" => d} <- skills, do: %{name: n, description: d}),
-     for(%{"request" => r, "skills" => want} <- rows, do: %{request: r, want: want})}
+    {for(%{"name" => n, "description" => d} <- all[kind <> "s"], do: %{name: n, description: d}),
+     for(%{"request" => r} = row <- rows, do: %{request: r, want: row[kind <> "s"]})}
   end
 
   @doc "Asks it of each of `cases/0`, and says how many were right. `opts`: `:chat`, for tests."
   def score(opts \\ []) do
-    {skills, cases} = cases()
+    kind = opts[:kind] || "skill"
+    {skills, cases} = cases(kind)
+    choose = if kind == "server", do: &server/4, else: &of/4
 
     rows =
       for c <- cases do
         at = System.monotonic_time(:millisecond)
-        got = of(c.request, skills, [], opts)
+        got = choose.(c.request, skills, [], opts)
 
         Map.merge(c, %{got: got, ms: System.monotonic_time(:millisecond) - at, near: Enum.map(near(skills, c.request), & &1.name)})
       end
@@ -125,7 +165,7 @@ defmodule Whittle.Orchestrator.Advice do
     ms = rows |> Enum.map(& &1.ms) |> Enum.sort()
 
     said = [
-      "Chose a skill that fits: #{Enum.count(some, right?)} of #{length(some)}. In the closest #{@near} by words: #{Enum.count(some, &Enum.any?(&1.want, fn w -> w in &1.near end))}.",
+      "Chose a #{kind} that fits: #{Enum.count(some, right?)} of #{length(some)}. In the closest #{@near} by words: #{Enum.count(some, &Enum.any?(&1.want, fn w -> w in &1.near end))}.",
       "Chose none when none fits: #{Enum.count(none, right?)} of #{length(none)}.",
       "Median #{Enum.at(ms, div(length(ms), 2))} ms, at most #{List.last(ms)} ms."
     ]

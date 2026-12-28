@@ -675,7 +675,7 @@ defmodule Whittle.Danger do
   # Whittle's own switches are the person's: this one, what it's connected to, and what it runs.
   defp special(p, texts, _, _, _) when p in ~w(whittle whittle-assistant),
     do:
-      if(Enum.any?(texts, &(&1 in ~w(auto connect mcp add settings engine forget secret))),
+      if(Enum.any?(texts, &(&1 in ~w(auto connect mcp servers add settings engine forget secret))),
         do: ask("it changes what Whittle may do")
       )
 

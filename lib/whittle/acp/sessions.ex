@@ -162,6 +162,8 @@ defmodule Whittle.ACP.Sessions do
   defp title("memory_search", %{"query" => q}) when is_binary(q), do: "Search memory: " <> String.slice(q, 0, 100)
   defp title("calculate", %{"expression" => e}) when is_binary(e), do: "Work out " <> String.slice(e, 0, 100)
   defp title("skill", %{"name" => n}) when is_binary(n), do: "Skill " <> n
+  defp title("mcp_tools", %{"server" => s}) when is_binary(s), do: "What #{s} can do"
+  defp title("mcp_call", %{"server" => s, "tool" => t}) when is_binary(s) and is_binary(t), do: "#{s}: #{t}"
   defp title(name, _), do: name
 
   defp dir, do: Path.join([Models.home(), "acp", "sessions"])

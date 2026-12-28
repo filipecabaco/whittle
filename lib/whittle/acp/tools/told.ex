@@ -1,6 +1,6 @@
 defmodule Whittle.ACP.Tools.Told do
   @moduledoc "What the large model is told of its tools (see `Whittle.ACP.Tools`): each one's description and arguments, and its system message."
-  alias Whittle.Orchestrator.Advice
+  alias Whittle.{ACP.Servers, Orchestrator.Advice}
 
   @doc "The tools, as the model is offered them."
   def offered(nil), do: []
@@ -184,6 +184,20 @@ defmodule Whittle.ACP.Tools.Told do
       {"Reads a skill's SKILL.md, by its name, or with file, a file beside it, such as one it mentions.",
        %{name: @string, file: @string}, ["name"]}
 
+  defp about("mcp_tools"),
+    do:
+      {"Says how an MCP server's tools are used: what each does and the arguments it takes. With tools, only those, by name.",
+       %{server: @string, tools: %{type: "array", items: @string}}, ["server"]}
+
+  defp about("mcp_call"),
+    do:
+      {"Uses one tool of an MCP server, with the arguments mcp_tools says it takes. The person approves it first, unless it only reads.",
+       %{
+         server: @string,
+         tool: @string,
+         arguments: %{type: "object", description: "The tool's own arguments", additionalProperties: true}
+       }, ["server", "tool", "arguments"]}
+
   @doc "What the large model is told about its tools and folders."
   def system(nil),
     do:
@@ -213,8 +227,11 @@ defmodule Whittle.ACP.Tools.Told do
       "Look before you answer, and make the changes you're asked for. The app runs each tool, and the person approves every change, " <>
       "command, web access and outside tool first. If they say no, don't try another way: carry on without it, or ask them. " <>
       "Paths are full paths, in these folders only: #{Enum.join(t.folders, ", ")}. Hidden folders such as .git, and ~/Library, are off limits.#{run}" <>
-      web(names) <> " " <> today() <> secrets(t) <> refs(t) <> calculate(t) <> specialists(t) <> memory(t) <> skills
+      web(names) <> " " <> today() <> secrets(t) <> refs(t) <> calculate(t) <> specialists(t) <> servers(t) <> memory(t) <> skills
   end
+
+  defp servers(t),
+    do: if("mcp_tools" in t.builtin, do: Servers.told(t.servers), else: "") <> Servers.broken(t[:broken] || [])
 
   # Their names and what they're for, and never more.
   defp secrets(%{builtin: builtin} = t) do

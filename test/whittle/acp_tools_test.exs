@@ -1864,6 +1864,152 @@ defmodule Whittle.ACPToolsTest do
     assert ["Body of oven"] = tool_said(last_large())
   end
 
+  describe "the person's own MCP servers, with too many tools to offer each" do
+    setup do
+      server = start_supervised!({Bandit, plug: {Server, self()}, port: 0, ip: :loopback, startup_log: false}, id: :mcp)
+      {:ok, {_, port}} = ThousandIsland.listener_info(server)
+      Application.put_env(:whittle, :few_tools, 0)
+      Application.put_env(:whittle, :login_keychain, fn _ -> {"", 44} end)
+      :ok = Whittle.MCPServers.add("loud", %{"url" => "http://127.0.0.1:#{port}/mcp"})
+      :ok = Whittle.MCPServers.add("gone", %{"url" => "http://127.0.0.1:9/mcp"})
+
+      on_exit(fn ->
+        # Removed while the made-up Keychain is there, as it signs them out.
+        for name <- ["loud", "gone"], do: Whittle.MCPServers.remove(name)
+        for k <- [:few_tools, :login_keychain, :advice_chat], do: Application.delete_env(:whittle, k)
+      end)
+
+      :ok
+    end
+
+    test "are named to the model, and used through two tools, each still asked about by itself", %{dir: dir} do
+      call = {"mcp_call", %{server: "loud", tool: "shout", arguments: %{words: "hey"}}}
+
+      Model.start([
+        {:calls, [{"mcp_tools", %{server: "loud"}}, {"mcp_call", %{server: "loud", tool: "whisper", arguments: %{}}}]},
+        {:calls,
+         [call, {"mcp_call", %{server: "loud", tool: "shout", arguments: ~s({"words": "yo"})}}, {"mcp_tools", %{server: "x"}}]},
+        {:text, "ok"}
+      ])
+
+      {s, id} = session(@all, dir)
+      {_, seen, "end_turn"} = prompt(s, id, "shout hey", &files/2)
+      body = last_large()
+      names = for %{"function" => f} <- body["tools"], do: f["name"]
+      assert "mcp_tools" in names and "mcp_call" in names and "loud__shout" not in names
+
+      system = hd(body["messages"])["content"]
+      assert system =~ "- loud: Tools: shout"
+      assert system =~ "can't be used now: gone: gone didn't answer."
+
+      assert [listed, wrong, "HEY", "YO", odd] = tool_said(body)
+      assert listed =~ "shout: Says it loudly" and listed =~ ~s("words")
+      assert wrong =~ "no tool called whisper" and wrong =~ "shout"
+      assert odd =~ "Say which server"
+      assert [%{"toolCall" => %{"title" => "loud: shout"}} | _] = asked(seen, "session/request_permission")
+    end
+
+    test "are left out of a session whose app doesn't want them", %{dir: dir} do
+      Model.start([{:text, "ok"}])
+      {s, id} = session(@all, dir, %{_meta: %{whittle: %{servers: false}}})
+      {_, _, "end_turn"} = prompt(s, id, "shout hey", &files/2)
+      body = last_large()
+      refute "mcp_tools" in for(%{"function" => f} <- body["tools"], do: f["name"])
+      refute hd(body["messages"])["content"] =~ "loud"
+      refute_received {:mcp_server, _, _}
+    end
+
+    test "the one that suits what's asked has its tools listed first, once in a chat", %{dir: dir} do
+      {:ok, _} = Whittle.Orchestrator.set(true)
+
+      Application.put_env(:whittle, :advice_chat, fn messages, [], _ ->
+        assert List.last(messages)["content"] =~ "- loud: Tools: shout"
+        {:ok, %{text: ~s({"server": "loud"}), calls: []}}
+      end)
+
+      Model.start([{:text, "ok"}])
+      {s, id} = session(@all, dir)
+      {s, seen, "end_turn"} = prompt(s, id, "say hey loudly", &files/2)
+      assert [listed] = tool_said(last_large())
+      assert listed =~ "shout: Says it loudly"
+      assert Enum.any?(updates(seen, "tool_call"), &(&1["title"] == "What loud can do"))
+
+      {_, _, "end_turn"} = prompt(s, id, "and again", &files/2)
+      assert [_] = tool_said(last_large())
+    end
+  end
+
+  test "what one of the person's MCP servers is for goes to the large model, before any specialist is asked" do
+    {:ok, _} = Whittle.Orchestrator.set(true)
+    me = self()
+
+    Application.put_env(:whittle, :orchestrator_chat, fn _, _, _ ->
+      send(me, :looked_into)
+      {:error, "no"}
+    end)
+
+    on_exit(fn -> for k <- [:advice_chat, :orchestrator_chat], do: Application.delete_env(:whittle, k) end)
+    loud = %{name: "loud", about: nil, tools: [%{"name" => "shout"}]}
+    question = "what's assigned to me at the boatyard"
+    given = %{own: ["loud", "gone"], mcp: %{}, pending: ["loud", "gone"], broken: []}
+    large = fn big, _ -> send(me, {:large, big}) end
+
+    asked = fn chosen, given ->
+      Application.put_env(:whittle, :advice_chat, fn messages, [], _ ->
+        assert List.last(messages)["content"] =~ "- loud: Tools: shout"
+        {:ok, %{text: JSON.encode!(%{server: chosen}), calls: []}}
+      end)
+
+      big = %{message: question, model: nil, system: nil, wanted: question, tools: given}
+
+      work = %{
+        prompt: [%{"type" => "text", "text" => question}],
+        pending: nil,
+        cwd: "/tmp",
+        task: make_ref(),
+        escalate: {large, big}
+      }
+
+      Whittle.ACP.Answer.give(work, me)
+      assert_received {:large, big}
+      big
+    end
+
+    # One's still starting, and one can't be reached.
+    send(me, {:mcp, "gone", {:error, "gone didn't answer."}})
+    send(me, {:mcp, "loud", {:ok, loud}})
+    big = asked.("loud", given)
+    refute_received :looked_into
+    assert %{server: "loud", system: nil, tools: %{mcp: %{"loud" => ^loud}, pending: [], broken: [{"gone", _}]}} = big
+
+    # With none that suits it, it's looked into as before, and none is chosen again.
+    big = asked.(nil, big.tools)
+    assert_received :looked_into
+    assert %{server: nil} = big
+    assert big.system =~ "couldn't answer this"
+  end
+
+  test "of an MCP server with a great many tools, the model is given their names, and any of them in full" do
+    alias Whittle.ACP.Servers
+
+    tools =
+      for n <- 1..40,
+          do: %{
+            "name" => "t#{n}",
+            "description" => "Does #{n}. " <> String.duplicate("More of it. ", 60),
+            "inputSchema" => %{"type" => "object"}
+          }
+
+    server = %{name: "big", about: "It's big. Very.", tools: tools}
+    assert Servers.many?(%{"big" => server})
+    refute Servers.many?(%{"big" => %{server | tools: Enum.take(tools, 2)}})
+    assert {:ok, said} = Servers.tools(server, [])
+    assert said =~ "- t40: Does 40.\n" and said =~ "That's all 40, without their arguments."
+    assert {:ok, said} = Servers.tools(server, ["t7"])
+    assert said =~ "arguments: {" and not (said =~ "t8")
+    assert Servers.told(%{"big" => server}) =~ "- big: It's big. Tools: t1, t2"
+  end
+
   describe "with the orchestrator on, the skill that suits what's asked" do
     setup %{dir: dir} do
       {:ok, _} = Whittle.Orchestrator.set(true)

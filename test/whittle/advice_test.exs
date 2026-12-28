@@ -40,6 +40,31 @@ defmodule Whittle.AdviceTest do
     assert Advice.of(String.duplicate("bake bread ", 300), @skills, [], chat: never) == nil
   end
 
+  test "a server is chosen in the same way, out of all of them when they're few, and asked about once" do
+    servers = [%{name: "issues", description: "Tools: list_issues"}, %{name: "mail", description: "Tools: search"}]
+    test = self()
+
+    says = fn text ->
+      fn _, _, _ ->
+        send(test, :asked)
+        {:ok, %{text: text, calls: []}}
+      end
+    end
+
+    # No word of it is in either.
+    assert Advice.server("what's on my plate", servers, [], chat: says.(~s({"server": "issues"}))) == "issues"
+    assert_received :asked
+    refute_received :asked
+    assert Advice.server("what's on my plate", servers, ["issues"], chat: says.(~s({"server": "issues"}))) == nil
+    assert Advice.server("what's on my plate", servers, [], chat: says.(~s({"skill": "issues"}))) == nil
+    assert Advice.server("what's on my plate", servers, [], chat: says.(~s({"server": "x"}))) == nil
+    assert Advice.server("what's on my plate", [], [], chat: fn _, _, _ -> flunk("asked") end) == nil
+
+    {servers, cases} = Advice.cases("server")
+    names = Enum.map(servers, & &1.name)
+    assert Enum.all?(cases, fn c -> is_list(c.want) and c.want -- names == [] end)
+  end
+
   test "each request it's scored on names skills there are, and the score counts both kinds" do
     {skills, cases} = Advice.cases()
     names = Enum.map(skills, & &1.name)

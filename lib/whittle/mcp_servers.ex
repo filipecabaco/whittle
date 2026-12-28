@@ -8,8 +8,13 @@ defmodule Whittle.MCPServers do
   on). Only this list makes Whittle start one, and only the person adds to it,
   once they've seen what it runs. No secrets are kept here: an address or a
   command with a key in it is turned down.
+
+  A web one may be signed in to (`Whittle.MCPServers.SignIn`), and any may have
+  tokens the person saved, by name (`"secrets"`). A token says in the Keychain
+  which server has it, and exactly what that server was when they agreed
+  (`bound/2`), so changing this file can't send it anywhere else.
   """
-  alias Whittle.{Cleaner, Models}
+  alias Whittle.{Cleaner, Login, Models, Secrets}
 
   @name ~r/^[a-z0-9][a-z0-9-]{0,31}$/
 
@@ -18,16 +23,16 @@ defmodule Whittle.MCPServers do
   @doc "Every server, by name."
   def all, do: Models.read_json(file(), %{})
 
-  @doc "What adding `name` would add: `{:ok, server}`, or `{:error, why}`. Nothing is kept."
+  @doc "What adding `name` would add: `{:ok, server}`, or `{:error, why}`. Nothing is kept. `:taken` lets the name be one there is."
   def preview(name, given, opts \\ [])
 
   def preview(name, [address], opts) do
-    with :ok <- named(name) do
+    with :ok <- named(name, opts) do
       if String.contains?(address, "://"), do: web(address), else: program([address], opts)
     end
   end
 
-  def preview(name, [_ | _] = command, opts), do: with(:ok <- named(name), do: program(command, opts))
+  def preview(name, [_ | _] = command, opts), do: with(:ok <- named(name, opts), do: program(command, opts))
   def preview(_, _, _), do: {:error, "Say its address, or the program that runs it."}
 
   @doc "What `add/2` must be given to add exactly what was shown."
@@ -42,18 +47,63 @@ defmodule Whittle.MCPServers do
 
   def remove(name) do
     if is_map_key(all(), name) do
+      url = all()[name]["url"]
       Models.write_json(file(), Map.delete(all(), name))
+      if url && Login.in?(url), do: Login.out(url)
       :ok
     else
       {:error, "There's no server called #{name}. See them: whittle servers"}
     end
   end
 
-  @doc "One as `Whittle.ACP.MCPClient.connect/1` takes it."
-  def given(name, %{"url" => url}), do: %{"type" => "http", "name" => name, "url" => url}
+  @doc "What a token agreed for `name` is kept with: what it is, and what it runs."
+  def bound(name, server),
+    do: Whittle.Folder.sha256(JSON.encode!([name, server["url"], server["command"], server["path"]]))
+
+  @doc "Has `name` use the saved token `secret`. The token says itself which servers it's for."
+  def use_secret(name, secret) do
+    with %{} = server <- all()[name] do
+      Models.write_json(
+        file(),
+        Map.put(all(), name, Map.put(server, "secrets", Enum.uniq((server["secrets"] || []) ++ [secret])))
+      )
+    end
+
+    :ok
+  end
+
+  @doc "The saved tokens `name` has, or why it can't have one."
+  def secrets(name, server) do
+    Enum.reduce_while(server["secrets"] || [], {:ok, []}, fn secret, {:ok, got} ->
+      case Secrets.get(secret) do
+        nil ->
+          {:halt,
+           {:error,
+            "It uses #{secret}, which isn't saved, or the Keychain is locked: whittle secret add #{secret} --server #{name}"}}
+
+        s ->
+          if [name, bound(name, server)] in s.servers,
+            do: {:cont, {:ok, got ++ [s]}},
+            else: {:halt, {:error, "#{secret} isn't for it as it is now: whittle secret allow #{secret} --server #{name}"}}
+      end
+    end)
+  end
+
+  @doc "One as `Whittle.ACP.MCPClient.connect/1` takes it. `own` is what lets it be signed in to, and have tokens."
+  def given(name, %{"url" => url} = server),
+    do: %{"type" => "http", "name" => name, "url" => url, own: server}
 
   def given(name, %{"command" => command} = server),
-    do: %{"type" => "stdio", "name" => name, "command" => command, "path" => server["path"]}
+    do: %{"type" => "stdio", "name" => name, "command" => command, "path" => server["path"], own: server}
+
+  @doc "How it gets in, in a few words, or nil."
+  def way_in(server) do
+    cond do
+      (server["secrets"] || []) != [] -> "with #{Enum.join(server["secrets"], " and ")}"
+      server["url"] && Login.in?(server["url"]) -> "signed in"
+      true -> nil
+    end
+  end
 
   @doc "What it is, in a line: its address, or what it runs."
   def shown(%{"url" => url}), do: url
@@ -61,12 +111,12 @@ defmodule Whittle.MCPServers do
 
   defp quoted(arg), do: if(arg =~ ~r/^[\w@%+=:,.\/-]+$/, do: arg, else: "'" <> String.replace(arg, "'", "'\\''") <> "'")
 
-  defp named(name) do
+  defp named(name, opts) do
     cond do
       not (is_binary(name) and name =~ @name) ->
         {:error, "A name is lowercase letters, numbers and dashes, such as files."}
 
-      is_map_key(all(), name) ->
+      not Keyword.get(opts, :taken, false) and is_map_key(all(), name) ->
         {:error, "There's already a server called #{name}. Remove it first: whittle servers remove #{name}"}
 
       true ->
@@ -99,5 +149,6 @@ defmodule Whittle.MCPServers do
 
   defp find(program, path), do: path |> String.split(":") |> Enum.map(&Path.join(&1, program)) |> Enum.find(&File.regular?/1)
 
-  defp secret?(text), do: Cleaner.count_keys(text) > 0
+  @doc false
+  def secret?(text), do: Cleaner.count_keys(text) > 0
 end

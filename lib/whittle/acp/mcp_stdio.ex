@@ -10,8 +10,10 @@ defmodule Whittle.ACP.MCPStdio do
   # The longest line read whole.
   @line 1_000_000
 
-  @doc "Starts the program: `{:ok, pid}`."
-  def start([program | args], path), do: GenServer.start(__MODULE__, {program, args, path, self()})
+  @doc "Starts the program, with `env`, `{name, value}` each, in its environment: `{:ok, pid}`."
+  def start([program | args], path, env \\ []) do
+    with {:error, _} <- GenServer.start(__MODULE__, {program, args, path, env, self()}), do: {:error, "It couldn't be started."}
+  end
 
   @doc "Sends a request and waits for its answer: `{:ok, message}` or `{:error, why}`."
   def request(pid, %{id: _} = body, wait) do
@@ -29,12 +31,24 @@ defmodule Whittle.ACP.MCPStdio do
   end
 
   @impl true
-  def init({program, args, path, starter}) do
+  def init({program, args, path, env, starter}) do
     # A session closed while it was still connecting stops it too.
     Process.monitor(starter)
     Process.flag(:trap_exit, true)
-    env = if path, do: [{~c"PATH", String.to_charlist(path)}], else: []
-    {:ok, %{port: Whittle.Host.open(program, args, input: :pipe, env: env, port: [{:line, @line}]), part: ""}}
+    env = if(path, do: [{"PATH", path}], else: []) ++ env
+    env = for {name, value} <- env, do: {String.to_charlist(name), String.to_charlist(value)}
+
+    case opened(program, args, env) do
+      nil -> {:stop, :normal}
+      port -> {:ok, %{port: port, part: ""}}
+    end
+  end
+
+  # What goes wrong here would say the environment, token and all, so it isn't passed on.
+  defp opened(program, args, env) do
+    Whittle.Host.open(program, args, input: :pipe, env: env, port: [{:line, @line}])
+  rescue
+    _ -> nil
   end
 
   @impl true
