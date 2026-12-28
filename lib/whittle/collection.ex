@@ -22,6 +22,8 @@ defmodule Whittle.Collection do
   taught, or the orchestrator's, as the starter set's specialists did, is
   said, and left out of the index, until it's taught again.
   """
+  import Whittle.Said, only: [plural: 2]
+
   alias Whittle.{Connectors, Folder, Index, Models, Share, Shared}
   alias Whittle.Orchestrator.Teach
   alias Whittle.Reads.{Adapter, Score}
@@ -332,57 +334,59 @@ defmodule Whittle.Collection do
          {:ok, names} <- names(dir),
          {:ok, own} <- pinned(dir, names, repo, owner),
          {:ok, others} <- listed(dir, names),
-         {:ok, ""} <-
-           git(dir, ["status", "--porcelain", "--untracked-files=all", "--", "adapters"]) |> committed("adapters/"),
-         {:ok, ""} <- git(dir, ["status", "--porcelain", "--untracked-files=all", "--", "large"]) |> committed("large/"),
-         {:ok, ""} <- git(dir, ["status", "--porcelain", "--untracked-files=all", "--", "evals"]) |> committed("evals/"),
+         :ok <- committed(dir, ~w(adapters large evals)),
          {:ok, evals} <- pinned_evals(dir, evals(dir).suites, repo, owner),
          adapters = adapters(dir, names),
          large = large(dir).recipes,
          :ok <- if(opts[:online], do: online(others, opts[:get] || (&Index.download/1)), else: :ok),
          :ok <- if(opts[:online], do: online_adapters(adapters, opts[:download] || (&Shared.download/1)), else: :ok) do
-      own =
-        Enum.map(own, fn {e, devices} ->
-          {if(pin = adapters.models[e["name"]], do: Map.put(e, "adapter", pin), else: e), devices}
-        end)
+      own = for {e, devices} <- own, do: {if(pin = adapters.models[e["name"]], do: Map.put(e, "adapter", pin), else: e), devices}
 
-      lists =
-        Map.new(Whittle.Device.all(), fn device ->
-          mine = for {e, devices} <- own, device in devices, do: e
-          models = if device == "mac", do: mine ++ others, else: mine
+      # What only a Mac's list has.
+      more =
+        for {key, value} <- [{"orchestrator", adapters.orchestrator}, {"large", large}, {"evals", evals}],
+            value not in [nil, []],
+            into: %{},
+            do: {key, value}
 
-          {device,
-           %{"format" => Index.version(), "models" => Enum.sort_by(models, & &1["name"])}
-           |> then(
-             &if(device == "mac" and adapters.orchestrator, do: Map.put(&1, "orchestrator", adapters.orchestrator), else: &1)
-           )
-           |> then(&if(device == "mac" and large != [], do: Map.put(&1, "large", large), else: &1))
-           |> then(&if(device == "mac" and evals != [], do: Map.put(&1, "evals", evals), else: &1))
-           |> Index.format()}
-        end)
-
+      lists = Map.new(Whittle.Device.all(), &{&1, Index.format(listing(&1, own, others, more))})
       own = Enum.map(own, &elem(&1, 0))
-      phones = Enum.count(Index.parse(lists["iphone"]) |> elem(1))
 
-      with {:ok, _} <- Index.parse(lists["mac"]), {:ok, _} <- Index.parse(lists["iphone"]), :ok <- read_back(dir, own) do
-        {:ok, lists,
-         "#{length(own)} models pinned#{if phones > 0, do: ", #{phones} of them for an iPhone"}, #{length(others)} listed from elsewhere#{if opts[:online], do: " and checked"}." <>
-           if(adapters.count == 0,
-             do: "",
-             else: " #{adapters.count} adapters#{if opts[:online], do: " downloaded and checked", else: " pinned"}."
-           ) <>
-           if(large == [],
-             do: "",
-             else: " #{length(large)} large #{if length(large) == 1, do: "model", else: "models"} to install from a recipe."
-           ) <>
-           if(evals == [], do: "", else: " #{length(evals)} eval #{if length(evals) == 1, do: "suite", else: "suites"}.")}
+      with {:ok, _} <- Index.parse(lists["mac"]), {:ok, phones} <- Index.parse(lists["iphone"]), :ok <- read_back(dir, own) do
+        counts = %{own: length(own), phones: length(phones), others: length(others), adapters: adapters.count}
+        {:ok, lists, pinned_said(Map.merge(counts, %{large: length(large), evals: length(evals)}), opts[:online])}
       end
     end
   end
 
-  defp committed({:ok, ""}, _), do: {:ok, ""}
-  defp committed({:ok, _}, what), do: {:error, "#{what} has changes that aren't committed. What's pinned must be what's in Git."}
-  defp committed(error, _), do: error
+  # One device's own list: a Mac's has those from elsewhere too, and what only it can use.
+  defp listing(device, own, others, more) do
+    mine = for {e, devices} <- own, device in devices, do: e
+    {models, more} = if device == "mac", do: {mine ++ others, more}, else: {mine, %{}}
+    Map.merge(more, %{"format" => Index.version(), "models" => Enum.sort_by(models, & &1["name"])})
+  end
+
+  defp pinned_said(n, online?) do
+    [
+      "#{n.own} models pinned#{if n.phones > 0, do: ", #{n.phones} of them for an iPhone"}, " <>
+        "#{n.others} listed from elsewhere#{if online?, do: " and checked"}.",
+      n.adapters > 0 && "#{n.adapters} adapters #{if online?, do: "downloaded and checked", else: "pinned"}.",
+      n.large > 0 && "#{plural(n.large, "large model")} to install from a recipe.",
+      n.evals > 0 && "#{plural(n.evals, "eval suite")}."
+    ]
+    |> Enum.filter(& &1)
+    |> Enum.join(" ")
+  end
+
+  defp committed(dir, folders) do
+    Enum.find_value(folders, :ok, fn folder ->
+      case git(dir, ["status", "--porcelain", "--untracked-files=all", "--", folder]) do
+        {:ok, ""} -> nil
+        {:ok, _} -> {:error, "#{folder}/ has changes that aren't committed. What's pinned must be what's in Git."}
+        error -> error
+      end
+    end)
+  end
 
   @doc """
   The adapters pinned in `dir`'s `adapters/`, each checked: `%{models: %{name

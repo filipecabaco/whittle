@@ -217,5 +217,6 @@ defmodule Whittle.Orchestrator.Tools do
 
   defp short(text), do: one_line(to_string(text), 300)
 
-  defp one_line(text, most), do: text |> to_string() |> String.replace(~r/\s+/, " ") |> String.trim() |> String.slice(0, most)
+  @doc "Its words on one line, `most` characters of them at most."
+  def one_line(text, most), do: text |> to_string() |> String.replace(~r/\s+/, " ") |> String.trim() |> String.slice(0, most)
 end

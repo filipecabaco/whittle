@@ -18,6 +18,8 @@ defmodule Whittle.Stats.Timeline do
   another, in order, and `placed` is false.
   """
 
+  import Whittle.Said, only: [plural: 2]
+
   @doc "A request with its `rows`, whether they're `placed`, and its time in no step, `rest_ms`."
   def of(%{steps: steps, ms: ms}) do
     placed = Enum.all?(steps, &is_integer(&1[:start_ms]))
@@ -182,8 +184,8 @@ defmodule Whittle.Stats.Timeline do
   @doc "What's worth saying of a row besides its time: its tokens and effort, or what an agent did."
   def about(row) do
     [
-      row.calls > 0 && counted(row.calls, "model call"),
-      row.tools > 0 && counted(row.tools, "tool"),
+      row.calls > 0 && plural(row.calls, "model call"),
+      row.tools > 0 && plural(row.tools, "tool"),
       row.tokens_in && "#{thousands(row.tokens_in)} in",
       row.tokens_cached not in [nil, 0] && "#{thousands(row.tokens_cached)} already read",
       row.tokens_out && "#{thousands(row.tokens_out)} out",
@@ -198,9 +200,6 @@ defmodule Whittle.Stats.Timeline do
 
   @doc "A whole number with commas."
   def thousands(n), do: n |> Integer.to_string() |> String.replace(~r/(?<=\d)(?=(\d{3})+$)/, ",")
-
-  defp counted(1, word), do: "1 #{word}"
-  defp counted(n, word), do: "#{n} #{word}s"
 
   ## What stands out
 
@@ -295,7 +294,7 @@ defmodule Whittle.Stats.Timeline do
 
     if twice != [] do
       said =
-        "#{thousands(Enum.sum(twice))} tokens were read a second time, in #{counted(length(twice), "call")}: the model's server no longer had them."
+        "#{thousands(Enum.sum(twice))} tokens were read a second time, in #{plural(length(twice), "call")}: the model's server no longer had them."
 
       hint("read_again", said)
     end

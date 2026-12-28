@@ -284,7 +284,7 @@ defmodule Whittle.TUI.Effects do
   ]
 
   @doc "What the details of a model say: what `whittle show` does, and what it can do, as `whittle add` shows it."
-  def details(%{"draft" => true} = m), do: CLI.shown(m)
+  def details(%{"draft" => true} = m), do: CLI.Models.shown(m)
 
   def details(m) do
     can =
@@ -293,7 +293,7 @@ defmodule Whittle.TUI.Effects do
         _ -> []
       end
 
-    Enum.join([CLI.shown(m) | if(can == [], do: [], else: [Enum.join(can, "\n")])], "\n\n")
+    Enum.join([CLI.Models.shown(m) | if(can == [], do: [], else: [Enum.join(can, "\n")])], "\n\n")
   end
 
   ## What's offered
@@ -314,7 +314,7 @@ defmodule Whittle.TUI.Effects do
 
   `teach: false` leaves out teaching the orchestrator. `:status`, as `Whittle.Lab.status/1`, `:installer`, as `Whittle.Lab.installer/1`,
   `:unfit`, the Preflight checks that fail, and `:changed`, what
-  `Whittle.CLI.changed/0` says, are for tests.
+  `Whittle.CLI.Terminal.changed/0` says, are for tests.
   """
   def offers(names, adapters \\ [], opts \\ []) do
     models = for name <- names, {:ok, %{"lab" => _} = m} <- [Models.find(name)], do: {m, (opts[:status] || (&Lab.status/1)).(m)}
@@ -327,7 +327,7 @@ defmodule Whittle.TUI.Effects do
     runtimes = for {need, names} <- needs, offer = runtime_offer(need, names, opts), do: offer
     labs = for {m, :uninstalled} <- models, do: lab_offer(m["name"])
     again = if Enum.any?(adapters, &(&1 =~ "whittle update")), do: [update_offer()], else: []
-    changed = if opts[:teach] == false, do: [], else: Keyword.get_lazy(opts, :changed, &CLI.changed/0)
+    changed = if opts[:teach] == false, do: [], else: Keyword.get_lazy(opts, :changed, &CLI.Terminal.changed/0)
 
     teach =
       @teachable
@@ -392,7 +392,7 @@ defmodule Whittle.TUI.Effects do
   The same options as `offers/3` for tests.
   """
   def retrain_offers(opts \\ []) do
-    changed = Keyword.get_lazy(opts, :changed, &CLI.changed/0)
+    changed = Keyword.get_lazy(opts, :changed, &CLI.Terminal.changed/0)
     unfit = Keyword.get_lazy(opts, :unfit, &unfit/0)
 
     for {what, takes, effect} <- @teachable do
@@ -483,7 +483,7 @@ defmodule Whittle.TUI.Effects do
 
   # Without the line saying the orchestrator is out of date, as it's offered instead.
   defp unsaid({:ok, text}) when is_binary(text) do
-    changed = CLI.changed()
+    changed = CLI.Terminal.changed()
     {:ok, text |> String.split("\n") |> Enum.reject(&(&1 in changed)) |> Enum.join("\n") |> String.trim_trailing()}
   end
 

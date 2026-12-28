@@ -15,6 +15,8 @@ defmodule Whittle.TUI.Draw do
   `:warning` and `:error` for how things are. `style/1` gives the colours of
   each (see DESIGN.md: one blue).
   """
+  import Whittle.Said, only: [pad2: 1, plural: 2]
+
   alias Whittle.Progress
   alias Whittle.Eval.Report
   alias Whittle.Stats.Timeline
@@ -574,7 +576,7 @@ defmodule Whittle.TUI.Draw do
 
   defp stats(%{stats: {:ok, st}, updated: at} = s, w, h) do
     lately = &lately(s, st, w, &1)
-    title = "The last #{Data.plural(st.days, "day")}"
+    title = "The last #{plural(st.days, "day")}"
 
     noted =
       [{if(st.recording, do: "noting", else: "not noting: whittle stats on"), if(st.recording, do: :muted, else: :warning)}] ++
@@ -633,10 +635,10 @@ defmodule Whittle.TUI.Draw do
   defp session_line(x, w, picked?) do
     did =
       [
-        if(x.times > 1, do: "asked #{x.times} times", else: Data.plural(x.asked, "request")),
-        x.calls > 0 && Data.plural(x.calls, "model call")
+        if(x.times > 1, do: "asked #{x.times} times", else: plural(x.asked, "request")),
+        x.calls > 0 && plural(x.calls, "model call")
       ] ++
-        [x.tools > 0 && Data.plural(x.tools, "tool"), x.agents > 0 && Data.plural(x.agents, "agent")]
+        [x.tools > 0 && plural(x.tools, "tool"), x.agents > 0 && plural(x.agents, "agent")]
 
     did = did |> Enum.filter(& &1) |> Enum.join(", ")
     did_w = if w >= 90, do: 44, else: 14
@@ -671,8 +673,8 @@ defmodule Whittle.TUI.Draw do
 
     top = [
       [
-        {"#{Data.plural(x.asked, "request")}, #{Data.time(x.ms)}", :bold},
-        {"   #{Data.plural(x.calls, "model call")}, #{Data.plural(x.tools, "tool call")}#{tokens}", :muted}
+        {"#{plural(x.asked, "request")}, #{Data.time(x.ms)}", :bold},
+        {"   #{plural(x.calls, "model call")}, #{plural(x.tools, "tool call")}#{tokens}", :muted}
       ],
       key(inner),
       []
@@ -811,7 +813,7 @@ defmodule Whittle.TUI.Draw do
       end
 
     [
-      [{Data.plural(st.total, "request"), :bold}, {"   ", :plain} | noted],
+      [{plural(st.total, "request"), :bold}, {"   ", :plain} | noted],
       outcomes,
       [{"median ", :muted}, {pad(Data.time(st.median_ms), 10), :plain}, {"p90 ", :muted}, {Data.time(st.p90_ms), :plain}]
     ] ++ share ++ where_time_goes(Map.get(st, :stages, []), w)
@@ -885,7 +887,7 @@ defmodule Whittle.TUI.Draw do
       |> String.slice(0, 23 * cell)
       |> Kernel.<>("23")
 
-    top = list |> Enum.take(3) |> Enum.map_intersperse({"   ", :plain}, &{"#{Data.pad2(&1.hour)}:00", :plain})
+    top = list |> Enum.take(3) |> Enum.map_intersperse({"   ", :plain}, &{"#{pad2(&1.hour)}:00", :plain})
 
     [[{upper, :plain}], [{lower, :plain}], [{axis, :muted}], [{"busiest  ", :muted} | top]]
   end
@@ -984,7 +986,7 @@ defmodule Whittle.TUI.Draw do
   def retro_row({:group, g}, _marked, picked?, _w) do
     mark = if picked?, do: {"▍ ", :accent}, else: {"  ", :plain}
     tone = if picked?, do: :picked, else: :bold
-    count = Data.plural(length(g.items), "request")
+    count = plural(length(g.items), "request")
 
     if g.model,
       do: [mark, {g.model, tone}, {"   #{count} · #{Data.why(g[:source])}", :muted}],
@@ -1007,7 +1009,7 @@ defmodule Whittle.TUI.Draw do
     mark = if picked?, do: {"▍ ", :accent}, else: {"  ", :plain}
     tuned = if f[:tuned], do: [{"  words changed", :muted}], else: []
 
-    [mark, {pad(f.model, 16), if(picked?, do: :picked, else: :plain)}, {pad(Data.plural(f.failed, "time"), 12), :error}] ++
+    [mark, {pad(f.model, 16), if(picked?, do: :picked, else: :plain)}, {pad(plural(f.failed, "time"), 12), :error}] ++
       such ++ tuned
   end
 

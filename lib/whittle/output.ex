@@ -15,6 +15,14 @@ defmodule Whittle.Output do
     |> String.replace(~r/\e\[[0-9;?<=>]*[A-Za-z~]|\e\][^\a\e]*(?:\a|\e\\)|(?![\n\r\t])\p{Cc}/u, "")
   end
 
+  @doc "Text to draw in the terminal: `plain/1`, with lines ended one way and tabs as spaces."
+  def drawable(text) do
+    text
+    |> String.replace(~r/\r\n?/, "\n")
+    |> String.replace("\t", "    ")
+    |> plain()
+  end
+
   def tidy(out, program, command, request) do
     out = plain(out)
     out = if program == "supabase", do: supabase(out), else: out

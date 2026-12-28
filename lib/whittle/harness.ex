@@ -19,6 +19,8 @@ defmodule Whittle.Harness do
     * `like`: another model's harness to start from. A change to that one
       changes this one too.
   """
+  import Whittle.Said, only: [plural: 2]
+
   alias Whittle.Teacher
   alias Whittle.{Cleaner, CSS, Lab, Look, Models, Shell, Skills, Talk, Worker}
 
@@ -107,6 +109,10 @@ defmodule Whittle.Harness do
       {:ok, other} -> broken(other["harness"]["like"], kind, [name | seen], find)
     end
   end
+
+  @doc "`{:error, why}` if what a model's harness is linked to can't be used, or nil."
+  def unlinked(model),
+    do: with(why when is_binary(why) <- broken(model), do: {:error, "The #{model["name"]} model #{why}."})
 
   @doc "The models whose harnesses a change to this one's would change."
   def linked(name, models \\ Models.all(), seen \\ []) do
@@ -505,7 +511,7 @@ defmodule Whittle.Harness do
           [] -> ""
           gone -> ". Not here yet, so add with: " <> Enum.map_join(gone, ", ", &"whittle skill add #{&1}")
         end}",
-      if(h.tries > 0, do: "Put right: up to #{h.tries} #{if h.tries == 1, do: "time", else: "times"}"),
+      if(h.tries > 0, do: "Put right: up to #{plural(h.tries, "time")}"),
       for(
         f <- h.finish,
         do:

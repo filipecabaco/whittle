@@ -384,7 +384,7 @@ defmodule Whittle.Service do
     conn = put_resp_header(conn, "x-whittle-model", model)
 
     if asked["stream"] == true do
-      Enum.reduce_while(Specialists.streamed(model, text), started(conn), fn part, c ->
+      Enum.reduce_while(Specialists.streamed(model, text), Kept.started(conn), fn part, c ->
         case chunk(c, part) do
           {:ok, c} -> {:cont, c}
           {:error, _} -> {:halt, c}
@@ -488,7 +488,7 @@ defmodule Whittle.Service do
         # How many tokens it took comes at the end, so only the last of it is kept to read.
         tail = Process.get({__MODULE__, :tail}, "") <> data
         Process.put({__MODULE__, :tail}, binary_part(tail, max(byte_size(tail) - @tail, 0), min(byte_size(tail), @tail)))
-        c = started(Process.get(__MODULE__))
+        c = Kept.started(Process.get(__MODULE__))
         Process.put(__MODULE__, c)
 
         case chunk(c, data) do
@@ -509,17 +509,11 @@ defmodule Whittle.Service do
     for "data: " <> json <- String.split(Process.delete({__MODULE__, :tail}) || "", "\n"), do: counted(json)
 
     case reply do
-      {:ok, %{status: 200}} -> started(conn)
+      {:ok, %{status: 200}} -> Kept.started(conn)
       {:ok, %{status: status, body: said}} -> conn |> put_resp_content_type("application/json") |> send_resp(status, said)
       {:error, _} when conn.state == :chunked -> conn
       {:error, _} -> failed(conn, 502, "The large model's server didn't answer.")
     end
-  end
-
-  defp started(%{state: :chunked} = conn), do: conn
-
-  defp started(conn) do
-    conn |> put_resp_content_type("text/event-stream") |> put_resp_header("cache-control", "no-cache") |> send_chunked(200)
   end
 
   # As OpenAI says what went wrong.

@@ -28,7 +28,7 @@ defmodule Whittle.Decider do
     offered = Decide.offered()
 
     with :ok <- (length(offered) > 1 && :ok) || {:error, "There are no models to learn rules for. Add some: whittle setup"},
-         :ok <- (opts[:ready] || (&ready/0)).() do
+         :ok <- (opts[:ready] || (&Preflight.ready/0)).() do
       if Keyword.has_key?(opts, :write),
         do: propose(offered, opts[:write], say),
         else: Generate.with_writer(fn ask, _ -> propose(offered, ask, say) end)
@@ -74,13 +74,6 @@ defmodule Whittle.Decider do
     taught = for i <- items, do: {i.text, label.(i.label)}
     said = for {text, l, _} <- Data.sources(offered), do: {text, label.(l)}
     Enum.uniq(scored ++ taught ++ said)
-  end
-
-  defp ready do
-    case Enum.reject(Preflight.checks(), & &1.ok) do
-      [] -> :ok
-      failed -> {:error, Preflight.not_started(failed)}
-    end
   end
 
   ## Scoring

@@ -1,5 +1,7 @@
 defmodule Whittle.ACP.Tools.Told do
   @moduledoc "What the large model is told of its tools (see `Whittle.ACP.Tools`): each one's description and arguments, and its system message."
+  import Whittle.Said, only: [pad2: 1]
+
   alias Whittle.{ACP.Servers, Orchestrator.Advice}
 
   @doc "The tools, as the model is offered them."
@@ -313,12 +315,10 @@ defmodule Whittle.ACP.Tools.Told do
     minutes = div(:calendar.datetime_to_gregorian_seconds(now) - :calendar.datetime_to_gregorian_seconds(utc), 60)
     minutes = round(minutes / 15) * 15
     sign = if minutes < 0, do: "-", else: "+"
-    offset = "UTC#{sign}#{pad(div(abs(minutes), 60))}:#{pad(rem(abs(minutes), 60))}"
+    offset = "UTC#{sign}#{pad2(div(abs(minutes), 60))}:#{pad2(rem(abs(minutes), 60))}"
     day = Calendar.strftime(Date.from_erl!(date), "%A %-d %B %Y")
     "Today is #{day}, and the time zone here is #{if zone, do: "#{zone} (#{offset})", else: offset}."
   end
-
-  defp pad(n), do: n |> Integer.to_string() |> String.pad_leading(2, "0")
 
   defp zone do
     with {:ok, link} <- File.read_link("/etc/localtime"),

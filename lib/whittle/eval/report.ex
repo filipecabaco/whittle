@@ -6,6 +6,8 @@ defmodule Whittle.Eval.Report do
   A case's numbers are the median of its attempts that passed.
   """
 
+  import Whittle.Said, only: [pad2: 1, plural: 2]
+
   @doc "How a case went, from its attempts: `%{suite, name, passed, attempts, metrics, detail}`."
   def case_summary(suite, name, tried) do
     passed = Enum.filter(tried, & &1.pass)
@@ -124,9 +126,6 @@ defmodule Whittle.Eval.Report do
       Enum.join([head <> "." | rows] ++ unsuited, "\n")
     end) <> "\nA case counts as passed when most of its attempts passed."
   end
-
-  defp plural(1, word), do: "1 #{word}"
-  defp plural(n, word), do: "#{n} #{word}s"
 
   ## Text
 
@@ -264,10 +263,8 @@ defmodule Whittle.Eval.Report do
   @doc "When a run started, on this Mac's clock: year, month, day, hour and minute."
   def started(at) do
     {{y, mo, d}, {h, mi, _}} = :calendar.system_time_to_local_time(at, :second)
-    "#{y}-#{pad(mo)}-#{pad(d)} #{pad(h)}:#{pad(mi)}"
+    "#{y}-#{pad2(mo)}-#{pad2(d)} #{pad2(h)}:#{pad2(mi)}"
   end
-
-  defp pad(n), do: String.pad_leading("#{n}", 2, "0")
 
   @doc """
   A run summed up, as `summary/1` has it, with each case's attempts in order

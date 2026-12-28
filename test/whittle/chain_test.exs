@@ -184,7 +184,7 @@ defmodule Whittle.ChainTest do
     assert {:error, "Step 1 of repo-stats, curl: Say which repository, as owner/name."} =
              CLI.command(["run", "repo stats", "--model", "repo-stats"])
 
-    assert CLI.run_model("repo stats for filipecabaco/whittle", sort: fn _ -> nil end) == "repo-stats"
+    assert CLI.Answer.run_model("repo stats for filipecabaco/whittle", sort: fn _ -> nil end) == "repo-stats"
   end
 
   test "adding a chain shows its steps, and offers what it uses, asking first" do
@@ -206,9 +206,9 @@ defmodule Whittle.ChainTest do
     File.write!(Path.join([dir, "real", "x.json"]), ~s({"users": ["Ada", "Bo"]}))
 
     linked = Path.join([dir, "link", "x.json"])
-    assert CLI.real(linked) == CLI.real(Path.join([dir, "real", "x.json"]))
-    refute CLI.real(linked) =~ "/link/"
-    if match?({:unix, :darwin}, :os.type()), do: assert(CLI.real("/tmp/x.json") == "/private/tmp/x.json")
+    assert CLI.Given.real(linked) == CLI.Given.real(Path.join([dir, "real", "x.json"]))
+    refute CLI.Given.real(linked) =~ "/link/"
+    if match?({:unix, :darwin}, :os.type()), do: assert(CLI.Given.real("/tmp/x.json") == "/private/tmp/x.json")
 
     run = fn argv -> capture_io(:stderr, fn -> send(self(), {:out, capture_io(fn -> CLI.main(argv) end)}) end) end
     run.(["run", "the users", "--file", linked])

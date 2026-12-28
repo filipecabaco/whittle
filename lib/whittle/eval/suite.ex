@@ -16,6 +16,8 @@ defmodule Whittle.Eval.Suite do
   say `{{ref NAME}}` where the ref's description goes, as an agent would get
   it, `{{id NAME}}` for its id, and `{{fact NAME KEY}}` for what's in it.
   """
+  import Whittle.Said, only: [pad2: 1]
+
   alias Whittle.{Models, Refs, Service.Kept}
 
   # Measured first, so the rest don't wait on loading.
@@ -189,7 +191,7 @@ defmodule Whittle.Eval.Suite do
 
     lines =
       for n <- 1..400 do
-        at = "2027-01-10T09:#{pad(div(n, 60))}:#{pad(rem(n, 60))}"
+        at = "2027-01-10T09:#{pad2(div(n, 60))}:#{pad2(rem(n, 60))}"
 
         cond do
           errors[n] ->
@@ -222,7 +224,6 @@ defmodule Whittle.Eval.Suite do
   defp manager(n), do: Enum.at(@first, :erlang.phash2({"first", n}, 10)) <> " " <> Enum.at(@last, :erlang.phash2({"last", n}, 10))
   defp sku(n), do: "N-" <> String.pad_leading("#{n}", 4, "0")
   defp count(n), do: 1 + :erlang.phash2({"count", n}, 500)
-  defp pad(n), do: String.pad_leading("#{n}", 2, "0")
 
   defp hex(seed, n),
     do: :erlang.phash2(seed, Integer.pow(16, n)) |> Integer.to_string(16) |> String.downcase() |> String.pad_leading(n, "0")

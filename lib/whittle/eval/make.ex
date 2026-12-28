@@ -27,6 +27,8 @@ defmodule Whittle.Eval.Make do
   how the reference did. That's what a medium model will be taught to write
   suites from, later. Keys and tokens are hidden in it first.
   """
+  import Whittle.Said, only: [plural: 2]
+
   alias Whittle.{Cleaner, Eval, Models, Teacher}
   alias Whittle.Eval.{Check, Suite}
 
@@ -344,9 +346,6 @@ defmodule Whittle.Eval.Make do
          for(k <- leaky, do: %{id: k["id"], why: "its answer is in its question: #{Enum.join(leaks(k, enums), ", ")}"})},
       else: :error
   end
-
-  defp plural(1, word), do: "1 #{word}"
-  defp plural(n, word), do: "#{n} #{word}s"
 
   defp ask(writer, messages) do
     case Teacher.ask(messages, model: writer, most: 8000, wait: 600_000) do

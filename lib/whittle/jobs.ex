@@ -10,6 +10,8 @@ defmodule Whittle.Jobs do
   what the large model tries to is refused, and noted (`Whittle.Jobs.Agent`).
   What each did is kept, whole (`Whittle.Jobs.Runs`).
   """
+  import Whittle.Said, only: [pad2: 1]
+
   alias Whittle.{Kit, Models, Teacher}
   alias Whittle.Jobs.{Agent, Runs}
 
@@ -236,7 +238,7 @@ defmodule Whittle.Jobs do
             else: for(d <- days, do: %{"Hour" => h, "Minute" => min, "Weekday" => d})
 
         rest = request |> cut(said) |> cut(hd(m))
-        settle(rest, fn -> {:ok, %{"each" => each, "says" => "#{what} at #{h}:#{pad(min)}"}, rest} end)
+        settle(rest, fn -> {:ok, %{"each" => each, "says" => "#{what} at #{h}:#{pad2(min)}"}, rest} end)
 
       true ->
         nil
@@ -387,7 +389,6 @@ defmodule Whittle.Jobs do
 
   defp long(m) when rem(m, 60) == 0, do: if(m == 60, do: "hour", else: "#{div(m, 60)} hours")
   defp long(m), do: "#{m} minutes"
-  defp pad(n), do: n |> to_string() |> String.pad_leading(2, "0")
   defp cut(text, nil), do: text
   defp cut(text, said), do: String.replace(text, said, " ", global: false)
 
@@ -621,7 +622,8 @@ defmodule Whittle.Jobs do
   # A day of each month.
   defp read_when(%{"every" => "month", "day" => day} = said, _) when is_integer(day) and day in 1..31 do
     with :ok <- only(said, ~w(every day time)), {:ok, h, m} <- time_of(said) do
-      {:ok, %{"each" => [%{"Day" => day, "Hour" => h, "Minute" => m}], "says" => "on day #{day} of each month at #{h}:#{pad(m)}"}}
+      {:ok,
+       %{"each" => [%{"Day" => day, "Hour" => h, "Minute" => m}], "says" => "on day #{day} of each month at #{h}:#{pad2(m)}"}}
     end
   end
 
@@ -633,7 +635,7 @@ defmodule Whittle.Jobs do
           do: [%{"Hour" => h, "Minute" => m}],
           else: for(d <- days, do: %{"Hour" => h, "Minute" => m, "Weekday" => d})
 
-      {:ok, %{"each" => each, "says" => "#{said_days(every)} at #{h}:#{pad(m)}"}}
+      {:ok, %{"each" => each, "says" => "#{said_days(every)} at #{h}:#{pad2(m)}"}}
     end
   end
 

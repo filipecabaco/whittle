@@ -23,6 +23,7 @@ defmodule Whittle.TUI.ChatState do
   `/` is typed there.
   """
   alias Whittle.ACP.Picture
+  alias Whittle.Output
   alias Whittle.TUI.{ChatDraw, Commands}
 
   @page 10
@@ -423,7 +424,7 @@ defmodule Whittle.TUI.ChatState do
       "^k" -> put(c, %{t | after: String.replace_prefix(t.after, t.after |> String.split("\n") |> hd(), "")})
       "NewLine" -> write(c, "\n")
       # What's pasted.
-      {:text, text} -> write(c, clean(text))
+      {:text, text} -> write(c, Output.drawable(text))
       k -> if is_binary(k) and String.length(k) == 1 and String.printable?(k), do: write(c, k), else: c
     end
   end
@@ -437,14 +438,6 @@ defmodule Whittle.TUI.ChatState do
   defp back(t, text), do: %{t | before: t.before <> text, after: String.replace_prefix(t.after, text, "")}
   defp last_word(text), do: Regex.run(~r/\S*\s*\z/u, text) |> hd()
   defp last_line(text), do: text |> String.split("\n") |> List.last()
-
-  # Only text: a terminal's own codes in what's pasted would be drawn as they are.
-  defp clean(text) do
-    text
-    |> String.replace(~r/\r\n?/, "\n")
-    |> String.replace("\t", "    ")
-    |> Whittle.Output.plain()
-  end
 
   ## What's found, and what Whittle says
 

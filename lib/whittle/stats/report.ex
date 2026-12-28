@@ -1,5 +1,7 @@
 defmodule Whittle.Stats.Report do
   @moduledoc "What `whittle stats` prints, from `Whittle.Stats.Query`, for someone to read."
+  import Whittle.Said, only: [pad2: 1, plural: 2]
+
   alias Whittle.Stats.Timeline
 
   @doc "The summary, in a few lines."
@@ -99,7 +101,7 @@ defmodule Whittle.Stats.Report do
     share = if s.sizes.small_share, do: ", #{pct(s.sizes.small_share)} small", else: ""
 
     "  answered #{o["answered"]}, composed #{o["composed"]}, handed on #{o["handed"]}, missed #{o["missed"]}, failed #{o["failed"]}#{share}\n" <>
-      "  #{time(s.median_ms)} median, #{time(s.p90_ms)} p90"
+      "  #{Timeline.time(s.median_ms)} median, #{Timeline.time(s.p90_ms)} p90"
   end
 
   defp models([]), do: nil
@@ -113,8 +115,8 @@ defmodule Whittle.Stats.Report do
           pct(m.success_rate),
           "#{m.handed + m.missed}",
           "#{m.failed}",
-          time(m.median_ms),
-          time(m.p90_ms),
+          Timeline.time(m.median_ms),
+          Timeline.time(m.p90_ms),
           if(m.good + m.bad > 0, do: "#{m.good}/#{m.bad}", else: "")
         ]
       end
@@ -126,7 +128,7 @@ defmodule Whittle.Stats.Report do
 
   defp stages(list) do
     all = list |> Enum.map(& &1.ms) |> Enum.sum()
-    rows = for s <- list, do: [s.stage, time(s.ms), pct(s.ms / max(all, 1)), "#{s.requests}", time(s.median_ms)]
+    rows = for s <- list, do: [s.stage, Timeline.time(s.ms), pct(s.ms / max(all, 1)), "#{s.requests}", Timeline.time(s.median_ms)]
     table(["Where time goes", "in all", "share", "requests", "median"], rows)
   end
 
@@ -157,7 +159,7 @@ defmodule Whittle.Stats.Report do
 
     recent =
       for x <- Enum.take(e.recent, 4) do
-        load = if x.load_ms, do: ", #{time(x.load_ms)} to load", else: ""
+        load = if x.load_ms, do: ", #{Timeline.time(x.load_ms)} to load", else: ""
         reason = if x.reason, do: ": #{short(x.reason, 50)}", else: ""
         "  #{ago(x.at)}  #{x.event} #{x.model}#{load}#{reason}"
       end
@@ -201,7 +203,7 @@ defmodule Whittle.Stats.Report do
             do: "",
             else: "\n      " <> Enum.map_join(r.steps, " → ", &step_said/1)
 
-        ~s(  ##{r.id}  #{ago(r.at)}  #{r.via}  #{model}  #{r.outcome}#{checked}  #{time(r.ms)}#{said}  "#{short(r.text, 50)}") <>
+        ~s(  ##{r.id}  #{ago(r.at)}  #{r.via}  #{model}  #{r.outcome}#{checked}  #{Timeline.time(r.ms)}#{said}  "#{short(r.text, 50)}") <>
           steps
       end
 
@@ -223,7 +225,7 @@ defmodule Whittle.Stats.Report do
         _ -> Enum.join(Enum.reject([s.model || s.kind, s.size, s.outcome], &is_nil/1), " ")
       end
 
-    if is_integer(s.ms) and s.ms > 0, do: "#{what} #{time(s.ms)}", else: what
+    if is_integer(s.ms) and s.ms > 0, do: "#{what} #{Timeline.time(s.ms)}", else: what
   end
 
   defp table(head, rows) do
@@ -241,11 +243,6 @@ defmodule Whittle.Stats.Report do
   defp pct(nil), do: "-"
   defp pct(r), do: "#{round(r * 100)}%"
 
-  defp time(nil), do: "-"
-  defp time(ms) when ms < 1000, do: "#{ms} ms"
-  defp time(ms) when ms < 60_000, do: "#{Float.round(ms / 1000, 1)} s"
-  defp time(ms), do: "#{Float.round(ms / 60_000, 1)} min"
-
   defp ago(at) do
     s = max(System.os_time(:second) - at, 0)
 
@@ -259,10 +256,5 @@ defmodule Whittle.Stats.Report do
 
   defp date(at), do: at |> DateTime.from_unix!() |> DateTime.to_date() |> Date.to_iso8601()
 
-  defp pad2(n), do: n |> Integer.to_string() |> String.pad_leading(2, "0")
-
   defp short(text, most), do: text |> to_string() |> String.replace(~r/\s+/, " ") |> String.slice(0, most)
-
-  defp plural(1, word), do: "1 #{word}"
-  defp plural(n, word), do: "#{n} #{word}s"
 end

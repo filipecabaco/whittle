@@ -199,7 +199,7 @@ defmodule Whittle.Maker do
          {:ok, %{} = m} <- JSON.decode(json),
          nil <- m["cannot"],
          {:ok, %{"kind" => kind} = model} when kind in ["cli", "writer", "text"] <- Share.check(json),
-         nil <- linked_badly(model),
+         nil <- Harness.unlinked(model),
          tests = tests || m["tests"],
          :ok <- places(model),
          :ok <- tests(model, tests) do
@@ -211,9 +211,6 @@ defmodule Whittle.Maker do
       _ -> {:error, "That isn't a draft: it must be one JSON object."}
     end
   end
-
-  defp linked_badly(model),
-    do: with(why when is_binary(why) <- Harness.broken(model), do: {:error, "The #{model["name"]} model #{why}."})
 
   # Larger models like to say something first, or to put it in a block.
   defp json(text) do

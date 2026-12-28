@@ -20,7 +20,7 @@ defmodule Whittle.CLITest do
     for {request, model} <- @examples do
       routed = capture_io(fn -> capture_io(:stderr, fn -> CLI.main(["run", request, "--why"]) end) end)
       assert String.trim(routed) == model
-      assert CLI.run_model(request, sort: fn r -> flunk("#{r} is plain, so nothing need sort it") end) == model
+      assert CLI.Answer.run_model(request, sort: fn r -> flunk("#{r} is plain, so nothing need sort it") end) == model
     end
   end
 
@@ -73,13 +73,13 @@ defmodule Whittle.CLITest do
 
     # What a model would have taken is left for a larger one, and JSON isn't picked from.
     for request <- ["what time is it in tokyo", "which docker containers are running", "turn this into json: Ana, 30"],
-        do: assert(CLI.run_model(request, sort: fn _ -> nil end) == nil, request)
+        do: assert(CLI.Answer.run_model(request, sort: fn _ -> nil end) == nil, request)
 
     assert {:error, "docker doesn't run commands."} = CLI.command(["run", "x", "--model", "docker", "--command", "list"])
 
     # Added, it's routed as before.
     Whittle.TestEnv.models("timezone")
-    assert CLI.run_model("what time is it in tokyo") == "timezone"
+    assert CLI.Answer.run_model("what time is it in tokyo") == "timezone"
   end
 
   test "the guide ends with the looks, and gives one's rules" do
@@ -91,7 +91,7 @@ defmodule Whittle.CLITest do
   end
 
   test "--model still says which" do
-    assert CLI.run_model("name and age as json from: Ana is 30", model: "shell-helper") == "shell-helper"
+    assert CLI.Answer.run_model("name and age as json from: Ana is 30", model: "shell-helper") == "shell-helper"
   end
 
   test "whittle on its own opens the TUI in a terminal, and prints the help anywhere else" do
