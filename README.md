@@ -285,9 +285,9 @@ A person agrees to connecting an account, and to anything that could lose someth
 - `sudo`, stopping programs, and changing how this Mac works
 - running what was just downloaded, and reading keys or passwords
 - giving a [saved token](#tokens-for-commands) to a program or site it isn't for
-- an MCP tool that doesn't say it's safe, and connecting an account, which always asks
+- an MCP tool whose server says it may delete or overwrite things, or doesn't say, and connecting an account, which always asks
 
-Whittle reads each command as a shell would, through quotes, `&&`, `$(…)`, `sh -c`, `xargs` and `find -exec`, and asks when it can't tell what one does. It reads the command, not what the command runs: `make clean`, or a script, can delete files, and those go ahead. It's a guard against accidents, not a sandbox. An app can say that nobody just asked for a session, and then auto mode isn't used: Whittle Assistant does for widgets that refresh themselves.
+Whittle reads each command as a shell would, through quotes, `&&`, `$(…)`, `sh -c`, `xargs` and `find -exec`, and asks when it can't tell what one does. Python or JavaScript given on the line can read files and write new ones that it names. Writing over a file in `/tmp` goes ahead. It reads the command, not what the command runs: `make clean`, or a script, can delete files, and those go ahead. It's a guard against accidents, not a sandbox. An app can say that nobody just asked for a session, and then auto mode isn't used: Whittle Assistant does for widgets that refresh themselves.
 
 ## Scheduled jobs
 

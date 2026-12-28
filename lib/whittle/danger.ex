@@ -14,6 +14,9 @@ defmodule Whittle.Danger do
   settings; running what was just downloaded; reading keys and passwords; and
   publishing.
 
+  Python and JavaScript given on the line may read files, and write new ones, if
+  the line names them. All else that changes something in them waits.
+
   It reads the command, not what the command runs. `make clean` or a script can
   delete files without the line saying so, and those go ahead. It's a guard
   against accidents, not a sandbox.
@@ -62,7 +65,13 @@ defmodule Whittle.Danger do
   @starts ~r{(?:\A|/)\.(?:zshrc|zshenv|zprofile|zlogin|bashrc|bash_profile|profile|gitconfig)\z|/LaunchAgents/|/LaunchDaemons/|(?:\A|/)\.git/|(?:\A|/)\.whittle/}i
   @runs ~r/\A(?:PATH|ENV|BASH_ENV|IFS|SHELL|PROMPT_COMMAND|NODE_OPTIONS|PYTHONSTARTUP|PERL5OPT|RUBYOPT|(?:LD|DYLD|GIT)_\w+|\w*(?:PAGER|EDITOR))\+?=/
   @sql ~r/\b(?:drop|truncate|alter|grant|revoke|vacuum)\b|\bdelete\s+from\b|\bupdate\s+\S+\s+set\b|\breplace\s+into\b|\bdeleteMany|\bdropDatabase/i
-  @does ~r/rmtree|unlink|remove|rename|\brm\b|rmdir|rmsync|delete|truncate|system|exec|spawn|popen|subprocess|shutil|eval|write|\bopen\b|\bfs\b|%x|`|\bkill|environ|\bENV\b|process\.env/i
+  @does ~r/rmtree|\bos\.replace\b|unlink|remove|rename|\brm\b|rmdir|rmsync|delete|truncate|system|exec|spawn|popen|subprocess|shutil|eval|write|\bopen\b|\bfs\b|%x|`|\bkill|environ|\bENV\b|process\.env/i
+
+  # A file Python opens by its name, written there, and how: open('a.txt', 'w', encoding='utf-8').
+  @py_open ~r/(?<![\w.])open\(\s*(['"])([^'"\\\n]+)\1\s*(?:,\s*(?:mode\s*=\s*)?(['"])([rwabxtU+]*)\3\s*)?(?:,\s*(?:encoding|errors|newline)\s*=\s*(?:None|'[\w-]*'|"[\w-]*")\s*)*\)/
+  # The same in JavaScript: fs.readFileSync('a.txt'. What's after the name says nothing of which file.
+  @js_file ~r/(?:\bfs|\brequire\((['"])(?:node:)?fs\1\))\.(readFileSync|existsSync|statSync|readdirSync|writeFileSync|appendFileSync)\(\s*(['"])([^'"\\\n]+)\3(?=\s*[,)])/
+  @js_fs ~r/\b(?:const|let|var)\s+fs\s*=\s*require\((['"])(?:node:)?fs\1\)|\bimport\s+fs\s+from\s+(['"])(?:node:)?fs\2/
 
   @doc """
   Why `line` should wait for a yes, in a few words, or nil if it can go ahead.
@@ -366,8 +375,9 @@ defmodule Whittle.Danger do
 
   defp bare([]), do: []
 
-  # A Mac's files are the same in capitals: /bin/RM is rm.
-  defp program(text), do: text |> Path.basename() |> String.downcase()
+  # A Mac's files are the same in capitals: /bin/RM is rm. And python3.12 is python.
+  defp program(text),
+    do: text |> Path.basename() |> String.downcase() |> String.replace(~r/\A(python|ruby|perl|php|lua|node)[\d.]+\z/, "\\1")
 
   defp does(p, args, c, folders, depth) do
     texts = Enum.map(args, & &1.text)
@@ -385,7 +395,7 @@ defmodule Whittle.Danger do
       p in ~w(nc ncat netcat socat telnet) -> ask("it opens a connection that can send anything")
       is_map_key(@wrappers, p) -> wrapped(p, args, c, folders, depth)
       p in @shells -> shell(args, c, folders, depth)
-      p in @code -> code(p, args, c)
+      p in @code -> code(p, args, c, folders)
       true -> :ok
     end
 
@@ -505,7 +515,7 @@ defmodule Whittle.Danger do
   end
 
   # A script is run without being read. Code given on the line, or sent to it, is looked at.
-  defp code(p, args, c) do
+  defp code(p, args, c, folders) do
     texts = Enum.map(args, & &1.text)
 
     given =
@@ -518,14 +528,57 @@ defmodule Whittle.Danger do
     cond do
       p in ~w(python python2 python3) and "-m" in texts -> :ok
       match?([_, %{sure: false}], given) -> unread()
-      given != nil -> if Enum.any?(given, &(&1.text =~ @does)), do: ask("its code can change things")
+      given != nil -> for w <- given, do: coded(p, w.text, folders)
       # -e and the code in one word: perl -e'…'.
-      Enum.any?(texts, &(&1 =~ ~r/\A-[a-zA-Z]*[ceE]./s and &1 =~ @does)) -> ask("its code can change things")
+      joined = Enum.find(texts, &(&1 =~ ~r/\A-[a-zA-Z]*[ceE]./s and &1 =~ @does)) -> coded(p, joined, folders)
       script? and "-" not in texts -> :ok
-      is_binary(c.fed) -> if c.fed =~ @does, do: ask("its code can change things")
+      is_binary(c.fed) -> coded(p, c.fed, folders)
       c.fed == :unsure or c.piped or "-" in texts -> ask("it runs whatever it's sent")
       true -> :ok
     end
+  end
+
+  # Files it names are looked at as those a shell reads and writes. What's left mustn't change anything.
+  defp coded(p, code, folders) do
+    # Once it goes elsewhere, which file a name means isn't known.
+    folders = if code =~ ~r/chdir/, do: [nil], else: folders
+    if named(p, code, folders) =~ @does, do: ask("its code can change things")
+  end
+
+  defp named(p, code, folders) when p in ~w(python python2 python3) do
+    left =
+      Regex.replace(@py_open, code, fn _, _, path, _, mode ->
+        cond do
+          mode =~ ~r/[w+]/ -> used(path, :over, folders)
+          mode =~ ~r/[ax]/ -> used(path, :more, folders)
+          true -> used(path, :read, folders)
+        end
+
+        "FILE"
+      end)
+
+    # Only writing to one of those, or to what's printed, is let through.
+    files = for way <- [~r/\bFILE\s+as\s+(\w+)/, ~r/\b(\w+)\s*=\s*FILE\b/], [_, name] <- Regex.scan(way, left), do: name
+    writes = Enum.map_join(["FILE", "sys.stdout", "sys.stderr" | files], "|", &Regex.escape/1)
+    String.replace(left, ~r/(?<![\w.])(?:#{writes})\.write\(/, "FILE(")
+  end
+
+  defp named(p, code, folders) when p in ~w(node bun deno) do
+    left =
+      Regex.replace(@js_file, code, fn _, _, how, _, path ->
+        used(path, %{"writeFileSync" => :over, "appendFileSync" => :more}[how] || :read, folders)
+        "FILE("
+      end)
+
+    String.replace(left, @js_fs, "FILE")
+  end
+
+  defp named(_, code, _), do: code
+
+  defp used(path, how, folders) do
+    word = %{text: path, sure: true, glob: false}
+    secret(word)
+    if how != :read, do: written(word, how, folders)
   end
 
   ## Programs with ways of their own
@@ -773,7 +826,7 @@ defmodule Whittle.Danger do
       why = file(t) -> ask("it changes a file, and #{why}")
       t =~ ~r{\A/dev/} -> ask("it writes to a device")
       how == :more -> :ok
-      Enum.any?(folders, &there?(at(t, &1))) -> ask("it writes over #{t}")
+      Enum.any?(folders, &(there?(at(t, &1)) and not temporary?(at(t, &1)))) -> ask("it writes over #{t}")
       true -> :ok
     end
   end
@@ -810,6 +863,12 @@ defmodule Whittle.Danger do
   end
 
   defp placed(_, _, _), do: ask("which files it writes over is only known once it runs")
+
+  # A file in /tmp isn't kept by anyone. A link there may be to one that is.
+  defp temporary?(nil), do: false
+
+  defp temporary?(path),
+    do: String.starts_with?(path, ["/tmp/", "/private/tmp/"]) and match?({:ok, %{type: :regular}}, File.lstat(path))
 
   # Not knowing the folder is the same as it being there.
   defp there?(nil), do: true

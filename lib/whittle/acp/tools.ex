@@ -620,8 +620,8 @@ defmodule Whittle.ACP.Tools do
        kind: if(looks?, do: "read", else: "other"),
        locations: [],
        ask: if(looks?, do: false, else: name),
-       # It has to say so: a tool that says nothing may delete things.
-       safe: get_in(tool, ["annotations", "destructiveHint"]) == false,
+       # It has to say so: a tool that says nothing, which is nil, may delete things.
+       safe: with(says when is_boolean(says) <- get_in(tool, ["annotations", "destructiveHint"]), do: not says, else: (_ -> nil)),
        content: words("```json\n#{JSON.encode!(args)}\n```")
      }}
   end
@@ -706,6 +706,8 @@ defmodule Whittle.ACP.Tools do
 
   # Which saved tokens it's given, so an app doesn't take it for the same command without them.
   defp about(%{secrets: names}), do: %{secrets: names}
+  # Which MCP tool it is, so an app can allow that one for longer than a session.
+  defp about(%{do: {:mcp, _, _, _}, ask: name}) when is_binary(name), do: %{tool: name}
   defp about(_), do: %{}
 
   defp said({ask, _}), do: ask

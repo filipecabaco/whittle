@@ -33,7 +33,9 @@ defmodule Whittle.AutoTest do
 
   test "a tool from elsewhere goes ahead only if it says it's safe, and what isn't known asks" do
     tool = %{do: {:mcp, %{}, "x", %{}}, ask: "x"}
-    assert Auto.why(tool, "/")
+    assert Auto.why(tool, "/") =~ "doesn't say"
+    assert Auto.why(Map.put(tool, :safe, nil), "/") =~ "doesn't say"
+    assert Auto.why(Map.put(tool, :safe, false), "/") =~ "may delete or overwrite"
     refute Auto.why(Map.put(tool, :safe, true), "/")
     assert Auto.why(%{do: {:memory, "memory_forget", %{}}, ask: "memory_forget"}, "/")
     assert Auto.why(%{do: {:new, 1}, ask: "new"}, "/")
