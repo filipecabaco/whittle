@@ -21,6 +21,26 @@ defmodule Whittle.Host do
   end
 
   @doc """
+  The first of these files (or, with `:any`, files and folders) that's on the Mac, or nil. Packed, Whittle itself
+  sees only the folders it was given, so `find` looks, which runs outside.
+  """
+  def first(paths, what \\ :file) do
+    case Enum.filter(paths, &String.starts_with?(&1, "/")) do
+      [] ->
+        nil
+
+      paths ->
+        # It gives them in the order they're asked for, and complains about those that aren't there.
+        {out, _} =
+          System.cmd("/usr/bin/find", ["-L"] ++ paths ++ ["-maxdepth", "0"] ++ if(what == :file, do: ["-type", "f"], else: []),
+            stderr_to_stdout: true
+          )
+
+        Enum.find(String.split(out, "\n"), &(&1 in paths))
+    end
+  end
+
+  @doc """
   Waits for a program opened with `open/3` to end, or for `:stop`, which ends
   it: how it ended, the last `most` bytes of what it printed, as an ACP
   terminal keeps it, and whether the start of that is gone.
