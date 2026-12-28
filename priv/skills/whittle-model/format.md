@@ -18,7 +18,7 @@ One JSON object, and nothing else. This one, which runs commands, is complete:
     }
 
 - `name`: lowercase letters, numbers and dashes. `about`: what it's for, in a few words.
-- `format`: leave it out, which means 1, unless the model is only for an iPhone: then it's 2, or it says `{again}` or uses `last`, `pause`, `resume` or `now` of `jobs`: then it's 3. A Whittle refuses a model in a newer format than it reads, and says to update.
+- `format`: leave it out, which means 1, unless the model is only for an iPhone: then it's 2, or it says `{again}` or uses `last`, `pause`, `resume` or `now` of `jobs`: then it's 3, or its lab needs `swiftc`: then it's 4. A Whittle refuses a model in a newer format than it reads, and says to update.
 - `names`: words that can only mean this model. Saying one settles it, so leave out words that other things use. `words`: every word that goes with it.
 - `commands`: each does one thing. `about` is all the small model sees, so make each plainly different from the rest. Few is better: 2 to 8.
 - `examples`: requests as people say them, each with its command's name, or `none` for what it can't do. Three or more for each, and several for `none`. The small model learns from these.
@@ -92,7 +92,7 @@ Its harness must check `json`, which is how what it wrote is tried. It needs not
 
 ## A folder, with a lab
 
-Code is tried by running it, so a model that writes code is a folder that carries what runs it. `elixir`, `rust`, `sql`, `typescript` and `react` in the shared models, https://github.com/filipecabaco/whittle-models, in `models/NAME/`, are examples.
+Code is tried by running it, so a model that writes code is a folder that carries what runs it. `elixir`, `rust`, `swift`, `apple`, `sql`, `typescript` and `react` in the shared models, https://github.com/filipecabaco/whittle-models, in `models/NAME/`, are examples.
 
     NAME/
       model.json   as above, with "lab" and "needs"
@@ -103,7 +103,7 @@ Code is tried by running it, so a model that writes code is a folder that carrie
 
 Only model.json must be there.
 
-In model.json, `"lab": "run.mjs"` names the file in `lab/` that's run, `"needs": ["node"]` what runs it (`node` for `.mjs`, `.js` or `.cjs`, `elixir` for `.exs`, and `rustc` too if it compiles Rust), and its harness checks `lab`.
+In model.json, `"lab": "run.mjs"` names the file in `lab/` that's run, `"needs": ["node"]` what runs it (`node` for `.mjs`, `.js` or `.cjs`, `elixir` for `.exs`, and `rustc` too if it compiles Rust, or `swiftc`, Apple's, for Swift, which needs `"format": 4`), and its harness checks `lab`.
 
 The lab gets one line of JSON on stdin, `{"code", "test", "request", "before", "token"}`, and answers on stdout with a line of the token followed straight away by JSON: `{"ok": true}`, `{"ok": false, "why": "what's wrong, for the model to put right"}`, `{"ok": false, "needs": "a library it used"}`, or `{"unsure": true}`. With `"code"` too, that's the answer put right, such as with an import it left out. `test` is from its tests; `before` is the answer it was finishing. Anything else it prints is ignored.
 

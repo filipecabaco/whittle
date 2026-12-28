@@ -41,13 +41,13 @@ defmodule Whittle.CollectionTest do
 
   test "what anyone's model would be refused for is refused, and a bit more", %{dir: dir} do
     edit(dir, "models/jq/model.json", &(&1 |> JSON.decode!() |> Map.put("name", "jq-two") |> JSON.encode!()))
-    edit(dir, "models/emoji/model.json", &(&1 |> JSON.decode!() |> Map.put("format", 4) |> JSON.encode!()))
+    edit(dir, "models/emoji/model.json", &(&1 |> JSON.decode!() |> Map.put("format", 5) |> JSON.encode!()))
     File.write!(Path.join(dir, "models/plain/README.md"), "Use the key ghp_" <> String.duplicate("a1B2", 9))
     edit(dir, "models/docker/model.json", &(&1 |> JSON.decode!() |> Map.put("access", "program") |> JSON.encode!()))
 
     assert {:error, report} = Collection.check(dir)
     assert report =~ "jq: its model.json is called jq-two"
-    assert report =~ "emoji: emoji is written for a newer Whittle (format 4"
+    assert report =~ "emoji: emoji is written for a newer Whittle (format 5"
     assert report =~ "plain: README.md has what looks like a key"
     assert report =~ ~r/FAIL  docker /
   end

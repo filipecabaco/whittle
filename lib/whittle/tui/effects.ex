@@ -479,6 +479,7 @@ defmodule Whittle.TUI.Effects do
   def named("node"), do: "Node"
   def named("elixir"), do: "Elixir"
   def named("rustc"), do: "Rust"
+  def named("swiftc"), do: "Xcode"
   def named(need), do: need
 
   # Without the line saying the orchestrator is out of date, as it's offered instead.

@@ -33,8 +33,9 @@ defmodule Whittle.Index do
   @path "listed.json"
   @version 1
   # A model can be newer than the list it's in: format 2 is one that says its `devices`
-  # and isn't for a Mac, which a Whittle from before devices must refuse.
-  @model_version 3
+  # and isn't for a Mac, which a Whittle from before devices must refuse; 3 says `{again}` or has
+  # the jobs that pause; and 4 has a lab that needs swiftc.
+  @model_version 4
   @biggest 500_000
   @biggest_folder 6_000_000
   @most_files 300
