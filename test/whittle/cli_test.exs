@@ -166,7 +166,7 @@ defmodule Whittle.CLITest do
         ],
         do: assert(shown =~ ~r/^#{setting} .*\n +#{change}/m)
 
-    assert shown =~ "tiny: MLX. medium: MLX" and shown =~ "60 unused minutes" and shown =~ "DuckDuckGo"
+    assert shown =~ "tiny: MLX. medium: MLX" and shown =~ "60 unused minutes" and shown =~ "Parallel"
     assert length(String.split(shown, "\n")) < 25
 
     json = JSON.decode!(said.(["settings", "--json"]))
@@ -224,10 +224,12 @@ defmodule Whittle.CLITest do
     assert help =~ "whittle search [WORDS]" and help =~ "whittle websearch URL"
     refute help =~ "whittle search URL"
 
-    assert said.(["websearch"]) == "The agent searches with DuckDuckGo."
+    assert said.(["websearch"]) == "The agent searches with Parallel."
     assert said.(["websearch", "https://searx.example/"]) =~ "searches with https://searx.example/"
     assert said.(["websearch"]) == "The agent searches with https://searx.example."
-    assert said.(["websearch", "duckduckgo"]) == "The agent searches with DuckDuckGo."
+    assert said.(["websearch", "parallel"]) == "The agent searches with Parallel."
+    # What it was called before still gives the default.
+    assert said.(["websearch", "duckduckgo"]) == "The agent searches with Parallel."
     assert Whittle.ACP.Web.searxng() == nil
   end
 

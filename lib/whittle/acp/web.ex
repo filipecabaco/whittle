@@ -13,12 +13,13 @@ defmodule Whittle.ACP.Web do
   asked about and checked again. A page that isn't there, or a site that
   fails, is a failed fetch.
 
-  When DuckDuckGo turns searches away (its 202 page), the model is told
-  searching is off for a few minutes and to fetch sites it knows instead, and
-  it isn't asked again until then.
+  Searches go to Parallel's search for agents, which is free for personal use
+  and needs no account or key, or to your SearXNG, set with `whittle websearch
+  URL` and kept in `~/.whittle/search.json`. Parallel gets the query and
+  nothing else: not which chat or model it's for.
 
-  Searches go to DuckDuckGo's HTML page, or to your SearXNG, set with `whittle
-  websearch URL` and kept in `~/.whittle/search.json`.
+  When Parallel's free limit is reached, the model is told searching is off
+  for a moment and what to do instead, and Parallel isn't asked until then.
   """
   alias Whittle.{Curl, Models}
 
@@ -26,17 +27,20 @@ defmodule Whittle.ACP.Web do
   @mark "\n[whittle] "
   @local ~r/(\A|\.)(localhost|local|internal|lan|home\.arpa)\z/i
   @hops 5
-  # How long searches stay off once DuckDuckGo has turned one away.
-  @pause 180
+  @parallel "https://search.parallel.ai/mcp"
+  # How long searches stay off once Parallel's limit is reached, in seconds. It's a limit on how fast, and clears quickly.
+  @pause 20
+  # How much of a result's text is given, so ten of them leave a local model room.
+  @excerpt 300
 
   ## Where searches go
 
-  @doc "Has searches go to SearXNG at `url`, with the key in `key_from` if it needs one, or to DuckDuckGo with nil."
+  @doc "Has searches go to SearXNG at `url`, with the key in `key_from` if it needs one, or to Parallel with nil."
   def use(url, key_from \\ nil)
 
   def use(nil, _) do
     File.rm(file())
-    {:ok, "The agent searches with DuckDuckGo."}
+    {:ok, "The agent searches with Parallel."}
   end
 
   def use(url, key_from) do
@@ -68,7 +72,7 @@ defmodule Whittle.ACP.Web do
     end
   end
 
-  @doc "Where searches go: `%{\"searxng\" => url, \"key_from\" => file}`, or nil for DuckDuckGo."
+  @doc "Where searches go: `%{\"searxng\" => url, \"key_from\" => file}`, or nil for Parallel."
   def searxng, do: with(%{"searxng" => _} = s <- Models.read_json(file(), %{}), do: s, else: (_ -> nil))
 
   defp file, do: Path.join(Models.home(), "search.json")
@@ -170,13 +174,15 @@ defmodule Whittle.ACP.Web do
   def plan("web_search", %{"query" => query}) when is_binary(query) and query != "" do
     query = query |> String.replace(~r/\s+/u, " ") |> String.slice(0, 400)
 
-    with :ok <- if(searxng(), do: :ok, else: searching()),
-         {:ok, url, searx} <- search_url(query) do
-      where = if searx, do: URI.parse(searx["searxng"]).host, else: "DuckDuckGo"
+    searx = searxng()
+
+    with :ok <- if(searx, do: :ok, else: searching()) do
+      where =
+        if searx, do: URI.parse(searx["searxng"]).host, else: "Parallel (parallel.ai), whose terms let it learn from searches"
 
       {:ok,
        %{
-         do: {:exec, fn -> searched(url, searx) end, &searched(&1, &2, searx)},
+         do: {:exec, fn -> asking(query, searx) end, &searched(&1, &2, searx)},
          title: "Search the web: #{String.slice(query, 0, 100)}",
          kind: "fetch",
          locations: [],
@@ -319,7 +325,7 @@ defmodule Whittle.ACP.Web do
 
   @doc """
   Searches here, as `whittle mcp`'s web_search does, rather than in an app's
-  terminal: DuckDuckGo's address is checked and pinned as a fetch is, and a
+  terminal: Parallel's address is checked and pinned as a fetch is, and a
   SearXNG gets its key from a header file. `{:ok, results}` as text, or
   `{:error, why}`. Options `run` (curl) and `resolve` are for tests.
   """
@@ -327,21 +333,19 @@ defmodule Whittle.ACP.Web do
     run = opts[:run] || fn program, args -> System.cmd(program, args, stderr_to_stdout: true) end
     resolve = opts[:resolve] || Application.get_env(:whittle, :resolve, &resolve/1)
     query = query |> String.replace(~r/\s+/u, " ") |> String.trim() |> String.slice(0, 400)
+    searx = searxng()
 
     with :ok <- if(query == "", do: {:error, "Say what to search for, in query."}, else: :ok),
-         :ok <- if(searxng(), do: :ok, else: searching()),
-         {:ok, url, searx} <- search_url(query),
-         {:ok, [program | args]} <- if(searx, do: {:ok, searx(url, searx)}, else: pinned(url, resolve)) do
+         :ok <- if(searx, do: :ok, else: searching()),
+         {:ok, [program | args]} <- asking(query, searx, resolve) do
       {out, code} = run.(program, args)
 
-      case if(code == 0, do: searched(url, String.replace_invalid(out, ""), searx), else: {"failed", stopped(code, out)}) do
+      case if(code == 0, do: searched(0, String.replace_invalid(out, ""), searx), else: {"failed", stopped(code, out)}) do
         {"completed", said} -> {:ok, said}
         {_, why} -> {:error, why}
       end
     end
   end
-
-  defp pinned(url, resolve), do: with({:ok, at} <- check(url, resolve), do: {:ok, fetch(at)})
 
   # The same name, with or without www., and https still.
   defp same_site?(from, to) do
@@ -355,28 +359,41 @@ defmodule Whittle.ACP.Web do
   # An address as the person reads it: without https:// or a lone /.
   defp short(url), do: url |> String.replace_prefix("https://", "") |> String.replace_suffix("/", "")
 
-  defp searched(url, nil), do: with({:ok, at} <- check(url), do: {:ok, fetch(at)})
-  defp searched(url, s), do: {:ok, searx(url, s)}
+  # The curl that asks: `{:ok, argv}`, or why it can't.
+  defp asking(query, searx, resolve \\ Application.get_env(:whittle, :resolve, &resolve/1))
 
-  @doc "What a search came to: `{status, said}`. DuckDuckGo's 202, or its anomaly page, turns searches off for a while."
+  defp asking(query, nil, resolve), do: with({:ok, at} <- check(@parallel, resolve), do: {:ok, parallel(at, query)})
+
+  defp asking(query, s, _),
+    do: {:ok, searx(s["searxng"] <> "/search?" <> URI.encode_query(%{format: "json", q: query}), s)}
+
+  @doc "What a search came to: `{status, said}`. Parallel's limit turns searches off for a moment."
   def searched(_, out, searx) do
     {status, _, _, body} = got(out)
-    turned_away = searx == nil and (status == 202 or (status == 200 and body =~ ~r/anomaly-modal|class="anomaly/))
 
-    case {turned_away, status, body} do
-      {true, _, _} ->
-        :persistent_term.put({__MODULE__, :paused}, System.monotonic_time(:second) + @pause)
-        {"failed", paused()}
+    case if(status == 200, do: results(body, searx), else: status) do
+      {:ok, results} ->
+        {"completed", listed(results)}
 
-      {_, 200, body} ->
-        {"completed", body |> results(searx) |> listed()}
+      {:error, why} ->
+        if searx == nil and why =~ ~r/rate.?limit/i,
+          do: limited(),
+          else: {"failed", "The search didn't work: #{String.slice(why, 0, 300)}"}
 
-      _ ->
+      429 when searx == nil ->
+        limited()
+
+      status ->
         {"failed", "The search didn't work: it said #{status}."}
     end
   end
 
-  # Whether DuckDuckGo may be asked now, or why not.
+  defp limited do
+    :persistent_term.put({__MODULE__, :paused}, System.monotonic_time(:second) + @pause)
+    {"failed", paused()}
+  end
+
+  # Whether Parallel may be asked now, or why not.
   defp searching do
     case :persistent_term.get({__MODULE__, :paused}, nil) do
       until when is_integer(until) -> if System.monotonic_time(:second) < until, do: {:error, paused()}, else: :ok
@@ -389,9 +406,9 @@ defmodule Whittle.ACP.Web do
 
   defp paused,
     do:
-      "Web search is unavailable right now: DuckDuckGo is turning searches from this Mac away for a few minutes. " <>
-        "Don't search again yet. Use web_fetch on sites you already know instead, such as https://en.wikipedia.org/wiki/TOPIC. " <>
-        "For searches that keep working, the person can set up their own SearXNG with: whittle websearch URL"
+      "Web search is unavailable right now: this Mac has reached the limit of Parallel's free search. It's back in about #{@pause} seconds. " <>
+        "Until then, use web_fetch on sites you already know, such as https://en.wikipedia.org/wiki/TOPIC. " <>
+        "For searches with no such limit, the person can set up their own SearXNG with: whittle websearch URL"
 
   defp shown_as(text), do: [%{type: "content", content: %{type: "text", text: text}}]
 
@@ -399,28 +416,31 @@ defmodule Whittle.ACP.Web do
 
   @doc "The curl that gets a checked address, without following it elsewhere. It ends with what came back, after a mark."
   def fetch(%{url: url} = at) do
-    pin = if literal?(at.host), do: [], else: ["--resolve", "#{at.host}:#{at.port}:#{shown(at.ip)}"]
-
-    # A proxy from the app's environment would reach the address itself, past the pin.
-    Curl.safe() ++
-      pin ++
-      ["--noproxy", "*"] ++
+    pinned(at) ++
       ["-A", "Mozilla/5.0 (Macintosh) Whittle", "-H", "Accept: text/html,text/plain,application/json;q=0.9,*/*;q=0.5"] ++
       ["-w", @mark <> "%{http_code} %{content_type} %{redirect_url}", "--", url]
+  end
+
+  @doc "The curl for a search with Parallel, at its checked address: one call of its MCP server's `web_search`, which needs no session."
+  def parallel(%{url: url} = at, query) do
+    call = %{name: "web_search", arguments: %{objective: query, search_queries: [query]}}
+    body = JSON.encode!(%{jsonrpc: "2.0", id: 1, method: "tools/call", params: call})
+
+    pinned(at) ++
+      ["-A", "Whittle", "-H", "Content-Type: application/json", "-H", "Accept: application/json, text/event-stream"] ++
+      ["--data-raw", body, "-w", @mark <> "%{http_code} %{content_type} %{redirect_url}", "--", url]
+  end
+
+  # A proxy from the app's environment would reach the address itself, past the pin.
+  defp pinned(at) do
+    pin = if literal?(at.host), do: [], else: ["--resolve", "#{at.host}:#{at.port}:#{shown(at.ip)}"]
+    Curl.safe() ++ pin ++ ["--noproxy", "*"]
   end
 
   defp literal?(host), do: match?({:ok, _}, :inet.parse_address(String.to_charlist(host)))
 
   defp shown({_, _, _, _} = ip), do: ip |> :inet.ntoa() |> to_string()
   defp shown(ip), do: "[#{ip |> :inet.ntoa() |> to_string()}]"
-
-  @doc "The address a search is fetched from: `{:ok, url, searxng}` (nil for DuckDuckGo) or `{:error, why}`."
-  def search_url(query) do
-    case searxng() do
-      nil -> {:ok, "https://html.duckduckgo.com/html/?q=" <> URI.encode_www_form(query), nil}
-      s -> {:ok, s["searxng"] <> "/search?" <> URI.encode_query(%{format: "json", q: query}), s}
-    end
-  end
 
   @doc """
   The curl for a SearXNG search. Your own instance can be on this Mac. Its key,
@@ -490,50 +510,40 @@ defmodule Whittle.ACP.Web do
   defp reason(s) when s >= 500, do: " (the site failed)"
   defp reason(_), do: ""
 
-  @doc "A search's results, from DuckDuckGo's page or SearXNG's JSON, as `[%{title, url, snippet}]`."
-  def results(body, nil), do: duckduckgo(body)
+  @doc "A search's results, from Parallel's answer or SearXNG's JSON: `{:ok, [%{title, url, snippet}]}`, or `{:error, why}`."
+  def results(body, nil) do
+    with {:ok, %{"result" => %{"content" => [%{"text" => text} | _]} = result}} <- JSON.decode(event(body)),
+         {false, _} <- {result["isError"] == true, text},
+         {:ok, %{"results" => results}} when is_list(results) <- JSON.decode(text) do
+      {:ok,
+       for(
+         %{"url" => "http" <> _ = url} = r <- results,
+         do: found(secure(url), r["title"], Enum.join(List.wrap(r["excerpts"]), " … "))
+       )}
+    else
+      {true, why} -> {:error, why}
+      {:ok, %{"error" => %{"message" => why}}} when is_binary(why) -> {:error, why}
+      _ -> {:error, "Parallel's answer can't be read."}
+    end
+  end
 
   def results(body, _) do
     case JSON.decode(body) do
       {:ok, %{"results" => results}} when is_list(results) ->
-        for %{"url" => "http" <> _ = url} = r <- results,
-            do: %{title: to_string(r["title"]), url: url, snippet: to_string(r["content"])}
+        {:ok, for(%{"url" => "http" <> _ = url} = r <- results, do: found(url, r["title"], r["content"]))}
 
       _ ->
-        []
+        {:error, "SearXNG's answer isn't the JSON it gives when that's turned on, in its settings under search, formats."}
     end
   end
 
-  @doc false
-  def duckduckgo(html) do
-    html
-    |> String.split(~r/(?=<a\b[^>]*class="[^"]*result__a\b)/)
-    |> tl()
-    |> Enum.flat_map(fn part ->
-      with [_, attrs, title] <- Regex.run(~r/\A<a\b([^>]*)>(.*?)<\/a>/s, part),
-           [_, href] <- Regex.run(~r/href="([^"]*)"/, attrs),
-           "http" <> _ = url <- ddg_url(entities(href)) do
-        snippet =
-          with [_, s] <- Regex.run(~r/class="[^"]*result__snippet[^"]*"[^>]*>(.*?)<\/(?:a|div|td)>/s, part),
-               do: s,
-               else: (_ -> "")
+  # Many come as http, which web_fetch won't get, though nearly every site has https.
+  defp secure(url), do: String.replace_prefix(url, "http://", "https://")
+  defp found(url, title, snippet), do: %{title: flat(title), url: url, snippet: flat(snippet)}
+  defp flat(text), do: text |> to_string() |> String.replace(~r/\s+/u, " ") |> String.trim()
 
-        [%{title: words(title), url: url, snippet: words(snippet)}]
-      else
-        _ -> []
-      end
-    end)
-    |> Enum.uniq_by(& &1.url)
-  end
-
-  # DuckDuckGo's links go through it, with the real one in uddg. Its ads go elsewhere.
-  defp ddg_url(href) do
-    case URI.new(href) do
-      {:ok, %{host: "duckduckgo.com", path: "/l/", query: q}} when is_binary(q) -> URI.decode_query(q)["uddg"]
-      {:ok, %{scheme: s, host: h}} when s in ["http", "https"] and h != "duckduckgo.com" -> href
-      _ -> nil
-    end
-  end
+  # An MCP server may answer as an event stream, with the answer in its data.
+  defp event(body), do: with([_, data] <- Regex.run(~r/^data: ?(\{.*)$/m, body), do: data, else: (_ -> body))
 
   @doc "Results as the model's told them."
   def listed([]), do: "Nothing found."
@@ -543,10 +553,15 @@ defmodule Whittle.ACP.Web do
     |> Enum.take(10)
     |> Enum.with_index(1)
     |> Enum.map_join("\n\n", fn {r, n} ->
-      String.trim(
-        "#{n}. #{String.slice(r.title, 0, 200)}\n   #{String.slice(r.url, 0, 500)}\n   #{String.slice(r.snippet, 0, 300)}"
-      )
+      String.trim("#{n}. #{String.slice(r.title, 0, 200)}\n   #{String.slice(r.url, 0, 500)}\n   #{excerpt(r.snippet)}")
     end)
+  end
+
+  defp excerpt(text) do
+    case String.length(text) - @excerpt do
+      over when over > 0 -> "#{String.slice(text, 0, @excerpt)}… [#{over} more characters]"
+      _ -> text
+    end
   end
 
   ## HTML as text

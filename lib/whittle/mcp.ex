@@ -18,7 +18,7 @@ defmodule Whittle.MCP do
   through the client, and refused if the client can't ask them.
 
   `web_fetch` gets a public web page as readable text, with Whittle's own
-  checks, and `web_search` searches DuckDuckGo, or the person's SearXNG (see
+  checks, and `web_search` searches with Parallel, or the person's SearXNG (see
   `Whittle.ACP.Web`). Both are always offered, and fail at once when this Mac
   isn't online.
 
@@ -172,7 +172,7 @@ defmodule Whittle.MCP do
       end
 
     web =
-      "#{prefix}web_search searches the web and gives each result's title, address and a line from it. " <>
+      "#{prefix}web_search searches the web and gives each result's title, address and some of its text. " <>
         "#{prefix}web_fetch gets a public web page as clean text, with its title and address. Pass question to get back only the part about it.\n\n" <>
         "A result too big to give in full comes as a ref, such as [ref r1a2b3c4d5 · …], with its outline and how it starts. #{prefix}expand reads more of it, in its own words: the parts about a question, a section, some lines, or a jq filter for JSON. Expand rather than guess what a ref holds."
 
@@ -480,7 +480,7 @@ defmodule Whittle.MCP do
       name: "web_search",
       title: "Search the web",
       description:
-        "Searches the web and gives up to 10 results, each with its title, address and a line from it. Then use web_fetch on one to read it. " <>
+        "Searches the web and gives up to 10 results, each with its title, address and some of its text. Then use web_fetch on one to read it. " <>
           "The query goes to #{searched_by()}, and nothing else from this Mac does.",
       inputSchema: %{
         type: "object",
@@ -493,7 +493,7 @@ defmodule Whittle.MCP do
 
   defp searched_by do
     case Web.searxng() do
-      nil -> "DuckDuckGo"
+      nil -> "Parallel (parallel.ai), a search service that may learn from it"
       s -> "the person's SearXNG at #{URI.parse(s["searxng"]).host}"
     end
   end
