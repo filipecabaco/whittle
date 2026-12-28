@@ -78,6 +78,8 @@ defmodule Whittle.ACP.Tools do
 
   # What the model's given of each result, and what the terminal keeps.
   @most 20_000
+  # And of a skill, which is only of use whole.
+  @most_skill 30_000
   @bytes 100_000
 
   @doc """
@@ -259,12 +261,23 @@ defmodule Whittle.ACP.Tools do
   the tools, which remember what's always allowed.
   """
   def run(call, t) do
+    call = %{call | name: once(call.name, t)}
     # Only its name is kept, and how it went: never what it was given, or gave back.
     known = call.name in t.builtin or is_map_key(t.lent, call.name)
     kind = if call.name == "task", do: "agent", else: "tool"
     info = fn _ -> [tool: if(known, do: call.name, else: "unknown"), outcome: Process.delete({__MODULE__, :status})] end
     Whittle.Stats.inside(kind, info, fn -> ran(call, t) end)
   end
+
+  # Some models write a tool's name twice, as skill.skill: it's that tool they mean.
+  defp once(name, t) when is_binary(name) do
+    case String.split(name, ".") do
+      [same, same] -> if same in t.builtin or is_map_key(t.lent, same), do: same, else: name
+      _ -> name
+    end
+  end
+
+  defp once(name, _), do: name
 
   defp ran(call, t) do
     id = "tool-" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)
@@ -345,6 +358,13 @@ defmodule Whittle.ACP.Tools do
   # exact text; it becomes a ref only in the history kept after (see `Whittle.ACP`).
   # What mcp_tools says is short already, or was asked for by name, and is needed whole to use a tool.
   defp referred(said, name) when name in ["expand", "read_file", "mcp_tools"], do: cut(said)
+  # A skill is steps to follow, and a model shown only how one starts skips the rest. So it's given whole,
+  # and only a very long one becomes a ref.
+  defp referred(said, "skill") do
+    said = Refs.maybe(said, source: "skill", threshold: @most_skill)
+    if String.length(said) <= @most_skill, do: said, else: cut(said)
+  end
+
   defp referred(said, name), do: cut(Refs.maybe(said, source: name))
 
   defp words(text), do: [%{type: "content", content: %{type: "text", text: text}}]
@@ -721,10 +741,12 @@ defmodule Whittle.ACP.Tools do
     end
   end
 
-  defp go(%{do: {:skill, path}}, t, _) do
+  # With SKILL.md goes the skill's folder, as its steps can run what's in it.
+  defp go(%{do: {:skill, path, folder}}, t, _) do
     case read(t, path) do
       {:ok, %{"content" => content}} when is_binary(content) ->
-        {"completed", [], Regex.replace(~r/\A---\r?\n.*?\r?\n---\r?\n/s, content, ""), t}
+        said = Regex.replace(~r/\A---\r?\n.*?\r?\n---\r?\n/s, content, "")
+        {"completed", [], if(folder, do: "This skill's folder is #{folder}\n\n" <> said, else: said), t}
 
       other ->
         failed("Couldn't read #{path}", other, t)

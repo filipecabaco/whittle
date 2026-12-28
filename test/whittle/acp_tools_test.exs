@@ -1761,7 +1761,8 @@ defmodule Whittle.ACPToolsTest do
     assert system =~ "- demo: Shows how it's done."
     assert system =~ "- mine: Mine."
     refute system =~ "From home."
-    assert ["# Demo\nDo it.", "More.", up, full, link, up_home, close, nope, hidden] = tool_said(body)
+    assert [demo, "More.", up, full, link, up_home, close, nope, hidden] = tool_said(body)
+    assert demo == "This skill's folder is #{skill}\n\n# Demo\nDo it."
     assert up =~ "can't go up" and up_home =~ "can't go up"
     assert full =~ "not a full path"
     assert link =~ "isn't in a folder you can use"
@@ -1771,6 +1772,38 @@ defmodule Whittle.ACPToolsTest do
     read = for p <- asked(seen, "fs/read_text_file"), do: p["path"]
     assert read == [Path.join(skill, "SKILL.md"), Path.join(skill, "more.md")]
     assert asked(seen, "session/request_permission") == []
+  end
+
+  test "a skill is given whole, and one too long for that says how to read the rest", %{dir: dir} do
+    write = fn name, body ->
+      folder = Path.join(dir, ".claude/skills/#{name}")
+      File.mkdir_p!(folder)
+      File.write!(Path.join(folder, "SKILL.md"), "---\nname: #{name}\ndescription: #{name}.\n---\n" <> body)
+      folder
+    end
+
+    line = "A line of what to do, one after another.\n"
+    long = "# Long\n" <> String.duplicate(line, 700) <> "Last step."
+    folder = write.("long", long)
+    write.("longer", "# Longer\n" <> String.duplicate(line, 800) <> "Last step.")
+
+    Model.start([{:calls, [{"skill", %{name: "long"}}, {"skill", %{name: "longer"}}]}, {:text, "ok"}])
+    {s, id} = session(@all, dir)
+    {_, _, "end_turn"} = prompt(s, id, "use them", &files/2)
+    assert [whole, start] = tool_said(last_large())
+    assert whole == "This skill's folder is #{folder}\n\n" <> long
+    assert start =~ "not shown in full" and start =~ "expand"
+    refute start =~ "Last step."
+  end
+
+  test "a tool's name written twice is that tool, and any other odd name is no tool", %{dir: dir} do
+    path = %{path: Path.join(dir, "a.txt")}
+    File.write!(path.path, "hello")
+    Model.start([{:calls, [{"read_file.read_file", path}, {"nope.nope", path}, {"other.read_file", path}]}, {:text, "ok"}])
+    {s, id} = session(@all, dir)
+    {_, _, "end_turn"} = prompt(s, id, "read it", &files/2)
+    assert [read, "There's no tool called nope.nope.", "There's no tool called other.read_file."] = tool_said(last_large())
+    assert read =~ "hello"
   end
 
   test "skills are found through the app: listed in its terminal, read through fs, at home and in the project", %{dir: dir} do
@@ -1848,7 +1881,8 @@ defmodule Whittle.ACPToolsTest do
 
     Model.start([{:calls, [{"skill", %{name: "mine"}}]}, {:text, "ok"}])
     {s, _, "end_turn"} = prompt(s, id, "use it", &files/2)
-    assert ["Body"] = tool_said(last_large())
+    assert ["This skill's folder is " <> body] = tool_said(last_large())
+    assert body =~ ~r{/skills/mine\n\nBody\z}
     assert s.asked == %{}
   end
 
@@ -1911,7 +1945,8 @@ defmodule Whittle.ACPToolsTest do
 
     Model.start([{:calls, [{"skill", %{name: "oven:bake"}}]}, {:text, "ok"}])
     {_, _, "end_turn"} = prompt(s, id, "use it", &files/2)
-    assert ["Body of oven"] = tool_said(last_large())
+    assert ["This skill's folder is " <> body] = tool_said(last_large())
+    assert body =~ ~r{/skills/bake\n\nBody of oven\z}
   end
 
   describe "the person's own MCP servers, with too many tools to offer each" do
@@ -2098,7 +2133,7 @@ defmodule Whittle.ACPToolsTest do
       assert [said] = asked.()
       assert said =~ "- bread: Baking bread" and said =~ "Request: bake bread dough in the ovens"
       first = last_large()
-      assert ["All about bread."] = tool_said(first)
+      assert tool_said(first) == ["This skill's folder is #{dir}/.claude/skills/bread\n\nAll about bread."]
       assert Enum.any?(updates(seen, "tool_call"), &(&1["title"] == "Skill bread"))
       # The closest is listed first.
       assert hd(first["messages"])["content"] =~ ~r/skill tool.*\n- bread: .*\n- boats: /
@@ -2106,7 +2141,7 @@ defmodule Whittle.ACPToolsTest do
       {_, seen, "end_turn"} = prompt(s, id, "now bake more bread", &files/2)
       assert [_] = asked.()
       refute Enum.any?(updates(seen, "tool_call"), &(&1["title"] == "Skill bread"))
-      assert ["All about bread."] = tool_said(last_large())
+      assert tool_said(last_large()) == tool_said(first)
     end
 
     test "is none when the medium model says so, names another, or an app asked not to", %{dir: dir, asked: asked} do
@@ -2147,7 +2182,7 @@ defmodule Whittle.ACPToolsTest do
       {s, seen, "end_turn"} = typed.(s, id, "/boats bake bread")
       assert Enum.any?(updates(seen, "tool_call"), &(&1["title"] == "Skill boats"))
       body = last_large()
-      assert ["All about boats."] = tool_said(body)
+      assert tool_said(body) == ["This skill's folder is #{dir}/.claude/skills/boats\n\nAll about boats."]
       assert Enum.any?(body["messages"], &(&1["role"] == "user" and &1["content"] == "bake bread"))
       # Found, they're listed with what else can follow a /, each saying what it is.
       assert [%{"availableCommands" => listed}] = updates(seen, "available_commands_update")
@@ -2200,7 +2235,7 @@ defmodule Whittle.ACPToolsTest do
 
     Model.start([{:calls, [{"skill", %{name: "b"}}]}, {:text, "ok"}])
     {_, _, "end_turn"} = prompt(s, id, "use it", &app/2)
-    assert ["Body of b"] = tool_said(last_large())
+    assert tool_said(last_large()) == ["This skill's folder is #{dir}/.claude/skills/b\n\nBody of b"]
   end
 
   test "without the app's terminal there are no skills, and nothing's asked", %{dir: dir} do

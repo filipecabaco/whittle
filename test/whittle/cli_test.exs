@@ -50,6 +50,16 @@ defmodule Whittle.CLITest do
     assert json["model"] == "jq"
   end
 
+  test "--why --json says whether the words settled it, or a small model only guessed" do
+    why = fn request, sort ->
+      {:ok, json} = CLI.Answer.why(request, nil, json: true, sort: sort)
+      JSON.decode!(json)
+    end
+
+    assert %{"model" => "timezone", "plain" => true} = why.("what time is it in tokyo", fn _ -> flunk("it's plain") end)
+    assert %{"model" => "mac", "plain" => false} = why.("still seeing the default keyboard", fn _ -> "mac" end)
+  end
+
   test "list shows models by what they're for, and show says what one is" do
     said = fn argv -> capture_io(fn -> CLI.main(argv) end) |> String.trim() end
     list = said.(["list"])

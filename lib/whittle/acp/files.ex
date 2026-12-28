@@ -119,7 +119,7 @@ defmodule Whittle.ACP.Files do
              {:ok, path} <- Folders.check(Path.join(skill.dir, file), Folders.roots([skill.dir]), resolve: Folders.through(t)) do
           {:ok,
            %{
-             do: {:skill, path},
+             do: {:skill, path, if(file == "SKILL.md", do: skill.dir)},
              title: "Skill #{name}#{if file != "SKILL.md", do: ": #{file}", else: ""}",
              kind: "read",
              locations: [%{path: path}],

@@ -200,8 +200,9 @@ defmodule Whittle.CLI.Answer do
     end
   end
 
+  @doc false
   # Which model would take it, and why, without running it.
-  defp why(request, text, opts) do
+  def why(request, text, opts) do
     d =
       cond do
         opts[:model] ->
@@ -217,15 +218,26 @@ defmodule Whittle.CLI.Answer do
           %{model: "whittle", needs: "none", why: "Whittle answers it itself, with no model, and runs nothing."}
 
         true ->
-          chosen(request, nil)
+          chosen(request, opts[:sort])
       end
 
     cond do
-      is_map_key(d, :source) and Orchestrator.takes?(d) -> Handed.looked(request, text, d, opts)
-      opts[:json] -> {:ok, JSON.encode!(%{model: d.model, needs: d.needs, why: d.why, also: Map.get(d, :also, [])})}
-      true -> tap({:ok, d.model || "none"}, fn _ -> IO.puts(:stderr, "#{d.why} It needs #{needs(d.needs)}.#{also(d)}") end)
+      is_map_key(d, :source) and Orchestrator.takes?(d) ->
+        Handed.looked(request, text, d, opts)
+
+      opts[:json] ->
+        {:ok, JSON.encode!(%{model: d.model, needs: d.needs, why: d.why, plain: plain?(d), also: Map.get(d, :also, [])})}
+
+      true ->
+        tap({:ok, d.model || "none"}, fn _ -> IO.puts(:stderr, "#{d.why} It needs #{needs(d.needs)}.#{also(d)}") end)
     end
   end
+
+  # Whether the words alone settled it, and all of it, rather than a small model's guess: an app partway through
+  # a chat with the large model can then leave a guess to that, as only it has the chat.
+  defp plain?(%{also: [_ | _]}), do: false
+  defp plain?(%{source: source}), do: source in [:rule, :learned]
+  defp plain?(_), do: true
 
   defp also(%{also: [_ | _] = also}), do: " Not for it: " <> Enum.map_join(also, "; ", &~s("#{&1}"))
   defp also(_), do: ""
