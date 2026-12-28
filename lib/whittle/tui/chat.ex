@@ -34,7 +34,7 @@ defmodule Whittle.TUI.Chat do
       acp =
         ACP.new(&send(me, {:acp, &1}), opts[:answer] || (&Answer.give/2), [sort: opts[:sort] || (&Runner.sort/1)] ++ opts)
 
-      %{view: view, acp: acp, next: 1, waiting: %{}, muted: MapSet.new(), said: [], timer: nil, terminals: %{}}
+      %{view: view, acp: acp, next: 1, waiting: %{}, muted: MapSet.new(), looking: %{}, said: [], timer: nil, terminals: %{}}
       |> request("initialize", %{
         protocolVersion: 1,
         clientInfo: %{name: "whittle chat"},
@@ -53,6 +53,7 @@ defmodule Whittle.TUI.Chat do
     * `{:prompt, id, cwd, text}`, `{:stop, id}`: ask in it, or stop its answer
     * `{:answer, ask, option}`: what they said to a question, nil for no
     * `{:option, id, name, value}`: its `model` or `effort`
+    * `{:skills, cwd}`: the skills there are in a folder, before there's a chat in it
   """
   def tell(pid, what), do: send(pid, {:tell, what})
 
@@ -104,6 +105,12 @@ defmodule Whittle.TUI.Chat do
 
   defp told(s, {:option, id, name, value}), do: option(s, id, name, value)
 
+  # Whittle finds a session's skills, so one is opened for it, with no servers started, and closed again.
+  defp told(s, {:skills, cwd}) do
+    params = %{cwd: cwd, mcpServers: [], _meta: %{whittle: %{servers: false, listed: false}}}
+    request(s, "session/new", params, {:skills, cwd})
+  end
+
   defp load(s, id, cwd, then), do: request(s, "session/load", %{sessionId: id, cwd: cwd, mcpServers: []}, then)
 
   defp prompt(s, id, text),
@@ -125,6 +132,25 @@ defmodule Whittle.TUI.Chat do
   defp say(s, m), do: %{s | acp: ACP.handle({:line, JSON.encode!(Map.put(m, :jsonrpc, "2.0"))}, s.acp)}
 
   ## What Whittle says
+
+  defp heard(%{"method" => "session/update", "params" => %{"sessionId" => id, "update" => update}}, s)
+       when is_map_key(s.looking, id) do
+    case update do
+      %{"_meta" => %{"whittle" => %{"finding" => true}}} ->
+        s
+
+      %{"availableCommands" => list} ->
+        skills =
+          for %{"_meta" => %{"whittle" => %{"kind" => "skill"}}} = c <- list,
+              do: %{name: c["name"], about: c["description"], kind: :skill}
+
+        {cwd, looking} = Map.pop(s.looking, id)
+        %{s | looking: looking} |> event({:skills, cwd, skills}) |> request("session/close", %{sessionId: id})
+
+      _ ->
+        s
+    end
+  end
 
   defp heard(%{"method" => "session/update", "params" => %{"sessionId" => id, "update" => update}}, s) do
     if id in s.muted,
@@ -199,6 +225,8 @@ defmodule Whittle.TUI.Chat do
     if is_map_key(s.acp.sessions, id), do: prompt(s, id, text), else: event(s, {:failed, id, "Couldn't start in #{cwd}."})
   end
 
+  defp after_that(s, {:skills, cwd}, {:ok, %{"sessionId" => id}}), do: put_in(s.looking[id], cwd)
+  defp after_that(s, {:skills, cwd}, _), do: event(s, {:skills, cwd, []})
   defp after_that(s, {:new, _, _, _}, {:error, why}), do: event(s, {:failed, :new, why})
   defp after_that(s, {:open, id}, {:ok, r}), do: event(s, {:opened, id, id, picked(r)})
   defp after_that(s, {:prompt, id, text}, {:ok, _}), do: prompt(%{s | muted: MapSet.delete(s.muted, id)}, id, text)

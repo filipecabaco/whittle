@@ -538,7 +538,7 @@ defmodule Whittle.TUI.Data do
       large: Teacher.all() |> Map.keys() |> Enum.sort(),
       default: Teacher.default(),
       efforts: Effort.scale(),
-      commands: for(c <- ACP.commands(), do: %{name: c.name, about: c.description || ""})
+      commands: for(c <- ACP.commands(), do: %{name: c.name, about: c.description || "", kind: :model})
     }
   end
 

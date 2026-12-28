@@ -107,7 +107,7 @@ defmodule Whittle.ACP.Tools do
     own = Map.take(mcp, given[:own] || [])
     # The app's are offered as they are: its own words may name them.
     {servers, mcp} = if Servers.many?(own), do: {own, Map.drop(mcp, Map.keys(own))}, else: {%{}, mcp}
-    skills = skills(given[:skills])
+    skills = found(given[:skills])
     secrets = if terminal?, do: Secrets.all(), else: []
 
     lent =
@@ -194,10 +194,10 @@ defmodule Whittle.ACP.Tools do
     end
   end
 
-  # Skills still being found, through the app, have a moment more.
-  defp skills(skills) when is_list(skills), do: skills
+  @doc "A session's skills. Those still being found, through the app, have a moment more."
+  def found(skills) when is_list(skills), do: skills
 
-  defp skills(:finding) do
+  def found(:finding) do
     receive do
       {:skills, skills} -> skills
     after
@@ -205,7 +205,7 @@ defmodule Whittle.ACP.Tools do
     end
   end
 
-  defp skills(_), do: []
+  def found(_), do: []
 
   @doc """
   The same tools for a sub-agent: all but `task`, and the memory only to read,

@@ -228,6 +228,14 @@ defmodule Whittle.ACPTest do
     assert {:large, "explain", "qwen"} = ACP.route(text("/large:qwen explain"), s)
     assert {:large, "", "qwen"} = ACP.route(text("/large:qwen"), s)
     assert {:small, _, nil} = ACP.route(text("/larger thing"), s)
+
+    # With a terminal to find skills with, a name no small model has may be one of those.
+    lent = Map.put(s, :caps, %{"terminal" => true})
+    assert {:skill, "check the tests", "elixir:otp-thinking"} = ACP.route(text("/elixir:otp-thinking check the tests"), lent)
+    assert {:skill, "Use the demo skill.", "demo"} = ACP.route(text("/demo"), lent)
+    assert {:small, "/docker which are running", nil} = ACP.route(text("/docker which are running"), lent)
+    assert {:large, "explain", nil} = ACP.route(text("/large explain"), lent)
+    assert {:small, _, nil} = ACP.route(text("/etc/hosts what is it"), lent)
     assert {:small, "", nil} = ACP.route([], s)
 
     file = %{"type" => "resource", "resource" => %{"uri" => "file:///a.txt", "text" => "hi"}}

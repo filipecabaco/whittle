@@ -98,6 +98,12 @@ defmodule Whittle.ACP.Answer do
       Teacher.engine(model) == nil ->
         say(main, "There's no large model called #{String.slice(to_string(model), 0, 40)}. See: whittle large")
 
+      work[:skill] != nil and not Teacher.tools?(model) ->
+        say(
+          main,
+          "#{model || Teacher.default()} can't use tools, so it can't read a skill. Pick another large model for this chat."
+        )
+
       true ->
         tools =
           if Teacher.tools?(model), do: Tools.new(work[:tools] && Map.merge(work.tools, %{model: model, task: work[:task]}), main)
@@ -144,6 +150,33 @@ defmodule Whittle.ACP.Answer do
     end
   end
 
+  @doc """
+  Has the large model do what was asked with the skill the person named,
+  `work.skill`, which it's given as it starts, as if it had opened it. The name
+  is only looked for here, as the session's skills may still have been being
+  found. With none called that, it says so. `large` is `large/2`, or what stands in for it.
+  """
+  def skill(%{skill: name} = work, main, large \\ &large/2) do
+    skills = Tools.found(work.tools.skills)
+    same = &(String.downcase(&1) == String.downcase(name))
+
+    case Enum.find(skills, &(&1.name == name)) || Enum.find(skills, &same.(&1.name)) do
+      nil ->
+        names = Enum.map(skills, & &1.name) ++ Enum.map(ACP.commands(), & &1.name)
+
+        near =
+          case Enum.filter(names, &(String.jaro_distance(String.downcase(&1), String.downcase(name)) > 0.85)) do
+            [] -> ""
+            near -> " Did you mean: #{near |> Enum.uniq() |> Enum.take(3) |> Enum.map_join(", ", &"/#{&1}")}?"
+          end
+
+        say(main, "Whittle has no model or skill called #{name}.#{near}")
+
+      %{name: name} ->
+        large.(%{work | skill: name, tools: %{work.tools | skills: skills}}, main)
+    end
+  end
+
   # What the chat started with, which orders the skills listed. Not what's asked now: the list is at the
   # top of all the model reads, and were it in another order each time, all of it would be read again.
   defp first_asked(work) do
@@ -153,29 +186,33 @@ defmodule Whittle.ACP.Answer do
   end
 
   # The skill that suits what was asked, read, and the server's tools: `{the calls and what they gave, the tools}`.
+  # One the person named is read whatever was read before, as they asked for it now, and none is chosen.
+  defp advised(%{skill: name}, %{} = tools), do: given([{"advice-1", "skill", "name", name}], tools)
+
   defp advised(%{wanted: wanted} = work, %{builtin: builtin} = tools) when is_binary(wanted) do
     if Orchestrator.on?() do
       history = work[:history] || []
       skill = "skill" in builtin && Advice.of(wanted, tools.skills, read_already(history, "skill", "name"))
       server = "mcp_tools" in builtin && server(work, tools, read_already(history, "mcp_tools", "server"))
-
-      for {id, name, key, chosen} <- [{"advice-1", "skill", "name", skill}, {"advice-2", "mcp_tools", "server", server}],
-          is_binary(chosen),
-          reduce: {[], tools} do
-        {found, tools} ->
-          call = %{id: id, name: name, arguments: JSON.encode!(%{key => chosen})}
-          {said, tools} = Tools.run(call, tools)
-          asked = %{id: id, type: "function", function: Map.take(call, [:name, :arguments])}
-
-          {found ++ [%{role: "assistant", content: "", tool_calls: [asked]}, %{role: "tool", tool_call_id: id, content: said}],
-           tools}
-      end
+      given([{"advice-1", "skill", "name", skill}, {"advice-2", "mcp_tools", "server", server}], tools)
     else
       {[], tools}
     end
   end
 
   defp advised(_, tools), do: {[], tools}
+
+  defp given(chosen, tools) do
+    for {id, name, key, chosen} <- chosen, is_binary(chosen), reduce: {[], tools} do
+      {found, tools} ->
+        call = %{id: id, name: name, arguments: JSON.encode!(%{key => chosen})}
+        {said, tools} = Tools.run(call, tools)
+        asked = %{id: id, type: "function", function: Map.take(call, [:name, :arguments])}
+
+        {found ++ [%{role: "assistant", content: "", tool_calls: [asked]}, %{role: "tool", tool_call_id: id, content: said}],
+         tools}
+    end
+  end
 
   # Chosen already, when the orchestrator was asked first.
   defp server(%{server: name}, tools, read), do: if(is_map_key(tools.servers, name) and name not in read, do: name)

@@ -345,13 +345,21 @@ defmodule Whittle.TUI.Draw do
     do: [{"enter", "open"}, {"n", "new"}, {"f", "other folders"}, {"m", "model"}, {"e", "effort"}, {"?", "keys"}, {"q", "quit"}]
 
   defp chat_keys(_, %{asks: [_ | _]}), do: [{"▴▾", "pick"}, {"enter", "answer"}, {"PgDn", "read on"}, {"esc", "no"}]
-  defp chat_keys(_, %{turn: turn}) when is_binary(turn), do: [{"esc", "stop"}, {"▴▾", "scroll"}, {"^g", "what steps gave"}]
+
+  defp chat_keys(c, t) do
+    case ChatState.commands(c) do
+      [_ | _] -> [{"▴▾", "pick"}, {"enter", "choose"}, {"tab", "write it out"}, {"esc", "close the list"}]
+      _ -> chat_keys_writing(t)
+    end
+  end
+
+  defp chat_keys_writing(%{turn: turn}) when is_binary(turn), do: [{"esc", "stop"}, {"▴▾", "scroll"}, {"^g", "what steps gave"}]
 
   # Nothing's been said yet, so there's nothing to scroll: how to look round, and how to leave.
-  defp chat_keys(_, %{said: []}),
-    do: [{"enter", "send"}, {"/", "ask one model"}, {"tab", "next screen"}, {"esc", "your chats"}, {"^c", "quit"}]
+  defp chat_keys_writing(%{said: []}),
+    do: [{"enter", "send"}, {"/", "commands"}, {"tab", "next screen"}, {"esc", "your chats"}, {"^c", "quit"}]
 
-  defp chat_keys(_, _),
+  defp chat_keys_writing(_),
     do: [
       {"enter", "send"},
       {"^j", "new line"},
@@ -1648,7 +1656,7 @@ defmodule Whittle.TUI.Draw do
             {"esc", "stop an answer, or go to your chats"},
             {"▴▾ PgUp PgDn", "scroll what was said"},
             {"ctrl+g", "all that each step showed and printed"},
-            {"/  tab", "ask one model by its name, or /large"}
+            {"/", "list the commands, and the models and skills to ask by name"}
           ]) ++
             [[]] ++
             section.("Chat, in your chats", [
@@ -1819,7 +1827,8 @@ defmodule Whittle.TUI.Draw do
 
   defp pieces_width(pieces), do: Enum.sum_by(pieces, fn {text, _} -> width(text) end)
 
-  defp pad(text, n), do: text <> String.duplicate(" ", max(n - width(text), 0))
+  @doc "Text filled to `n` columns."
+  def pad(text, n), do: text <> String.duplicate(" ", max(n - width(text), 0))
 
   @doc "Text cut to `n` columns, ending in `more` (…) if it was longer."
   def cut(text, n, more \\ "…")
