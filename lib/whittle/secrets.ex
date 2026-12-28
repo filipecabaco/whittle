@@ -4,7 +4,8 @@ defmodule Whittle.Secrets do
   use without the model ever having them.
 
   The value is in the Mac's Keychain, together with what it's for: the sites it
-  may be sent to and the programs it may be given to. Those are kept with it, and
+  may be sent to, the programs it may be given to, and the person's MCP servers
+  that have it (`Whittle.MCPServers.secrets/2`). Those are kept with it, and
   not in a file, so changing a file can't widen them. `secrets.json` in Whittle's
   folder has only the names.
 
@@ -52,13 +53,20 @@ defmodule Whittle.Secrets do
   @doc "Whether that can be a token's name, which is also the variable a program finds it in."
   def name?(name), do: name =~ ~r/\A[A-Z][A-Z0-9_]{1,63}\z/ and not Danger.steers?(name)
 
-  @doc "One, as `%{name, value, sites, programs, header}`, or nil."
+  @doc "One, as `%{name, value, sites, programs, servers, header}`, or nil. Each of `servers` is `[name, what was agreed to]`."
   def get(name) do
     with true <- name in names(),
          {:ok, kept} <- keychain({:get, name}),
          {:ok, json} <- Base.decode64(kept),
          {:ok, %{"value" => value} = s} <- JSON.decode(json) do
-      %{name: name, value: value, sites: s["sites"] || [], programs: s["programs"] || [], header: s["header"]}
+      %{
+        name: name,
+        value: value,
+        sites: s["sites"] || [],
+        programs: s["programs"] || [],
+        servers: s["servers"] || [],
+        header: s["header"]
+      }
     else
       _ -> nil
     end
@@ -70,7 +78,7 @@ defmodule Whittle.Secrets do
   @doc "Saves one: `:ok` or `{:error, why}`."
   def save(%{name: name, value: value} = s) do
     with :ok <- good(s), :ok <- value(value) do
-      kept = JSON.encode!(Map.take(s, [:value, :sites, :programs, :header]))
+      kept = JSON.encode!(Map.take(s, [:value, :sites, :programs, :servers, :header]))
 
       with :ok <- keychain({:put, name, Base.encode64(kept)}) do
         Models.write_json(file(), Enum.uniq([name | names()]), private: true)
@@ -96,11 +104,11 @@ defmodule Whittle.Secrets do
       not name?(name) ->
         {:error, "#{name} can't be its name. Use capitals, digits and _, such as GITHUB_TOKEN: programs find it under that name."}
 
-      sites == [] and programs == [] ->
-        {:error, "Say what it's for, with --site HOST or --program NAME."}
+      sites == [] and programs == [] and servers(s) == [] ->
+        {:error, "Say what it's for, with --site HOST, --program NAME or --server NAME."}
 
-      length(sites) + length(programs) > @most ->
-        {:error, "A token can be for #{@most} sites and programs at most."}
+      length(sites) + length(programs) + length(servers(s)) > @most ->
+        {:error, "A token can be for #{@most} sites, programs and servers at most."}
 
       site = Enum.find(sites, &(not site?(&1))) ->
         {:error, "#{site} isn't a site's name. Give it as in its address, such as api.github.com."}
@@ -136,8 +144,12 @@ defmodule Whittle.Secrets do
   def for_what(s) do
     sites = if s.sites != [], do: "sent to #{Enum.join(s.sites, ", ")}"
     programs = if s.programs != [], do: "given to #{Enum.join(s.programs, ", ")}"
-    [sites, programs] |> Enum.reject(&is_nil/1) |> Enum.join(", and ")
+    servers = if servers(s) != [], do: "given to the MCP server #{Enum.map_join(servers(s), ", ", &hd/1)}"
+    [sites, programs, servers] |> Enum.reject(&is_nil/1) |> Enum.join(", and ")
   end
+
+  # What one's made of before it's saved needn't say.
+  defp servers(s), do: s[:servers] || []
 
   @mark "hidden by Whittle]"
 

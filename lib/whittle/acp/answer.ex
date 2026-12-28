@@ -2,6 +2,7 @@ defmodule Whittle.ACP.Answer do
   @moduledoc "Works out the answer to one message from an editor or app."
   alias Whittle.{
     ACP,
+    ACP.Servers,
     ACP.Together,
     ACP.Tools,
     Auto,
@@ -32,6 +33,8 @@ defmodule Whittle.ACP.Answer do
   @steps 100
   # And a sub-agent's.
   @task_steps 15
+  # How long servers still starting are waited for before one is chosen, in milliseconds.
+  @servers_wait 5000
 
   # What the large model's told when agents did parts of the request first.
   @unite "The request was split between agents, and each `task` result is what one of them found. They've done the " <>
@@ -81,7 +84,9 @@ defmodule Whittle.ACP.Answer do
   With the orchestrator on, and skills in the session, the medium model chooses
   the one that suits what was asked (`work.wanted`), if any does
   (`Whittle.Orchestrator.Advice`), and it's read before the model starts, as if
-  it had called `skill` for it.
+  it had called `skill` for it. The MCP server that suits it is chosen in the
+  same way, when the person's have too many tools to show them all, and what
+  its tools take is given as if by `mcp_tools`.
   """
   def large(%{message: message} = work, main) do
     model = work[:model]
@@ -147,28 +152,42 @@ defmodule Whittle.ACP.Answer do
     if is_binary(said), do: said, else: work[:wanted]
   end
 
-  # The skill that suits what was asked, read: `{the call and what it gave, the tools}`.
-  defp advised(%{wanted: wanted} = work, %{builtin: builtin, skills: skills} = tools) when is_binary(wanted) do
-    with true <- "skill" in builtin and Orchestrator.on?(),
-         name when is_binary(name) <- Advice.of(wanted, skills, read_already(work[:history] || [])) do
-      call = %{id: "advice-1", name: "skill", arguments: JSON.encode!(%{name: name})}
-      {said, tools} = Tools.run(call, tools)
-      asked = %{id: call.id, type: "function", function: Map.take(call, [:name, :arguments])}
-      {[%{role: "assistant", content: "", tool_calls: [asked]}, %{role: "tool", tool_call_id: call.id, content: said}], tools}
+  # The skill that suits what was asked, read, and the server's tools: `{the calls and what they gave, the tools}`.
+  defp advised(%{wanted: wanted} = work, %{builtin: builtin} = tools) when is_binary(wanted) do
+    if Orchestrator.on?() do
+      history = work[:history] || []
+      skill = "skill" in builtin && Advice.of(wanted, tools.skills, read_already(history, "skill", "name"))
+      server = "mcp_tools" in builtin && server(work, tools, read_already(history, "mcp_tools", "server"))
+
+      for {id, name, key, chosen} <- [{"advice-1", "skill", "name", skill}, {"advice-2", "mcp_tools", "server", server}],
+          is_binary(chosen),
+          reduce: {[], tools} do
+        {found, tools} ->
+          call = %{id: id, name: name, arguments: JSON.encode!(%{key => chosen})}
+          {said, tools} = Tools.run(call, tools)
+          asked = %{id: id, type: "function", function: Map.take(call, [:name, :arguments])}
+
+          {found ++ [%{role: "assistant", content: "", tool_calls: [asked]}, %{role: "tool", tool_call_id: id, content: said}],
+           tools}
+      end
     else
-      _ -> {[], tools}
+      {[], tools}
     end
   end
 
   defp advised(_, tools), do: {[], tools}
 
-  # The skills a chat has read, from the calls in it, as they are here or as they're kept.
-  defp read_already(history) do
+  # Chosen already, when the orchestrator was asked first.
+  defp server(%{server: name}, tools, read), do: if(is_map_key(tools.servers, name) and name not in read, do: name)
+  defp server(%{wanted: wanted}, tools, read), do: Advice.server(wanted, Servers.described(tools.servers), read)
+
+  # The skills a chat has read, or the servers it has seen the tools of, from the calls in it, as they are here or as they're kept.
+  defp read_already(history, tool, key) do
     for m <- history,
         call <- m[:tool_calls] || m["tool_calls"] || [],
         f = call[:function] || call["function"] || %{},
-        (f[:name] || f["name"]) == "skill",
-        {:ok, %{"name" => name}} <- [JSON.decode(f[:arguments] || f["arguments"] || "")],
+        (f[:name] || f["name"]) == tool,
+        {:ok, %{^key => name}} <- [JSON.decode(f[:arguments] || f["arguments"] || "")],
         do: name
   end
 
@@ -497,7 +516,30 @@ defmodule Whittle.ACP.Answer do
   # was found. Each step shows as a tool call. It sees only what was just asked, so
   # partway through a chat, where that may lean on what came before ("which of those
   # three?"), what it found goes to the large model, which has the whole chat.
+  #
+  # What one of the person's MCP servers is for goes to the large model at once, as only
+  # it has them: the specialists know nothing of an issue tracker, and one would answer all the same.
   defp orchestrate(words, files, work, main) do
+    case served(work) do
+      {nil, work} ->
+        looked_into(words, files, work, main)
+
+      {name, %{escalate: {large, big}}} ->
+        Whittle.Stats.saw(:handed, why: "#{name}, an MCP server, is for that")
+        large.(Map.put(big, :task, work[:task]), main)
+    end
+  end
+
+  # The server that suits what was asked, if one does, kept for when its tools are listed.
+  defp served(%{escalate: {large, %{wanted: wanted, tools: %{own: [_ | _] = own} = given} = big}} = work) do
+    given = Tools.ready(given, @servers_wait)
+    name = Advice.server(wanted, given.mcp |> Map.take(own) |> Servers.described())
+    {name, %{work | escalate: {large, Map.merge(big, %{tools: given, server: name})}}}
+  end
+
+  defp served(work), do: {nil, work}
+
+  defp looked_into(words, files, work, main) do
     coordinator = work[:coordinator] || []
 
     ctx =

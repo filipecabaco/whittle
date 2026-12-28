@@ -6,6 +6,11 @@ defmodule Whittle.Login do
   to this Mac with a code, which is worth nothing without a proof only this
   process has (PKCE). What it's given can only read, lasts a day, and is kept in
   the Keychain, along with what gets the next one.
+
+  An MCP server the person added is signed in to the same way, by its address
+  in place of a site's name. What it offers isn't in a connector but found out
+  each time (`Whittle.MCPServers.SignIn`), and given as `:site`. It's kept in the
+  Keychain with the tokens, so nothing in a file says where they're sent.
   """
   import Plug.Conn
   alias Whittle.Connect
@@ -18,7 +23,15 @@ defmodule Whittle.Login do
   @nearly 120
 
   @doc "Whether a site has one."
-  def offered?(host), do: Connectors.oauth(host) != nil
+  def offered?(host), do: server?(host) or Connectors.oauth(host) != nil
+
+  defp server?(host), do: String.contains?(host, "://")
+
+  # A server's is kept with its tokens.
+  defp site(_, %{"site" => %{} = s}), do: Map.new(~w(client token revoke scope resource)a, &{&1, s[to_string(&1)]})
+  defp site(host, _), do: if(server?(host), do: nil, else: Connectors.oauth(host))
+
+  defp called(host), do: if(server?(host), do: URI.parse(host).host, else: Connect.name(host))
 
   @doc "Whether someone's signed in."
   def in?(host, run \\ &run/2), do: offered?(host) and kept(host, run) != nil
@@ -26,10 +39,10 @@ defmodule Whittle.Login do
   @doc """
   Signs in. Returns `:ok` or `{:error, why}`. The first time, where the site
   lets apps register themselves, Whittle does. `:open`, `:post`, `:save`,
-  `:register`, `:port` and `:wait` are for tests.
+  `:register`, `:port` and `:wait` are for tests. `:site` is an MCP server's.
   """
   def open(host, opts \\ []) do
-    site = Connectors.oauth(host)
+    site = opts[:site] || Connectors.oauth(host)
     port = opts[:port] || site.port
     back = "http://127.0.0.1:#{port}#{site.path}"
 
@@ -77,7 +90,7 @@ defmodule Whittle.Login do
         receive do
           {^ref, result} -> result
         after
-          opts[:wait] || @wait -> {:error, "#{Connect.name(host)} wasn't connected in time. Try again."}
+          opts[:wait] || @wait -> {:error, "#{called(host)} wasn't connected in time. Try again."}
         end
       after
         # So what's said last gets there.
@@ -87,7 +100,7 @@ defmodule Whittle.Login do
       end
     end
   catch
-    :exit, _ -> if(in?(host), do: :ok, else: {:error, "#{Connect.name(host)} wasn't connected."})
+    :exit, _ -> if(in?(host), do: :ok, else: {:error, "#{called(host)} wasn't connected."})
   end
 
   @doc "What gets in, as `{:ok, token}`, `:none` or `{:error, why}`. `:run`, `:post` and `:save` are for tests."
@@ -117,7 +130,7 @@ defmodule Whittle.Login do
   def out(host, opts \\ []) do
     run = opts[:run] || (&run/2)
 
-    with %{} = site <- Connectors.oauth(host), %{} = had <- kept(host, run) do
+    with %{} = had <- kept(host, run), %{} = site <- site(host, had) do
       token = had["refresh"] || had["access"]
 
       told =
@@ -138,17 +151,21 @@ defmodule Whittle.Login do
 
     "#{site.authorize}?" <>
       URI.encode_query(
-        response_type: "code",
-        client_id: site.client,
-        redirect_uri: page.back,
-        scope: site.scope,
-        state: page.state,
-        code_challenge: Base.url_encode64(:crypto.hash(:sha256, page.verifier), padding: false),
-        code_challenge_method: "S256",
-        # Always shown what they're agreeing to.
-        prompt: "consent"
+        [
+          response_type: "code",
+          client_id: site.client,
+          redirect_uri: page.back,
+          state: page.state,
+          code_challenge: Base.url_encode64(:crypto.hash(:sha256, page.verifier), padding: false),
+          code_challenge_method: "S256",
+          # Always shown what they're agreeing to.
+          prompt: "consent"
+        ] ++ if(site.scope, do: [scope: site.scope], else: []) ++ resource(site)
       )
   end
+
+  # Whose token it is, so it's no good anywhere else (RFC 8707).
+  defp resource(site), do: if(site[:resource], do: [resource: site.resource], else: [])
 
   defp random(n), do: Base.url_encode64(:crypto.strong_rand_bytes(n), padding: false)
   defp browser(url), do: System.cmd("open", [url], stderr_to_stdout: true)
@@ -179,7 +196,7 @@ defmodule Whittle.Login do
 
       true ->
         result = came(said, page)
-        name = Connect.name(page.host)
+        name = called(page.host)
 
         conn =
           case result do
@@ -195,6 +212,10 @@ defmodule Whittle.Login do
   defp text(t) when is_binary(t), do: t
   defp text(_), do: ""
 
+  # Answered by another site than the one asked (RFC 9207).
+  defp came(%{"iss" => iss}, %{site: %{issuer: issuer}} = page) when iss != issuer,
+    do: {:error, "Another site answered in place of the one that signs in to #{called(page.host)}, so it wasn't connected."}
+
   defp came(%{"code" => code}, page) when is_binary(code) and code != "" do
     form = [
       grant_type: "authorization_code",
@@ -204,19 +225,23 @@ defmodule Whittle.Login do
       code_verifier: page.verifier
     ]
 
-    with {:ok, got} <- got(page.post.(page.site.token, form), page.host), do: page.save.(page.host, got)
+    with {:ok, got} <- got(page.post.(page.site.token, form ++ resource(page.site)), page.host, page.site),
+         do: page.save.(page.host, with_site(got, page.host, page.site))
   rescue
     # Said no more of, as it could hold a secret.
     _ -> {:error, "That didn't work. Try again."}
   end
 
-  defp came(_, page), do: {:error, "#{Connect.name(page.host)} wasn't connected."}
+  defp came(_, page), do: {:error, "#{called(page.host)} wasn't connected."}
+
+  defp with_site(got, host, site),
+    do: if(server?(host), do: Map.put(got, "site", Map.take(site, ~w(client token revoke scope resource)a)), else: got)
 
   ## Keeping it
 
   defp renewed(host, run, opts) do
-    site = Connectors.oauth(host)
     had = kept(host, run)
+    site = site(host, had)
 
     cond do
       had == nil ->
@@ -236,11 +261,11 @@ defmodule Whittle.Login do
         :none
 
       true ->
-        form = [grant_type: "refresh_token", refresh_token: had["refresh"], client_id: site.client]
+        form = [grant_type: "refresh_token", refresh_token: had["refresh"], client_id: site.client] ++ resource(site)
 
-        case got((opts[:post] || (&post/2)).(site.token, form), host) do
+        case got((opts[:post] || (&post/2)).(site.token, form), host, site) do
           {:ok, got} ->
-            (opts[:save] || (&save/2)).(host, Map.update!(got, "refresh", &(&1 || had["refresh"])))
+            (opts[:save] || (&save/2)).(host, got |> Map.update!("refresh", &(&1 || had["refresh"])) |> with_site(host, site))
             {:ok, got["access"]}
 
           {:error, :over} ->
@@ -253,18 +278,21 @@ defmodule Whittle.Login do
     end
   end
 
-  defp got({:ok, 200, %{"access_token" => access} = b}, host) when is_binary(access) do
-    if Enum.all?(Connectors.scopes(b["scope"]), &(&1 in Connectors.scopes(Connectors.oauth(host).scope))) do
-      lasts = if is_integer(b["expires_in"]), do: b["expires_in"], else: 3600
+  defp got({:ok, 200, %{"access_token" => access} = b}, host, site) when is_binary(access) do
+    # With none asked for, as when a server names none, what it gives is its own choice.
+    if site.scope == nil or Enum.all?(Connectors.scopes(b["scope"]), &(&1 in Connectors.scopes(site.scope))) do
+      # A server that doesn't say may give one that doesn't run out. When it's refused, it's forgotten.
+      unsaid = if server?(host), do: 30 * 86_400, else: 3600
+      lasts = if is_integer(b["expires_in"]), do: b["expires_in"], else: unsaid
       {:ok, %{"access" => access, "refresh" => b["refresh_token"], "until" => now() + lasts}}
     else
-      {:error, "#{Connect.name(host)} gave more than Whittle asked for, so it wasn't kept."}
+      {:error, "#{called(host)} gave more than Whittle asked for, so it wasn't kept."}
     end
   end
 
-  defp got({:ok, _, %{"error" => "invalid_grant"}}, _), do: {:error, :over}
-  defp got({:ok, _, _}, host), do: {:error, "#{Connect.name(host)} said no. Try again."}
-  defp got(_, host), do: {:error, "Couldn't reach #{Connect.name(host)}. Try again."}
+  defp got({:ok, _, %{"error" => "invalid_grant"}}, _, _), do: {:error, :over}
+  defp got({:ok, _, _}, host, _), do: {:error, "#{called(host)} said no. Try again."}
+  defp got(_, host, _), do: {:error, "Couldn't reach #{called(host)}. Try again."}
 
   defp fresh?(had), do: had["until"] > now() + @nearly
   defp now, do: System.system_time(:second)
@@ -288,12 +316,24 @@ defmodule Whittle.Login do
          else: (_ -> nil)
   end
 
-  defp save(host, had), do: Connect.save(host, had |> JSON.encode!() |> Base.encode64(), @service)
+  defp save(host, had) do
+    kept = had |> JSON.encode!() |> Base.encode64()
+
+    if keychain = Application.get_env(:whittle, :login_keychain),
+      do: keychain.({:put, host, kept}),
+      else: Connect.save(host, kept, @service)
+  end
 
   defp drop(host, run) do
     run.("/usr/bin/security", ["delete-generic-password", "-s", @service, "-a", host])
     :ok
   end
 
-  defp run(program, args), do: System.cmd(program, args, stderr_to_stdout: true)
+  # Tests have a Keychain of their own.
+  defp run(program, [what, "-s", @service, "-a", host | _] = args) do
+    case Application.get_env(:whittle, :login_keychain) do
+      nil -> System.cmd(program, args, stderr_to_stdout: true)
+      keychain -> keychain.({if(what == "find-generic-password", do: :get, else: :delete), host})
+    end
+  end
 end

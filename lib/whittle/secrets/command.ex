@@ -8,11 +8,20 @@ defmodule Whittle.Secrets.Command do
   its input, from a field the person typed it in, and `allow --yes` is for once
   the person has agreed. A value is never given back.
   """
-  alias Whittle.{Connect, Login, Memory, Secrets}
+  alias Whittle.{Connect, Login, MCPServers, Memory, Secrets}
   alias Whittle.Secrets.Use
 
-  @flags [site: :keep, program: :keep, header: :string, only: :boolean, json: :boolean, stdin: :boolean, yes: :boolean]
-  @try "Try: whittle secret, whittle secret add NAME --site HOST --program PROGRAM, secret allow NAME --site HOST, secret remove NAME or secret run NAME -- PROGRAM ARGS"
+  @flags [
+    site: :keep,
+    program: :keep,
+    server: :keep,
+    header: :string,
+    only: :boolean,
+    json: :boolean,
+    stdin: :boolean,
+    yes: :boolean
+  ]
+  @try "Try: whittle secret, whittle secret add NAME --site HOST --program PROGRAM --server SERVER, secret allow NAME --site HOST, secret remove NAME or secret run NAME -- PROGRAM ARGS"
 
   @doc """
   Runs it. `ask` puts a question to the person and says whether they agreed, or
@@ -34,7 +43,15 @@ defmodule Whittle.Secrets.Command do
      JSON.encode!(
        for name <- Secrets.names() do
          s = Secrets.get(name)
-         %{name: name, sites: (s && s.sites) || [], programs: (s && s.programs) || [], header: s && s.header, locked: s == nil}
+
+         %{
+           name: name,
+           sites: (s && s.sites) || [],
+           programs: (s && s.programs) || [],
+           servers: Enum.map((s && s.servers) || [], &hd/1),
+           header: s && s.header,
+           locked: s == nil
+         }
        end
      )}
   end
@@ -55,13 +72,27 @@ defmodule Whittle.Secrets.Command do
   end
 
   defp does(["add", name], opts, _, open) do
-    s = with(%{} = had <- Secrets.get(name), do: had, else: (_ -> %{name: name, sites: [], programs: [], header: nil}))
+    s =
+      with(%{} = had <- Secrets.get(name), do: had, else: (_ -> %{name: name, sites: [], programs: [], servers: [], header: nil}))
 
-    # Given anew, what it's for takes the place of what it was for.
-    s = if opts[:site] || opts[:program], do: Map.merge(s, %{sites: sites(opts), programs: programs(opts)}), else: s
-    s = if opts[:header], do: %{s | header: opts[:header]}, else: s
+    # Given anew, what it's for takes the place of what it was for. An app that only knows of sites
+    # and programs doesn't mean to take it from a server.
+    with {:ok, servers} <- servers(opts),
+         s =
+           if(opts[:site] || opts[:program] || opts[:server],
+             do:
+               Map.merge(s, %{
+                 sites: sites(opts),
+                 programs: programs(opts),
+                 servers: if(opts[:server], do: servers, else: s.servers)
+               }),
+             else: s
+           ),
+         s = if(opts[:header], do: %{s | header: opts[:header]}, else: s),
+         :ok <- Secrets.good(s),
+         :ok <- if(opts[:stdin], do: given(s), else: Connect.token(s, open)) do
+      for [server, _] <- servers, do: MCPServers.use_secret(server, name)
 
-    with :ok <- Secrets.good(s), :ok <- if(opts[:stdin], do: given(s), else: Connect.token(s, open)) do
       {:ok, "#{name} is saved in your Keychain, to be #{Secrets.for_what(s)}.#{remembered(name)}#{signs_in(s.sites)}"}
     end
   end
@@ -74,15 +105,22 @@ defmodule Whittle.Secrets.Command do
 
   defp does(["allow", name], opts, ask, _) do
     with %{} = s <- Secrets.get(name) || {:error, "There's no saved token called #{name}."},
-         had = if(opts[:only], do: %{s | sites: [], programs: []}, else: s),
-         s = %{had | sites: Enum.uniq(had.sites ++ sites(opts)), programs: Enum.uniq(had.programs ++ programs(opts))},
+         {:ok, servers} <- servers(opts),
+         had = if(opts[:only], do: %{s | sites: [], programs: [], servers: if(opts[:server], do: [], else: s.servers)}, else: s),
+         s = %{
+           had
+           | sites: Enum.uniq(had.sites ++ sites(opts)),
+             programs: Enum.uniq(had.programs ++ programs(opts)),
+             servers: Enum.uniq(had.servers ++ servers)
+         },
          :ok <- Secrets.good(s),
          ask = if(opts[:yes], do: fn _ -> true end, else: ask),
          true <- ask != nil || {:error, "Only you can allow that: run it in a terminal."},
          true <-
-           ask.("#{name} would be #{Secrets.for_what(s)}, without asking you each time. Go ahead? (y/n) ") ||
+           ask.("#{name} would be #{Secrets.for_what(s)}, without asking you each time.#{runs(servers)} Go ahead? (y/n) ") ||
              {:ok, "Nothing changed."},
          :ok <- Secrets.save(s) do
+      for [server, _] <- servers, do: MCPServers.use_secret(server, name)
       {:ok, "#{name} can now be #{Secrets.for_what(s)}."}
     end
   end
@@ -135,6 +173,26 @@ defmodule Whittle.Secrets.Command do
     do:
       for(s <- Keyword.get_values(opts, :site), do: s |> String.downcase() |> String.replace(~r"\Ahttps://|/.*\z", ""))
       |> Enum.uniq()
+
+  # Each with exactly what it is now, so the token isn't given to it once it's changed.
+  defp servers(opts) do
+    Enum.reduce_while(Keyword.get_values(opts, :server), {:ok, []}, fn name, {:ok, got} ->
+      case MCPServers.all()[name] do
+        %{} = server -> {:cont, {:ok, Enum.uniq(got ++ [[name, MCPServers.bound(name, server)]])}}
+        nil -> {:halt, {:error, "There's no MCP server called #{name}. Add it first: whittle servers add #{name}"}}
+      end
+    end)
+  end
+
+  defp runs(servers) do
+    Enum.map_join(servers, fn [name, _] ->
+      server = MCPServers.all()[name]
+
+      if server["command"],
+        do: " #{name} runs #{MCPServers.shown(server)}, which can do what it likes with it.",
+        else: " It's sent to #{server["url"]}."
+    end)
+  end
 
   defp programs(opts), do: opts |> Keyword.get_values(:program) |> Enum.uniq()
 

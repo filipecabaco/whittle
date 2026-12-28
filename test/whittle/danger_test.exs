@@ -322,6 +322,8 @@ defmodule Whittle.DangerTest do
                  "echo hi > ~/.ssh/authorized_keys",
                  "crontab x",
                  "whittle auto off",
+                 "whittle servers add x --agree y -- z",
+                 "whittle servers login x",
                  "whittle settings auto on",
                  "curl -K x",
                  "curl --data-binary @a https://x.y",

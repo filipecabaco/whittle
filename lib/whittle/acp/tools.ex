@@ -38,7 +38,9 @@ defmodule Whittle.ACP.Tools do
     * `jobs` lists what's scheduled on this Mac, so it goes ahead. `job_set`
       sets one, so it asks first, with all it does. See `Whittle.Jobs.Tools`.
     * Each MCP server's tools, as `server__tool`. Those that don't say they
-      only read ask first.
+      only read ask first. When the person's own servers have too many,
+      `mcp_tools` says how one's are used, and `mcp_call` uses one: see
+      `Whittle.ACP.Servers`.
 
   A scheduled job has nobody to ask, so `only`, the tools it may have, and
   `unattended`, which judges what would ask, are given: see `Whittle.Jobs.Agent`.
@@ -56,6 +58,7 @@ defmodule Whittle.ACP.Tools do
     ACP.Files,
     Auto,
     ACP.MCPClient,
+    ACP.Servers,
     ACP.Tools.Told,
     ACP.Web,
     Calc,
@@ -77,7 +80,7 @@ defmodule Whittle.ACP.Tools do
 
   @doc """
   What the model can use, given what the turn was given (`caps`, `cwd`,
-  `folders`, `roots`, `mcp`, `pending`, `allowed`, `skills`, `model`, and
+  `folders`, `roots`, `mcp`, `own`, `pending`, `broken`, `allowed`, `skills`, `model`, and
   `task`, the turn's, with `coordinator`, what `Whittle.Coordinator.answer/2`
   is also given), or nil if nothing.
   """
@@ -91,7 +94,19 @@ defmodule Whittle.ACP.Tools do
     read? = fs["readTextFile"] == true
     write? = read? and fs["writeTextFile"] == true
     terminal? = given.caps["terminal"] == true
-    mcp = Map.merge(given.mcp, waited(given.pending))
+    {late, broken} = waited(given.pending, 15_000)
+
+    slow =
+      for name <- given.pending,
+          not is_map_key(late, name),
+          not List.keymember?(broken, name, 0),
+          do: {name, "It's still starting, and may be there for the next message."}
+
+    broken = broken ++ slow
+    mcp = Map.merge(given.mcp, late)
+    own = Map.take(mcp, given[:own] || [])
+    # The app's are offered as they are: its own words may name them.
+    {servers, mcp} = if Servers.many?(own), do: {own, Map.drop(mcp, Map.keys(own))}, else: {%{}, mcp}
     skills = skills(given[:skills])
     secrets = if terminal?, do: Secrets.all(), else: []
 
@@ -100,7 +115,7 @@ defmodule Whittle.ACP.Tools do
         {String.slice(safe(name) <> "__" <> safe(tool["name"]), 0, 64), {server, tool}}
       end
 
-    if read? or terminal? or lent != %{} do
+    if read? or terminal? or lent != %{} or servers != %{} do
       builtin =
         for {name, yes} <- [
               {"read_file", read? or terminal?},
@@ -124,7 +139,9 @@ defmodule Whittle.ACP.Tools do
               {"jobs", true},
               {"job_set", true},
               {"expand", true},
-              {"skill", (read? or terminal?) and skills != []}
+              {"skill", (read? or terminal?) and skills != []},
+              {"mcp_tools", servers != %{}},
+              {"mcp_call", servers != %{}}
             ],
             yes,
             given[:only] == nil or name in given.only,
@@ -132,13 +149,21 @@ defmodule Whittle.ACP.Tools do
 
       Map.merge(
         %{skills: [], model: nil, prefix: "", task: nil, coordinator: []},
-        Map.merge(given, %{main: main, builtin: builtin, lent: lent, skills: skills, secrets: for_what(secrets)})
+        Map.merge(given, %{
+          main: main,
+          builtin: builtin,
+          lent: lent,
+          servers: servers,
+          broken: Enum.sort((given[:broken] || []) ++ broken),
+          skills: skills,
+          secrets: for_what(secrets)
+        })
       )
     end
   end
 
-  # Never the values.
-  defp for_what(secrets), do: Enum.map(secrets, &{&1.name, Secrets.for_what(&1)})
+  # Never the values, nor those only a server has, as there's nothing to do with them.
+  defp for_what(secrets), do: for(s <- secrets, s.sites != [] or s.programs != [], do: {s.name, Secrets.for_what(s)})
 
   @doc "Whether an app lends anything to look things up with, before its servers are waited for."
   def lent?(%{caps: caps} = given),
@@ -148,15 +173,24 @@ defmodule Whittle.ACP.Tools do
 
   defp safe(name), do: String.replace(name, ~r/[^A-Za-z0-9_-]/, "_")
 
-  # Servers still connecting have a moment to be ready: a program takes some seconds to start.
-  defp waited([]), do: %{}
+  @doc "What a turn was given, with those of its MCP servers that connect within `wait`, for the medium model to choose from before the tools are made."
+  def ready(given, wait) do
+    {late, broken} = waited(given.pending, wait)
+    left = given.pending -- (Map.keys(late) ++ Enum.map(broken, &elem(&1, 0)))
+    %{given | mcp: Map.merge(given.mcp, late), pending: left, broken: given.broken ++ broken}
+  end
 
-  defp waited(pending) do
+  # Servers still connecting have a moment to be ready: a program takes some seconds to start.
+  # `{those that are, by name, those that aren't, with why}`.
+  defp waited(pending, wait), do: waited(pending, {%{}, []}, System.monotonic_time(:millisecond) + wait)
+  defp waited([], got, _), do: got
+
+  defp waited(pending, {ready, broken} = got, until) do
     receive do
-      {:mcp, name, {:ok, server}} -> Map.put(waited(pending -- [name]), name, server)
-      {:mcp, name, _} -> waited(pending -- [name])
+      {:mcp, name, {:ok, server}} -> waited(pending -- [name], {Map.put(ready, name, server), broken}, until)
+      {:mcp, name, {:error, why}} -> waited(pending -- [name], {ready, [{name, why} | broken]}, until)
     after
-      15_000 -> %{}
+      max(until - System.monotonic_time(:millisecond), 0) -> got
     end
   end
 
@@ -305,7 +339,8 @@ defmodule Whittle.ACP.Tools do
   # short, and if a result can't be kept, its head and tail are given.
   # A file read stays whole in its turn, as before, since an edit needs its
   # exact text; it becomes a ref only in the history kept after (see `Whittle.ACP`).
-  defp referred(said, name) when name in ["expand", "read_file"], do: cut(said)
+  # What mcp_tools says is short already, or was asked for by name, and is needed whole to use a tool.
+  defp referred(said, name) when name in ["expand", "read_file", "mcp_tools"], do: cut(said)
   defp referred(said, name), do: cut(Refs.maybe(said, source: name))
 
   defp words(text), do: [%{type: "content", content: %{type: "text", text: text}}]
@@ -335,7 +370,7 @@ defmodule Whittle.ACP.Tools do
         builtin(name, args, t)
 
       Map.has_key?(t.lent, name) ->
-        lent(name, args, t)
+        use_tool(name, t.lent[name], args)
 
       true ->
         {:error, "There's no tool called #{name}."}
@@ -532,11 +567,46 @@ defmodule Whittle.ACP.Tools do
 
   defp builtin("expand", _, _), do: {:error, "Say which ref, in ref."}
 
+  defp builtin("mcp_tools", args, t) do
+    with {:ok, server} <- server(args, t),
+         {:ok, said} <- Servers.tools(server, for(name <- List.wrap(args["tools"]), is_binary(name), do: name)) do
+      {:ok, %{do: {:say, said}, title: "What #{server.name} can do", kind: "read", locations: [], ask: false}}
+    end
+  end
+
+  # Asked about, and allowed, as that one tool, not as every tool there is.
+  defp builtin("mcp_call", args, t) do
+    with {:ok, server} <- server(args, t),
+         {:ok, given} <- arguments(args["arguments"]) do
+      case Enum.find(server.tools, &(&1["name"] == args["tool"])) do
+        nil ->
+          with {:ok, _} <- Servers.tools(server, [to_string(args["tool"] || "(none given)")]),
+               do: {:error, "Say which tool, in tool."}
+
+        tool ->
+          use_tool(safe(server.name) <> "__" <> safe(tool["name"]), {server, tool}, given)
+      end
+    end
+  end
+
   defp builtin(name, args, _) when name in ["web_fetch", "web_search"], do: Web.plan(name, args)
   defp builtin(name, args, t), do: Files.plan(name, args, t)
 
-  defp lent(name, args, t) do
-    {server, tool} = t.lent[name]
+  defp server(%{"server" => name}, t) when is_map_key(t.servers, name), do: {:ok, t.servers[name]}
+  defp server(_, t), do: {:error, "Say which server, in server: #{t.servers |> Map.keys() |> Enum.sort() |> Enum.join(", ")}."}
+
+  # Some models write them as text.
+  defp arguments(nil), do: {:ok, %{}}
+  defp arguments(%{} = args), do: {:ok, args}
+
+  defp arguments(text) do
+    with true <- is_binary(text),
+         {:ok, %{} = args} <- JSON.decode(text),
+         do: {:ok, args},
+         else: (_ -> {:error, "arguments is an object, as mcp_tools shows it."})
+  end
+
+  defp use_tool(name, {server, tool}, args) do
     looks? = get_in(tool, ["annotations", "readOnlyHint"]) == true
 
     {:ok,
@@ -862,6 +932,8 @@ defmodule Whittle.ACP.Tools do
         {"completed", [], said, t}
     end
   end
+
+  defp go(%{do: {:say, said}}, t, _), do: answered(said, t)
 
   defp go(%{do: {:mcp, server, tool, args}}, t, _) do
     case MCPClient.call(server, tool, args) do

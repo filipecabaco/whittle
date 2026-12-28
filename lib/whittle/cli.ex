@@ -255,6 +255,8 @@ defmodule Whittle.CLI do
                                   score says how often it's split as it should be)
     whittle orchestrator skills score
                                   how often it chooses the skill that suits a request, and none when none does
+    whittle orchestrator servers score
+                                  the same for your MCP servers, when they have too many tools to show them all
     whittle orchestrator teach    teach the medium model an adapter for it, from what your specialists say, at most
                                   90 minutes. It's kept only if it then scores as above (--apply turns it on too;
                                   --write makes what it's taught from again; --score scores the last one again)
@@ -301,6 +303,11 @@ defmodule Whittle.CLI do
     whittle servers add NAME ADDRESS
     whittle servers add NAME -- PROGRAM ARGS
                                   add one, at a web address or run as a program, once you've read what it is
+    whittle servers import        choose which of those you have in Claude Code to add
+    whittle servers login NAME    sign in to a web one in your browser. Whittle asks only to read, where it can tell
+                                  (--all asks for all it offers; logout NAME signs out)
+    whittle secret add TOKEN --server NAME
+                                  save a token for one that takes a token, in your Keychain
     whittle servers test NAME     connect to it and list its tools (servers remove NAME drops it)
   """
 
@@ -519,34 +526,8 @@ defmodule Whittle.CLI do
   defp run(["connector", "remove", site]), do: Whittle.Connectors.remove(Connect.host(site) || site)
 
   defp run(["acp"]), do: ACP.serve()
-  # The MCP servers ACP sessions get. Adding one is read and agreed to first: in
-  # a terminal, or, for an app, shown with --json and then added with --agree.
-  defp run(["servers"]), do: servers()
-
-  defp run(["servers", "--json"]),
-    do:
-      json(
-        for {name, s} <- Enum.sort(Whittle.MCPServers.all()), do: Map.merge(s, %{name: name, shown: Whittle.MCPServers.shown(s)})
-      )
-
-  defp run(["servers", "add", name | rest]), do: add_server(name, rest, %{})
-
-  defp run(["servers", "remove", name]),
-    do: with(:ok <- Whittle.MCPServers.remove(name), do: {:ok, "Removed #{name}."})
-
-  defp run(["servers", "test", name]) do
-    with %{} = server <- Whittle.MCPServers.all()[name] || {:error, "There's no server called #{name}."},
-         {:ok, connected} <- Whittle.ACP.MCPClient.connect(Whittle.MCPServers.given(name, server)) do
-      tools = Enum.map_join(connected.tools, "\n", &"  #{&1["name"]}")
-      Whittle.ACP.MCPClient.close(connected)
-      {:ok, "#{name} answers, with #{length(connected.tools)} tools:\n#{tools}"}
-    end
-  end
-
-  defp run(["servers" | _]),
-    do:
-      {:error,
-       "Try: whittle servers, servers add NAME ADDRESS, servers add NAME -- PROGRAM ARGS, servers test NAME or servers remove NAME"}
+  # The MCP servers ACP sessions get.
+  defp run(["servers" | rest]), do: Whittle.MCPServers.Command.run(rest, if(terminal?(), do: &agree?/1))
 
   defp run(["mcp"]), do: Whittle.MCP.serve()
   # These were switches once. Both tools are always offered now.
@@ -958,6 +939,7 @@ defmodule Whittle.CLI do
   defp run(["orchestrator", "agents", "score"]), do: Orchestrator.Split.score()
 
   defp run(["orchestrator", "skills", "score"]), do: Orchestrator.Advice.score()
+  defp run(["orchestrator", "servers", "score"]), do: Orchestrator.Advice.score(kind: "server")
 
   defp run(["orchestrator", "score" | rest]) do
     case OptionParser.parse(rest, strict: [apply: :boolean]) do
@@ -1346,55 +1328,6 @@ defmodule Whittle.CLI do
     do: {:error, "Try: whittle large add glimmer, or whittle large add qwen mlx mlx-community/Qwen3.5-9B-MLX-4bit"}
 
   defp yes?(question), do: match?("y" <> _, IO.gets(question))
-
-  defp servers do
-    case Enum.sort(Whittle.MCPServers.all()) do
-      [] ->
-        {:ok, "No MCP servers. Add one with: whittle servers add NAME ADDRESS, or whittle servers add NAME -- PROGRAM ARGS"}
-
-      all ->
-        {:ok, Enum.map_join(all, "\n", fn {name, s} -> "#{String.pad_trailing(name, 16)} #{Whittle.MCPServers.shown(s)}" end)}
-    end
-  end
-
-  # Options come before "--"; what follows is the program's own.
-  defp add_server(name, ["--json" | rest], opts), do: add_server(name, rest, Map.put(opts, :json, true))
-  defp add_server(name, ["--agree", agree | rest], opts), do: add_server(name, rest, Map.put(opts, :agree, agree))
-  defp add_server(name, ["--" | given], opts), do: add_server(name, given, opts, :given)
-  defp add_server(name, given, opts), do: add_server(name, given, opts, :given)
-
-  defp add_server(name, given, opts, :given) do
-    alias Whittle.MCPServers
-
-    with {:ok, server} <- MCPServers.preview(name, given) do
-      agree = MCPServers.agreement(name, server)
-
-      runs =
-        if server["command"],
-          do: "Whittle will run this, as you, whenever the large model is in a session:",
-          else: "Whittle will connect to:"
-
-      cond do
-        opts[:agree] == agree ->
-          with :ok <- MCPServers.add(name, server), do: {:ok, "Added #{name}."}
-
-        opts[:agree] ->
-          {:error, "That isn't what was shown, so it wasn't added. Look again."}
-
-        opts[:json] ->
-          json(Map.merge(server, %{name: name, shown: MCPServers.shown(server), about: runs, agree: agree}))
-
-        not terminal?() ->
-          {:error, "Add it in a terminal, so you can read what it does first."}
-
-        agree?("#{runs}\n\n  #{MCPServers.shown(server)}\n\nOnly add servers from people you trust. Add #{name}? [y/N] ") ->
-          with :ok <- MCPServers.add(name, server), do: {:ok, "Added #{name}."}
-
-        true ->
-          {:ok, "Not added."}
-      end
-    end
-  end
 
   defp or_say({:ok, _} = ok, _), do: ok
   defp or_say(_, why), do: {:error, why}
