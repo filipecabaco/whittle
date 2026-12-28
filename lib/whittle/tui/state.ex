@@ -132,6 +132,7 @@ defmodule Whittle.TUI.State do
   ## Keys
 
   @doc "What a key does. Keys are Breeze's names, such as \"ArrowDown\", \"Enter\" or \"q\"."
+  def key(%__MODULE__{mode: mode, screen: screen} = s, "SendNow") when mode != :list or screen != :chat, do: key(s, "Enter")
   def key(%__MODULE__{mode: {:busy, _}} = s, _), do: {s, []}
   def key(%__MODULE__{mode: :help} = s, _), do: {%{s | mode: :list}, []}
   def key(%__MODULE__{mode: {:message, _}} = s, _), do: {next(%{s | mode: :list}), []}

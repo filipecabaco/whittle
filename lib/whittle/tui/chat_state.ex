@@ -13,6 +13,10 @@ defmodule Whittle.TUI.ChatState do
   when Whittle asks something, an option is picked with the arrows, none is
   to start with, and Enter gives it.
 
+  What's sent while an answer's on its way waits (`queue`), and goes as one
+  message once that's done. `"SendNow"`, or Enter with nothing written, stops
+  the answer so it goes at once.
+
   A `/` at the start of what's written lists what can come after it
   (`commands/1`): Whittle's own commands, done here by `Whittle.TUI.Commands`,
   then skills. A folder's skills are looked for the first time a
@@ -50,6 +54,9 @@ defmodule Whittle.TUI.ChatState do
     before: "",
     after: "",
     turn: nil,
+    # What's waiting to be sent, the first first, and whether the answer was stopped so it goes at once.
+    queue: [],
+    now: false,
     asks: [],
     ask_at: nil,
     ask_top: 0,
@@ -58,6 +65,9 @@ defmodule Whittle.TUI.ChatState do
     # Which of what a `/` lists is picked, or `:shut` once Esc has put the list away.
     menu: 0
   }
+
+  @opening "Opening it…"
+  @stopping "Stopping…"
 
   @doc "The chat that's shown."
   def talk(%__MODULE__{} = c), do: Map.get(c.open, c.shown) || %{@talk | cwd: c.here}
@@ -104,6 +114,8 @@ defmodule Whittle.TUI.ChatState do
   What a key does here, or `:pass` for what every screen does with it. `size`
   is the window's, for how far there is to scroll.
   """
+  def key(%{pick: pick, focus: focus} = c, "SendNow", size) when pick != nil or focus == :list, do: key(c, "Enter", size)
+
   def key(%{pick: %{} = p} = c, k, _) do
     case k do
       k when k in ["ArrowDown", "j"] -> {%{c | pick: %{p | at: min(p.at + 1, length(p.options) - 1)}}, []}
@@ -116,6 +128,8 @@ defmodule Whittle.TUI.ChatState do
 
   def key(%{focus: :write} = c, k, size) do
     t = talk(c)
+    # In a list, or with something asked, it's no more than Enter.
+    k = if k == "SendNow" and (t.asks != [] or commands(c) not in [nil, []]), do: "Enter", else: k
 
     # What's asked is answered first.
     case if(t.asks == [], do: commands(c)) do
@@ -211,6 +225,14 @@ defmodule Whittle.TUI.ChatState do
       {"Enter", _} ->
         send_it(c, t)
 
+      {"SendNow", _} ->
+        send_it(c, t, true)
+
+      # The last one that's waiting, to change it.
+      {"ArrowUp", %{before: "", after: "", queue: [_ | _] = queue}} ->
+        {last, rest} = List.pop_at(queue, -1)
+        {put(c, %{t | before: last, queue: rest}), []}
+
       {k, _} when k in ["ArrowUp", "ArrowDown"] ->
         {scroll(c, if(k == "ArrowUp", do: 1, else: -1), size), []}
 
@@ -245,37 +267,50 @@ defmodule Whittle.TUI.ChatState do
     cond do
       is_map_key(c.open, id) -> {c, []}
       id == :new -> {put(c, %{@talk | cwd: c.here}), []}
-      true -> {put(c, %{@talk | cwd: row.cwd, title: row.title, turn: "Opening it…"}), [{:chat, {:open, id, row.cwd}}]}
+      true -> {put(c, %{@talk | cwd: row.cwd, title: row.title, turn: @opening}), [{:chat, {:open, id, row.cwd}}]}
     end
   end
 
-  defp send_it(c, t) do
+  defp send_it(c, t, now \\ false) do
     text = String.trim(t.before <> t.after)
     own = Commands.asked(text)
+    queue = if text == "", do: t.queue, else: t.queue ++ [text]
+    empty = %{t | before: "", after: "", menu: 0}
 
     cond do
-      text == "" ->
+      own != nil ->
+        c |> put(empty) |> own(own)
+
+      queue == [] ->
         {c, []}
 
-      own != nil ->
-        c |> put(%{t | before: "", after: "", menu: 0}) |> own(own)
+      t.turn == nil ->
+        next(c, c.shown, %{empty | queue: queue, still: nil, scroll: 0})
 
-      t.turn != nil ->
-        {c, [{:flash, "It's still answering. Esc stops it."}]}
+      # Nothing's being answered yet, so there's nothing to stop.
+      (now or text == "") and t.turn != @opening ->
+        {put(c, %{empty | queue: queue, now: true, turn: "Stopping…"}), [{:chat, {:stop, c.shown}}]}
 
       true ->
-        said = [{:you, text} | t.said]
-        # As it's kept: what was asked, not that it was asked of the large model.
-        asked = text |> String.replace(~r/\A\/large(:[\w.-]+)?\s+/i, "") |> String.replace(~r/\s+/u, " ")
-        title = t.title || String.slice(asked, 0, 80)
-        t = %{t | said: said, title: title, turn: "Working out who takes it…", still: nil, scroll: 0, before: "", after: ""}
-
-        what =
-          if c.shown == :new, do: {:new, t.cwd, text, t.options}, else: {:prompt, c.shown, t.cwd, text}
-
-        {put(c, t), [{:chat, what}]}
+        {put(c, %{empty | queue: queue}), []}
     end
   end
+
+  # Asks what's waiting in chat `id`: all of it as one message, but one that starts with `/` on its own, as that says who it's for.
+  defp next(c, id, %{queue: []} = t), do: {%{c | open: Map.put(c.open, id, t)}, []}
+
+  defp next(c, id, %{queue: [first | rest]} = t) do
+    {with_it, rest} = if alone?(first), do: {[], rest}, else: Enum.split_while(rest, &(not alone?(&1)))
+    text = Enum.join([first | with_it], "\n\n")
+    # As it's kept: what was asked, not that it was asked of the large model.
+    asked = text |> String.replace(~r/\A\/large(:[\w.-]+)?\s+/i, "") |> String.replace(~r/\s+/u, " ")
+    title = t.title || String.slice(asked, 0, 80)
+    t = %{t | said: [{:you, text} | t.said], title: title, turn: "Working out who takes it…", queue: rest}
+    what = if id == :new, do: {:new, t.cwd, text, t.options}, else: {:prompt, id, t.cwd, text}
+    {%{c | open: Map.put(c.open, id, t)}, [{:chat, what}]}
+  end
+
+  defp alone?(text), do: String.starts_with?(text, "/")
 
   # One of Whittle's own commands. What isn't the chat's is for `Whittle.TUI.State`.
   defp own(c, {:new, _}), do: show(c, %{id: :new})
@@ -426,7 +461,14 @@ defmodule Whittle.TUI.ChatState do
   def got(c, {:opened, was, id, options}) when is_map_key(c.open, was) do
     {t, open} = Map.pop(c.open, was)
     t = %{t | options: Map.merge(options, t.options), turn: if(was == id, do: nil, else: t.turn)}
-    {%{c | open: Map.put(open, id, t), shown: if(c.shown == was, do: id, else: c.shown)}, []}
+    c = %{c | open: Map.put(open, id, t), shown: if(c.shown == was, do: id, else: c.shown)}
+
+    cond do
+      was == id -> next(c, id, t)
+      # It was stopped before there was a session to stop.
+      t.turn == @stopping -> {c, [{:chat, {:stop, id}}]}
+      true -> {c, []}
+    end
   end
 
   def got(c, {:skills, cwd, skills}), do: {%{c | skills: Map.put(c.skills, cwd, skills)}, []}
@@ -468,7 +510,10 @@ defmodule Whittle.TUI.ChatState do
         {keep.(%{t | options: %{}, said: [{:note, why} | t.said]}), []}
 
       {:done, _, why} ->
-        {keep.(over(t, why |> stopped() |> List.wrap())), [{:load, :chat}]}
+        ended = over(t, why |> stopped() |> List.wrap())
+        # After one that was stopped to be left at that, or that went wrong, what's waiting stays.
+        {c, effects} = if why == "broke" or (why == "cancelled" and not t.now), do: {keep.(ended), []}, else: next(c, id, ended)
+        {c, effects ++ [{:load, :chat}]}
 
       {:failed, _, why} ->
         {keep.(over(t, [{:note, why}])), [{:load, :chat}]}
@@ -491,7 +536,7 @@ defmodule Whittle.TUI.ChatState do
         other -> other
       end)
 
-    %{t | said: notes ++ said, turn: nil, asks: [], ask_at: nil, ask_top: 0}
+    %{t | said: notes ++ said, turn: nil, now: false, asks: [], ask_at: nil, ask_top: 0}
   end
 
   defp said(%{"sessionUpdate" => kind, "content" => %{"text" => text}}, t)

@@ -353,7 +353,14 @@ defmodule Whittle.TUI.Draw do
     end
   end
 
-  defp chat_keys_writing(%{turn: turn}) when is_binary(turn), do: [{"esc", "stop"}, {"▴▾", "scroll"}, {"^g", "what steps gave"}]
+  defp chat_keys_writing(%{queue: [_ | _], before: "", after: "", turn: turn}),
+    do: [{"enter", "send them now"}, {"▴", "edit the last"}, {"esc", if(turn, do: "stop", else: "your chats")}]
+
+  defp chat_keys_writing(%{turn: turn, before: "", after: ""}) when is_binary(turn),
+    do: [{"esc", "stop"}, {"▴▾", "scroll"}, {"^g", "what steps gave"}]
+
+  defp chat_keys_writing(%{turn: turn}) when is_binary(turn),
+    do: [{"enter", "send once it's answered"}, {"^j", "new line"}, {"esc", "stop"}, {"^g", "what steps gave"}]
 
   # Nothing's been said yet, so there's nothing to scroll: how to look round, and how to leave.
   defp chat_keys_writing(%{said: []}),
@@ -1654,6 +1661,10 @@ defmodule Whittle.TUI.Draw do
           section.("Chat, while you write", [
             {"enter", "send it; ctrl+j starts a new line"},
             {"esc", "stop an answer, or go to your chats"},
+            {"enter", "while it answers: send this once it's done"},
+            {"enter", "with nothing written: stop it, and send what's waiting"},
+            {"^enter", "the same, with what's written, in terminals that have it"},
+            {"▴", "with nothing written: edit the last one waiting"},
             {"▴▾ PgUp PgDn", "scroll what was said"},
             {"ctrl+g", "all that each step showed and printed"},
             {"ctrl+p", "open the latest picture a step gave"},
