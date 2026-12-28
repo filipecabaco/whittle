@@ -1253,7 +1253,7 @@ defmodule Whittle.TUITest do
       {s, _} = keys(s, String.graphemes("https://s.example"))
       assert {%{mode: {:busy, _}}, [{:setting, :websearch, "https://s.example"}]} = State.key(s, "Enter")
 
-      assert {_, [{:setting, :websearch, :duckduckgo}]} =
+      assert {_, [{:setting, :websearch, :parallel}]} =
                keys(on_settings(%{@all | websearch: %{"searxng" => "x"}}, 6), ["Enter", "k", "Enter"])
     end
 
@@ -1356,8 +1356,8 @@ defmodule Whittle.TUITest do
       assert {:set, :websearch, _, {:ok, _}} = Effects.run({:setting, :websearch, "https://s.example"})
       assert Whittle.ACP.Web.searxng()["searxng"] == "https://s.example"
 
-      assert {:set, :websearch, _, {:ok, "The agent searches with DuckDuckGo."}} =
-               Effects.run({:setting, :websearch, :duckduckgo})
+      assert {:set, :websearch, _, {:ok, "The agent searches with Parallel."}} =
+               Effects.run({:setting, :websearch, :parallel})
 
       assert Whittle.ACP.Web.searxng() == nil
 

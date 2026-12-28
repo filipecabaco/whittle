@@ -373,12 +373,13 @@ defmodule Whittle.TUI.Data do
         key: :websearch,
         name: "websearch",
         kind: :choose,
-        current: if(searxng, do: :url, else: :duckduckgo),
-        value: searxng || "DuckDuckGo",
-        about: "Where the agent searches the web: DuckDuckGo, or a SearXNG of your own. A key for it is given in a terminal.",
-        command: "whittle websearch URL [--key-from FILE], or duckduckgo",
+        current: if(searxng, do: :url, else: :parallel),
+        value: searxng || "Parallel",
+        about:
+          "Where the agent searches the web: Parallel, which is free, needs no account and may learn from searches, or a SearXNG of your own. A key for it is given in a terminal.",
+        command: "whittle websearch URL [--key-from FILE], or parallel",
         options: [
-          {"DuckDuckGo", :duckduckgo},
+          {"Parallel", :parallel},
           {"Your SearXNG, at an address…", {:url, "its address, such as https://searx.example"}}
         ]
       },

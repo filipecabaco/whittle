@@ -66,26 +66,84 @@ defmodule Whittle.MCPWebTest do
     assert Web.online?(fn -> {:error, :enotsup} end)
   end
 
-  test "a search is run here, DuckDuckGo pinned to the address checked, and its results listed" do
+  test "a search is run here, Parallel pinned to the address checked, and its results listed" do
     Web.resume_searches()
 
-    ddg =
-      ~s{<div class="result"><a class="result__a" href="https://example.com/tts">Small TTS models</a>} <>
-        ~s{<a class="result__snippet">Kokoro runs on a laptop.</a></div>}
+    long = String.duplicate("a", 700)
 
-    url = "https://html.duckduckgo.com/html/?q=voice+models"
-    run = curl(%{url => {ddg <> "\n[whittle] 200 text/html ", 0}})
-    ips = resolve(%{"html.duckduckgo.com" => [{52, 1, 2, 3}]})
+    found =
+      answered([
+        %{url: "https://example.com/tts", title: "Small TTS\n models", excerpts: ["Kokoro runs\n\non a laptop.", "It's small."]},
+        %{url: "http://example.com/long", title: nil, excerpts: [long]},
+        %{url: "javascript:alert(1)", title: "No", excerpts: []}
+      ])
+
+    url = "https://search.parallel.ai/mcp"
+    run = curl(%{url => {found <> "\n[whittle] 200 application/json ", 0}})
+    ips = resolve(%{"search.parallel.ai" => [{52, 1, 2, 3}]})
 
     assert {:ok, said} = Web.search("  voice\n models ", run: run, resolve: ips)
-    assert said =~ "https://example.com/tts"
+    assert said =~ "1. Small TTS models\n   https://example.com/tts\n   Kokoro runs on a laptop. … It's small.\n\n2."
+    # What's left out is said.
+    assert said =~ "aaa… [400 more characters]"
+    refute said =~ "javascript"
+    # As web_fetch takes them.
+    assert said =~ "https://example.com/long"
     assert_received {:fetched, ^url, args}
-    assert ["--resolve", "html.duckduckgo.com:443:52.1.2.3"] in Enum.chunk_every(args, 2, 1)
+    pairs = Enum.chunk_every(args, 2, 1)
+    assert ["--resolve", "search.parallel.ai:443:52.1.2.3"] in pairs
+    assert ["--data-raw", body] = Enum.find(pairs, &(hd(&1) == "--data-raw"))
+    # The query is all it's told.
+    assert %{"name" => "web_search", "arguments" => %{"objective" => "voice models", "search_queries" => ["voice models"]} = told} =
+             JSON.decode!(body)["params"]
+
+    assert map_size(told) == 2
 
     assert {:error, _} = Web.search("   ", run: run, resolve: ips)
     assert {:error, why} = Web.search("voice models", run: curl(%{url => {"curl: (6)", 6}}), resolve: ips)
     assert why =~ "exit code 6"
   end
+
+  test "what Parallel can answer: a stream, nothing found, its limit, an error, and nonsense" do
+    on_exit(&Web.resume_searches/0)
+    said = &Web.searched(0, &1 <> "\n[whittle] #{&2} application/json ", nil)
+
+    stream = "event: message\ndata: " <> answered([%{url: "https://a.example/", title: "A", excerpts: ["x"]}]) <> "\n\n"
+    assert {"completed", "1. A\n   https://a.example/\n   x"} = said.(stream, 200)
+    assert {"completed", "Nothing found."} = said.(answered([]), 200)
+
+    limit = ~s({"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"You've hit the free-tier rate limit for Parallel MCP."}})
+    refused = JSON.encode!(%{result: %{isError: true, content: [%{type: "text", text: "Rate limit reached"}]}})
+
+    for {body, status} <- [{limit, 200}, {refused, 200}, {"slow down", 429}] do
+      assert {"failed", "Web search is unavailable right now" <> _} = said.(body, status)
+      assert {:error, "Web search is unavailable right now" <> _} = Web.plan("web_search", %{"query" => "x"})
+      Web.resume_searches()
+    end
+
+    for {body, status, why} <- [
+          {~s({"error":{"message":"Unknown tool"}}), 200, "Unknown tool"},
+          {"<html>", 200, "can't be read"},
+          {"", 503, "said 503"}
+        ] do
+      assert {"failed", text} = said.(body, status)
+      assert text =~ why
+      # Only the limit turns searches off.
+      assert {:ok, _} = Web.plan("web_search", %{"query" => "x"})
+    end
+
+    searx = %{"searxng" => "https://s.example"}
+    assert {"failed", text} = Web.searched(0, "<html>\n[whittle] 200 text/html ", searx)
+    assert text =~ "SearXNG"
+  end
+
+  defp answered(results),
+    do:
+      JSON.encode!(%{
+        jsonrpc: "2.0",
+        id: 1,
+        result: %{content: [%{type: "text", text: JSON.encode!(%{results: results})}], isError: false}
+      })
 
   @html ~s{<html><head><title>Elixir &amp; you</title><script>x()</script></head><body><h1>Intro</h1><p>Elixir runs on the BEAM.</p><h2>Install</h2><p>Install Elixir with mise or Homebrew.</p><p>Unrelated footer.</p></body></html>}
 

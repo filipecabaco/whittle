@@ -236,8 +236,8 @@ defmodule Whittle.CLI do
                                   It still asks before what could lose something: deleting, writing over a
                                   file, git reset --hard, dropping data, sudo, reading keys, publishing
     whittle websearch             where the agent searches the web
-    whittle websearch URL         have it search with your SearXNG (--key-from FILE), not DuckDuckGo
-                                  (whittle websearch duckduckgo to go back)
+    whittle websearch URL         have it search with your SearXNG (--key-from FILE), not Parallel
+                                  (whittle websearch parallel to go back)
     whittle folders FOLDER        say where your Git repositories are
     whittle rules                 rules learned here, which say which small model a request is for before one is asked
     whittle rules learn           have a model on this Mac propose more. Only those that are never wrong are kept
@@ -620,12 +620,13 @@ defmodule Whittle.CLI do
 
   defp run(["websearch"]) do
     case Whittle.ACP.Web.searxng() do
-      nil -> {:ok, "The agent searches with DuckDuckGo."}
+      nil -> {:ok, "The agent searches with Parallel."}
       s -> {:ok, "The agent searches with #{s["searxng"]}#{if s["key_from"], do: ", with the key in #{s["key_from"]}"}."}
     end
   end
 
-  defp run(["websearch", "duckduckgo"]), do: Whittle.ACP.Web.use(nil)
+  # DuckDuckGo turned Whittle away, so it isn't used any more. Whittle Assistant 0.1.98 and before still say it for the default.
+  defp run(["websearch", name]) when name in ["parallel", "duckduckgo"], do: Whittle.ACP.Web.use(nil)
 
   defp run(["websearch", "http" <> _ = url | rest]) do
     case OptionParser.parse(rest, strict: [key_from: :string]) do
@@ -635,7 +636,7 @@ defmodule Whittle.CLI do
   end
 
   defp run(["websearch" | _]),
-    do: {:error, "Try: whittle websearch https://searx.example/ --key-from FILE, or whittle websearch duckduckgo"}
+    do: {:error, "Try: whittle websearch https://searx.example/ --key-from FILE, or whittle websearch parallel"}
 
   # Widgets are Whittle Assistant's.
   defp run(["widget" | _]),

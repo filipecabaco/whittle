@@ -55,7 +55,7 @@ defmodule Whittle.Settings do
       {"engine idle", "a model server stops after #{s.engine_idle_minutes} unused minutes",
        "whittle settings idle MINUTES, or whittle stop now"},
       {"large", large(s.large), "whittle large add NAME KIND MODEL, default NAME, effort NAME LEVEL, remove NAME"},
-      {"websearch", if(url = s.websearch["searxng"], do: url, else: "DuckDuckGo"), "whittle websearch URL (or duckduckgo)"},
+      {"websearch", if(url = s.websearch["searxng"], do: url, else: "Parallel"), "whittle websearch URL (or parallel)"},
       {"auto", if(s.auto, do: "on: asks only before what could lose something", else: "off: asks before each command or change"),
        "whittle auto #{on_off(!s.auto)}"},
       {"folders", if(s.folders == [], do: "none yet", else: Enum.join(s.folders, ", ")), "whittle folders FOLDER"},

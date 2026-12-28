@@ -1038,27 +1038,27 @@ defmodule Whittle.ACPToolsTest do
     assert page == "# Hi\n\n# Big\n\nSome [more](https://example.com/more) words."
   end
 
-  test "web_search asks before each search, showing what's searched for, and reads DuckDuckGo's page", %{dir: dir} do
-    resolve(%{"html.duckduckgo.com" => [{52, 1, 2, 3}]})
+  test "web_search asks before each search, showing what's searched for, and reads Parallel's answer", %{dir: dir} do
+    resolve(%{"search.parallel.ai" => [{52, 1, 2, 3}]})
     Model.start([{:calls, [{"web_search", %{query: "elixir acp"}}, {"web_search", %{query: "again"}}]}, {:text, "ok"}])
     {s, id} = session(@all, dir)
 
-    page =
-      ~s(<div class="result"><a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fhexdocs.pm%2Facp&amp;rut=x">ACP <b>docs</b></a>) <>
-        ~s(<a class="result__snippet" href="x">About &amp; more</a></div>)
+    found = JSON.encode!(%{results: [%{url: "https://hexdocs.pm/acp", title: "ACP docs", excerpts: ["About & more"]}]})
+    page = JSON.encode!(%{result: %{content: [%{type: "text", text: found}]}})
 
     client = fn
       "session/request_permission", _ -> %{outcome: %{outcome: "selected", optionId: "allow_always"}}
-      method, p -> terminal(page <> "\n[whittle] 200 text/html ").(method, p)
+      method, p -> terminal(page <> "\n[whittle] 200 application/json ").(method, p)
     end
 
     {_, seen, "end_turn"} = prompt(s, id, "search", client)
     assert [ask] = asked(seen, "session/request_permission")
     assert [%{"content" => %{"text" => text}}] = ask["toolCall"]["content"]
-    assert text =~ "DuckDuckGo" and text =~ "elixir acp"
+    assert text =~ "Parallel" and text =~ "elixir acp"
     assert ask["toolCall"]["title"] == "Search the web: elixir acp"
     assert [c, _] = asked(seen, "terminal/create")
-    assert Enum.take(c["args"], -2) == ["--", "https://html.duckduckgo.com/html/?q=elixir+acp"]
+    assert Enum.take(c["args"], -2) == ["--", "https://search.parallel.ai/mcp"]
+    assert Enum.any?(c["args"], &(&1 =~ ~s("search_queries":["elixir acp"])))
     assert ["1. ACP docs\n   https://hexdocs.pm/acp\n   About & more", _] = tool_said(last_large())
   end
 
@@ -1183,23 +1183,25 @@ defmodule Whittle.ACPToolsTest do
     assert statuses == ~w(completed failed failed failed completed failed)
   end
 
-  test "when DuckDuckGo turns a search away, searching stops for a while and the model's told what to do instead", %{dir: dir} do
+  test "when Parallel's limit is reached, searching stops for a moment and the model's told what to do instead", %{dir: dir} do
     alias Whittle.ACP.Web
     on_exit(&Web.resume_searches/0)
-    resolve(%{"html.duckduckgo.com" => [{52, 1, 2, 3}]})
+    resolve(%{"search.parallel.ai" => [{52, 1, 2, 3}]})
     Model.start([{:calls, [{"web_search", %{query: "finland"}}, {"web_search", %{query: "finland"}}]}, {:text, "ok"}])
     {s, id} = session(@all, dir)
 
-    {_, seen, "end_turn"} = prompt(s, id, "search", terminals(["<html>anomaly</html>\n[whittle] 202 text/html "]))
+    {_, seen, "end_turn"} =
+      prompt(
+        s,
+        id,
+        "search",
+        terminals([~s({"error":{"message":"You've hit the free-tier rate limit"}}\n[whittle] 200 application/json )])
+      )
+
     assert [_] = asked(seen, "terminal/create")
     assert [first, second] = tool_said(last_large())
     assert first == second
     assert first =~ "Web search is unavailable right now" and first =~ "web_fetch" and first =~ "whittle websearch URL"
-
-    # Its anomaly page, given as a 200, is the same.
-    Web.resume_searches()
-    assert {"failed", said} = Web.searched(nil, ~s(<div class="anomaly-modal__title">x</div>\n[whittle] 200 text/html ), nil)
-    assert said =~ "unavailable"
 
     # Once the pause is over, searching is allowed again.
     :persistent_term.put({Web, :paused}, System.monotonic_time(:second) - 1)

@@ -265,7 +265,7 @@ defmodule Whittle.TUI.Effects do
   Changes a setting on the Settings screen with what its command calls, so it's
   checked the same way and says the same: `whittle auto on|off`, `orchestrator on|off`, `mcp
   web`, `serve specialists`, `stats on|off` and `keep DAYS`, `engine idle
-  MINUTES`, `large default NAME`, `large effort NAME LEVEL` (the default's) and `websearch URL|duckduckgo`.
+  MINUTES`, `large default NAME`, `large effort NAME LEVEL` (the default's) and `websearch URL|parallel`.
   """
   def set(:auto, on) when is_boolean(on), do: Whittle.Auto.set(on)
   def set(:orchestrator, on) when is_boolean(on), do: Orchestrator.set(on)
@@ -275,7 +275,7 @@ defmodule Whittle.TUI.Effects do
   def set(:engine_idle, minutes), do: Whittle.Engine.idle(minutes)
   def set(:large_default, name), do: Whittle.Teacher.make_default(name)
   def set(:large_effort, level), do: Whittle.Teacher.effort(Whittle.Teacher.default(), level)
-  def set(:websearch, :duckduckgo), do: Whittle.ACP.Web.use(nil)
+  def set(:websearch, :parallel), do: Whittle.ACP.Web.use(nil)
   def set(:websearch, url) when is_binary(url), do: Whittle.ACP.Web.use(url)
   def set(key, _), do: {:error, "That's changed in a terminal: whittle settings says how. (#{key})"}
 
