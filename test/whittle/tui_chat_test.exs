@@ -402,6 +402,30 @@ defmodule Whittle.TUIChatTest do
       end
     end
 
+    test "a picture a step gave says what it is, and ctrl+p or /picture opens the latest", %{folder: folder} do
+      {s, _} = folder |> on_chat() |> typed("go") |> State.key("Enter")
+      s = got(s, [{:opened, :new, "id1", %{}}])
+      assert {%{flash: "No step has given a picture" <> _}, []} = State.key(s, "^p")
+
+      png = <<0x89, "PNG\r\n", 0x1A, "\n", 13::32, "IHDR", 640::32, 480::32>>
+      call = %{"sessionUpdate" => "tool_call", "toolCallId" => "c", "title" => "vitro: screenshot", "status" => "pending"}
+
+      gave = %{
+        "sessionUpdate" => "tool_call_update",
+        "toolCallId" => "c",
+        "status" => "completed",
+        "content" => [
+          %{"type" => "content", "content" => %{"type" => "image", "mimeType" => "image/png", "data" => Base.encode64(png)}}
+        ]
+      }
+
+      s = got(s, [{:said, "id1", [call, gave]}])
+      assert drawn(s) =~ "✓ vitro: screenshot" and drawn(s) =~ "Picture, 640×480, 1 KB"
+      assert {_, [{:open_picture, %{type: "image/png", data: data}}]} = State.key(s, "^p")
+      assert Base.decode64!(data) == png
+      assert {_, [{:open_picture, _}]} = s |> typed("/picture") |> State.key("Enter")
+    end
+
     test "paths are from the chat's folder, and a list's lines line up", %{folder: folder} do
       step = %{"sessionUpdate" => "tool_call", "toolCallId" => "c", "title" => "Read #{folder}/a/b.txt", "status" => "completed"}
       all = %{step | "toolCallId" => "d", "title" => "List #{folder}"}

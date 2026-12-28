@@ -119,7 +119,9 @@ defmodule Whittle.ACPToolsTest do
           conn |> put_resp_content_type("text/event-stream") |> send_resp(200, "event: message\ndata: #{said}\n\n")
 
         "tools/call" ->
-          json.(conn, %{content: [%{type: "text", text: String.upcase(m["params"]["arguments"]["words"])}]})
+          words = String.upcase(m["params"]["arguments"]["words"])
+          shot = if words == "PICTURE", do: [%{type: "image", mimeType: "image/png", data: Base.encode64("a shot")}], else: []
+          json.(conn, %{content: [%{type: "text", text: words} | shot]})
       end
     end
   end
@@ -576,6 +578,42 @@ defmodule Whittle.ACPToolsTest do
 
     say(s, %{id: 9, method: "session/close", params: %{sessionId: id}})
     assert_receive {:mcp_server, "closed", ["s-1"]}
+  end
+
+  test "a picture a tool gives goes to the app, and to a model that sees, but isn't kept", %{dir: dir} do
+    server = start_supervised!({Bandit, plug: {Server, self()}, port: 0, ip: :loopback, startup_log: false}, id: :mcp)
+    {:ok, {_, port}} = ThousandIsland.listener_info(server)
+    mcp = [%{type: "http", name: "fake", url: "http://127.0.0.1:#{port}/mcp", headers: []}]
+    data = Base.encode64("a shot")
+
+    for sees? <- [true, false] do
+      stop_supervised(:model)
+      Model.start([{:calls, [{"fake__shout", %{words: "picture"}}]}, {:text, "It looks right."}])
+      if sees?, do: Whittle.Engine.store(put_in(Whittle.Engine.stored(), ["large", "big", "vision"], "/m/mmproj.gguf"))
+
+      {s, id} = session(%{}, dir, %{mcpServers: mcp})
+      {_, seen, "end_turn"} = prompt(s, id, "test the page", &files/2)
+
+      assert [%{"content" => [%{"content" => %{"text" => "PICTURE\n[A picture, which" <> _}}, %{"content" => shown}]}] =
+               seen |> updates("tool_call_update") |> Enum.filter(&(&1["status"] == "completed"))
+
+      assert shown == %{"type" => "image", "mimeType" => "image/png", "data" => data}
+
+      messages = last_large()["messages"]
+      told = Enum.find(messages, &(&1["role"] == "tool"))["content"]
+
+      if sees? do
+        assert %{"role" => "user", "content" => [_, %{"image_url" => %{"url" => "data:image/png;base64," <> ^data}}]} =
+                 List.last(messages)
+      else
+        assert told =~ "you can't see images"
+        refute JSON.encode!(messages) =~ data
+      end
+
+      kept = [Whittle.Models.home(), "acp/sessions", id <> ".json"] |> Path.join() |> File.read!()
+      assert kept =~ "It looks right."
+      refute kept =~ data
+    end
   end
 
   test "it's offered only what the app can do", %{dir: dir} do

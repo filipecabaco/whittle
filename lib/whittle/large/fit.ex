@@ -11,6 +11,7 @@ defmodule Whittle.Large.Fit do
   room is made in large batches, counted from the start: the same things are cleared at the next step
   too, and the prompt goes on starting the same way until another batch is needed.
   """
+  alias Whittle.ACP.Picture
   alias Whittle.Refs
 
   # What a model is taken to read when nothing says: mlx_lm.server and a server you run don't.
@@ -119,8 +120,12 @@ defmodule Whittle.Large.Fit do
     |> Enum.chunk_while(
       [],
       fn
-        %{role: "user"} = m, [_ | _] = acc -> {:cont, Enum.reverse(acc), [m]}
-        m, acc -> {:cont, [m | acc]}
+        # What a tool gave as pictures is part of the turn it was in.
+        %{role: "user"} = m, [_ | _] = acc ->
+          if Picture.message?(m), do: {:cont, [m | acc]}, else: {:cont, Enum.reverse(acc), [m]}
+
+        m, acc ->
+          {:cont, [m | acc]}
       end,
       fn
         [] -> {:cont, []}

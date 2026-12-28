@@ -57,6 +57,9 @@ defmodule Whittle.TUI.Effects do
     e -> {:jobs, {:error, "Couldn't read the jobs: #{Exception.message(e)}"}}
   end
 
+  def run({:open_picture, picture}),
+    do: {:flash, with(:ok <- Whittle.ACP.Picture.open(picture), do: "Opened it.", else: ({:error, why} -> why))}
+
   # What a command that only reads says.
   def run({:read, title, args}), do: {:done, title, CLI.command(args), []}
 

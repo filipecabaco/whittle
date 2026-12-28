@@ -151,7 +151,7 @@ defmodule Whittle.MCPSignInTest do
     assert Base.url_encode64(:crypto.hash(:sha256, form["code_verifier"]), padding: false) == q["code_challenge"]
 
     assert {:ok, %{tools: [%{"name" => "look"}], about: "Issues."} = server} = connect()
-    assert {:ok, "it had " <> _} = MCPClient.call(server, "look", %{})
+    assert {:ok, "it had " <> _, []} = MCPClient.call(server, "look", %{})
     assert {:ok, listed} = CLI.command(["servers"])
     assert listed =~ "(signed in)"
 
@@ -247,7 +247,7 @@ defmodule Whittle.MCPSignInTest do
     assert {:ok, said} = CLI.command(["secret", "allow", "TRACKER_TOKEN", "--only", "--yes", "--site", "api.example.com"])
     assert said =~ "sent to api.example.com, and given to the MCP server tracker"
     # Said back, it's hidden.
-    assert {:ok, back} = MCPClient.call(server, "look", %{})
+    assert {:ok, back, []} = MCPClient.call(server, "look", %{})
     assert back =~ "hidden by Whittle" and not (back =~ value)
 
     # Pointed at another address, it isn't given there.

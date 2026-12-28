@@ -11,7 +11,7 @@ defmodule Whittle.ACP.MCPClient do
   over is changed for the next, and it's hidden in all a server says back.
   """
 
-  alias Whittle.{ACP.MCPStdio, Login, MCPServers, Secrets}
+  alias Whittle.{ACP.MCPStdio, ACP.Picture, Login, MCPServers, Secrets}
 
   @version "2025-06-18"
 
@@ -100,10 +100,11 @@ defmodule Whittle.ACP.MCPClient do
     end
   end
 
-  @doc "Calls one of its tools: `{:ok, text}`, or `{:error, why}`."
+  @doc "Calls one of its tools: `{:ok, text, pictures}` (see `Whittle.ACP.Picture`), or `{:error, why}`."
   def call(server, tool, args) do
     case post(server, "tools/call", %{name: tool, arguments: args}, 300_000) do
-      {:ok, %{} = said, _} -> {if(said["isError"], do: :error, else: :ok), Secrets.hide(text(said), server.secrets)}
+      {:ok, %{"isError" => true} = said, _} -> {:error, Secrets.hide(text(said), server.secrets)}
+      {:ok, %{} = said, _} -> {:ok, Secrets.hide(text(said), server.secrets), pictures(said)}
       {:error, _} = error -> error
     end
   end
@@ -112,13 +113,19 @@ defmodule Whittle.ACP.MCPClient do
     Enum.map_join(content, "\n", fn
       %{"type" => "text", "text" => t} -> t
       %{"type" => "resource", "resource" => %{"text" => t}} -> t
-      %{"type" => type} -> "[#{type}]"
+      %{"type" => type} = block -> pictured(Picture.read(block)) || "[#{type}]"
       _ -> ""
     end)
   end
 
   defp text(%{"structuredContent" => s}) when s != nil, do: JSON.encode!(s)
   defp text(_), do: ""
+
+  defp pictured({:ok, _}), do: "[A picture, which the person sees too]"
+  defp pictured({:error, why}), do: "[A picture #{why}, so it's left out]"
+  defp pictured(nil), do: nil
+
+  defp pictures(said), do: for(block <- List.wrap(said["content"]), {:ok, picture} <- [Picture.read(block)], do: picture)
 
   @doc "Ends its session, if it has one."
   def close(%{pid: pid}) when is_pid(pid), do: MCPStdio.stop(pid)

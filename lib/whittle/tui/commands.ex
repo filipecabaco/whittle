@@ -12,6 +12,7 @@ defmodule Whittle.TUI.Commands do
     {"effort", "Pick how much the large model thinks first", {:choose, "effort"}},
     {"stop", "Stop the answer being written", :stop},
     {"steps", "Show or hide what each step gave", :steps},
+    {"picture", "Open the latest picture a step gave", :picture},
     {"servers", "List your MCP servers", {:screen, {:read, "MCP servers", ["servers"]}}},
     {"tokens", "List the tokens commands can use", {:screen, {:read, "Tokens", ["secret"]}}},
     {"settings", "Change settings, such as auto mode", {:screen, {:go, :settings}}},

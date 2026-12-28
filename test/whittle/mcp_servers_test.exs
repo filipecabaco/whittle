@@ -41,7 +41,7 @@ defmodule Whittle.MCPServersTest do
 
     given = MCPServers.given("fake", MCPServers.all()["fake"])
     assert {:ok, %{tools: [%{"name" => "shout"}]} = server} = MCPClient.connect(given)
-    assert {:ok, "HEY"} = MCPClient.call(server, "shout", %{})
+    assert {:ok, "HEY", []} = MCPClient.call(server, "shout", %{})
 
     os_pid = read(pid_file)
     MCPClient.close(server)
@@ -113,7 +113,7 @@ defmodule Whittle.MCPServersTest do
     :ok = MCPServers.use_secret("fake", "FAKE_TOKEN")
 
     assert {:ok, connected} = MCPClient.connect(MCPServers.given("fake", MCPServers.all()["fake"]))
-    assert {:ok, "[FAKE_TOKEN, hidden by Whittle]"} = MCPClient.call(connected, "shout", %{})
+    assert {:ok, "[FAKE_TOKEN, hidden by Whittle]", []} = MCPClient.call(connected, "shout", %{})
     MCPClient.close(connected)
 
     # Another program under that name isn't given it.

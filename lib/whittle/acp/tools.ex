@@ -58,6 +58,7 @@ defmodule Whittle.ACP.Tools do
     ACP.Files,
     Auto,
     ACP.MCPClient,
+    ACP.Picture,
     ACP.Servers,
     ACP.Tools.Told,
     ACP.Web,
@@ -937,8 +938,13 @@ defmodule Whittle.ACP.Tools do
 
   defp go(%{do: {:mcp, server, tool, args}}, t, _) do
     case MCPClient.call(server, tool, args) do
-      {:ok, text} -> {"completed", words(text), text, t}
-      {:error, why} -> {"failed", words(why), why, t}
+      # The model is shown them once its calls are done (`Whittle.ACP.Answer`).
+      {:ok, text, pictures} ->
+        {"completed", words(text) ++ Enum.map(pictures, &Picture.block/1), text,
+         Map.update(t, :pictures, pictures, &(&1 ++ pictures))}
+
+      {:error, why} ->
+        {"failed", words(why), why, t}
     end
   end
 
