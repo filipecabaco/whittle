@@ -12,9 +12,9 @@ defmodule Whittle.Long do
 
   # Characters given whole. Measured on Whittle's own bases. Asked 12 things that are in 100,000 characters of
   # its docs, the 4B got 11 right given all of it, in 13 s each and 4.8 GB, and 3 given 32,000 of its start and
-  # end. The 0.8B found about one fact in three from 3,000 on, whole or not, so it's given less, which is quicker.
+  # end. Of 6 things hidden in 200,000 characters of its source, it found all 6, in 43 s each. The 0.8B found about one fact in three from 3,000 on, whole or not, so it's given less, which is quicker.
   @whole 8_000
-  @whole_larger 100_000
+  @whole_larger 200_000
   # A part, short enough that what's written of it fits in the most a model may write.
   @part 3_000
   @parts 12

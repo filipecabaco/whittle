@@ -3,6 +3,7 @@ defmodule Whittle.CLI.Answer do
   import Whittle.CLI.Terminal
   import Whittle.CLI.Given
   alias Whittle.CLI.Handed
+  alias Whittle.FileFacts
 
   alias Whittle.{
     Capabilities,
@@ -47,7 +48,9 @@ defmodule Whittle.CLI.Answer do
          ) do
       {opts, [request], []} ->
         # Stdin is only read when it's asked for: what starts Whittle may leave it open.
-        with :ok <- effort_given(opts[:effort]), {:ok, text} <- given(opts[:file]) do
+        with :ok <- effort_given(opts[:effort]), {:ok, facts} <- given(opts[:file]) do
+          text = facts && facts.text
+          opts = if facts, do: Keyword.put(opts, :facts, facts), else: opts
           # Noted as one request, whatever answers it (see `Whittle.Stats`). --why only looks.
           picks = if json?(text), do: Capabilities.name("jq")
           # Only a model named with --model is "named": JSON going to the one that picks from it is a rule.
@@ -110,10 +113,15 @@ defmodule Whittle.CLI.Answer do
   defp deciding(request, text, opts) do
     d = run_decision(request, opts)
 
-    if d && Orchestrator.takes?(d),
-      do: Handed.orchestrated(request, text, opts),
-      else: request |> picked_one(text, d, opts) |> unanswered(d, opts)
+    cond do
+      why = larger(d, opts) -> Handed.at_once(request, why, opts)
+      d && Orchestrator.takes?(d) -> Handed.orchestrated(request, opts)
+      true -> request |> picked_one(text, d, opts) |> unanswered(d, opts)
+    end
   end
+
+  # What came with it can need the large model, whoever the words alone are for. A model that was named is asked.
+  defp larger(d, opts), do: if(opts[:facts] && !opts[:model], do: FileFacts.larger(opts[:facts], d && d.model))
 
   # What else it asked, that the model picked doesn't take, is said, never dropped.
   defp unanswered({:ok, answer}, %{also: [_ | _] = also}, opts) when is_binary(answer) do
@@ -141,20 +149,20 @@ defmodule Whittle.CLI.Answer do
       {_, nil} -> answered(request, name, text, Keyword.put(opts, :decision, d))
       # Picked, not named, and it has no command for it: that's the pick being wrong, so it
       # moves up, never stops at "no command".
-      {_, {:none, why}} when not named? -> moved_up(request, text, opts, name, why)
+      {_, {:none, why}} when not named? -> moved_up(request, opts, name, why)
       {_, plan} -> plan |> raw(opts) |> doing(opts[:yes], opts[:json])
     end
   end
 
-  defp moved_up(request, text, opts, name, why) do
+  defp moved_up(request, opts, name, why) do
     cond do
       Orchestrator.on?() ->
         unless opts[:json], do: IO.puts(:stderr, "#{name} had no command for it, so the orchestrator took it")
-        Handed.orchestrated(request, text, opts)
+        Handed.orchestrated(request, opts)
 
       Teacher.all() != %{} ->
         unless opts[:json], do: IO.puts(:stderr, "#{name} had no command for it, so the large model took it")
-        said = Handed.large(request, %Orchestrator.Outcome{request: request}, opts[:effort], text, opts[:file])
+        said = Handed.large(request, %Orchestrator.Outcome{request: request}, opts)
         if opts[:json], do: with({:ok, a} <- said, do: {:ok, JSON.encode!(%{model: "large", answer: a})}), else: said
 
       true ->
@@ -222,8 +230,13 @@ defmodule Whittle.CLI.Answer do
       end
 
     cond do
+      why = is_map_key(d, :source) && larger(d, opts) ->
+        if opts[:json],
+          do: {:ok, JSON.encode!(%{model: nil, by: "large", needs: "large", why: why, plain: true, also: []})},
+          else: tap({:ok, "large"}, fn _ -> IO.puts(:stderr, "#{why} It needs the large model.") end)
+
       is_map_key(d, :source) and Orchestrator.takes?(d) ->
-        Handed.looked(request, text, d, opts)
+        Handed.looked(request, d, opts)
 
       opts[:json] ->
         {:ok, JSON.encode!(%{model: d.model, needs: d.needs, why: d.why, plain: plain?(d), also: Map.get(d, :also, [])})}
@@ -309,7 +322,7 @@ defmodule Whittle.CLI.Answer do
         end
 
       {file, _} ->
-        with {:ok, data} <- sample(file, text), do: ask.(data)
+        with {:ok, data} <- sample(file, opts[:facts]), do: ask.(data)
     end
   end
 

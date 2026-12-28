@@ -14,10 +14,13 @@ defmodule Whittle.Large.Fit do
   import Whittle.Said, only: [plural: 2]
 
   alias Whittle.ACP.Picture
-  alias Whittle.Refs
+  alias Whittle.{Engine, Refs}
 
-  # What a model is taken to read when nothing says: mlx_lm.server and a server you run don't.
+  # What a model is taken to read when nothing says: a server you run doesn't.
   @usual 32_768
+  # The most an MLX model is given, though many are made for more: it keeps all of it in memory, about 32 KB a
+  # token for the 9B, and the 4B already takes 43 s to read 62,000.
+  @mlx 65_536
   # The last results a model is still working from.
   @latest 3
   # A result this short is worth more than the line in its place.
@@ -33,8 +36,13 @@ defmodule Whittle.Large.Fit do
   def tokens(text) when is_binary(text), do: div(byte_size(text) + 2, 3)
   def tokens(other), do: other |> JSON.encode!() |> tokens()
 
-  @doc "How many tokens an engine reads: its recipe's context, or what's usual."
+  @doc "How many tokens an engine reads: its recipe's context, what an MLX model says it's made for, or what's usual."
   def limit(%{"context" => n}) when is_integer(n), do: n
+
+  def limit(%{"kind" => "mlx", "model" => model} = engine) do
+    with n when is_integer(n) <- Engine.made_for(model, engine["hub"]), do: min(n, @mlx), else: (_ -> @usual)
+  end
+
   def limit(_), do: @usual
 
   @doc """

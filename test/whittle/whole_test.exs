@@ -185,6 +185,25 @@ defmodule Whittle.WholeTest do
     defp chat(n, size),
       do: [%{role: "system", content: "Rules."} | Enum.flat_map(1..n, &turn(&1, size))] ++ [%{role: "user", content: "and now?"}]
 
+    test "an MLX model is given what it says it's made for, up to 65,536 tokens, and one nobody knows 32,768" do
+      hub = Path.join(System.tmp_dir!(), "whittle-hub-#{System.unique_integer([:positive])}")
+      on_exit(fn -> File.rm_rf!(hub) end)
+
+      engine = fn model, config ->
+        dir = Path.join([hub, "models--" <> String.replace(model, "/", "--"), "snapshots", "abc"])
+        File.mkdir_p!(dir)
+        File.write!(Path.join(dir, "config.json"), JSON.encode!(config))
+        %{"kind" => "mlx", "model" => model, "hub" => hub}
+      end
+
+      assert Fit.limit(engine.("whittle-test/long", %{text_config: %{max_position_embeddings: 262_144}})) == 65_536
+      assert Fit.limit(engine.("whittle-test/short", %{max_position_embeddings: 8_192})) == 8_192
+      assert Fit.limit(engine.("whittle-test/unsaid", %{})) == 32_768
+      assert Fit.limit(%{"kind" => "mlx", "model" => "whittle-test/gone"}) == 32_768
+      assert Fit.limit(%{"kind" => "openai", "at" => "http://127.0.0.1:1"}) == 32_768
+      assert Fit.limit(%{"kind" => "splash", "context" => 131_072}) == 131_072
+    end
+
     test "leaves what fits alone" do
       assert {m, nil} = Fit.fit(chat(3, 10), [], 32_768, 8_192)
       assert m == chat(3, 10)
@@ -268,7 +287,7 @@ defmodule Whittle.WholeTest do
       assert {:ok, "short", nil} = Long.ask(%{"kind" => "text"}, "short", &{:ok, &1})
       # A larger model reads more of it well.
       assert {:ok, ^text, nil} = Long.ask(%{"kind" => "text", "size" => "medium"}, text, &{:ok, &1})
-      assert {:ok, _, "Only the start" <> _} = Long.ask(%{"size" => "medium"}, String.duplicate(text, 6), &{:ok, &1})
+      assert {:ok, _, "Only the start" <> _} = Long.ask(%{"size" => "medium"}, String.duplicate(text, 12), &{:ok, &1})
     end
 
     test "with whittle run reaches the model whole, or says what didn't", %{dir: dir} do
@@ -282,7 +301,7 @@ defmodule Whittle.WholeTest do
 
       for size <- ~w(tiny small medium), do: Engine.put(size, "openai", at: at)
       file = Path.join(dir, "long.txt")
-      File.write!(file, String.duplicate("line of it. ", 9_000) <> "THE-END")
+      File.write!(file, String.duplicate("line of it. ", 18_000) <> "THE-END")
       run = fn model -> CLI.command(["run", "--json", "--model", model, "--file", file, "--", "do it"]) end
 
       capture_io(fn -> send(me, {:out, run.("triage")}) end)

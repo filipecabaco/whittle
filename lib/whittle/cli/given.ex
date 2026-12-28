@@ -1,38 +1,32 @@
 defmodule Whittle.CLI.Given do
   @moduledoc "What `whittle run --file` names, read as suits the model."
-  alias Whittle.{Long, Scan, Shell}
+  alias Whittle.{FileFacts, Long, Shell}
 
-  # What --file names. `-` is stdin, and only then is it read.
+  # What --file names, as `Whittle.FileFacts`. `-` is stdin, and only then is it read.
   def given(nil), do: {:ok, nil}
 
   def given("-") do
     case IO.read(:stdio, :eof) do
-      text when is_binary(text) -> {:ok, text}
-      _ -> {:ok, ""}
+      text when is_binary(text) -> FileFacts.of(named("-"), text)
+      _ -> FileFacts.of(named("-"), "")
     end
   end
 
   # Where it really is first, as only that may be readable: /tmp is /private/tmp on a Mac.
   def given(file) do
-    case Enum.find_value(Enum.uniq([real(file), file]), &with({:ok, text} <- File.read(&1), do: {:ok, text}, else: (_ -> nil))) do
-      {:ok, text} ->
-        words(file, text)
+    [real(file), file]
+    |> Enum.uniq()
+    |> Enum.find_value(&with({:error, :unread} <- FileFacts.read(&1, file), do: nil))
+    |> case do
+      {:ok, facts} ->
+        {:ok, facts}
+
+      {:error, why} ->
+        {:error, "Can't read #{file}: #{why}."}
 
       nil ->
         {:error,
          "Can't read #{file}. Whittle only reads files in the folder it's run from. Run it there, or pipe the file in with --file -"}
-    end
-  end
-
-  # A PDF or a picture is the words in it, which macOS reads.
-  defp words(file, bytes) do
-    with kind when is_binary(kind) <- Scan.kind(file), true <- Scan.here?() do
-      case Scan.bytes(kind, bytes) do
-        {:ok, scan} -> {:ok, Scan.said(scan)}
-        {:error, why} -> {:error, "Can't read #{file}: #{why}."}
-      end
-    else
-      _ -> {:ok, bytes}
     end
   end
 
@@ -57,10 +51,11 @@ defmodule Whittle.CLI.Given do
     end
   end
 
+  # What the orchestrator is shown of it: what it is, then how it starts.
   def sample(nil, _), do: {:ok, nil}
 
-  def sample(file, text) do
-    with {:ok, short} <- shortened(file, text), do: {:ok, "#{named(file)} contains: #{Long.sample(short)}"}
+  def sample(file, %FileFacts{} = facts) do
+    with {:ok, short} <- shortened(file, facts.text), do: {:ok, "#{named(file)} (#{facts.said}) contains: #{Long.sample(short)}"}
   end
 
   def named("-"), do: "What was piped in"
