@@ -187,7 +187,8 @@ defmodule Whittle.TUI.ChatDraw do
       end
 
     detail = if t.steps, do: detail(step, w - 4), else: []
-    lead(step(step.title, t.cwd), w, {mark, tone}, :muted) ++ Enum.map(detail, &[{"    ", :plain} | &1])
+    pictures = for p <- step.pictures, do: [{"  ▣ ", :accent}, {p.about, :plain}, {"  ctrl+p opens the latest", :muted}]
+    lead(step(step.title, t.cwd), w, {mark, tone}, :muted) ++ pictures ++ Enum.map(detail, &[{"    ", :plain} | &1])
   end
 
   @doc "What a step does, on one line, with paths in the chat's folder as they are from there."

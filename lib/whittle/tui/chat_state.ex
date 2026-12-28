@@ -18,6 +18,7 @@ defmodule Whittle.TUI.ChatState do
   then skills. A folder's skills are looked for the first time a
   `/` is typed there.
   """
+  alias Whittle.ACP.Picture
   alias Whittle.TUI.{ChatDraw, Commands}
 
   @page 10
@@ -190,6 +191,9 @@ defmodule Whittle.TUI.ChatState do
         {scroll(c, if(k == "PageUp", do: @page, else: -@page), size), []}
 
       # Not Ctrl+O, which macOS's terminals keep for themselves.
+      {"^p", _} ->
+        own(c, {:picture, nil})
+
       {"^g", _} ->
         {put(c, %{t | steps: not t.steps}), []}
 
@@ -277,6 +281,14 @@ defmodule Whittle.TUI.ChatState do
   defp own(c, {:new, _}), do: show(c, %{id: :new})
   defp own(c, {:chats, _}), do: {to_list(c), []}
   defp own(c, {:steps, _}), do: {put(c, %{talk(c) | steps: not talk(c).steps}), []}
+
+  # The latest picture a step gave.
+  defp own(c, {:picture, _}) do
+    case Enum.find_value(talk(c).said, &with({:step, %{pictures: [_ | _] = all}} <- &1, do: List.last(all), else: (_ -> nil))) do
+      nil -> {c, [{:flash, "No step has given a picture since this chat was opened."}]}
+      picture -> {c, [{:open_picture, picture}]}
+    end
+  end
 
   defp own(c, {:stop, _}) do
     if talk(c).turn,
@@ -496,7 +508,7 @@ defmodule Whittle.TUI.ChatState do
   defp said(%{"sessionUpdate" => "agent_thought_chunk"}, t), do: %{t | turn: t.turn && "Thinking…"}
 
   defp said(%{"sessionUpdate" => "tool_call", "toolCallId" => id} = u, t) do
-    step = %{id: id, title: u["title"] || "a step", status: u["status"], shown: u["content"] || [], ran: []}
+    step = %{id: id, title: u["title"] || "a step", status: u["status"], shown: u["content"] || [], ran: [], pictures: []}
     t = if t.turn, do: %{t | turn: step.title}, else: t
 
     # Said again while it's going, it's the same one. An id can come again later, for another.
@@ -519,9 +531,25 @@ defmodule Whittle.TUI.ChatState do
                   id not in Enum.map(step.ran, &elem(&1, 0)),
                   do: {id, nil}
 
-            shown = Enum.reject(u["content"] || [], &(&1["type"] == "terminal"))
+            # Said what they are once, here, as each has to be read for that.
+            pictures =
+              for %{"content" => %{"type" => "image"} = c} <- u["content"] || [],
+                  {:ok, p} <- [Picture.read(c)],
+                  do: Map.put(p, :about, Picture.about(p))
+
+            shown =
+              Enum.reject(u["content"] || [], &(&1["type"] == "terminal" or match?(%{"content" => %{"type" => "image"}}, &1)))
+
             shown = if shown == [], do: step.shown, else: shown
-            {:step, %{step | status: u["status"] || step.status, shown: shown, ran: step.ran ++ terminals}}
+
+            {:step,
+             %{
+               step
+               | status: u["status"] || step.status,
+                 shown: shown,
+                 ran: step.ran ++ terminals,
+                 pictures: step.pictures ++ pictures
+             }}
           end)
 
         %{t | said: said}

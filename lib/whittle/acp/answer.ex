@@ -2,6 +2,7 @@ defmodule Whittle.ACP.Answer do
   @moduledoc "Works out the answer to one message from an editor or app."
   alias Whittle.{
     ACP,
+    ACP.Picture,
     ACP.Servers,
     ACP.Together,
     ACP.Tools,
@@ -371,7 +372,7 @@ defmodule Whittle.ACP.Answer do
     gap = Enum.any?(new, &(&1.role == "assistant" and (&1.content || "") =~ ~r/\S/))
     Process.put({__MODULE__, :gap}, gap)
 
-    case sent(messages ++ new, tools, opts) do
+    case sent(messages ++ Picture.latest(new), tools, opts) do
       {:ok, %{calls: [_ | _], text: text}} when n >= opts.steps ->
         {:stopped, new ++ [%{role: "assistant", content: text}], tools}
 
@@ -388,13 +389,20 @@ defmodule Whittle.ACP.Answer do
         calls = Enum.with_index(calls, fn c, i -> %{c | id: c.id || "call-#{n}-#{i}"} end)
         tool_calls = for c <- calls, do: %{id: c.id, type: "function", function: %{name: c.name, arguments: c.arguments || ""}}
 
-        {results, tools} =
-          Enum.map_reduce(calls, tools, fn c, tools ->
+        sees? = Teacher.sees?(opts.model)
+
+        {results, {tools, pictures}} =
+          Enum.map_reduce(calls, {tools, []}, fn c, {tools, pictures} ->
             {said, tools} = Tools.run(c, tools)
-            {%{role: "tool", tool_call_id: c.id, content: said}, tools}
+            {given, tools} = Map.pop(tools, :pictures, [])
+            # One that can't see is given the words in them.
+            said = if sees? or given == [], do: said, else: Enum.join([said | unseen(Enum.map(given, &Picture.url/1))], "\n\n")
+            {%{role: "tool", tool_call_id: c.id, content: said}, {tools, pictures ++ given}}
           end)
 
-        loop(messages, new ++ [%{role: "assistant", content: text, tool_calls: tool_calls} | results], tools, opts, n + 1)
+        shown = if sees? and pictures != [], do: [Picture.message(pictures)], else: []
+        new = new ++ [%{role: "assistant", content: text, tool_calls: tool_calls} | results] ++ shown
+        loop(messages, new, tools, opts, n + 1)
 
       {:ok, %{text: text} = said} ->
         {if(said.cut, do: :cut, else: :ok), new ++ [%{role: "assistant", content: text}], tools}
@@ -442,8 +450,10 @@ defmodule Whittle.ACP.Answer do
     messages
   end
 
-  # What it did with its tools is kept for next time, as well as what it said.
-  defp kept(main, new), do: if(Enum.any?(new, &(&1.role == "tool")), do: send(main, {:kept, self(), new}))
+  # What it did with its tools is kept for next time, as well as what it said, but no pictures.
+  defp kept(main, new),
+    do:
+      if(Enum.any?(new, &(&1.role == "tool")), do: send(main, {:kept, self(), Enum.reject(new, fn m -> Picture.message?(m) end)}))
 
   defp say(main, words), do: send(main, {:update, self(), ACP.text(words)})
 

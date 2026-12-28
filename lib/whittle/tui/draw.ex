@@ -1656,6 +1656,7 @@ defmodule Whittle.TUI.Draw do
             {"esc", "stop an answer, or go to your chats"},
             {"▴▾ PgUp PgDn", "scroll what was said"},
             {"ctrl+g", "all that each step showed and printed"},
+            {"ctrl+p", "open the latest picture a step gave"},
             {"/", "list the commands and your skills"}
           ]) ++
             [[]] ++
