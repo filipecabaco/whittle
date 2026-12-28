@@ -23,6 +23,7 @@ defmodule Whittle.ACP.Answer do
   }
 
   alias Whittle.Coordinator.Trail
+  alias Whittle.FileFacts
   alias Whittle.Engine.OpenAI
   alias Whittle.Large.Fit
   alias Whittle.Orchestrator.Advice
@@ -524,6 +525,10 @@ defmodule Whittle.ACP.Answer do
     d = work[:decision] || Coordinator.decide(words, entry: :acp, data: json && elem(json, 1))
 
     cond do
+      # What came with it can need the large model, whoever the words alone are for.
+      why = !json && work[:escalate] && larger(files, d, work) ->
+        escalate(work, why, main, known(files, work))
+
       !json and Orchestrator.takes?(d) ->
         orchestrate(words, files, work, main)
 
@@ -538,6 +543,21 @@ defmodule Whittle.ACP.Answer do
     end
   end
 
+  defp larger(files, d, work), do: Enum.find_value(files, &FileFacts.larger(facts(&1, work), d.model))
+
+  defp facts({name, text}, work) do
+    with nil <- work[:facts][name] do
+      {:ok, facts} = FileFacts.of(name, text)
+      facts
+    end
+  end
+
+  # What was found out about each file, before anyone was asked.
+  defp known(files, work),
+    do:
+      "What Whittle found out about what's attached:\n" <>
+        Enum.map_join(files, "\n", &"- #{elem(&1, 0)}: #{facts(&1, work).said}")
+
   # A model that has no command for it can't answer it.
   defp planned({:none, why}, words, _, d, work, main), do: small_failed(work, words, d.model, why, main)
 
@@ -550,7 +570,7 @@ defmodule Whittle.ACP.Answer do
 
   defp answer(words, d, files, work, main) do
     start()
-    ctx = [task: work[:task], entry: :acp, decision: d, data: data(files)] ++ (work[:coordinator] || [])
+    ctx = [task: work[:task], entry: :acp, decision: d, data: data(files, work)] ++ (work[:coordinator] || [])
 
     case Coordinator.answer(words, ctx) do
       {:ok, %{proposal: nil} = r} -> tap(say(main, shaped(r.by, r.text)), fn _ -> unanswered(d, main) end)
@@ -593,7 +613,7 @@ defmodule Whittle.ACP.Answer do
     coordinator = work[:coordinator] || []
 
     ctx =
-      [task: work[:task], entry: :acp, data: data(files), coordinator: coordinator, on_step: &step(main, &1)] ++
+      [task: work[:task], entry: :acp, data: data(files, work), coordinator: coordinator, on_step: &step(main, &1)] ++
         if(work[:choose_large], do: [], else: [large: []]) ++
         if(work[:choose_effort] == false, do: [effort: false], else: []) ++
         (coordinator[:orchestrator] || []) ++ [agents: agents?(work, words)]
@@ -716,8 +736,13 @@ defmodule Whittle.ACP.Answer do
   end
 
   # What it's about, for whoever decides or looks into it: what each file is like.
-  defp data([]), do: nil
-  defp data(files), do: Enum.map_join(files, "\n\n", fn {name, text} -> "#{name} contains: #{Long.sample(text)}" end)
+  defp data([], _), do: nil
+
+  defp data(files, work),
+    do:
+      Enum.map_join(files, "\n\n", fn {name, text} = file ->
+        "#{name} (#{facts(file, work).said}) contains: #{Long.sample(text)}"
+      end)
 
   # The model named, so the runner doesn't decide.
   defp write(words, which, files, main) do

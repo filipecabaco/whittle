@@ -6,41 +6,54 @@ defmodule Whittle.CLI.Handed do
 
   # Not sure which, so the orchestrator looks into it. What it can't answer from
   # what was checked goes to the large model, with what it found, if there is one.
-  def orchestrated(request, text, opts) do
-    with {:ok, data} <- sample(opts[:file], text) do
+  def orchestrated(request, opts) do
+    with {:ok, data} <- sample(opts[:file], opts[:facts]) do
       Runner.started()
-      o = Orchestrator.run(request, [entry: :run, data: data] ++ if(opts[:effort], do: [effort: false], else: []))
-      facts = Enum.map(o.facts, &Orchestrator.Tools.fact/1)
 
-      {by, said} =
-        if o.kind == :answer,
-          do: {"orchestrator", {:ok, o.text}},
-          else: {"large", large(request, o, opts[:effort], text, opts[:file])}
+      request
+      |> Orchestrator.run([entry: :run, data: data] ++ if(opts[:effort], do: [effort: false], else: []))
+      |> given(request, opts)
+    end
+  end
 
-      thought = if o.kind == :hand, do: thought(o, opts[:effort])
+  # What came with it is for the large model, `why`, so no small one is asked first.
+  def at_once(request, why, opts) do
+    Whittle.Stats.saw(:handed, why: why)
+    unless opts[:json], do: IO.puts(:stderr, why)
+    given(%Orchestrator.Outcome{request: request, why: why}, request, opts)
+  end
 
-      shown =
-        cond do
-          o.composed -> "orchestrator: put together from the specialists' answers, with no model"
-          o.large -> "large: #{o.large}, which the orchestrator chose" <> thought_said(thought)
-          true -> by <> thought_said(thought)
-        end
+  defp given(o, request, opts) do
+    facts = Enum.map(o.facts, &Orchestrator.Tools.fact/1)
 
-      json = opts[:json] == true
+    {by, said} =
+      if o.kind == :answer,
+        do: {"orchestrator", {:ok, o.text}},
+        else: {"large", large(request, o, opts)}
 
-      case said do
-        {:ok, answer} when json ->
-          {:ok,
-           JSON.encode!(
-             Map.merge(%{model: by, large: o.large, answer: answer, facts: facts, composed: o.composed}, thought_json(thought))
-           )}
+    thought = if o.kind == :hand, do: thought(o, opts[:effort])
 
-        {:ok, answer} ->
-          tap({:ok, answer}, fn _ -> IO.puts(:stderr, shown) end)
-
-        error ->
-          error
+    shown =
+      cond do
+        o.composed -> "orchestrator: put together from the specialists' answers, with no model"
+        o.large -> "large: #{o.large}, which the orchestrator chose" <> thought_said(thought)
+        true -> by <> thought_said(thought)
       end
+
+    json = opts[:json] == true
+
+    case said do
+      {:ok, answer} when json ->
+        {:ok,
+         JSON.encode!(
+           Map.merge(%{model: by, large: o.large, answer: answer, facts: facts, composed: o.composed}, thought_json(thought))
+         )}
+
+      {:ok, answer} ->
+        tap({:ok, answer}, fn _ -> IO.puts(:stderr, shown) end)
+
+      error ->
+        error
     end
   end
 
@@ -77,7 +90,7 @@ defmodule Whittle.CLI.Handed do
   defp thought_json(nil), do: %{}
   defp thought_json(t), do: Map.take(t, [:effort, :effort_by])
 
-  def large(request, o, effort, text, file) do
+  def large(request, o, opts) do
     note = Orchestrator.note(o)
 
     cond do
@@ -91,14 +104,21 @@ defmodule Whittle.CLI.Handed do
         # The large model the orchestrator chose, if it chose one; else the default.
         # As much thinking first as was said, or the orchestrator chose, else the model's default for a person.
         engine = Teacher.engine(o.large)
-        effort = effort || o.effort || Effort.default(engine)
-        about = if is_binary(file) and is_binary(text), do: "\n\n#{named(file)}:\n```\n#{text}\n```"
-        asked = [%{role: "system", content: system}, %{role: "user", content: "#{request}#{about}"}]
+        effort = opts[:effort] || o.effort || Effort.default(engine)
+
+        asked = [
+          %{role: "system", content: system},
+          %{role: "user", content: asked(request, opts[:facts], Teacher.sees?(o.large))}
+        ]
+
         # What it can't look up again is only said to be missing.
         {asked, left} = Fit.fit(asked, [], Fit.limit(engine), @large_most, keep: false)
         if left, do: IO.puts(:stderr, "That's more than the large model reads at once, so it's given the start and end.")
 
-        case Teacher.whole(asked, most: @large_most, model: o.large, effort: effort) do
+        # Reading comes before the first word: a large model here took 117 s to read 58,000 tokens.
+        wait = max(180_000, Fit.tokens(asked) * 5)
+
+        case Teacher.whole(asked, most: @large_most, model: o.large, effort: effort, wait: wait) do
           {said, cut?} when is_binary(said) ->
             {:ok, String.trim(said) <> if(cut?, do: "\n\n[It stopped here, at the most it writes at once.]", else: "")}
 
@@ -112,9 +132,20 @@ defmodule Whittle.CLI.Handed do
     :exit, _ -> {:error, "The large model stopped, or took too long."}
   end
 
+  # What was found out about the file goes with it, and its pictures to a model that sees.
+  defp asked(request, nil, _), do: request
+
+  defp asked(request, facts, sees?) do
+    words = "#{request}\n\n#{facts.name} (#{facts.said}):\n```\n#{facts.text}\n```"
+
+    if sees? and facts.pictures != [],
+      do: [%{type: "text", text: words} | for(url <- facts.pictures, do: %{type: "image_url", image_url: %{url: url}})],
+      else: words
+  end
+
   # What the orchestrator looked into, step by step. It only looks, so it's run.
-  def looked(request, text, d, opts) do
-    with {:ok, data} <- sample(opts[:file], text) do
+  def looked(request, d, opts) do
+    with {:ok, data} <- sample(opts[:file], opts[:facts]) do
       Runner.started()
       o = Orchestrator.run(request, [entry: :run, data: data, stats: false] ++ if(opts[:effort], do: [effort: false], else: []))
       thought = if o.kind == :hand and not o.composed, do: thought(o, opts[:effort])

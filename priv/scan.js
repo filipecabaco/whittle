@@ -1,12 +1,13 @@
 // Reads the words in a PDF or a picture with what macOS has: PDFKit and Vision.
+// Of a film or a recording it says how long it is, what's in it and the words in a few frames: AVFoundation.
 // Run by lib/whittle/scan.ex: osascript -l JavaScript -e THIS KIND PATH BYTES
-// KIND is pdf or image. With no PATH, BYTES bytes are read from standard input.
+// KIND is pdf, image or media, which needs a PATH. With no PATH, BYTES bytes are read from standard input.
 // It only reads, and prints one line: WHITTLE: and base64 of JSON, as a terminal may change anything else.
 ObjC.import("Foundation");
 ObjC.import("Vision");
 ObjC.import("Quartz");
 
-const PAGES = 200, SCANNED = 10, CHARS = 100000;
+const PAGES = 200, SCANNED = 10, CHARS = 200000, FRAMES = 4, WIDE = 1024;
 
 // Each line of text in a picture. Vision's confidence is 1 for a line it's sure of.
 function words(handler) {
@@ -58,11 +59,56 @@ function pdf(data) {
   return { pages: pages, count: Number(doc.pageCount) };
 }
 
+// Frames are taken evenly through it, never the very first, which is often black.
+function media(path) {
+  ObjC.import("AVFoundation");
+  ObjC.import("CoreMedia");
+  ObjC.import("AppKit");
+  $.NSBundle.bundleWithPath("/System/Library/Frameworks/AVFoundation.framework").load;
+  const asset = $.NSClassFromString("AVURLAsset").assetWithURL($.NSURL.fileURLWithPath(path));
+  const seconds = Number(asset.duration.value) / Number(asset.duration.timescale);
+  if (!asset.tracks.count || !(seconds > 0)) return { error: "media" };
+  let size = null, sound = false;
+  for (let i = 0; i < asset.tracks.count; i++) {
+    const track = asset.tracks.objectAtIndex(i);
+    if (track.mediaType.js == "vide" && !size) size = [track.naturalSize.width, track.naturalSize.height];
+    if (track.mediaType.js == "soun") sound = true;
+  }
+  const pages = [];
+  if (size) {
+    const maker = (most) => {
+      const made = $.NSClassFromString("AVAssetImageGenerator").assetImageGeneratorWithAsset(asset);
+      made.appliesPreferredTrackTransform = true;
+      if (most) made.maximumSize = $.NSMakeSize(most, most);
+      return (at) => made.copyCGImageAtTimeActualTimeError($.CMTimeMakeWithSeconds(at, 600), null, null);
+    };
+    const whole = maker(), small = maker(WIDE);
+    for (let i = 0; i < FRAMES; i++) {
+      const at = (seconds * (2 * i + 1)) / (2 * FRAMES);
+      const image = whole(at), shown = small(at);
+      if (!image || !shown) continue;
+      const read = words($.VNImageRequestHandler.alloc.initWithCGImageOptions(image, $({}))) || { text: "", hard: [] };
+      pages.push(Object.assign(read, { at: at, picture: jpeg(shown) }));
+    }
+  }
+  return { media: { seconds: seconds, size: size, sound: sound }, pages: pages, count: pages.length };
+}
+
+// A frame as a JPEG, as base64, for a model that sees.
+function jpeg(image) {
+  const bitmap = $.NSBitmapImageRep.alloc.initWithCGImage(image);
+  return bitmap.representationUsingTypeProperties(3, $({ NSImageCompressionFactor: 0.6 })).base64EncodedStringWithOptions(0).js;
+}
+
 function run(argv) {
   const [kind, path, bytes] = argv;
+  if (kind == "media") return said(media(path));
   const data = path
     ? $.NSData.dataWithContentsOfFile(path)
     : $.NSFileHandle.fileHandleWithStandardInput.readDataOfLength(parseInt(bytes, 10));
-  const said = data.isNil() || !Number(data.length) ? { error: "file" } : kind == "pdf" ? pdf(data) : picture(data);
-  return "WHITTLE:" + $(JSON.stringify(said)).dataUsingEncoding(4).base64EncodedStringWithOptions(0).js;
+  return said(data.isNil() || !Number(data.length) ? { error: "file" } : kind == "pdf" ? pdf(data) : picture(data));
+}
+
+function said(what) {
+  return "WHITTLE:" + $(JSON.stringify(what)).dataUsingEncoding(4).base64EncodedStringWithOptions(0).js;
 }

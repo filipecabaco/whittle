@@ -35,6 +35,7 @@ defmodule Whittle.CLI.Help do
         --model NAME              use this small model
         --file FILE               what the request is about. JSON goes to the jq model (--file - reads it from stdin)
                                   A PDF or a picture is read by macOS: whittle run "copy the text" --file scan.pdf
+                                  So are the length of a film or a recording, and the words in a few frames
         --why                     say which model would take it, and why, without running it. With the orchestrator
                                   on, what it looked into, step by step (it only looks)
         --effort LEVEL            how much the large model thinks first, if it takes it: none, low, medium, high

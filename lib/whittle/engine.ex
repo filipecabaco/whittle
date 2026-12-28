@@ -436,6 +436,19 @@ defmodule Whittle.Engine do
     end)
   end
 
+  @doc "How many tokens `model`, one of Hugging Face's on this Mac, says it's made to read, or nil."
+  def made_for(model, seen \\ nil) do
+    with dir when is_binary(dir) <- hub(model, seen),
+         [file | _] <- Path.wildcard(Path.join([dir, "models--" <> String.replace(model, "/", "--"), "snapshots/*/config.json"])),
+         {:ok, text} <- File.read(file),
+         {:ok, %{} = config} <- JSON.decode(text) do
+      # One that also sees keeps what's about words apart.
+      (config["text_config"] || config)["max_position_embeddings"]
+    else
+      _ -> nil
+    end
+  end
+
   @doc "What a request to it carries: Whittle's key for one it starts, or the one in `key_from`."
   def auth(engine) do
     cond do

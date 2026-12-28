@@ -82,7 +82,7 @@ defmodule Whittle.Router do
   def text(request, nil), do: request
 
   def text(request, data),
-    do: "#{request} #{data |> String.split([" contains", " returns", "\n"]) |> hd() |> String.slice(0, 80)}"
+    do: "#{request} #{data |> String.split([" (", " contains", " returns", "\n"]) |> hd() |> String.slice(0, 80)}"
 
   @doc "Each model's own tests should reach it, and the rest should reach none."
   def score(router) do

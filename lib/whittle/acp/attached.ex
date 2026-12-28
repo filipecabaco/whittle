@@ -12,14 +12,16 @@ defmodule Whittle.ACP.Attached do
   embedded file that isn't text (a `blob`) is said by name too, not dropped.
 
   A PDF or a picture, linked or embedded, is given as the words in it, which
-  macOS reads (`Whittle.Scan`).
+  macOS reads (`Whittle.Scan`). So is a linked film, with a few of its frames for
+  a large model that sees. What's known of each file, `Whittle.FileFacts`, is
+  kept in the turn's work, by name, to decide who can take it.
   """
   alias Whittle.ACP
   alias Whittle.ACP.{Folders, Tools}
-  alias Whittle.Scan
+  alias Whittle.{FileFacts, Long, Scan, Teacher}
 
   # Characters of one linked file a model's given, and how many are read.
-  @most 100_000
+  @most 200_000
   @files 10
 
   @doc """
@@ -65,6 +67,8 @@ defmodule Whittle.ACP.Attached do
         is_binary(b),
         not is_binary(r["text"]),
         kind = Scan.kind(r["mimeType"]) || Scan.kind(uri(r["uri"])),
+        # A film is only read from its file.
+        kind != "media",
         do: {uri(r["uri"]), kind, b}
   end
 
@@ -73,30 +77,51 @@ defmodule Whittle.ACP.Attached do
   @doc """
   `work`, with the linked files it can read put in: in its `prompt`, as
   embedded files, and in its `message`, and the large model's it escalates
-  to, in place of their links. `read` reads one through the app, for tests.
+  to, in place of their links. `read` reads one through the app, for tests, and gives
+  its text, or what's known of it.
   """
   def fill(work, main, read \\ nil)
 
   def fill(%{attached: %{links: links, given: given} = attached} = work, main, read) do
     read = read || reads(Tools.new(given, main))
-    linked = for uri <- links, text = read.(uri), is_binary(text), into: %{}, do: {uri, text}
-    texts = for {uri, kind, coded} <- attached[:scans] || [], into: linked, do: {uri, scanned(kind, coded)}
-    if texts == %{}, do: work, else: put(work, texts)
+    linked = for uri <- links, got = read.(uri), into: %{}, do: {uri, got}
+    known = for {uri, kind, coded} <- attached[:scans] || [], into: linked, do: {uri, scanned(uri, kind, coded)}
+    texts = Map.new(known, fn {uri, got} -> {uri, with(%FileFacts{text: text} <- got, do: text)} end)
+    facts = for {uri, %FileFacts{} = f} <- known, into: %{}, do: {Path.basename(uri), f}
+
+    cond do
+      texts == %{} -> work
+      facts == %{} -> put(work, texts)
+      true -> work |> put(texts) |> Map.put(:facts, facts) |> shown(facts)
+    end
   end
 
   def fill(work, _, _), do: work
 
-  defp scanned(kind, coded) do
+  # A film's frames go to the large model as pictures do, if it sees. If not, it has the words in them.
+  defp shown(%{escalate: {large, big}} = work, facts) do
+    frames = for {_, %{kind: "media", pictures: pictures}} <- facts, p <- pictures, do: p
+
+    if frames != [] and Teacher.sees?(big[:model]),
+      do: %{work | escalate: {large, Map.update(big, :images, frames, &((&1 || []) ++ frames))}},
+      else: work
+  end
+
+  defp shown(work, _), do: work
+
+  defp scanned(uri, kind, coded) do
     with {:ok, bytes} <- Base.decode64(coded, ignore: :whitespace), {:ok, scan} <- Scan.bytes(kind, bytes) do
-      told(kind, scan)
+      told(uri, kind, scan)
     else
       {:error, why} -> "[Whittle couldn't read it: #{why}.]"
       :error -> "[Whittle couldn't read it.]"
     end
   end
 
-  defp told("image", scan), do: Scan.unseen(scan)
-  defp told(_, scan), do: Scan.said(scan)
+  defp told(uri, kind, scan) do
+    facts = uri |> Path.basename() |> FileFacts.scanned(kind, nil, scan)
+    if kind == "image", do: %{facts | text: Scan.unseen(scan)}, else: facts
+  end
 
   defp put(work, texts) do
     work
@@ -137,13 +162,21 @@ defmodule Whittle.ACP.Attached do
     fn "file://" <> rest ->
       with path = URI.decode(rest),
            {:ok, real} <- Folders.check(path, t.roots, resolve: Folders.through(t)),
-           {:ok, %{"content" => text}} when is_binary(text) <- Tools.look(t, real) do
-        if String.length(text) > @most,
-          do: String.slice(text, 0, @most) <> "\n[Whittle cut it here, at #{@most} characters.]",
-          else: text
+           {:ok, got} <- got(t, path, real) do
+        got
       else
         _ -> nil
       end
+    end
+  end
+
+  defp got(t, path, real) do
+    kind = Scan.kind(real)
+
+    if kind && Scan.here?() && t.caps["terminal"] == true do
+      with {:ok, scan} <- Scan.through(t, kind, real), do: {:ok, told(path, kind, scan)}
+    else
+      with {:ok, %{"content" => text}} when is_binary(text) <- Tools.look(t, real), do: {:ok, Long.first(text, @most)}
     end
   end
 end
