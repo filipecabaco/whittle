@@ -251,9 +251,10 @@ defmodule Whittle.ACP do
         # The app shows what was said; one that reads the result, as `whittle mcp` does, sees it broke.
         broke = if why != :normal, do: %{_meta: %{"whittle/broke" => true}}, else: %{}
         stop = if why == :normal, do: turn[:stop] || "end_turn", else: "end_turn"
+        # Kept before it's said to be done, as the app may open the session again, or delete it, at once.
+        s = if why == :normal, do: kept(s, turn), else: unrun(s, turn)
         result(s, turn.id, Map.put(broke, :stopReason, stop))
         Coordinator.finish(turn.task)
-        s = if why == :normal, do: kept(s, turn), else: unrun(s, turn)
         over(s, pid)
     end
   end
