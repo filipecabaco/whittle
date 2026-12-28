@@ -97,7 +97,7 @@ Whittle has no models of its own. Every one is added, the same way, from the sha
 
 `schedule`, `timezone` and `curl` answer what their rules settle with no model, and a tiny model, trained once and shared with them, reads the rest. `maths` works the same way, but no training is shared for its tiny model yet.
 
-The index has more, for `whittle add`: `git`, `github`, `linear` and `supabase`; two chains, `repo-stats` and `web-summary`; and models that write code with the large model and try it in a lab: `elixir`, `rust`, `sql`, `typescript` and `react` (see [Sharing](#sharing)).
+The index has more, for `whittle add`: `git`, `github`, `linear` and `supabase`; two chains, `repo-stats` and `web-summary`; and models that write code with the large model and try it in a lab: `elixir`, `rust`, `swift`, `apple` (SwiftUI and other app code), `sql`, `typescript` and `react` (see [Sharing](#sharing)).
 
 Also: `whittle run "how many" --file data.json` picks things out of JSON with `jq` (`--file -` reads the JSON from stdin). `whittle clean < FILE` hides private things in text before you share it. Both lean on code that's part of Whittle, and work once a model for each is added: `jq` and `leak-guard`. Widgets are made by [Whittle Assistant](https://github.com/filipecabaco/whittle-assistant). Models you add, and everything Whittle writes, are in `~/.whittle`.
 
@@ -395,7 +395,7 @@ A model that writes code is a folder, with what tries that code:
       skills/      its own skills, each a folder with a SKILL.md
       tests.json   its tests, each a request and what tries the answer (optional)
 
-`elixir`, `rust`, `sql`, `typescript` and `react` in whittle-models are these. Its harness checks with `"lab"`. The lab gets a line of JSON, `{"code", "test", "request", "before", "token"}`, and answers with the token and `{"ok": true}`, or `{"ok": false, "why": "..."}`; `whittle guide` has the rest. A lab is someone else's code, so:
+`elixir`, `rust`, `swift`, `apple`, `sql`, `typescript` and `react` in whittle-models are these. Its harness checks with `"lab"`. The lab gets a line of JSON, `{"code", "test", "request", "before", "token"}`, and answers with the token and `{"ok": true}`, or `{"ok": false, "why": "..."}`; `whittle guide` has the rest. One that compiles Swift needs Xcode, or its command line tools for what isn't for an iPhone. A lab is someone else's code, so:
 
 - It runs in a sandbox, new each time: no network, nothing to read in your home folder but its own lab and what runs it, nothing to write but a folder of its own that's removed after, 40 seconds and 2 MB of output.
 - `whittle add` shows what it runs, with what, and what it installs, and asks. It's only added from a terminal, never from a script, an agent or an app.

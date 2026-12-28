@@ -497,4 +497,30 @@ defmodule Whittle.SecretsTest do
       assert {:error, "DEMO_TOKEN isn't for env." <> _} = Command.run(~w(run DEMO_TOKEN -- env), nil)
     end
   end
+
+  test "a saved token is hidden in a chat that's kept, wherever it was written" do
+    value = "madeup-0123456789abcdef"
+    assert :ok = Secrets.save(%{name: "SHIP_TOKEN", value: value, sites: [], programs: ["ship"]})
+    call = %{id: "1", type: "function", function: %{name: "memory_save", arguments: JSON.encode!(%{text: "It's #{value}"})}}
+
+    turn = [
+      %{role: "user", content: "use #{value}"},
+      %{role: "assistant", content: "", tool_calls: [call]},
+      %{role: "tool", tool_call_id: "1", content: "Kept #{Base.encode64("me:" <> value)}"},
+      %{role: "assistant", content: "Done with #{value}"}
+    ]
+
+    # Part of the token by chance, which mustn't stop it being found again.
+    id = "whittle-0123456789abcdef"
+    alias Whittle.ACP.Sessions
+    :ok = Sessions.save(id, %{history: [turn], cwd: "/tmp", folders: ["/tmp"], earlier: "They said #{value}"})
+    file = File.read!(Path.join([Whittle.Models.home(), "acp/sessions", id <> ".json"]))
+    refute file =~ value
+    refute file =~ binary_part(Base.encode64(value), 4, 16)
+
+    assert {:ok, %{"turns" => [[asked, used, _, _]], "title" => "use [SHIP_TOKEN" <> _}} = Sessions.load(id)
+    assert asked.content == "use [SHIP_TOKEN, hidden by Whittle]"
+    assert [%{"function" => %{"arguments" => arguments}}] = used.tool_calls
+    assert JSON.decode!(arguments) == %{"text" => "It's [SHIP_TOKEN, hidden by Whittle]"}
+  end
 end

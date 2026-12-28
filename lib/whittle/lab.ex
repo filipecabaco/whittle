@@ -7,7 +7,9 @@ defmodule Whittle.Lab do
   `lab/`, named in its model.json as `"lab": "run.mjs"`, which its harness uses
   with `"check": ["lab"]`. What runs it is in `"needs"`: node runs a `.mjs`,
   `.js` or `.cjs`, and elixir an `.exs`. rustc can be needed too, and is given
-  to the lab as `RUSTC`, `CC` and `SDKROOT`.
+  to the lab as `RUSTC`, `CC` and `SDKROOT`. So can swiftc, from Xcode or its
+  command line tools, as `SWIFTC` and `SDKROOT`, with `IOS_SDKROOT`, the iPhone
+  simulator's, when Xcode is here: the command line tools alone don't have it.
 
   ## The protocol
 
@@ -42,7 +44,7 @@ defmodule Whittle.Lab do
 
   @plain ["json"]
   @runs %{".mjs" => "node", ".js" => "node", ".cjs" => "node", ".exs" => "elixir"}
-  @needs ~w(node elixir rustc)
+  @needs ~w(node elixir rustc swiftc)
   @long 40_000
   @most_output 2_000_000
 
@@ -134,6 +136,10 @@ defmodule Whittle.Lab do
   def install("node"), do: "Install Node (https://nodejs.org), so node is in your PATH."
   def install("elixir"), do: "Install Elixir (https://elixir-lang.org/install.html), so elixir is in your PATH."
   def install("rustc"), do: "Install Rust (https://rustup.rs), and Xcode's command line tools: xcode-select --install"
+
+  def install("swiftc"),
+    do: "Install Xcode from the App Store, or for Swift without iPhone apps, its command line tools: xcode-select --install"
+
   def install(need), do: "Install #{need}."
 
   # One you've agreed to as it is now.
@@ -223,7 +229,7 @@ defmodule Whittle.Lab do
     modules = Path.join(dir, "node_modules")
     run_in = if File.dir?(modules), do: [modules], else: []
     # What it compiles, it may run.
-    run_in = if runtimes["rustc"], do: [work | run_in], else: run_in
+    run_in = if runtimes["rustc"] || runtimes["swiftc"], do: [work | run_in], else: run_in
 
     case runs(entry) do
       "node" ->
@@ -308,8 +314,8 @@ defmodule Whittle.Lab do
   @doc """
   How Whittle would install something a lab needs: with mise if it's here, or
   else Homebrew, as `%{argv: [...], shown: "mise use -g node@lts", takes:
-  "a minute or so"}`, or nil when neither is, or for Rust, which needs Xcode's
-  tools as well. Elixir with mise brings Erlang too, if it isn't here. Takes
+  "a minute or so"}`, or nil when neither is, or for Rust and Swift, which need
+  Xcode's tools. Elixir with mise brings Erlang too, if it isn't here. Takes
   the options `where/2` does, and `:brew`.
   """
   def installer(need, opts \\ []) do
@@ -318,7 +324,7 @@ defmodule Whittle.Lab do
 
     {tool, args, takes} =
       cond do
-        need == "rustc" ->
+        need in ["rustc", "swiftc"] ->
           {nil, nil, nil}
 
         mise && need == "node" ->
@@ -440,6 +446,31 @@ defmodule Whittle.Lab do
          run_in: tools,
          env: [{"RUSTC", Path.join(real(sysroot), "bin/rustc")}, {"CC", linker}, {"SDKROOT", sdk}]
        }}
+    end
+  end
+
+  # Xcode's, or its command line tools', whichever xcode-select says, never one a version manager installed: only
+  # those go with the Mac's SDK. /usr/bin/swiftc is there on every Mac and offers to install them, so it's
+  # xcode-select that's asked first. What macros such as @Observable run is beside each SDK, and is all that may
+  # run there.
+  defp locate("swiftc", _) do
+    with {:ok, _} <- got("/usr/bin/xcode-select", ["-p"]),
+         {:ok, swiftc} <- got("/usr/bin/xcrun", ["-f", "swiftc"]),
+         {:ok, sdk} <- got("/usr/bin/xcrun", ["--sdk", "macosx", "--show-sdk-path"]) do
+      tools = swiftc |> Path.dirname() |> Path.dirname()
+
+      {phone, platforms} =
+        case got("/usr/bin/xcrun", ["--sdk", "iphonesimulator", "--show-sdk-path"]) do
+          {:ok, phone} -> {[{"IOS_SDKROOT", phone}], ~w(macosx iphonesimulator iphoneos)}
+          _ -> {[], ["macosx"]}
+        end
+
+      macros =
+        for p <- platforms, {:ok, dir} <- [got("/usr/bin/xcrun", ["--sdk", p, "--show-sdk-platform-path"])] do
+          Path.join(dir, "Developer/usr/bin/swift-plugin-server")
+        end
+
+      {:ok, %{read: [tools], run: macros, run_in: [tools], env: [{"SWIFTC", swiftc}, {"SDKROOT", sdk} | phone]}}
     end
   end
 

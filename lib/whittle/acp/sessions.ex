@@ -6,9 +6,10 @@ defmodule Whittle.ACP.Sessions do
   Each is a file in `~/.whittle/acp/sessions/` that only you can read, with the
   latest #{200} messages, and what was said before a chat was handed
   over to Whittle. Only what was said is kept: never the app's MCP
-  servers, their headers, or a search key.
+  servers, their headers, or a search key. A saved token is hidden wherever it was
+  written, such as by a model in what it gave a tool.
   """
-  alias Whittle.Models
+  alias Whittle.{Models, Secrets}
 
   @most 200
   @id ~r/\Awhittle-[0-9a-f]{16}\z/
@@ -33,7 +34,8 @@ defmodule Whittle.ACP.Sessions do
           # What was said before Whittle took the chat over, if it was handed over.
           earlier: here[:earlier],
           turns: turns
-        },
+        }
+        |> said_without(Secrets.all()),
         private: true
       )
 
@@ -44,6 +46,17 @@ defmodule Whittle.ACP.Sessions do
     # A session that can't be kept carries on all the same.
     _ in File.Error -> :error
   end
+
+  # Only in what was said: its id and folders are how it's found again.
+  defp said_without(kept, []), do: kept
+
+  defp said_without(kept, secrets),
+    do: Map.merge(kept, kept |> Map.take([:title, :earlier, :turns]) |> without(secrets))
+
+  defp without(text, secrets) when is_binary(text), do: Secrets.hide(text, secrets)
+  defp without(list, secrets) when is_list(list), do: Enum.map(list, &without(&1, secrets))
+  defp without(%{} = map, secrets), do: Map.new(map, fn {k, v} -> {k, without(v, secrets)} end)
+  defp without(other, _), do: other
 
   # Whole turns, the latest, as many as fit.
   defp latest(turns, most) do

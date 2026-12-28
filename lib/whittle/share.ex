@@ -288,6 +288,9 @@ defmodule Whittle.Share do
       not (is_list(needs) and needs != [] and Enum.all?(needs, &(&1 in Lab.needs()))) ->
         "needs what Whittle doesn't know. A lab can need: #{Enum.join(Lab.needs(), ", ")}"
 
+      "swiftc" in needs and (m["format"] || 1) < 4 ->
+        "needs swiftc, so it needs \"format\": 4, which older Whittles refuse"
+
       Lab.runs(entry) not in needs ->
         "has its lab run by #{Lab.runs(entry)}, and doesn't say it needs it"
 

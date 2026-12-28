@@ -283,3 +283,88 @@ defmodule Whittle.LabRustTest do
     end
   end
 end
+
+defmodule Whittle.LabSwiftTest do
+  @moduledoc "What a lab that compiles Swift is given, and what it can't reach, with a lab of its own, run for real."
+  use ExUnit.Case, async: false
+  alias Whittle.{Lab, Share}
+
+  if Lab.runtime("node") == :missing or Lab.runtime("swiftc") == :missing, do: @moduletag(:skip)
+
+  # Compiles what it's given and runs it: `sdk` in the request is whose SDK it only checks it with.
+  @lab """
+  import { spawnSync } from "node:child_process";
+  import { writeFileSync } from "node:fs";
+  import { createInterface } from "node:readline";
+  const { value: line } = await createInterface({ input: process.stdin })[Symbol.asyncIterator]().next();
+  const { code, request, token } = JSON.parse(line);
+  writeFileSync("main.swift", code);
+  const env = { PATH: "/usr/bin:/bin", HOME: process.cwd(), TMPDIR: process.cwd() };
+  const always = ["-disable-sandbox", "-module-cache-path", "cache"];
+  const phone = ["-typecheck", "-sdk", process.env.IOS_SDKROOT, "-target", "arm64-apple-ios17.0-simulator"];
+  const mac = ["-sdk", process.env.SDKROOT, "-target", "arm64-apple-macos14.0", "-o", "it"];
+  const made = spawnSync(process.env.SWIFTC, [...always, ...(request === "phone" ? phone : mac), "main.swift"], { encoding: "utf8", env });
+  const ran = made.status === 0 && request !== "phone" ? spawnSync("./it", [], { encoding: "utf8", env }) : made;
+  const said = ran.status === 0 ? { ok: true } : { ok: false, why: (ran.stderr || String(ran.error)).slice(0, 900) };
+  process.stdout.write("\\n" + token + JSON.stringify(said) + "\\n", () => process.exit(0));
+  """
+
+  setup do
+    dir = Path.join(System.tmp_dir!(), "swift-lab-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    File.write!(Path.join(dir, "run.mjs"), @lab)
+    on_exit(fn -> File.rm_rf!(dir) end)
+    runtimes = Map.new(["node", "swiftc"], fn need -> {need, elem(Lab.runtime(need), 1)} end)
+    lab = %{dir: dir, entry: "run.mjs", runtimes: runtimes}
+    {:ok, run: fn code, request -> Lab.run(lab, %{code: code, test: nil, request: request, before: nil}) end, runtimes: runtimes}
+  end
+
+  test "it compiles and runs Swift, macros too, and can't read, connect or start anything", %{run: run} do
+    assert run.("import Observation\n@Observable final class M { var n = 1 }\nprecondition(M().n == 1)", "mac") == :ok
+    assert {:error, why} = run.("precondition(1 + 1 == 3, \"sums\")", "mac")
+    assert why =~ "sums"
+
+    # Each of these works outside the sandbox, so what isn't stopped is said.
+    reach = """
+    import Foundation
+    var reached: [String] = []
+    if (try? FileManager.default.contentsOfDirectory(atPath: "#{System.user_home!()}")) != nil { reached.append("home") }
+    var to = sockaddr_in(sin_len: 16, sin_family: 2, sin_port: UInt16(80).bigEndian, sin_addr: in_addr(s_addr: 0x01010101), sin_zero: (0, 0, 0, 0, 0, 0, 0, 0))
+    let net = socket(AF_INET, SOCK_STREAM, 0)
+    if withUnsafePointer(to: &to, { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(net, $0, 16) } }) == 0 { reached.append("the internet") }
+    let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/ls")
+    if (try? p.run()) != nil { reached.append("a program") }
+    if (try? "x".write(toFile: "/private/tmp/whittle-swift-lab", atomically: false, encoding: .utf8)) != nil { reached.append("a file") }
+    precondition(reached.isEmpty, "reached \\(reached)")
+    """
+
+    assert run.(reach, "mac") == :ok
+  end
+
+  test "with Xcode here, it's checked against the iPhone's SDK too", %{run: run, runtimes: runtimes} do
+    if List.keymember?(runtimes["swiftc"].env, "IOS_SDKROOT", 0) do
+      code = "import SwiftUI\nstruct V: View { var body: some View { Text(\"a\").navigationBarTitleDisplayMode(.inline) } }"
+      assert run.(code, "phone") == :ok
+      assert {:error, why} = run.(code, "mac")
+      assert why =~ "unavailable in macOS"
+    end
+  end
+
+  test "a model that needs it is in format 4, which older Whittles refuse" do
+    model = %{
+      "name" => "swift-x",
+      "kind" => "writer",
+      "about" => "Write Swift",
+      "size" => "large",
+      "instructions" => "You write Swift.",
+      "lab" => "run.mjs",
+      "needs" => ["node", "swiftc"],
+      "harness" => %{"check" => ["lab"]}
+    }
+
+    assert {:error, why} = model |> JSON.encode!() |> Share.check()
+    assert why =~ ~s("format": 4)
+    assert {:ok, _} = model |> Map.put("format", 4) |> JSON.encode!() |> Share.check()
+    assert Lab.installer("swiftc", mise: "/fake/mise", brew: "/fake/brew") == nil
+  end
+end
