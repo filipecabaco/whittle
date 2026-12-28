@@ -18,9 +18,12 @@ defmodule Whittle.ACP.Web do
   URL` and kept in `~/.whittle/search.json`. Parallel gets the query and
   nothing else: not which chat or model it's for.
 
-  When Parallel's free limit is reached, the model is told searching is off
-  for a moment and what to do instead, and Parallel isn't asked until then.
+  A search that fails for a passing reason, such as a dropped connection or the
+  service being busy, is tried twice more, after a second and then three.
+  `Whittle.ACP.Searches` keeps what's searched for, and how often, within
+  reason; when it refuses, the model is told what to do instead.
   """
+  alias Whittle.ACP.Searches
   alias Whittle.{Curl, Models}
 
   @most 20_000
@@ -28,8 +31,10 @@ defmodule Whittle.ACP.Web do
   @local ~r/(\A|\.)(localhost|local|internal|lan|home\.arpa)\z/i
   @hops 5
   @parallel "https://search.parallel.ai/mcp"
-  # How long searches stay off once Parallel's limit is reached, in seconds. It's a limit on how fast, and clears quickly.
-  @pause 20
+  # How long to wait before a search that failed is tried again, each time.
+  @waits [1_000, 3_000]
+  # What curl says when it couldn't connect, or lost it, or it took too long.
+  @passing [5, 6, 7, 18, 28, 35, 52, 55, 56, 92]
   # How much of a result's text is given, so ten of them leave a local model room.
   @excerpt 300
 
@@ -156,7 +161,10 @@ defmodule Whittle.ACP.Web do
 
   @doc "What `web_fetch` or `web_search` would do, for `Whittle.ACP.Tools` to ask about and run in the app's terminal."
   # The name's looked up, and the key read, in `do`, which is only run after a yes.
-  def plan("web_fetch", %{"url" => url} = args) when is_binary(url) do
+  # `request` counts the turn's searches (`Whittle.ACP.Searches.request/0`), when there's one.
+  def plan(name, args, request \\ nil)
+
+  def plan("web_fetch", %{"url" => url} = args, _) when is_binary(url) do
     with {:ok, at} <- allowed(url) do
       {:ok,
        %{
@@ -171,29 +179,37 @@ defmodule Whittle.ACP.Web do
     end
   end
 
-  def plan("web_search", %{"query" => query}) when is_binary(query) and query != "" do
-    query = query |> String.replace(~r/\s+/u, " ") |> String.slice(0, 400)
-
+  def plan("web_search", %{"query" => query}, request) when is_binary(query) and query != "" do
+    query = tidy(query)
     searx = searxng()
+    title = "Search the web: #{String.slice(query, 0, 100)}"
 
-    with :ok <- if(searx, do: :ok, else: searching()) do
-      where =
-        if searx, do: URI.parse(searx["searxng"]).host, else: "Parallel (parallel.ai), whose terms let it learn from searches"
+    case Searches.kept(query, searx["searxng"]) do
+      # Nothing leaves this Mac, so there's nothing to ask.
+      {:ok, said} ->
+        {:ok,
+         %{do: {:say, "(From the same search a moment ago.)\n\n" <> said}, title: title, kind: "fetch", locations: [], ask: false}}
 
-      {:ok,
-       %{
-         do: {:exec, fn -> asking(query, searx) end, &searched(&1, &2, searx)},
-         title: "Search the web: #{String.slice(query, 0, 100)}",
-         kind: "fetch",
-         locations: [],
-         ask: "web_search",
-         always: "Always allow web searches in this session",
-         content: shown_as("This is sent to #{where}:\n\n#{query}")
-       }}
+      nil ->
+        with :ok <- Searches.may(request) do
+          where =
+            if searx, do: URI.parse(searx["searxng"]).host, else: "Parallel (parallel.ai), whose terms let it learn from searches"
+
+          {:ok,
+           %{
+             do: attempt(query, searx, request),
+             title: title,
+             kind: "fetch",
+             locations: [],
+             ask: "web_search",
+             always: "Always allow web searches in this session",
+             content: shown_as("This is sent to #{where}:\n\n#{query}")
+           }}
+        end
     end
   end
 
-  def plan(name, _), do: {:error, "#{name} needs #{if name == "web_fetch", do: "url", else: "query"}."}
+  def plan(name, _, _), do: {:error, "#{name} needs #{if name == "web_fetch", do: "url", else: "query"}."}
 
   defp question(%{"question" => q}) when is_binary(q), do: if(String.trim(q) == "", do: nil, else: String.slice(q, 0, 500))
   defp question(_), do: nil
@@ -332,20 +348,30 @@ defmodule Whittle.ACP.Web do
   def search(query, opts \\ []) when is_binary(query) do
     run = opts[:run] || fn program, args -> System.cmd(program, args, stderr_to_stdout: true) end
     resolve = opts[:resolve] || Application.get_env(:whittle, :resolve, &resolve/1)
-    query = query |> String.replace(~r/\s+/u, " ") |> String.trim() |> String.slice(0, 400)
+    query = tidy(query)
     searx = searxng()
 
     with :ok <- if(query == "", do: {:error, "Say what to search for, in query."}, else: :ok),
-         :ok <- if(searx, do: :ok, else: searching()),
-         {:ok, [program | args]} <- asking(query, searx, resolve) do
+         nil <- Searches.kept(query, searx["searxng"]),
+         :ok <- Searches.may(nil) do
+      ran(attempt(query, searx, nil, resolve), run)
+    end
+  end
+
+  # Here, what `Whittle.ACP.Tools` does in the app's terminal.
+  defp ran({:exec, argv, then}, run) do
+    with {:ok, [program | args]} <- argv.() do
       {out, code} = run.(program, args)
 
-      case if(code == 0, do: searched(0, String.replace_invalid(out, ""), searx), else: {"failed", stopped(code, out)}) do
+      case then.(code, String.replace_invalid(out, "")) do
+        {:exec, _, _} = again -> ran(again, run)
         {"completed", said} -> {:ok, said}
         {_, why} -> {:error, why}
       end
     end
   end
+
+  defp tidy(query), do: query |> String.replace(~r/\s+/u, " ") |> String.trim() |> String.slice(0, 400)
 
   # The same name, with or without www., and https still.
   defp same_site?(from, to) do
@@ -360,55 +386,73 @@ defmodule Whittle.ACP.Web do
   defp short(url), do: url |> String.replace_prefix("https://", "") |> String.replace_suffix("/", "")
 
   # The curl that asks: `{:ok, argv}`, or why it can't.
-  defp asking(query, searx, resolve \\ Application.get_env(:whittle, :resolve, &resolve/1))
-
   defp asking(query, nil, resolve), do: with({:ok, at} <- check(@parallel, resolve), do: {:ok, parallel(at, query)})
 
   defp asking(query, s, _),
     do: {:ok, searx(s["searxng"] <> "/search?" <> URI.encode_query(%{format: "json", q: query}), s)}
 
-  @doc "What a search came to: `{status, said}`. Parallel's limit turns searches off for a moment."
-  def searched(_, out, searx) do
+  # A search: the curl to run, worked out once it's allowed, and what to do with what came back, which may be to
+  # try again. `n` is how many tries came before, and none of those after the first is another for the request.
+  defp attempt(query, searx, request, resolve \\ Application.get_env(:whittle, :resolve, &resolve/1), n \\ 0) do
+    waits = Application.get_env(:whittle, :search_waits, @waits)
+
+    argv = fn ->
+      if n > 0, do: Process.sleep(Enum.at(waits, n - 1))
+      with {:ok, argv} <- asking(query, searx, resolve), :ok <- Searches.take(if(n == 0, do: request)), do: {:ok, argv}
+    end
+
+    then = fn code, out ->
+      case came(code, out, searx) do
+        {:ok, said} ->
+          Searches.keep(query, searx["searxng"], said)
+          {"completed", said}
+
+        # One that took too long is tried only once more, as each can take 25 seconds.
+        {:passing, _} when n < length(waits) and (code != 28 or n == 0) ->
+          attempt(query, searx, request, resolve, n + 1)
+
+        {:passing, :limited} ->
+          {"failed", Searches.rest()}
+
+        {:passing, why} ->
+          {"failed", "#{why} It was tried #{n + 1} times, so don't search for it again now."}
+
+        {:error, why} ->
+          {"failed", why}
+      end
+    end
+
+    {:exec, argv, then}
+  end
+
+  @doc """
+  What a search came to: `{:ok, said}`, `{:passing, why}` when trying again may
+  work (`:limited` when the service has had enough), or `{:error, why}`.
+  """
+  def came(0, out, searx) do
     {status, _, _, body} = got(out)
 
     case if(status == 200, do: results(body, searx), else: status) do
       {:ok, results} ->
-        {"completed", listed(results)}
+        {:ok, listed(results)}
 
       {:error, why} ->
-        if searx == nil and why =~ ~r/rate.?limit/i,
-          do: limited(),
-          else: {"failed", "The search didn't work: #{String.slice(why, 0, 300)}"}
+        if why =~ ~r/rate.?limit/i,
+          do: {:passing, :limited},
+          else: {:error, "The search didn't work: #{String.slice(why, 0, 300)}"}
 
-      429 when searx == nil ->
-        limited()
+      429 ->
+        {:passing, :limited}
+
+      status when status in [408, 500, 502, 503, 504] ->
+        {:passing, "The search didn't work: it said #{status}."}
 
       status ->
-        {"failed", "The search didn't work: it said #{status}."}
+        {:error, "The search didn't work: it said #{status}."}
     end
   end
 
-  defp limited do
-    :persistent_term.put({__MODULE__, :paused}, System.monotonic_time(:second) + @pause)
-    {"failed", paused()}
-  end
-
-  # Whether Parallel may be asked now, or why not.
-  defp searching do
-    case :persistent_term.get({__MODULE__, :paused}, nil) do
-      until when is_integer(until) -> if System.monotonic_time(:second) < until, do: {:error, paused()}, else: :ok
-      _ -> :ok
-    end
-  end
-
-  @doc false
-  def resume_searches, do: :persistent_term.erase({__MODULE__, :paused})
-
-  defp paused,
-    do:
-      "Web search is unavailable right now: this Mac has reached the limit of Parallel's free search. It's back in about #{@pause} seconds. " <>
-        "Until then, use web_fetch on sites you already know, such as https://en.wikipedia.org/wiki/TOPIC. " <>
-        "For searches with no such limit, the person can set up their own SearXNG with: whittle websearch URL"
+  def came(code, out, _), do: {if(code in @passing, do: :passing, else: :error), stopped(code, out) <> "."}
 
   defp shown_as(text), do: [%{type: "content", content: %{type: "text", text: text}}]
 

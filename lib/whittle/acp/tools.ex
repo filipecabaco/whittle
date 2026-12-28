@@ -59,6 +59,7 @@ defmodule Whittle.ACP.Tools do
     Auto,
     ACP.MCPClient,
     ACP.Picture,
+    ACP.Searches,
     ACP.Servers,
     ACP.Tools.Told,
     ACP.Web,
@@ -155,6 +156,8 @@ defmodule Whittle.ACP.Tools do
           builtin: builtin,
           lent: lent,
           servers: servers,
+          # A sub-agent's count with the turn's.
+          searches: Searches.request(),
           broken: Enum.sort((given[:broken] || []) ++ broken),
           skills: skills,
           secrets: for_what(secrets)
@@ -590,7 +593,7 @@ defmodule Whittle.ACP.Tools do
     end
   end
 
-  defp builtin(name, args, _) when name in ["web_fetch", "web_search"], do: Web.plan(name, args)
+  defp builtin(name, args, t) when name in ["web_fetch", "web_search"], do: Web.plan(name, args, t[:searches])
   defp builtin(name, args, t), do: Files.plan(name, args, t)
 
   defp server(%{"server" => name}, t) when is_map_key(t.servers, name), do: {:ok, t.servers[name]}

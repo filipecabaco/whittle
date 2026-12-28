@@ -89,7 +89,7 @@ defmodule Whittle.ACP.Tools.Told do
 
   defp about("web_search"),
     do:
-      {"Searches the web, and gives titles, addresses and snippets. The person approves each search first, as it leaves this Mac.",
+      {"Searches the web, and gives titles, addresses and snippets. The person approves each search first, as it leaves this Mac. One that fails is tried again for you, and the same search gives the same results, so search again only in other words, at most #{Whittle.ACP.Searches.most()} times for one request.",
        %{query: @string}, ["query"]}
 
   defp about("web_request"),

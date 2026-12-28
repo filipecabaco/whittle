@@ -8,6 +8,9 @@ Application.put_env(:whittle, :scan, false)
 System.put_env("WHITTLE_HOME", Path.join(System.tmp_dir!(), "whittle_test_#{System.pid()}"))
 # Nor looks a name up, finds a model you've downloaded, or your skills.
 Application.put_env(:whittle, :resolve, fn _ -> [] end)
+# Nor does a search wait, between one and the next or before it's tried again.
+Application.put_env(:whittle, :search_waits, [0, 0])
+Application.put_env(:whittle, :search_gap, 0)
 Application.put_env(:whittle, :home, Path.join(System.get_env("WHITTLE_HOME"), "home"))
 System.put_env("HF_HOME", Path.join(System.get_env("WHITTLE_HOME"), "hf"))
 # Nor does a change go ahead without asking, but in auto mode's own tests.

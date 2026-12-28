@@ -1184,8 +1184,6 @@ defmodule Whittle.ACPToolsTest do
   end
 
   test "when Parallel's limit is reached, searching stops for a moment and the model's told what to do instead", %{dir: dir} do
-    alias Whittle.ACP.Web
-    on_exit(&Web.resume_searches/0)
     resolve(%{"search.parallel.ai" => [{52, 1, 2, 3}]})
     Model.start([{:calls, [{"web_search", %{query: "finland"}}, {"web_search", %{query: "finland"}}]}, {:text, "ok"}])
     {s, id} = session(@all, dir)
@@ -1195,17 +1193,29 @@ defmodule Whittle.ACPToolsTest do
         s,
         id,
         "search",
-        terminals([~s({"error":{"message":"You've hit the free-tier rate limit"}}\n[whittle] 200 application/json )])
+        terminals(
+          List.duplicate(~s({"error":{"message":"You've hit the free-tier rate limit"}}\n[whittle] 200 application/json ), 3)
+        )
       )
 
-    assert [_] = asked(seen, "terminal/create")
+    # Tried again twice, and then left alone.
+    assert [_, _, _] = asked(seen, "terminal/create")
     assert [first, second] = tool_said(last_large())
-    assert first == second
-    assert first =~ "Web search is unavailable right now" and first =~ "web_fetch" and first =~ "whittle websearch URL"
+    for said <- [first, second], do: assert(said =~ "Web search is unavailable right now" and said =~ "web_fetch")
+  end
 
-    # Once the pause is over, searching is allowed again.
-    :persistent_term.put({Web, :paused}, System.monotonic_time(:second) - 1)
-    assert {:ok, _} = Web.plan("web_search", %{"query" => "finland"})
+  test "a request has ten searches, its sub-agents' with them, and the same one again asks nothing and sends nothing", %{dir: dir} do
+    resolve(%{"search.parallel.ai" => [{52, 1, 2, 3}]})
+    calls = for q <- ["same", "Same " | Enum.map(1..10, &"other #{&1}")], do: {"web_search", %{query: q}}
+    Model.start([{:calls, calls}, {:text, "ok"}])
+    {s, id} = session(@all, dir)
+    found = JSON.encode!(%{results: [%{url: "https://a.example/", title: "A", excerpts: ["x"]}]})
+    page = JSON.encode!(%{result: %{content: [%{type: "text", text: found}]}}) <> "\n[whittle] 200 application/json "
+    {_, seen, "end_turn"} = prompt(s, id, "search", terminals(List.duplicate(page, 10)))
+    assert length(asked(seen, "terminal/create")) == 10
+    said = tool_said(last_large())
+    assert [first, "(From the same search a moment ago.)\n\n" <> first | _] = said
+    assert List.last(said) =~ "That's 10 searches for this request"
   end
 
   test "an edit that changes nothing is refused, unasked", %{dir: dir} do
