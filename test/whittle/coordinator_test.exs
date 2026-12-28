@@ -151,8 +151,8 @@ defmodule Whittle.CoordinatorTest do
     on_exit(fn -> File.rm_rf!(work) end)
     test = self()
 
-    answer = fn %{prompt: [%{"text" => said}]}, main ->
-      send(test, {:prompt, said})
+    answer = fn %{prompt: [%{"text" => said}], named: named}, main ->
+      send(test, {:prompt, named, said})
       send(main, {:update, self(), ACP.text("ok")})
     end
 
@@ -163,7 +163,7 @@ defmodule Whittle.CoordinatorTest do
       answer: answer
     )
 
-    assert_received {:prompt, "/plain zz wobble"}
+    assert_received {:prompt, "plain", "zz wobble"}
     once("zz wobble")
   end
 

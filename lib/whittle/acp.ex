@@ -38,8 +38,6 @@ defmodule Whittle.ACP do
     ACP.Sessions,
     ACP.SkillFinder,
     Coordinator,
-    Kit,
-    Models,
     Orchestrator,
     Scan,
     Refs,
@@ -92,8 +90,8 @@ defmodule Whittle.ACP do
   @doc """
   Where it starts. `write` is given each line to send, and `answer` works out a
   small model's reply. Options: `:large`, which works out the large model's,
-  and `:sort`, to ask a small model which one a request is for, and
-  `:coordinator`, more for
+  `:sort`, to ask a small model which one a request is for, `:named`, the one
+  small model that takes every prompt, and `:coordinator`, more for
   `Whittle.Coordinator.answer/2`, for tests.
   """
   def new(write, answer \\ &Answer.give/2, opts \\ []),
@@ -103,6 +101,8 @@ defmodule Whittle.ACP do
       large: opts[:large] || (&Answer.large/2),
       sort: opts[:sort],
       coordinator: opts[:coordinator] || [],
+      # The one small model that takes every prompt, for `Whittle.MCP.Agent`, which has decided already.
+      named: opts[:named],
       # The version installed since this Whittle started, if any (`Whittle.Installed`).
       installed: opts[:installed] || fn -> Whittle.Installed.newer() end,
       caps: %{},
@@ -412,6 +412,7 @@ defmodule Whittle.ACP do
                 auto: here[:auto],
                 pending: here.pending,
                 decision: decision,
+                named: s[:named],
                 coordinator: coordinator(s),
                 escalate:
                   if(Teacher.all() != %{}, do: {s.large, large_work(s, here, message, nil, images) |> wanted(here, params)}),
@@ -805,7 +806,7 @@ defmodule Whittle.ACP do
 
   # Asked of a large model by name.
   @large ~r/\A\/large(?::([\w.-]+))?(?=\s|\z)\s*/i
-  # Or anything else by name: a small model, or a skill, whose plugin comes first (`plugin:skill`).
+  # Or a skill by name, whose plugin comes first (`plugin:skill`). A path has more after it, so it isn't one.
   @named ~r/\A\/([a-z0-9][\w.-]*(?::[\w.-]+)?)(?=\s|\z)\s*/i
 
   @doc """
@@ -813,11 +814,11 @@ defmodule Whittle.ACP do
   `{:small, message, decision}`, or `{:large, message, name}`, with the large
   model's name after `/large:`, or nil for the session's. It's `{:words, message,
   nil}` when all that's asked is what a picture says, which macOS reads
-  (`Whittle.Scan`), and `{:skill, message, name}` for a name after `/` that no
-  small model has, where the app lends what skills are found with: whether
-  there's one is known once they are (`Whittle.ACP.Answer.skill/3`). The decision is
-  `Whittle.Coordinator`'s, made once here and passed on, or nil when a model
-  was named or nothing was asked.
+  (`Whittle.Scan`), and `{:skill, message, name}` for any other name after `/`:
+  whether there's a skill called that is known once they're found
+  (`Whittle.ACP.Answer.skill/3`). Small models aren't asked by name. The
+  decision is `Whittle.Coordinator`'s, made once here and passed on, or nil
+  when nothing was asked.
   """
   def route(prompt, s) do
     p = Prompt.split(prompt)
@@ -827,15 +828,18 @@ defmodule Whittle.ACP do
     message = &message(Enum.join(p.before ++ [&1 <> p.rest], "\n\n"), files)
 
     cond do
+      s[:named] != nil ->
+        {:small, message.(words), nil}
+
       m = Regex.run(@large, words) ->
         {:large, message.(String.replace_prefix(words, hd(m), "")), Enum.at(m, 1)}
 
-      name = skill(words, s) ->
+      m = Regex.run(@named, words) ->
+        name = Enum.at(m, 1)
         rest = Regex.replace(@named, words, "")
         {:skill, message.(if(rest == "", do: "Use the #{name} skill.", else: rest)), name}
 
-      # Asked of a small model by name, or nothing at all.
-      words =~ ~r/\A\/[a-z]/ or words == "" ->
+      words == "" ->
         {:small, message.(words), nil}
 
       # What a picture says, macOS reads itself. Told by plain words, not by a model.
@@ -860,14 +864,6 @@ defmodule Whittle.ACP do
           do: {:small, message.(words), d},
           else: {:large, message.(words), nil}
     end
-  end
-
-  defp skill(words, s) do
-    with true <- SkillFinder.can?(s[:caps]),
-         [_, name] <- Regex.run(@named, words),
-         false <- named?(name),
-         do: name,
-         else: (_ -> nil)
   end
 
   # What was typed, without /large, or with nothing typed, the names of the files. Nil if there's neither.
@@ -940,13 +936,10 @@ defmodule Whittle.ACP do
   end
 
   @doc """
-  What a prompt can start with after a `/`: the small models that can be asked
-  by name, `large`, and the `skills` a session has. Each says which it is in
-  `_meta.whittle.kind`. A skill with a model's name is left out, as the model answers.
+  What a prompt can start with after a `/`: `large`, and the `skills` a session
+  has. Each says which it is in `_meta.whittle.kind`.
   """
   def commands(skills \\ []) do
-    models = for m <- Models.all(), m["kind"] in ["cli", "text", "command", "writer"] or jq?(m), do: m
-
     large = %{
       name: "large",
       description: "Have the large model answer (/large:NAME for another)",
@@ -957,26 +950,13 @@ defmodule Whittle.ACP do
     skills =
       for %{name: name, description: about} <- List.wrap(if(is_list(skills), do: skills)),
           Regex.run(@named, "/" <> name) == ["/" <> name, name],
-          String.downcase(name) != "large" and not named?(name),
+          String.downcase(name) != "large",
           do: %{name: name, description: about, input: %{hint: "what to use it for"}, _meta: kind("skill")}
 
-    for(m <- models, do: %{name: m["name"], description: m["about"], input: %{hint: hint(m)}, _meta: kind("model")}) ++
-      [large | skills]
+    [large | skills]
   end
 
   defp kind(kind), do: %{whittle: %{kind: kind}}
-
-  defp jq?(m), do: Whittle.Capabilities.uses?(m, "jq")
-
-  defp hint(%{"kind" => "tool", "own" => "jq"}), do: "what to pick out of the JSON you attach"
-  defp hint(%{"examples" => [[text, _] | _]}), do: text
-  defp hint(_), do: "what you want"
-
-  @doc "Whether something is one of the models a request can name."
-  def named?(name),
-    do:
-      name == Whittle.Capabilities.name("jq") or Enum.any?(Kit.all(), &(&1["name"] == name)) or
-        match?({:ok, %{"kind" => k}} when k in ["text", "command", "writer"], Models.get(name))
 
   defp params(%{"params" => %{} = p}), do: p
   defp params(_), do: %{}

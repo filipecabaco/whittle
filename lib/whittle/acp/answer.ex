@@ -162,7 +162,7 @@ defmodule Whittle.ACP.Answer do
 
     case Enum.find(skills, &(&1.name == name)) || Enum.find(skills, &same.(&1.name)) do
       nil ->
-        names = Enum.map(skills, & &1.name) ++ Enum.map(ACP.commands(), & &1.name)
+        names = ["large" | Enum.map(skills, & &1.name)]
 
         near =
           case Enum.filter(names, &(String.jaro_distance(String.downcase(&1), String.downcase(name)) > 0.85)) do
@@ -170,7 +170,7 @@ defmodule Whittle.ACP.Answer do
             near -> " Did you mean: #{near |> Enum.uniq() |> Enum.take(3) |> Enum.map_join(", ", &"/#{&1}")}?"
           end
 
-        say(main, "Whittle has no model or skill called #{name}.#{near}")
+        say(main, "There's no command or skill called /#{name}.#{near}")
 
       %{name: name} ->
         large.(%{work | skill: name, tools: %{work.tools | skills: skills}}, main)
@@ -486,23 +486,19 @@ defmodule Whittle.ACP.Answer do
     end)
   end
 
-  # "/docker which are running" asks one model. Otherwise it's the one decided.
-  defp asking(words, files, work, main) do
-    case Regex.run(~r/\A\/([a-z][a-z0-9-]*)\s*(.*)\z/s, words) do
-      [_, name, rest] ->
-        cond do
-          not ACP.named?(name) -> say(main, "Whittle has no model called #{name}.")
-          name == Capabilities.name("jq") -> pick(rest, files, main, &say(&1, plain(&2)))
-          String.trim(rest) == "" -> say(main, "Say what you want after /#{name}.")
-          Enum.any?(Kit.all(), &(&1["name"] == name)) -> rest |> Kit.plan(model: name) |> act(rest, files, main)
-          true -> write(rest, [model: name], files, main)
-        end
+  # One model, when `Whittle.MCP.Agent` said which. Nothing typed does.
+  defp asking(words, files, %{named: name}, main) when is_binary(name) do
+    cond do
+      name == Capabilities.name("jq") -> pick(words, files, main, &say(&1, plain(&2)))
+      Enum.any?(Kit.all(), &(&1["name"] == name)) -> words |> Kit.plan(model: name) |> act(words, files, main)
+      true -> write(words, [model: name], files, main)
+    end
+  end
 
-      nil ->
-        case Whittle.Own.asked(words) do
-          nil -> decided(words, files, work, main)
-          said -> tap(say(main, said), fn _ -> Whittle.Stats.saw(:answered, model: "whittle") end)
-        end
+  defp asking(words, files, work, main) do
+    case Whittle.Own.asked(words) do
+      nil -> decided(words, files, work, main)
+      said -> tap(say(main, said), fn _ -> Whittle.Stats.saw(:answered, model: "whittle") end)
     end
   end
 

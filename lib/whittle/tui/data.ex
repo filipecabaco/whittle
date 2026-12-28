@@ -526,7 +526,7 @@ defmodule Whittle.TUI.Data do
   @doc """
   What the Chat screen starts from, in the folder `here`: the chats kept, the
   latest first, the large models to pick from and how much they can think, and
-  what a prompt can start with after a `/`.
+  whether there are small ones.
   """
   def chats(here) do
     kept =
@@ -538,7 +538,7 @@ defmodule Whittle.TUI.Data do
       large: Teacher.all() |> Map.keys() |> Enum.sort(),
       default: Teacher.default(),
       efforts: Effort.scale(),
-      commands: for(c <- ACP.commands(), do: %{name: c.name, about: c.description || "", kind: :model})
+      small: Models.all() != []
     }
   end
 

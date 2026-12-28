@@ -312,8 +312,8 @@ defmodule Whittle.WholeTest do
       for size <- ~w(tiny small medium), do: Engine.put(size, "openai", at: at)
       file = &%{"type" => "resource", "resource" => %{"uri" => "file:///#{&1}", "text" => &2}}
       long = String.duplicate("line of it. ", 300) <> "END-OF-FIRST"
-      prompt = [%{"type" => "text", "text" => "/triage sort it"}, file.("a.txt", long), file.("b.txt", "THE-SECOND")]
-      ACP.Answer.give(%{prompt: prompt, pending: nil, cwd: "/tmp", task: make_ref()}, me)
+      prompt = [%{"type" => "text", "text" => "sort it"}, file.("a.txt", long), file.("b.txt", "THE-SECOND")]
+      ACP.Answer.give(%{prompt: prompt, pending: nil, cwd: "/tmp", task: make_ref(), named: "triage"}, me)
       asked = for {:asked, a} <- mail(), do: a
       assert Enum.any?(asked, &(&1 =~ "END-OF-FIRST" and &1 =~ "THE-SECOND"))
     end

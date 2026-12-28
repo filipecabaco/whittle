@@ -15,7 +15,7 @@ defmodule Whittle.TUI.ChatState do
 
   A `/` at the start of what's written lists what can come after it
   (`commands/1`): Whittle's own commands, done here by `Whittle.TUI.Commands`,
-  then models and skills. A folder's skills are looked for the first time a
+  then skills. A folder's skills are looked for the first time a
   `/` is typed there.
   """
   alias Whittle.TUI.{ChatDraw, Commands}
@@ -29,7 +29,7 @@ defmodule Whittle.TUI.ChatState do
             large: [],
             default: nil,
             efforts: [],
-            commands: [],
+            small: false,
             # The skills of each folder, or `:finding`.
             skills: %{},
             open: %{},
@@ -88,7 +88,7 @@ defmodule Whittle.TUI.ChatState do
     with %{before: "/" <> start, after: "", menu: at} = t when at != :shut <- talk(c),
          false <- start =~ ~r/\s/ do
       skills = with(:finding <- c.skills[t.cwd] || [], do: [])
-      Commands.matching(Commands.own() ++ c.commands ++ skills, start)
+      Commands.matching(Commands.own() ++ skills, start)
     else
       _ -> nil
     end
@@ -161,7 +161,7 @@ defmodule Whittle.TUI.ChatState do
     end
   end
 
-  # Enter does one of Whittle's own at once. A model or a skill is written out, to say what's wanted of it.
+  # Enter does one of Whittle's own at once. A skill is written out, to say what's wanted of it.
   # A skill whose whole name is typed is used as it is, as some need nothing said.
   defp take(c, t, %{kind: :own, name: name}, "Enter"), do: send_it(c, %{t | before: "/#{name}"})
   defp take(c, t, %{kind: :own, name: name}, _), do: {put(c, %{t | before: "/#{name}", menu: 0}), []}

@@ -1,8 +1,7 @@
 defmodule Whittle.TUI.Commands do
   @moduledoc """
   What a `/` starts in the chat of `whittle tui`: Whittle's own commands, which
-  are done here and never sent to a model, then the models and skills that a
-  request can be put to by name.
+  are done here and never sent to a model, then the person's skills.
   """
 
   # Each is `{name, what it does, what it is for Whittle.TUI.ChatState or Whittle.TUI.State}`.

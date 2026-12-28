@@ -2112,7 +2112,9 @@ defmodule Whittle.ACPToolsTest do
 
       {_, seen, "end_turn"} = typed.(s, id, "/boat build one")
       said = for %{"content" => %{"text" => t}} <- updates(seen, "agent_message_chunk"), into: "", do: t
-      assert said == "Whittle has no model or skill called boat. Did you mean: /boats?"
+      assert said == "There's no command or skill called /boat. Did you mean: /boats?"
+      # A small model isn't one, and is never listed.
+      refute Enum.any?(listed, &(&1["name"] == "timezone"))
       assert asked.() == []
     end
   end
