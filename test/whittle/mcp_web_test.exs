@@ -67,8 +67,6 @@ defmodule Whittle.MCPWebTest do
   end
 
   test "a search is run here, Parallel pinned to the address checked, and its results listed" do
-    Web.resume_searches()
-
     long = String.duplicate("a", 700)
 
     found =
@@ -100,40 +98,36 @@ defmodule Whittle.MCPWebTest do
     assert map_size(told) == 2
 
     assert {:error, _} = Web.search("   ", run: run, resolve: ips)
-    assert {:error, why} = Web.search("voice models", run: curl(%{url => {"curl: (6)", 6}}), resolve: ips)
-    assert why =~ "exit code 6"
+    assert {:error, why} = Web.search("other models", run: curl(%{url => {"curl: (3)", 3}}), resolve: ips)
+    assert why =~ "exit code 3"
   end
 
   test "what Parallel can answer: a stream, nothing found, its limit, an error, and nonsense" do
-    on_exit(&Web.resume_searches/0)
-    said = &Web.searched(0, &1 <> "\n[whittle] #{&2} application/json ", nil)
+    came = &Web.came(0, &1 <> "\n[whittle] #{&2} application/json ", nil)
 
     stream = "event: message\ndata: " <> answered([%{url: "https://a.example/", title: "A", excerpts: ["x"]}]) <> "\n\n"
-    assert {"completed", "1. A\n   https://a.example/\n   x"} = said.(stream, 200)
-    assert {"completed", "Nothing found."} = said.(answered([]), 200)
+    assert {:ok, "1. A\n   https://a.example/\n   x"} = came.(stream, 200)
+    assert {:ok, "Nothing found."} = came.(answered([]), 200)
 
     limit = ~s({"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"You've hit the free-tier rate limit for Parallel MCP."}})
     refused = JSON.encode!(%{result: %{isError: true, content: [%{type: "text", text: "Rate limit reached"}]}})
 
-    for {body, status} <- [{limit, 200}, {refused, 200}, {"slow down", 429}] do
-      assert {"failed", "Web search is unavailable right now" <> _} = said.(body, status)
-      assert {:error, "Web search is unavailable right now" <> _} = Web.plan("web_search", %{"query" => "x"})
-      Web.resume_searches()
-    end
+    for {body, status} <- [{limit, 200}, {refused, 200}, {"slow down", 429}],
+        do: assert({:passing, :limited} = came.(body, status))
 
-    for {body, status, why} <- [
-          {~s({"error":{"message":"Unknown tool"}}), 200, "Unknown tool"},
-          {"<html>", 200, "can't be read"},
-          {"", 503, "said 503"}
+    for {body, status, kind, why} <- [
+          {~s({"error":{"message":"Unknown tool"}}), 200, :error, "Unknown tool"},
+          {"<html>", 200, :error, "can't be read"},
+          {"", 403, :error, "said 403"},
+          {"", 503, :passing, "said 503"}
         ] do
-      assert {"failed", text} = said.(body, status)
+      assert {^kind, text} = came.(body, status)
       assert text =~ why
-      # Only the limit turns searches off.
-      assert {:ok, _} = Web.plan("web_search", %{"query" => "x"})
     end
 
-    searx = %{"searxng" => "https://s.example"}
-    assert {"failed", text} = Web.searched(0, "<html>\n[whittle] 200 text/html ", searx)
+    assert {:passing, _} = Web.came(35, "curl: (35)", nil)
+    assert {:error, _} = Web.came(3, "curl: (3)", nil)
+    assert {:error, text} = Web.came(0, "<html>\n[whittle] 200 text/html ", %{"searxng" => "https://s.example"})
     assert text =~ "SearXNG"
   end
 
