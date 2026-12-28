@@ -14,6 +14,8 @@ defmodule Whittle.TUI.ChatDraw do
   @side 32
   # What's written, at most, and the choices of a question.
   @writing 6
+  # And of what a `/` lists.
+  @listed 10
 
   @doc "The panels, for a screen `w` wide and `h` high."
   def panels(c, w, h) do
@@ -133,7 +135,7 @@ defmodule Whittle.TUI.ChatDraw do
       [
         "Ask for anything. A small model answers if one does that, and the large model takes the rest: it can read this folder, run commands and look online, and it asks before anything that could lose something.",
         "",
-        "/large asks the large model, and / and a model's name asks that one."
+        "Type / for commands, and to ask one model or use one of your skills."
       ]
       |> Enum.flat_map(&Draw.wrap(&1, w))
       |> Enum.map(&[{&1, :muted}])
@@ -283,10 +285,8 @@ defmodule Whittle.TUI.ChatDraw do
     title ++ about ++ options ++ more
   end
 
-  defp asked(c, t, w, _) do
-    hints =
-      for {m, i} <- c |> ChatState.commands() |> Enum.take(5) |> Enum.with_index(),
-          do: [{"  /#{m.name}", if(i == 0, do: :bold, else: :plain)}, {"  " <> one_line(m.about), :muted}]
+  defp asked(c, t, w, h) do
+    hints = listed(c, ChatState.commands(c), t, h)
 
     cursor = if c.focus == :write, do: "▏", else: ""
     lines = (t.before <> cursor <> t.after) |> String.split("\n") |> Enum.flat_map(&Draw.wrap(&1, w - 2))
@@ -300,6 +300,39 @@ defmodule Whittle.TUI.ChatDraw do
 
     written = if t.before <> t.after == "", do: [[{"▸ ", :accent}, {cursor, :plain}, {"Ask Whittle", :muted}]], else: written
     hints ++ written
+  end
+
+  # What can come after a `/`: each with what it does, lined up, and what it is when it isn't Whittle's own.
+  defp listed(_, nil, _, _), do: []
+
+  defp listed(c, [], _, _) do
+    said = if ChatState.finding?(c), do: "Looking for your skills…", else: "No command, model or skill is called that."
+    [[{"  " <> said, :muted}]]
+  end
+
+  defp listed(c, list, t, h) do
+    at = min(t.menu, length(list) - 1)
+    room = h |> div(3) |> max(3) |> min(@listed)
+    shown = list |> Enum.with_index() |> Draw.window(at, room)
+    names = shown |> Enum.map(fn {m, _} -> Draw.width("/" <> m.name) end) |> Enum.max() |> min(34)
+
+    rows =
+      for {m, i} <- shown do
+        name = Draw.pad(Draw.cut("/" <> m.name, names), names)
+        kind = %{model: "model  ", skill: "skill  "}[m[:kind]] || ""
+
+        [
+          if(i == at, do: {"▍ ", :accent}, else: {"  ", :plain}),
+          {name, if(i == at, do: :picked, else: :plain)},
+          {"  ", :plain},
+          {kind, :key},
+          {one_line(m.about), :muted}
+        ]
+      end
+
+    count = if length(list) > room, do: "  #{at + 1} of #{length(list)}"
+    more = if ChatState.finding?(c), do: "#{count}  Looking for your skills…", else: count
+    rows ++ if(more, do: [[{more, :muted}]], else: [])
   end
 
   defp who(%{large: []}, _, _), do: [{"Small models only. To add a large one: whittle large add NAME mlx MODEL", :muted}]

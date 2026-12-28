@@ -378,8 +378,19 @@ defmodule Whittle.TUI.State do
   # What it says at the bottom is one of its effects.
   defp chatted(s, chat, effects) do
     {said, effects} = Enum.split_with(effects, &match?({:flash, _}, &1))
-    {%{s | chat: chat, flash: with([{:flash, said} | _] <- said, do: said, else: (_ -> nil))}, effects}
+    s = %{s | chat: chat, flash: with([{:flash, said} | _] <- said, do: said, else: (_ -> nil))}
+
+    case effects do
+      [{:screen, what}] -> asked(s, what)
+      effects -> {s, effects}
+    end
   end
+
+  # What a `/` command asked for that isn't the chat's own (see `Whittle.TUI.Commands`).
+  defp asked(s, :help), do: listed(s, "?")
+  defp asked(s, :quit), do: listed(s, "q")
+  defp asked(s, {:go, screen}), do: go(s, screen)
+  defp asked(s, {:read, title, args}), do: {%{s | mode: {:busy, "Reading…"}}, [{:read, title, args}]}
 
   # No to teaching says how to get it back.
   defp declined(effect) when effect == :teach_orchestrator, do: "Nothing changed. T teaches it later."

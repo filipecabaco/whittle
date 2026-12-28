@@ -18,7 +18,8 @@ defmodule Whittle.ACP do
   the app lends it: its files, its terminal and its MCP servers, beside the
   person's own (`Whittle.MCPServers`), in the
   session's folders, and the app asks the person before anything changes. See
-  `Whittle.ACP.Tools`. `/NAME` asks the small model called that.
+  `Whittle.ACP.Tools`. `/NAME` asks the small model called that, or has the
+  large model use the skill called that.
 
   Only what the person asked is routed. A chat handed over from another agent
   comes with what was said so far: the large model is told it, all session
@@ -189,7 +190,8 @@ defmodule Whittle.ACP do
       {%{session: session}, finding} ->
         for {turn, %{session: ^session}} <- s.turns, do: send(turn, {:skills, skills})
         s = %{s | finding: finding}
-        if s.sessions[session], do: put_in(s.sessions[session].skills, skills), else: s
+        # The list of what can follow a `/` is sent again, with them in it.
+        if s.sessions[session], do: s.sessions[session].skills |> put_in(skills) |> commands(session), else: s
     end
   end
 
@@ -426,6 +428,10 @@ defmodule Whittle.ACP do
             {:words, message, nil} ->
               work = Map.put(large_work(s, here, message, nil, images), :attached, attached)
               turn(s, session, id, message, &Answer.words(&1, &2, straight(s.large)), work)
+
+            {:skill, message, name} ->
+              work = Map.merge(large_work(s, here, message, nil, images), %{attached: attached, skill: name, asked: message})
+              turn(s, session, id, message, &Answer.skill(&1, &2, straight(s.large)), work)
 
             {:large, message, name} ->
               if unknown?(name),
@@ -799,13 +805,17 @@ defmodule Whittle.ACP do
 
   # Asked of a large model by name.
   @large ~r/\A\/large(?::([\w.-]+))?(?=\s|\z)\s*/i
+  # Or anything else by name: a small model, or a skill, whose plugin comes first (`plugin:skill`).
+  @named ~r/\A\/([a-z0-9][\w.-]*(?::[\w.-]+)?)(?=\s|\z)\s*/i
 
   @doc """
   Whether a small model or a large one takes a prompt, with what was asked:
   `{:small, message, decision}`, or `{:large, message, name}`, with the large
   model's name after `/large:`, or nil for the session's. It's `{:words, message,
   nil}` when all that's asked is what a picture says, which macOS reads
-  (`Whittle.Scan`). The decision is
+  (`Whittle.Scan`), and `{:skill, message, name}` for a name after `/` that no
+  small model has, where the app lends what skills are found with: whether
+  there's one is known once they are (`Whittle.ACP.Answer.skill/3`). The decision is
   `Whittle.Coordinator`'s, made once here and passed on, or nil when a model
   was named or nothing was asked.
   """
@@ -819,6 +829,10 @@ defmodule Whittle.ACP do
     cond do
       m = Regex.run(@large, words) ->
         {:large, message.(String.replace_prefix(words, hd(m), "")), Enum.at(m, 1)}
+
+      name = skill(words, s) ->
+        rest = Regex.replace(@named, words, "")
+        {:skill, message.(if(rest == "", do: "Use the #{name} skill.", else: rest)), name}
 
       # Asked of a small model by name, or nothing at all.
       words =~ ~r/\A\/[a-z]/ or words == "" ->
@@ -846,6 +860,14 @@ defmodule Whittle.ACP do
           do: {:small, message.(words), d},
           else: {:large, message.(words), nil}
     end
+  end
+
+  defp skill(words, s) do
+    with true <- SkillFinder.can?(s[:caps]),
+         [_, name] <- Regex.run(@named, words),
+         false <- named?(name),
+         do: name,
+         else: (_ -> nil)
   end
 
   # What was typed, without /large, or with nothing typed, the names of the files. Nil if there's neither.
@@ -909,21 +931,40 @@ defmodule Whittle.ACP do
 
   def text(words), do: %{sessionUpdate: "agent_message_chunk", content: %{type: "text", text: words}}
 
-  defp commands(s, session),
-    do: tap(s, &update(&1, session, %{sessionUpdate: "available_commands_update", availableCommands: commands()}))
+  # Sent as the session opens, and again once its skills are found. Until then it says they're being looked for.
+  defp commands(s, session) do
+    skills = s.sessions[session].skills
+    update = %{sessionUpdate: "available_commands_update", availableCommands: commands(skills)}
+    update = if skills == :finding, do: Map.put(update, :_meta, %{whittle: %{finding: true}}), else: update
+    tap(s, &update(&1, session, update))
+  end
 
-  @doc "What a prompt can start with after a `/`: the small models that can be asked by name, and `large`."
-  def commands do
+  @doc """
+  What a prompt can start with after a `/`: the small models that can be asked
+  by name, `large`, and the `skills` a session has. Each says which it is in
+  `_meta.whittle.kind`. A skill with a model's name is left out, as the model answers.
+  """
+  def commands(skills \\ []) do
     models = for m <- Models.all(), m["kind"] in ["cli", "text", "command", "writer"] or jq?(m), do: m
 
     large = %{
       name: "large",
       description: "Have the large model answer (/large:NAME for another)",
-      input: %{hint: "what you want"}
+      input: %{hint: "what you want"},
+      _meta: kind("large")
     }
 
-    for(m <- models, do: %{name: m["name"], description: m["about"], input: %{hint: hint(m)}}) ++ [large]
+    skills =
+      for %{name: name, description: about} <- List.wrap(if(is_list(skills), do: skills)),
+          Regex.run(@named, "/" <> name) == ["/" <> name, name],
+          String.downcase(name) != "large" and not named?(name),
+          do: %{name: name, description: about, input: %{hint: "what to use it for"}, _meta: kind("skill")}
+
+    for(m <- models, do: %{name: m["name"], description: m["about"], input: %{hint: hint(m)}, _meta: kind("model")}) ++
+      [large | skills]
   end
+
+  defp kind(kind), do: %{whittle: %{kind: kind}}
 
   defp jq?(m), do: Whittle.Capabilities.uses?(m, "jq")
 

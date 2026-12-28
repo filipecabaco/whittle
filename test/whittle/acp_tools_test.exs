@@ -2078,6 +2078,43 @@ defmodule Whittle.ACPToolsTest do
       {_, _, "end_turn"} = prompt(s, id, "bake bread", &files/2)
       assert asked.() == []
     end
+
+    test "is the one named after a /, whatever would be chosen, and with the orchestrator off too", %{dir: dir, asked: asked} do
+      {:ok, _} = Whittle.Orchestrator.set(false)
+      Application.put_env(:whittle, :advice_said, ~s({"skill": "bread"}))
+      Model.start([{:text, "Done."}])
+
+      typed = fn s, id, text ->
+        s
+        |> say(%{id: 2, method: "session/prompt", params: %{sessionId: id, prompt: [%{type: "text", text: text}]}})
+        |> drive(&app/2, 2, [])
+      end
+
+      # Asked before its skills are found, it waits for them.
+      {s, id} = opened(@all, dir, %{})
+      {s, seen, "end_turn"} = typed.(s, id, "/boats bake bread")
+      assert Enum.any?(updates(seen, "tool_call"), &(&1["title"] == "Skill boats"))
+      body = last_large()
+      assert ["All about boats."] = tool_said(body)
+      assert Enum.any?(body["messages"], &(&1["role"] == "user" and &1["content"] == "bake bread"))
+      # Found, they're listed with what else can follow a /, each saying what it is.
+      assert [%{"availableCommands" => listed}] = updates(seen, "available_commands_update")
+
+      assert %{"description" => "Building wooden boats.", "_meta" => %{"whittle" => %{"kind" => "skill"}}} =
+               Enum.find(listed, &(&1["name"] == "boats"))
+
+      assert %{"_meta" => %{"whittle" => %{"kind" => "large"}}} = Enum.find(listed, &(&1["name"] == "large"))
+
+      # Named again, it's read again.
+      {s, seen, "end_turn"} = typed.(s, id, "/Boats")
+      assert Enum.any?(updates(seen, "tool_call"), &(&1["title"] == "Skill boats"))
+      assert Enum.any?(last_large()["messages"], &(&1["content"] == "Use the Boats skill."))
+
+      {_, seen, "end_turn"} = typed.(s, id, "/boat build one")
+      said = for %{"content" => %{"text" => t}} <- updates(seen, "agent_message_chunk"), into: "", do: t
+      assert said == "Whittle has no model or skill called boat. Did you mean: /boats?"
+      assert asked.() == []
+    end
   end
 
   defp all_told(so_far) do

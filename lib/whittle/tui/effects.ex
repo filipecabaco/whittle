@@ -57,6 +57,9 @@ defmodule Whittle.TUI.Effects do
     e -> {:jobs, {:error, "Couldn't read the jobs: #{Exception.message(e)}"}}
   end
 
+  # What a command that only reads says.
+  def run({:read, title, args}), do: {:done, title, CLI.command(args), []}
+
   def run({:load, :chat}), do: {:chats, Data.chats(File.cwd!())}
 
   def run({:job, :pause, id}), do: {:job_said, Jobs.pause(id)}

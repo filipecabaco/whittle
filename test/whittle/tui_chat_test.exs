@@ -129,6 +129,95 @@ defmodule Whittle.TUIChatTest do
       # With none to take, it's the next screen, as everywhere.
       assert {%State{screen: :models}, _} = State.key(s, "\t")
     end
+
+    test "/ lists commands, models and skills, and the arrows pick one", %{folder: folder} do
+      commands = [%{name: "github", about: "pull requests", kind: :model}, %{name: "large", about: "the large one", kind: :model}]
+      # The folder's skills are looked for once.
+      {s, [{:chat, {:skills, ^folder}}]} = folder |> on_chat(%{commands: commands}) |> State.key("/")
+      assert drawn(s) =~ "/new" and drawn(s) =~ "Looking for your skills…"
+      assert {_, []} = State.key(s, "x")
+
+      s = got(s, [{:skills, folder, [%{name: "elixir:otp-thinking", about: "processes", kind: :skill}]}])
+      refute drawn(s) =~ "Looking for"
+      assert {"esc", "close the list"} in Draw.frame(s, {120, 30}).keys
+
+      # The names that start with it, then a word that does.
+      assert ["model", "models"] = s |> typed("model") |> then(&ChatState.commands(&1.chat)) |> Enum.map(& &1.name)
+      assert [%{name: "elixir:otp-thinking"}] = s |> typed("otp") |> then(&ChatState.commands(&1.chat))
+      assert s |> typed("zzz") |> drawn() =~ "is called that"
+
+      # Up from the first is the last.
+      {s, []} = State.key(s, "ArrowUp")
+      assert drawn(s) =~ ~r/skill +processes/
+      {s, []} = State.key(s, "Enter")
+      assert talk(s).before == "/elixir:otp-thinking "
+      assert ChatState.commands(s.chat) == nil
+
+      # Its whole name, and nothing more, uses it as it is.
+      {s, []} = State.key(s, "Backspace")
+      assert {_, [{:chat, {:new, ^folder, "/elixir:otp-thinking", %{}}}]} = State.key(s, "Enter")
+
+      # A path isn't a command, and neither is one in the middle of a line.
+      assert folder |> on_chat() |> typed("/etc/hosts what's that") |> then(&ChatState.commands(&1.chat)) == nil
+      assert folder |> on_chat() |> typed("a /model") |> then(&ChatState.commands(&1.chat)) == nil
+    end
+
+    test "Esc puts the list away and keeps what's written", %{folder: folder} do
+      {s, []} = folder |> on_chat() |> typed("/mo") |> State.key("Escape")
+      assert talk(s).before == "/mo" and s.chat.focus == :write
+      refute drawn(s) =~ "/models"
+      refute s |> typed("d") |> drawn() =~ "/models"
+      # Then it's what it always is.
+      {list, []} = State.key(s, "Escape")
+      assert list.chat.focus == :list
+      # Another line starts afresh.
+      assert s |> keys(["Backspace", "Backspace", "Backspace"]) |> elem(0) |> typed("/mo") |> drawn() =~ "/models"
+    end
+
+    test "Whittle's own commands are done at once, and sent to no model", %{folder: folder} do
+      enter = fn text -> folder |> on_chat() |> typed(text) |> State.key("Enter") end
+
+      for {text, screen} <- [
+            {"/settings", :settings},
+            {"/sett", :settings},
+            {"/jobs", :jobs},
+            {"/missed", :retro},
+            {"/models", :models}
+          ] do
+        {s, effects} = enter.(text)
+        assert s.screen == screen
+        refute Enum.any?(effects, &match?({:chat, _}, &1))
+        assert talk(s).before == ""
+      end
+
+      assert {%{chat: %{pick: %{what: "model"}}}, []} = enter.("/model")
+      assert {%{chat: %{pick: %{what: "effort"}}}, []} = enter.("/effort")
+      assert {%{chat: %{focus: :list}}, []} = enter.("/chats")
+      assert {%{mode: :help}, []} = enter.("/help")
+      assert {_, [:quit]} = enter.("/quit")
+      assert {%{mode: {:busy, _}}, [{:read, "MCP servers", ["servers"]}]} = enter.("/servers")
+      assert {%{flash: "Nothing's being answered" <> _}, []} = enter.("/stop")
+      {s, []} = enter.("/steps")
+      assert talk(s).steps
+
+      # What's after /model or /effort is picked.
+      {s, []} = enter.("/model bigger")
+      assert talk(s).options == %{"model" => "bigger"} and s.flash =~ "bigger"
+      {s, []} = enter.("/effort huge")
+      assert talk(s).options == %{} and s.flash =~ "no effort called huge"
+
+      # The others take nothing, so with more it's for Whittle.
+      assert {_, [{:chat, {:new, _, "/jobs in the queue", _}}]} = enter.("/jobs in the queue")
+    end
+
+    test "a command works while an answer's being written, and /new keeps that chat", %{folder: folder} do
+      {s, _} = folder |> on_chat() |> typed("hello") |> State.key("Enter")
+      s = got(s, [{:opened, :new, "id1", %{}}])
+      assert {%{chat: %{shown: "id1"}}, [{:chat, {:stop, "id1"}}]} = s |> typed("/stop") |> State.key("Enter")
+      {s, []} = s |> typed("/new") |> State.key("Enter")
+      assert s.chat.shown == :new and s.chat.open["id1"].turn
+      assert talk(s).said == []
+    end
   end
 
   describe "opening on it" do
@@ -372,6 +461,15 @@ defmodule Whittle.TUIChatTest do
 
       assert %{kept: [%{id: ^id, title: "hello", cwd: ^folder}], commands: commands} = Data.chats(folder)
       assert Enum.any?(commands, &(&1.name == "large"))
+
+      # The skills in a folder are found without a chat being kept for it.
+      skill = Path.join(folder, ".claude/skills/demo")
+      File.mkdir_p!(skill)
+      File.write!(Path.join(skill, "SKILL.md"), "---\nname: demo\ndescription: Shows how.\n---\nDo it.")
+      Chat.tell(pid, {:skills, folder})
+      assert_receive {:tui, {:chat, {:skills, ^folder, skills}}}, 10_000
+      assert %{name: "demo", about: "Shows how.", kind: :skill} in skills
+      assert %{kept: [_]} = Data.chats(folder)
 
       # Another, as after a restart, opens it first, and shows nothing twice.
       again = start(fn work, main -> say(main, "After #{length(work.history)}.") end)
