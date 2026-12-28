@@ -1956,7 +1956,9 @@ defmodule Whittle.ACPToolsTest do
       assert listed =~ "shout: Says it loudly" and listed =~ ~s("words")
       assert wrong =~ "no tool called whisper" and wrong =~ "shout"
       assert odd =~ "Say which server"
-      assert [%{"toolCall" => %{"title" => "loud: shout"}} | _] = asked(seen, "session/request_permission")
+
+      assert [%{"toolCall" => %{"title" => "loud: shout", "_meta" => %{"whittle" => %{"tool" => "loud__shout"}}}} | _] =
+               asked(seen, "session/request_permission")
     end
 
     test "are left out of a session whose app doesn't want them", %{dir: dir} do

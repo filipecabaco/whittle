@@ -55,7 +55,9 @@ defmodule Whittle.Auto do
     end
   end
 
-  def why(%{do: {:mcp, _, _, _}} = p, _), do: if(p[:safe] != true, do: "that tool doesn't say it's safe to run")
+  def why(%{do: {:mcp, _, _, _}, safe: true}, _), do: nil
+  def why(%{do: {:mcp, _, _, _}, safe: false}, _), do: "its server says that tool may delete or overwrite things"
+  def why(%{do: {:mcp, _, _, _}}, _), do: "that tool doesn't say it's safe to run"
   def why(%{do: {:memory, "memory_save", _}}, _), do: nil
   # A job only looks (see `Whittle.Jobs`).
   def why(%{do: {:job, _}}, _), do: nil
