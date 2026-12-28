@@ -687,7 +687,7 @@ defmodule Whittle.Danger do
 
   defp special("pmset", texts, _, _, _), do: if("-g" not in texts, do: ask("it changes how this Mac works"))
 
-  defp special("gh", texts, _, _, _) do
+  defp special("gh", texts, args, _, _) do
     joined = Enum.join(texts, " ")
 
     cond do
@@ -697,7 +697,7 @@ defmodule Whittle.Danger do
       joined =~ ~r/\bpr merge\b|\brelease (?:create|upload|edit)\b|\brepo (?:create|edit|archive|rename|sync)\b|\bworkflow run\b/ ->
         ask("it publishes or changes the repository")
 
-      joined =~ ~r/\bapi\b/ and joined =~ ~r/(?:\A|\s)(?:-X|--method|-f|-F|--field|--raw-field|--input)/ ->
+      joined =~ ~r/\bapi\b/ and joined =~ ~r/(?:\A|\s)(?:-X|--method|-f|-F|--field|--raw-field|--input)/ and not query?(args) ->
         ask("it changes something online")
 
       true ->
@@ -733,6 +733,31 @@ defmodule Whittle.Danger do
       )
 
   defp special(_, _, _, _, _), do: :ok
+
+  # `gh api graphql -f query='query { … }'`, which can only look, as `Whittle.Curl.look?/1` has it for curl. All of it has
+  # to be read here: another option, a file, or anything only known once it runs is asked about.
+  defp query?([%{text: "api"}, %{text: "graphql"} | rest] = args) do
+    with true <- Enum.all?(args, &(&1.sure and not &1.glob)),
+         {:ok, fields} <- fields(rest, []),
+         [query] <- for("query=" <> query <- fields, do: query) do
+      Whittle.Curl.look?(%{"run" => ["curl", ""], "send" => %{"query" => query}})
+    else
+      _ -> false
+    end
+  end
+
+  defp query?(_), do: false
+
+  defp fields([], fields), do: {:ok, fields}
+  defp fields([%{text: flag}, %{text: field} | rest], fields) when flag in ~w(-f --raw-field), do: fields(rest, [field | fields])
+
+  # These read a file whose name is after an @.
+  defp fields([%{text: flag}, %{text: field} | rest], fields) when flag in ~w(-F --field),
+    do: if(field =~ ~r/\A[^=]+=@/, do: :error, else: fields(rest, [field | fields]))
+
+  defp fields([%{text: flag}, _ | rest], fields) when flag in ~w(-q --jq), do: fields(rest, fields)
+  defp fields([%{text: flag} | rest], fields) when flag in ~w(--paginate --slurp), do: fields(rest, fields)
+  defp fields(_, _), do: :error
 
   defp git(texts, folders) do
     {before, rest} = Enum.split_while(texts, &String.starts_with?(&1, "-"))
