@@ -64,10 +64,15 @@ defmodule Whittle.App do
         "needs" => row.needs,
         "score" => row.score,
         "adapter" => row.adapter,
-        "group" => groups[m["name"]]
+        "group" => groups[m["name"]],
+        "example" => example(m)
       })
     end
   end
+
+  # A request it takes, for an app that has another model write one.
+  defp example(%{"examples" => [[text, _] | _]}) when is_binary(text), do: text
+  defp example(_), do: nil
 
   @doc "`whittle search --json [WORDS]`: the shared models, and whether each is added here."
   def search(words) do

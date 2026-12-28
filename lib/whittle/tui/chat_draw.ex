@@ -116,7 +116,7 @@ defmodule Whittle.TUI.ChatDraw do
   def asked_about(ask, w), do: length(content(ask.call["content"], if(w >= @split, do: w - @side, else: w) - 6))
 
   # With no model of any size here, nothing could answer.
-  defp nobody?(c), do: c.loaded and c.large == [] and Enum.all?(c.commands, &(&1.name == "large"))
+  defp nobody?(c), do: c.loaded and c.large == [] and not c.small
 
   defp nobody(w) do
     [
@@ -135,7 +135,7 @@ defmodule Whittle.TUI.ChatDraw do
       [
         "Ask for anything. A small model answers if one does that, and the large model takes the rest: it can read this folder, run commands and look online, and it asks before anything that could lose something.",
         "",
-        "Type / for commands, and to ask one model or use one of your skills."
+        "Type / for commands and your skills."
       ]
       |> Enum.flat_map(&Draw.wrap(&1, w))
       |> Enum.map(&[{&1, :muted}])
@@ -306,7 +306,7 @@ defmodule Whittle.TUI.ChatDraw do
   defp listed(_, nil, _, _), do: []
 
   defp listed(c, [], _, _) do
-    said = if ChatState.finding?(c), do: "Looking for your skills…", else: "No command, model or skill is called that."
+    said = if ChatState.finding?(c), do: "Looking for your skills…", else: "No command or skill is called that."
     [[{"  " <> said, :muted}]]
   end
 
@@ -319,7 +319,7 @@ defmodule Whittle.TUI.ChatDraw do
     rows =
       for {m, i} <- shown do
         name = Draw.pad(Draw.cut("/" <> m.name, names), names)
-        kind = %{model: "model  ", skill: "skill  "}[m[:kind]] || ""
+        kind = if m.kind == :skill, do: "skill  ", else: ""
 
         [
           if(i == at, do: {"▍ ", :accent}, else: {"  ", :plain}),

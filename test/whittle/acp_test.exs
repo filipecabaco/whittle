@@ -137,7 +137,7 @@ defmodule Whittle.ACPTest do
           {%{outcome: "selected", optionId: "run"}, true}
         ] do
       {s, id} = session(start(&Answer.give/2))
-      s = prompt(s, id, "/timezone keep track of the time in tokyo")
+      s = prompt(s, id, "keep track of the time in tokyo")
       s = until_asked(s)
       assert_receive {:sent, %{"method" => "session/request_permission", "id" => ask, "params" => p}}
       assert inspect(p["toolCall"]) =~ "Keep track of the time in Tokyo."
@@ -223,19 +223,17 @@ defmodule Whittle.ACPTest do
     s = %{sort: fn _ -> nil end}
     assert {:small, _, %{model: "timezone", source: :rule}} = ACP.route(text("what time is 3pm in tokyo in lisbon"), s)
     assert {:large, "refactor the parser", nil} = ACP.route(text("refactor the parser"), s)
-    assert {:small, "/docker which are running", nil} = ACP.route(text("/docker which are running"), s)
     assert {:large, "explain", nil} = ACP.route(text("/large explain"), s)
     assert {:large, "explain", "qwen"} = ACP.route(text("/large:qwen explain"), s)
     assert {:large, "", "qwen"} = ACP.route(text("/large:qwen"), s)
-    assert {:small, _, nil} = ACP.route(text("/larger thing"), s)
+    assert {:skill, "thing", "larger"} = ACP.route(text("/larger thing"), s)
 
-    # With a terminal to find skills with, a name no small model has may be one of those.
-    lent = Map.put(s, :caps, %{"terminal" => true})
-    assert {:skill, "check the tests", "elixir:otp-thinking"} = ACP.route(text("/elixir:otp-thinking check the tests"), lent)
-    assert {:skill, "Use the demo skill.", "demo"} = ACP.route(text("/demo"), lent)
-    assert {:small, "/docker which are running", nil} = ACP.route(text("/docker which are running"), lent)
-    assert {:large, "explain", nil} = ACP.route(text("/large explain"), lent)
-    assert {:small, _, nil} = ACP.route(text("/etc/hosts what is it"), lent)
+    # Any other name is a skill's, or nobody's: a small model isn't asked by name.
+    assert {:skill, "check the tests", "elixir:otp-thinking"} = ACP.route(text("/elixir:otp-thinking check the tests"), s)
+    assert {:skill, "Use the demo skill.", "demo"} = ACP.route(text("/demo"), s)
+    assert {:skill, "which are running", "docker"} = ACP.route(text("/docker which are running"), s)
+    # A path isn't a name.
+    assert {:large, "/etc/hosts refactor it", nil} = ACP.route(text("/etc/hosts refactor it"), s)
     assert {:small, "", nil} = ACP.route([], s)
 
     file = %{"type" => "resource", "resource" => %{"uri" => "file:///a.txt", "text" => "hi"}}
@@ -257,7 +255,7 @@ defmodule Whittle.ACPTest do
       {s, id} =
         session(large(start(fn _, main -> send(main, {:update, self(), ACP.text("UTC 20:00")}) end)), %{systemPrompt: guide})
 
-      s = s |> prompt(id, "/timezone 12pm in san francisco in UTC") |> settle()
+      s = s |> prompt(id, "what time is 12pm in san francisco in UTC") |> settle()
       s = s |> prompt(id, "refactor the parser", 3) |> settle()
 
       assert_receive {:sent,

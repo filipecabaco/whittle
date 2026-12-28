@@ -14,7 +14,7 @@ defmodule Whittle.TUIChatTest do
 
   defp found(folder, more \\ %{}) do
     Map.merge(
-      %{here: folder, kept: [], large: ["big", "bigger"], default: "big", efforts: ["low", "high"], commands: []},
+      %{here: folder, kept: [], large: ["big", "bigger"], default: "big", efforts: ["low", "high"], small: true},
       more
     )
   end
@@ -119,26 +119,25 @@ defmodule Whittle.TUIChatTest do
       for name <- ["ArrowUp", "Enter", "F1"], do: assert(View.key(name) == name)
     end
 
-    test "/ offers what can be asked by name, and Tab takes the first", %{folder: folder} do
-      commands = [%{name: "to-json", about: "makes JSON"}, %{name: "large", about: "the large one"}]
-      s = folder |> on_chat(%{commands: commands}) |> typed("/l")
-      assert drawn(s) =~ "/large"
-      refute drawn(s) =~ "/to-json"
+    test "Tab writes the first out", %{folder: folder} do
+      s = folder |> on_chat() |> typed("/mem")
       {s, []} = State.key(s, "\t")
-      assert talk(s).before == "/large "
+      assert talk(s).before == "/memory"
+      s = put_in(s.chat.open[s.chat.shown].before, "/memory of it")
       # With none to take, it's the next screen, as everywhere.
       assert {%State{screen: :models}, _} = State.key(s, "\t")
     end
 
-    test "/ lists commands, models and skills, and the arrows pick one", %{folder: folder} do
-      commands = [%{name: "github", about: "pull requests", kind: :model}, %{name: "large", about: "the large one", kind: :model}]
+    test "/ lists commands and skills, and the arrows pick one", %{folder: folder} do
       # The folder's skills are looked for once.
-      {s, [{:chat, {:skills, ^folder}}]} = folder |> on_chat(%{commands: commands}) |> State.key("/")
+      {s, [{:chat, {:skills, ^folder}}]} = folder |> on_chat() |> State.key("/")
       assert drawn(s) =~ "/new" and drawn(s) =~ "Looking for your skills…"
       assert {_, []} = State.key(s, "x")
 
       s = got(s, [{:skills, folder, [%{name: "elixir:otp-thinking", about: "processes", kind: :skill}]}])
       refute drawn(s) =~ "Looking for"
+      # Never a small model, or the large one.
+      assert s.chat |> ChatState.commands() |> Enum.map(& &1.kind) |> Enum.uniq() == [:own, :skill]
       assert {"esc", "close the list"} in Draw.frame(s, {120, 30}).keys
 
       # The names that start with it, then a word that does.
@@ -228,12 +227,12 @@ defmodule Whittle.TUIChatTest do
     end
 
     test "with no models it says how to add some, not to ask", %{folder: folder} do
-      none = drawn(on_chat(folder, %{large: [], default: nil, commands: [%{name: "large", about: "the large one"}]}))
+      none = drawn(on_chat(folder, %{large: [], default: nil, small: false}))
       assert none =~ "whittle setup"
       refute none =~ "Ask for anything"
 
       # One small model can answer something.
-      assert drawn(on_chat(folder, %{large: [], commands: [%{name: "jq", about: "queries"}]})) =~ "Ask for anything"
+      assert drawn(on_chat(folder, %{large: [], small: true})) =~ "Ask for anything"
       # Nor before they're read.
       refute drawn(%State{screen: :chat}) =~ "whittle setup"
     end
@@ -459,8 +458,8 @@ defmodule Whittle.TUIChatTest do
       assert [%{"content" => %{"text" => "You said hello, after 0."}}] =
                for({:said, ^id, us} <- rest, u <- us, u["sessionUpdate"] =~ "agent", do: u)
 
-      assert %{kept: [%{id: ^id, title: "hello", cwd: ^folder}], commands: commands} = Data.chats(folder)
-      assert Enum.any?(commands, &(&1.name == "large"))
+      assert %{kept: [%{id: ^id, title: "hello", cwd: ^folder}], small: small} = Data.chats(folder)
+      assert small == (Whittle.Models.all() != [])
 
       # The skills in a folder are found without a chat being kept for it.
       skill = Path.join(folder, ".claude/skills/demo")

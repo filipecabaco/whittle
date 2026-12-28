@@ -35,7 +35,7 @@ defmodule Whittle.MCP.Agent do
         # Not sure which, so ACP decides again and the orchestrator looks into it (see `Whittle.Orchestrator`).
         model == :orchestrator ->
           prompt = String.trim_leading(task, "/")
-          work(acp(opts, sort), folder, prompt, io, "orchestrator")
+          work(acp(opts, sort, nil), folder, prompt, io, "orchestrator")
 
         not large? and not match?({:ok, _}, Whittle.Models.find(model)) ->
           {:error, "There's no small model called #{String.slice(model, 0, 50)}."}
@@ -50,19 +50,23 @@ defmodule Whittle.MCP.Agent do
           {:error, "The person said no to the #{model} model doing that."}
 
         true ->
-          prompt = if large?, do: "/large#{if named, do: ":" <> named} " <> task, else: "/#{model} " <> task
-          acp(opts, sort) |> work(folder, prompt, io, if(large?, do: named || "large", else: model)) |> unanswered(left)
+          prompt = if large?, do: "/large#{if named, do: ":" <> named} " <> task, else: task
+
+          acp(opts, sort, if(large?, do: nil, else: model))
+          |> work(folder, prompt, io, if(large?, do: named || "large", else: model))
+          |> unanswered(left)
       end
     end
   end
 
   def run(_, _, _), do: {:error, "Say the task, and the full path of the folder it's in."}
 
-  defp acp(opts, sort) do
+  defp acp(opts, sort, small) do
     me = self()
 
     ACP.new(&send(me, {:acp, &1}), Keyword.get(opts, :answer, &ACP.Answer.give/2),
       sort: sort,
+      named: small,
       large: opts[:large],
       coordinator: opts[:coordinator]
     )

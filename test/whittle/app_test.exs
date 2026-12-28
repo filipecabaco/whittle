@@ -22,7 +22,7 @@ defmodule Whittle.AppTest do
     assert is_boolean(on)
     assert %{"options" => [_, %{"value" => "url"}]} = Enum.find(rows, &(&1["key"] == "websearch"))
 
-    assert %{"name" => "timezone", "needs" => _, "group" => group} =
+    assert %{"name" => "timezone", "needs" => _, "group" => group, "example" => <<_, _::binary>>} =
              Enum.find(json(["list", "--json"]), &(&1["name"] == "timezone"))
 
     assert is_binary(group)
