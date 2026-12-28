@@ -390,67 +390,15 @@ defmodule Whittle.ACP do
   defp request("session/set_config_option", _, id, s), do: error(s, id, -32602, "The options are model and effort.")
 
   defp request("session/prompt", %{"sessionId" => session} = params, id, s) do
-    case s.sessions[session] do
-      nil ->
+    cond do
+      s.sessions[session] == nil ->
         error(s, id, -32602, "There's no session called that.")
 
-      _ ->
-        if Enum.any?(s.turns, fn {_, t} -> t.session == session end) do
-          error(s, id, -32600, "Whittle is still answering in that session.")
-        else
-          s = heard(s, session, params["prompt"]) |> outdated(session)
-          here = s.sessions[session]
-          # Files it links to are read through the app as the turn starts (`Whittle.ACP.Attached`).
-          attached = Attached.reader(params["prompt"], lent(s, here))
-          images = Prompt.split(params["prompt"]).images
+      Enum.any?(s.turns, fn {_, t} -> t.session == session end) ->
+        error(s, id, -32600, "Whittle is still answering in that session.")
 
-          case route(params["prompt"], s) do
-            {:small, message, decision} ->
-              work = %{
-                prompt: params["prompt"],
-                cwd: here.cwd,
-                auto: here[:auto],
-                pending: here.pending,
-                decision: decision,
-                named: s[:named],
-                coordinator: coordinator(s),
-                escalate:
-                  if(Teacher.all() != %{}, do: {s.large, large_work(s, here, message, nil, images) |> wanted(here, params)}),
-                # The orchestrator may choose the large model only where the default would be
-                # used, and only on a session's first turn, so it doesn't switch model partway.
-                choose_large: not is_map_key(Teacher.all(), here[:model]) and here.history == [],
-                # And how much it thinks first, unless that was picked for the session.
-                choose_effort: here[:effort] == nil,
-                attached: attached
-              }
-
-              turn(s, session, id, message, s.answer, work)
-
-            {:words, message, nil} ->
-              work = Map.put(large_work(s, here, message, nil, images), :attached, attached)
-              turn(s, session, id, message, &Answer.words(&1, &2, straight(s.large)), work)
-
-            {:skill, message, name} ->
-              work = Map.merge(large_work(s, here, message, nil, images), %{attached: attached, skill: name, asked: message})
-              turn(s, session, id, message, &Answer.skill(&1, &2, straight(s.large)), work)
-
-            {:large, message, name} ->
-              if unknown?(name),
-                do: error(s, id, -32602, "There's no large model called #{String.slice(name, 0, 40)}. See: whittle large"),
-                else:
-                  turn(
-                    s,
-                    session,
-                    id,
-                    message,
-                    straight(s.large),
-                    s
-                    |> large_work(here, message, name, images)
-                    |> wanted(here, params)
-                    |> Map.merge(%{attached: attached, asked: asked(params["prompt"])})
-                  )
-          end
-        end
+      true ->
+        s |> heard(session, params["prompt"]) |> outdated(session) |> prompted(session, params, id)
     end
   end
 
@@ -480,10 +428,60 @@ defmodule Whittle.ACP do
 
   defp request(method, _, id, s), do: error(s, id, -32601, "Whittle doesn't do #{String.slice(method, 0, 60)}.")
 
-  # What came with a prompt for the agent is kept in the session, for the
-  # large model, this turn and later ones: what was said before it was handed
-  # over, which a newer hand-off replaces, and instructions, which are added to
-  # what the app adds to the system prompt, as yaah's would have been.
+  # Starts the session's turn, with what answers it: `route/2` says which.
+  defp prompted(s, session, params, id) do
+    here = s.sessions[session]
+    # Files it links to are read through the app as the turn starts (`Whittle.ACP.Attached`).
+    attached = Attached.reader(params["prompt"], lent(s, here))
+    images = Prompt.split(params["prompt"]).images
+
+    case route(params["prompt"], s) do
+      {:small, message, decision} ->
+        work = %{
+          prompt: params["prompt"],
+          cwd: here.cwd,
+          auto: here[:auto],
+          pending: here.pending,
+          decision: decision,
+          named: s[:named],
+          coordinator: coordinator(s),
+          escalate: if(Teacher.all() != %{}, do: {s.large, large_work(s, here, message, nil, images) |> wanted(here, params)}),
+          # The orchestrator may choose the large model only where the default would be
+          # used, and only on a session's first turn, so it doesn't switch model partway.
+          choose_large: not is_map_key(Teacher.all(), here[:model]) and here.history == [],
+          # And how much it thinks first, unless that was picked for the session.
+          choose_effort: here[:effort] == nil,
+          attached: attached
+        }
+
+        turn(s, session, id, message, s.answer, work)
+
+      {:words, message, nil} ->
+        work = Map.put(large_work(s, here, message, nil, images), :attached, attached)
+        turn(s, session, id, message, &Answer.words(&1, &2, straight(s.large)), work)
+
+      {:skill, message, name} ->
+        work = Map.merge(large_work(s, here, message, nil, images), %{attached: attached, skill: name, asked: message})
+        turn(s, session, id, message, &Answer.skill(&1, &2, straight(s.large)), work)
+
+      {:large, message, name} ->
+        if unknown?(name),
+          do: error(s, id, -32602, "There's no large model called #{String.slice(name, 0, 40)}. See: whittle large"),
+          else:
+            turn(
+              s,
+              session,
+              id,
+              message,
+              straight(s.large),
+              s
+              |> large_work(here, message, name, images)
+              |> wanted(here, params)
+              |> Map.merge(%{attached: attached, asked: asked(params["prompt"])})
+            )
+    end
+  end
+
   # Once a session, if a newer Whittle was installed since this one started: what this one
   # does may be out of date, such as how it starts a large model added since.
   defp outdated(s, session) do
@@ -496,6 +494,10 @@ defmodule Whittle.ACP do
     end
   end
 
+  # What came with a prompt for the agent is kept in the session, for the
+  # large model, this turn and later ones: what was said before it was handed
+  # over, which a newer hand-off replaces, and instructions, which are added to
+  # what the app adds to the system prompt, as yaah's would have been.
   defp heard(s, session, blocks) do
     p = Prompt.split(blocks)
 

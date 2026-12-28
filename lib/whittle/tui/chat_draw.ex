@@ -8,6 +8,7 @@ defmodule Whittle.TUI.ChatDraw do
   What was said is laid out from the end, only as far as shows, so a long chat
   draws as fast as a short one.
   """
+  alias Whittle.Output
   alias Whittle.TUI.{ChatState, Draw}
 
   @split 96
@@ -378,7 +379,7 @@ defmodule Whittle.TUI.ChatDraw do
   defp plain(text, w, tone),
     do:
       text
-      |> tidy()
+      |> Output.drawable()
       |> String.trim_trailing()
       |> String.split("\n")
       |> Enum.flat_map(&Draw.wrap(&1, w))
@@ -387,7 +388,7 @@ defmodule Whittle.TUI.ChatDraw do
   # Markdown, lightly: headings and what's between ** are bold, and code is set in, as it's written.
   defp prose(text, w) do
     text
-    |> tidy()
+    |> Output.drawable()
     |> String.trim()
     |> String.split("\n")
     |> Enum.map_reduce(false, fn line, code? ->
@@ -442,13 +443,5 @@ defmodule Whittle.TUI.ChatDraw do
     if rem(length(String.split(line, "**")), 2) == 1, do: lines, else: Enum.map(Draw.wrap(line, w), &[{&1, tone}])
   end
 
-  # A terminal's own codes in what a program printed would be drawn over the screen.
-  defp tidy(text) do
-    text
-    |> String.replace(~r/\r\n?/, "\n")
-    |> String.replace("\t", "    ")
-    |> Whittle.Output.plain()
-  end
-
-  defp one_line(text), do: text |> tidy() |> String.split() |> Enum.join(" ")
+  defp one_line(text), do: text |> Output.drawable() |> String.split() |> Enum.join(" ")
 end

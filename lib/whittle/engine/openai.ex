@@ -169,6 +169,9 @@ defmodule Whittle.Engine.OpenAI do
     end
   end
 
+  # What a stream has said, before any of it has come.
+  @nothing %{rest: "", text: [], calls: %{}, usage: nil, timings: nil, ended: nil, broke: nil}
+
   @doc """
   The same, for an answer as it's written, also without thinking first unless
   `req` says (`thinking:`, as for `chat/3`). `said`
@@ -186,60 +189,52 @@ defmodule Whittle.Engine.OpenAI do
     {thinking, req} = Keyword.pop(req, :thinking, @unthinking)
     body = Map.merge(thinking, body)
 
-    into = fn {:data, data}, {r, resp} ->
-      if resp.status == 200 do
-        [rest | lines] = (Req.Response.get_private(resp, :rest, "") <> data) |> String.split("\n") |> Enum.reverse()
-        got = {Req.Response.get_private(resp, :text, []), Req.Response.get_private(resp, :calls, %{}), resp}
+    into = fn
+      {:data, data}, {r, %{status: 200} = resp} ->
+        got = resp |> Req.Response.get_private(:got, @nothing) |> heard(data, said)
+        {:cont, {r, Req.Response.put_private(resp, :got, got)}}
 
-        {text, calls, resp} =
-          for line <- Enum.reverse(lines), part <- part(line), reduce: got do
-            {text, calls, resp} ->
-              case part do
-                {:call, i, delta} ->
-                  {text, Map.update(calls, i, call(%{id: nil, name: nil, arguments: ""}, delta), &call(&1, delta)), resp}
-
-                # The end of the stream says nothing more about why.
-                {:meta, :ended, why} ->
-                  {text, calls, Req.Response.put_private(resp, :ended, Req.Response.get_private(resp, :ended) || why)}
-
-                {:meta, key, value} ->
-                  {text, calls, Req.Response.put_private(resp, key, value)}
-
-                {kind, words} ->
-                  said.(part)
-                  {if(kind == :text, do: [text | words], else: text), calls, resp}
-              end
-          end
-
-        resp = resp |> Req.Response.put_private(:rest, rest) |> Req.Response.put_private(:text, text)
-        {:cont, {r, Req.Response.put_private(resp, :calls, calls)}}
-      else
+      {:data, data}, {r, resp} ->
         {:cont, {r, %{resp | body: resp.body <> data}}}
-      end
     end
 
     opts = [json: Map.put(body, :stream, true), retry: false, redirect: false, receive_timeout: @silent, into: into]
 
     case Req.post(url <> "/chat/completions", Keyword.merge(opts, req)) do
-      {:ok, %{status: 200} = resp} ->
-        calls = resp |> Req.Response.get_private(:calls, %{}) |> Enum.sort() |> Enum.map(&elem(&1, 1))
-        text = IO.iodata_to_binary(Req.Response.get_private(resp, :text, []))
-        {usage, timings} = {Req.Response.get_private(resp, :usage), Req.Response.get_private(resp, :timings)}
-        ended = Req.Response.get_private(resp, :ended)
-        broke = Req.Response.get_private(resp, :broke)
-
-        cond do
-          broke -> {:error, "the model server stopped partway: #{why(broke)}"}
-          ended == nil -> {:error, "the model server stopped before its answer was done"}
-          true -> {:ok, %{text: text, calls: calls, usage: usage, timings: timings, cut: ended == "length"}}
-        end
-
-      {:ok, %{status: status, body: said}} ->
-        {:error, "the model server said #{status}: #{why(decoded(said))}"}
-
-      {:error, _} ->
-        {:error, "the model server didn't answer"}
+      {:ok, %{status: 200} = resp} -> resp |> Req.Response.get_private(:got, @nothing) |> whole()
+      {:ok, %{status: status, body: said}} -> {:error, "the model server said #{status}: #{why(decoded(said))}"}
+      {:error, _} -> {:error, "the model server didn't answer"}
     end
+  end
+
+  # Each whole line is taken as it comes; the rest waits for more.
+  defp heard(got, data, said) do
+    {lines, [rest]} = (got.rest <> data) |> String.split("\n") |> Enum.split(-1)
+    for line <- lines, part <- part(line), reduce: %{got | rest: rest}, do: (got -> took(part, got, said))
+  end
+
+  defp took({:call, i, delta}, got, _) do
+    so_far = Map.get(got.calls, i, %{id: nil, name: nil, arguments: ""})
+    put_in(got.calls[i], call(so_far, delta))
+  end
+
+  # The end of the stream says nothing more about why.
+  defp took({:meta, :ended, why}, got, _), do: %{got | ended: got.ended || why}
+  defp took({:meta, key, value}, got, _), do: Map.replace!(got, key, value)
+
+  defp took({kind, words} = part, got, said) do
+    said.(part)
+    if kind == :text, do: %{got | text: [got.text | words]}, else: got
+  end
+
+  defp whole(%{broke: broke}) when broke != nil, do: {:error, "the model server stopped partway: #{why(broke)}"}
+  defp whole(%{ended: nil}), do: {:error, "the model server stopped before its answer was done"}
+
+  defp whole(got) do
+    calls = got.calls |> Enum.sort() |> Enum.map(&elem(&1, 1))
+
+    {:ok,
+     %{text: IO.iodata_to_binary(got.text), calls: calls, usage: got.usage, timings: got.timings, cut: got.ended == "length"}}
   end
 
   # A call comes in parts: its id and name first, then its arguments a bit at a time.

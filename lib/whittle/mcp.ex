@@ -25,6 +25,8 @@ defmodule Whittle.MCP do
   `eval_brief` and `eval_check` are for an agent writing an eval suite (see
   `Whittle.MCP.Evals`). Neither adds one: that's the person's.
   """
+  import Whittle.MCP.Result
+
   alias Whittle.{
     ACP,
     Calc,
@@ -825,9 +827,6 @@ defmodule Whittle.MCP do
 
   defp done({{:ok, text}, model}), do: {:ok, text, model}
   defp done({{:error, why}, _}), do: {:error, if(why in [nil, ""], do: "It couldn't answer that.", else: why)}
-
-  defp right(text, data), do: %{content: [%{type: "text", text: text}], structuredContent: data, isError: false}
-  defp wrong(why), do: %{content: [%{type: "text", text: why}], isError: true}
 
   @doc "How to add it to an agent. It's theirs to run."
   def attach(program) do

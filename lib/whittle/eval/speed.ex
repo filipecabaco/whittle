@@ -14,6 +14,8 @@ defmodule Whittle.Eval.Speed do
   time, so no server can answer from a cache of the last request; llama.cpp is
   also told `cache_prompt: false`.
   """
+  import Whittle.Said, only: [plural: 2]
+
   alias Whittle.{Engine, Engine.OpenAI, Models}
 
   # About how many characters a token is, in Whittle's files: only to size the text.
@@ -84,7 +86,7 @@ defmodule Whittle.Eval.Speed do
 
       if metrics,
         do: {:ok, metrics |> Map.merge(%{"tokens" => n, "ttft_ms" => got.first}) |> Map.merge(drafted(timings))},
-        else: {:error, "it wrote #{n} token#{if n == 1, do: "", else: "s"}, too few to time"}
+        else: {:error, "it wrote #{plural(n, "token")}, too few to time"}
     end
   end
 

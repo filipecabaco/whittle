@@ -4,6 +4,8 @@ defmodule Whittle.MCP.Evals do
   the checks refuse, and `eval_check`, which checks one. Nothing here adds a
   suite: that's the person's, with `whittle eval add`. See `Whittle.Eval.Added`.
   """
+  import Whittle.MCP.Result
+
   alias Whittle.Eval.Added
 
   @doc "The tools, as `tools/list` gives them."
@@ -53,7 +55,4 @@ defmodule Whittle.MCP.Evals do
 
   def call("eval_check", _), do: wrong("Give the suite's JSON, in suite.")
   def call(_, _), do: {:error, -32602, "Whittle has no tool called that."}
-
-  defp right(text, data), do: %{content: [%{type: "text", text: text}], structuredContent: data, isError: false}
-  defp wrong(why), do: %{content: [%{type: "text", text: why}], isError: true}
 end

@@ -87,7 +87,8 @@ defmodule Whittle.Router do
   @doc "Each model's own tests should reach it, and the rest should reach none."
   def score(router) do
     cases =
-      Enum.map(Shell.tests(), &{text(&1.request, &1.about), shell()}) ++ Enum.map(lines("tests.txt"), &{&1, nil})
+      Enum.map(Shell.tests(), &{text(&1.request, &1.about), shell()}) ++
+        Enum.map(Whittle.Decider.Data.lines("tests.txt"), &{&1, nil})
 
     for {request, want} <- cases do
       {got, _} = pick(router, request)
@@ -103,20 +104,12 @@ defmodule Whittle.Router do
   @doc "What models say they handle, and their checked practice requests."
   def known(models) do
     for(m <- models, m["kind"] not in ["tool", "cli"], text <- requests(m), do: {text, m["name"]}) ++
-      Enum.map(lines("none.txt"), &{&1, nil})
+      Enum.map(Whittle.Decider.Data.lines("none.txt"), &{&1, nil})
   end
 
   defp requests(%{"name" => name}) do
     practice = name |> Practice.load() |> Practice.kept() |> Enum.sort_by(&:erlang.phash2(&1["request"])) |> Enum.take(@per_model)
     Enum.map(Models.requests(name), &text(&1, nil)) ++ Enum.map(practice, &text(&1["request"], &1["about"]))
-  end
-
-  defp lines(file) do
-    [Models.priv(), "router", file]
-    |> Path.join()
-    |> File.read!()
-    |> String.split("\n", trim: true)
-    |> Enum.reject(&String.starts_with?(&1, "#"))
   end
 
   ## Comparing

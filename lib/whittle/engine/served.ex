@@ -101,45 +101,47 @@ defmodule Whittle.Engine.Served do
 
   @impl true
   def handle_call({:ready, engine}, {asker, _}, s) do
-    url = Engine.at(engine)
-    port = engine["port"]
-
     # Only one large model at a time, but not by cutting off another's answer, nor one that's held.
-    with :ok <- unheld(engine, asker, now()),
-         :ok <- if(engine["name"], do: make_room(engine), else: :ok) do
-      if outdated?(engine, asker), do: Engine.halt(port, "its settings changed")
+    reply =
+      with :ok <- unheld(engine, asker, now()),
+           :ok <- if(engine["name"], do: make_room(engine), else: :ok) do
+        if outdated?(engine, asker), do: Engine.halt(engine["port"], "its settings changed")
+        serving(Engine.own(engine), engine)
+      end
 
-      case Engine.own(engine) do
-        :ours ->
-          {:reply, used(engine, url), s}
+    {:reply, reply, s}
+  end
 
-        :theirs ->
-          # Ours, if it was started, can't have its port: it's stopped.
-          Engine.halt(port, "something else is at its port")
-          {:reply, {:error, taken(url)}, s}
+  # By whose server is at its port, if any's there.
+  defp serving(:ours, engine), do: used(engine, Engine.at(engine))
 
-        :not_yet ->
-          # Loading already, for another Whittle of yours, or starting now.
-          if Engine.launched(port) == [] do
-            at = now()
+  # Ours, if it was started, can't have its port: it's stopped.
+  defp serving(:theirs, engine) do
+    Engine.halt(engine["port"], "something else is at its port")
+    {:error, taken(Engine.at(engine))}
+  end
 
-            case launch(engine) do
-              {:error, _} = error ->
-                {:reply, error, s}
+  # Loading already, for another Whittle of yours, or starting now.
+  defp serving(:not_yet, engine) do
+    if Engine.launched(engine["port"]) == [] do
+      at = now()
 
-              _ ->
-                ready = up(engine, url, at + @loading)
-                if match?({:ok, _}, ready), do: noted(:start, engine, load_ms: now() - at)
-                {:reply, ready, s}
-            end
-          else
-            ready = up(engine, url, now() + @loading)
-            if match?({:ok, _}, ready), do: noted(:reuse, engine)
-            {:reply, ready, s}
-          end
+      with {:ok, _} = ready <- started(engine, at) do
+        noted(:start, engine, load_ms: now() - at)
+        ready
       end
     else
-      error -> {:reply, error, s}
+      with {:ok, _} = ready <- up(engine, Engine.at(engine), now() + @loading) do
+        noted(:reuse, engine)
+        ready
+      end
+    end
+  end
+
+  defp started(engine, at) do
+    case launch(engine) do
+      {:error, _} = error -> error
+      _ -> up(engine, Engine.at(engine), at + @loading)
     end
   end
 

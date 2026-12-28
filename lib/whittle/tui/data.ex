@@ -4,6 +4,8 @@ defmodule Whittle.TUI.Data do
   Mac (`installed/0`, `retro/0`, `settings/0`, `evals/0`) are kept apart from those that
   only shape what they're given, which are tested without any of it.
   """
+  import Whittle.Said, only: [pad2: 1, plural: 2]
+
   alias Whittle.{ACP, Decide, Missed, Models, Teacher}
   alias Whittle.Large.Effort
   alias Whittle.Reads.Adapter
@@ -555,9 +557,6 @@ defmodule Whittle.TUI.Data do
   def pct(nil), do: "-"
   def pct(r), do: "#{round(r * 100)}%"
 
-  def plural(1, what), do: "1 #{what}"
-  def plural(n, what), do: "#{n} #{what}s"
-
   @doc "The hour and minute something happened, on this Mac's clock, and the second with `seconds: true`."
   def clock(at, opts \\ [])
 
@@ -569,6 +568,4 @@ defmodule Whittle.TUI.Data do
   end
 
   def clock(_, _), do: "--:--"
-
-  def pad2(n), do: String.pad_leading("#{n}", 2, "0")
 end

@@ -310,20 +310,24 @@ defmodule Whittle.Teacher do
         end
 
         case OpenAI.stream(url, if(tools == [], do: body, else: Map.put(body, :tools, tools)), req, said) do
-          {:error, "the model server said 400" <> _ = why} = error when tools != [] ->
-            with false <- OpenAI.too_long?(why),
-                 {:ok, _} = ok <- OpenAI.stream(url, body, req, said) do
-              # Only one that says it's the tools is never offered them again.
-              if why =~ ~r/tool|function/i, do: :persistent_term.put({__MODULE__, :no_tools, Map.delete(engine, "name")}, true)
-              ok
-            else
-              _ -> error
-            end
+          {:error, "the model server said 400" <> _} = error when tools != [] ->
+            untooled(error, engine, fn -> OpenAI.stream(url, body, req, said) end)
 
           reply ->
             reply
         end
       end)
+    end
+  end
+
+  # What `again`, which asks without tools, gives, if that works; else `error`, the first answer.
+  defp untooled({:error, why} = error, engine, again) do
+    with false <- OpenAI.too_long?(why), {:ok, _} = ok <- again.() do
+      # Only one that says it's the tools is never offered them again.
+      if why =~ ~r/tool|function/i, do: :persistent_term.put({__MODULE__, :no_tools, Map.delete(engine, "name")}, true)
+      ok
+    else
+      _ -> error
     end
   end
 

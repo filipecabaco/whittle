@@ -3,6 +3,8 @@ defmodule Whittle.MCP.Memory do
   The memory tools: one memory every agent on this Mac shares, so each can see
   what the others decided and how far they got. See `Whittle.Memory`.
   """
+  import Whittle.MCP.Result
+
   alias Whittle.Memory
 
   @doc "The tools, as `tools/list` gives them."
@@ -130,7 +132,4 @@ defmodule Whittle.MCP.Memory do
     link = if m.link, do: " (follows #{m.link})", else: ""
     "#{m.id}. #{m.kind}#{tags}, #{String.slice(m.updated, 0, 10)}#{by}#{link}: #{m.text}"
   end
-
-  defp right(text, data), do: %{content: [%{type: "text", text: text}], structuredContent: data, isError: false}
-  defp wrong(why), do: %{content: [%{type: "text", text: why}], isError: true}
 end

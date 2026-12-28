@@ -294,18 +294,7 @@ defmodule Whittle.Service.Kept do
     }
 
     Process.put(@table, s)
-
-    into = fn {:data, data}, {r, resp} ->
-      if resp.status == 200 do
-        s = events(Process.get(@table), data)
-        Process.put(@table, s)
-        if s.gone?, do: {:halt, {r, resp}}, else: {:cont, {r, resp}}
-      else
-        {:cont, {r, %{resp | body: resp.body <> data}}}
-      end
-    end
-
-    reply = Req.post(Keyword.merge(req, json: body, into: into))
+    reply = Req.post(Keyword.merge(req, json: body, into: &collect/2))
     s = Process.delete(@table)
 
     case reply do
@@ -316,15 +305,8 @@ defmodule Whittle.Service.Kept do
         calls = s.calls |> Enum.sort() |> Enum.map(&elem(&1, 1))
 
         case decide(calls, rounds, seen) do
-          {:again, expands, seen} ->
-            said = IO.iodata_to_binary(s.said)
-            message = %{"role" => "assistant", "content" => if(said == "", do: nil, else: said), "tool_calls" => expands}
-            body = Map.update!(body, "messages", &(&1 ++ [message | results(expands)]))
-            relay(s.conn, req, body, rounds - 1, seen, s.role?)
-
-          {:done, theirs, stripped?} ->
-            finish = if stripped? and theirs == [], do: "stop", else: s.finish || if(theirs == [], do: "stop", else: "tool_calls")
-            ended(s, theirs, finish)
+          {:again, expands, seen} -> relay(s.conn, req, expanded(body, s, expands), rounds - 1, seen, s.role?)
+          {:done, theirs, stripped?} -> ended(s, theirs, finish(s, theirs, stripped?))
         end
 
       {:ok, %{status: status, body: said}} when s.conn.state != :chunked ->
@@ -339,6 +321,28 @@ defmodule Whittle.Service.Kept do
         ended(s, [], "stop")
     end
   end
+
+  # An answer goes on to the client as it comes. What went wrong is kept whole.
+  defp collect({:data, data}, {r, %{status: 200} = resp}) do
+    s = events(Process.get(@table), data)
+    Process.put(@table, s)
+    if s.gone?, do: {:halt, {r, resp}}, else: {:cont, {r, resp}}
+  end
+
+  defp collect({:data, data}, {r, resp}), do: {:cont, {r, %{resp | body: resp.body <> data}}}
+
+  # The request, with what the model said and what its refs hold, to be asked again.
+  defp expanded(body, s, expands) do
+    said = IO.iodata_to_binary(s.said)
+    message = %{"role" => "assistant", "content" => if(said == "", do: nil, else: said), "tool_calls" => expands}
+    Map.update!(body, "messages", &(&1 ++ [message | results(expands)]))
+  end
+
+  # Why it stopped, as the client's told: not for calls it never sees.
+  defp finish(_, [], true), do: "stop"
+  defp finish(%{finish: why}, _, _) when why != nil, do: why
+  defp finish(_, [], _), do: "stop"
+  defp finish(_, _, _), do: "tool_calls"
 
   # Whole events, each ended by a blank line; the rest waits for more.
   defp events(s, data) do
@@ -439,9 +443,10 @@ defmodule Whittle.Service.Kept do
     end)
   end
 
-  defp started(%{state: :chunked} = conn), do: conn
+  @doc "A connection that's sending events, started if it wasn't."
+  def started(%{state: :chunked} = conn), do: conn
 
-  defp started(conn) do
+  def started(conn) do
     conn |> put_resp_content_type("text/event-stream") |> put_resp_header("cache-control", "no-cache") |> send_chunked(200)
   end
 end

@@ -17,6 +17,8 @@ defmodule Whittle.Reads.Data do
   made or written that's the same as a test, once addresses, numbers and times
   are taken out, or shares most of its words with one, is dropped.
   """
+  import Whittle.Said, only: [pad2: 1]
+
   alias Whittle.{Calc, Clock, Curl, Jobs, Reads}
   alias Whittle.Decider.Generate
   alias Whittle.Reads.Score
@@ -529,16 +531,16 @@ defmodule Whittle.Reads.Data do
     m = Enum.random([0, 0, 0, 15, 30, 45, 10, 20])
     pm = Enum.random([true, false])
     hh = rem(h, 12) + if(pm, do: 12, else: 0)
-    minutes = if m > 0, do: ":#{pad(m)}", else: ""
+    minutes = if m > 0, do: ":#{pad2(m)}", else: ""
     half = if pm, do: "pm", else: "am"
 
     case Enum.random(1..6) do
-      1 -> {"#{h}#{minutes}#{half}", "#{pad(hh)}:#{pad(m)}"}
-      2 -> {"#{h}#{minutes} #{half}", "#{pad(hh)}:#{pad(m)}"}
-      3 -> {"#{pad(hh)}:#{pad(m)}", "#{pad(hh)}:#{pad(m)}"}
-      4 -> {"#{hh}:#{pad(m)}", "#{pad(hh)}:#{pad(m)}"}
+      1 -> {"#{h}#{minutes}#{half}", "#{pad2(hh)}:#{pad2(m)}"}
+      2 -> {"#{h}#{minutes} #{half}", "#{pad2(hh)}:#{pad2(m)}"}
+      3 -> {"#{pad2(hh)}:#{pad2(m)}", "#{pad2(hh)}:#{pad2(m)}"}
+      4 -> {"#{hh}:#{pad2(m)}", "#{pad2(hh)}:#{pad2(m)}"}
       5 -> in_words()
-      6 -> Enum.random([{"noon", "12:00"}, {"midnight", "00:00"}, {"#{h}#{half}", "#{pad(hh)}:00"}])
+      6 -> Enum.random([{"noon", "12:00"}, {"midnight", "00:00"}, {"#{h}#{half}", "#{pad2(hh)}:00"}])
     end
   end
 
@@ -548,13 +550,11 @@ defmodule Whittle.Reads.Data do
     pm = if h <= 6, do: 12, else: 0
 
     case Enum.random(1..3) do
-      1 -> {"half past #{h}", "#{pad(h + pm)}:30"}
-      2 -> {"quarter past #{h}", "#{pad(h + pm)}:15"}
-      3 -> {"quarter to #{h}", "#{pad(h - 1 + pm)}:45"}
+      1 -> {"half past #{h}", "#{pad2(h + pm)}:30"}
+      2 -> {"quarter past #{h}", "#{pad2(h + pm)}:15"}
+      3 -> {"quarter to #{h}", "#{pad2(h - 1 + pm)}:45"}
     end
   end
-
-  defp pad(n), do: n |> to_string() |> String.pad_leading(2, "0")
 
   defp ordinal(n) do
     suffix =

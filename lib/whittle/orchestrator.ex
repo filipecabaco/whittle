@@ -629,7 +629,7 @@ defmodule Whittle.Orchestrator do
 
   defp answer_under(%{model: model, request: request} = fact) do
     text = fact.text |> to_string() |> String.trim() |> String.split("\n") |> Enum.map_join("\n", &("  " <> &1))
-    ~s[#{text}\n  (#{model}, #{Tools.trusted(fact)}; asked: "#{one_line(request, 200)}")]
+    ~s[#{text}\n  (#{model}, #{Tools.trusted(fact)}; asked: "#{Tools.one_line(request, 200)}")]
   end
 
   defp capitalized(<<c::utf8, rest::binary>>), do: String.upcase(<<c::utf8>>) <> rest
@@ -755,9 +755,7 @@ defmodule Whittle.Orchestrator do
 
   @doc ~S[One fact, labelled, such as `timezone (checked): It's 00:58 in Tokyo (asked: "time in tokyo")`.]
   def labelled(%{model: model, text: text, request: request} = fact),
-    do: ~s[#{model} (#{Tools.trusted(fact)}): #{one_line(text, 600)} (asked: "#{one_line(request, 200)}")]
-
-  defp one_line(text, most), do: text |> to_string() |> String.replace(~r/\s+/, " ") |> String.trim() |> String.slice(0, most)
+    do: ~s[#{model} (#{Tools.trusted(fact)}): #{Tools.one_line(text, 600)} (asked: "#{Tools.one_line(request, 200)}")]
 
   defp short(text), do: text |> to_string() |> String.replace(~r/\s+/, " ") |> String.slice(0, 120)
 

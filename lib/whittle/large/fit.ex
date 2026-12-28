@@ -11,6 +11,8 @@ defmodule Whittle.Large.Fit do
   room is made in large batches, counted from the start: the same things are cleared at the next step
   too, and the prompt goes on starting the same way until another batch is needed.
   """
+  import Whittle.Said, only: [plural: 2]
+
   alias Whittle.ACP.Picture
   alias Whittle.Refs
 
@@ -213,7 +215,4 @@ defmodule Whittle.Large.Fit do
 
     "This is more than the model reads at once, so Whittle left out #{Enum.join(parts, ", and ")}. It can still look those up."
   end
-
-  defp plural(1, word), do: "1 #{word}"
-  defp plural(n, word), do: "#{n} #{word}s"
 end

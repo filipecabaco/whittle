@@ -89,7 +89,7 @@ defmodule Whittle.ACP.Answer do
   same way, when the person's have too many tools to show them all, and what
   its tools take is given as if by `mcp_tools`.
   """
-  def large(%{message: message} = work, main) do
+  def large(work, main) do
     model = work[:model]
 
     cond do
@@ -106,50 +106,57 @@ defmodule Whittle.ACP.Answer do
         )
 
       true ->
-        tools =
-          if Teacher.tools?(model), do: Tools.new(work[:tools] && Map.merge(work.tools, %{model: model, task: work[:task]}), main)
-
-        tools = tools && Map.put(tools, :wanted, first_asked(work))
-        jobs = if tools && "task" in tools.builtin, do: work[:jobs] || [], else: []
-        # What was said before the chat was handed over comes before what the app adds.
-        system =
-          Enum.join(
-            [Tools.system(tools)] ++
-              if(jobs == [], do: [], else: [@unite]) ++ List.wrap(work[:earlier]) ++ List.wrap(work[:system]),
-            "\n\n"
-          )
-
-        messages =
-          [%{role: "system", content: system} | work[:history] || []] ++
-            [%{role: "user", content: seen(message, work[:images] || [], model)}]
-
-        opts = %{model: model, effort: work[:effort], steps: @steps, said: streamed(main)}
-
-        {advice, tools} = advised(work, tools)
-        {found, tools} = agents(jobs, tools, model, work[:helped] == true)
-        found = advice ++ found
-        step = if found == [], do: 1, else: 2
-
-        case Lease.hold(Teacher.engine(model), "an ACP turn", fn -> loop(messages, found, tools, opts, step) end) do
-          {:ok, new, _} ->
-            kept(main, new)
-
-          {:stopped, new, _} ->
-            say(main, "\n\nWhittle stopped it there: that was #{@steps} steps. Say go on, and it carries on.")
-            send(main, {:stop_reason, self(), "max_turn_requests"})
-            kept(main, new)
-
-          {:cut, new, _} ->
-            say(main, "\n\nWhittle stopped it there: that's the most it writes at once. Say go on, and it carries on.")
-            send(main, {:stop_reason, self(), "max_tokens"})
-            kept(main, new)
-
-          # What it had written before it broke isn't the answer, so this starts apart from it.
-          {:error, why, _} ->
-            say(main, if(Process.get({__MODULE__, :wrote}), do: "\n\n#{why}", else: why))
-        end
+        turn(work, model, main)
     end
   end
+
+  defp turn(%{message: message} = work, model, main) do
+    tools =
+      if Teacher.tools?(model), do: Tools.new(work[:tools] && Map.merge(work.tools, %{model: model, task: work[:task]}), main)
+
+    tools = tools && Map.put(tools, :wanted, first_asked(work))
+    jobs = if tools && "task" in tools.builtin, do: work[:jobs] || [], else: []
+    # What was said before the chat was handed over comes before what the app adds.
+    system =
+      Enum.join(
+        [Tools.system(tools)] ++
+          if(jobs == [], do: [], else: [@unite]) ++ List.wrap(work[:earlier]) ++ List.wrap(work[:system]),
+        "\n\n"
+      )
+
+    messages =
+      [%{role: "system", content: system} | work[:history] || []] ++
+        [%{role: "user", content: seen(message, work[:images] || [], model)}]
+
+    opts = %{model: model, effort: work[:effort], steps: @steps, said: streamed(main)}
+
+    {advice, tools} = advised(work, tools)
+    {found, tools} = agents(jobs, tools, model, work[:helped] == true)
+    found = advice ++ found
+    step = if found == [], do: 1, else: 2
+
+    Teacher.engine(model)
+    |> Lease.hold("an ACP turn", fn -> loop(messages, found, tools, opts, step) end)
+    |> over(main)
+  end
+
+  # How the turn ended, said if it isn't that it was done.
+  defp over({:ok, new, _}, main), do: kept(main, new)
+
+  defp over({:stopped, new, _}, main) do
+    say(main, "\n\nWhittle stopped it there: that was #{@steps} steps. Say go on, and it carries on.")
+    send(main, {:stop_reason, self(), "max_turn_requests"})
+    kept(main, new)
+  end
+
+  defp over({:cut, new, _}, main) do
+    say(main, "\n\nWhittle stopped it there: that's the most it writes at once. Say go on, and it carries on.")
+    send(main, {:stop_reason, self(), "max_tokens"})
+    kept(main, new)
+  end
+
+  # What it had written before it broke isn't the answer, so this starts apart from it.
+  defp over({:error, why, _}, main), do: say(main, if(Process.get({__MODULE__, :wrote}), do: "\n\n#{why}", else: why))
 
   @doc """
   Has the large model do what was asked with the skill the person named,
@@ -388,21 +395,8 @@ defmodule Whittle.ACP.Answer do
       {:ok, %{calls: [_ | _] = calls, text: text}} when tools != nil ->
         calls = Enum.with_index(calls, fn c, i -> %{c | id: c.id || "call-#{n}-#{i}"} end)
         tool_calls = for c <- calls, do: %{id: c.id, type: "function", function: %{name: c.name, arguments: c.arguments || ""}}
-
-        sees? = Teacher.sees?(opts.model)
-
-        {results, {tools, pictures}} =
-          Enum.map_reduce(calls, {tools, []}, fn c, {tools, pictures} ->
-            {said, tools} = Tools.run(c, tools)
-            {given, tools} = Map.pop(tools, :pictures, [])
-            # One that can't see is given the words in them.
-            said = if sees? or given == [], do: said, else: Enum.join([said | unseen(Enum.map(given, &Picture.url/1))], "\n\n")
-            {%{role: "tool", tool_call_id: c.id, content: said}, {tools, pictures ++ given}}
-          end)
-
-        shown = if sees? and pictures != [], do: [Picture.message(pictures)], else: []
-        new = new ++ [%{role: "assistant", content: text, tool_calls: tool_calls} | results] ++ shown
-        loop(messages, new, tools, opts, n + 1)
+        {results, tools} = called(calls, tools, Teacher.sees?(opts.model))
+        loop(messages, new ++ [%{role: "assistant", content: text, tool_calls: tool_calls} | results], tools, opts, n + 1)
 
       {:ok, %{text: text} = said} ->
         {if(said.cut, do: :cut, else: :ok), new ++ [%{role: "assistant", content: text}], tools}
@@ -410,6 +404,19 @@ defmodule Whittle.ACP.Answer do
       {:error, why} ->
         {:error, why, tools}
     end
+  end
+
+  # Runs each call. The pictures they gave follow, for a model that sees; one that can't is given the words in them.
+  defp called(calls, tools, sees?) do
+    {results, {tools, pictures}} =
+      Enum.map_reduce(calls, {tools, []}, fn c, {tools, pictures} ->
+        {said, tools} = Tools.run(c, tools)
+        {given, tools} = Map.pop(tools, :pictures, [])
+        said = if sees? or given == [], do: said, else: Enum.join([said | unseen(Enum.map(given, &Picture.url/1))], "\n\n")
+        {%{role: "tool", tool_call_id: c.id, content: said}, {tools, pictures ++ given}}
+      end)
+
+    {results ++ if(sees? and pictures != [], do: [Picture.message(pictures)], else: []), tools}
   end
 
   # Asks with what fits in what the model reads (see `Whittle.Large.Fit`). How much that is may only be

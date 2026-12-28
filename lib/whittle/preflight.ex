@@ -244,6 +244,14 @@ defmodule Whittle.Preflight do
   @doc "Whether all that keeps heavy work from starting is that the Mac is unplugged."
   def only_unplugged?(failed), do: failed != [] and Enum.all?(failed, &(&1.name == "Plugged in"))
 
+  @doc "Whether the Mac is fit for heavy work: `:ok`, or `{:error, why}`."
+  def ready do
+    case Enum.reject(checks(), & &1.ok) do
+      [] -> :ok
+      failed -> {:error, not_started(failed)}
+    end
+  end
+
   @doc "What to say when heavy work doesn't start: what's wrong, and how to go on battery when that's all."
   def not_started(failed) do
     "Not started. " <>

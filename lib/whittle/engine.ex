@@ -34,6 +34,8 @@ defmodule Whittle.Engine do
   with that port. Another user can't pass for you, and you are
   already trusted with everything Whittle has.
   """
+  import Whittle.Said, only: [plural: 2]
+
   alias Whittle.{Engine.OpenAI, Engine.Served, Models}
 
   @kinds ~w(mlx llama.cpp splash openai)
@@ -272,7 +274,7 @@ defmodule Whittle.Engine do
           "Unloaded the model worker."
 
         {ports, worker} ->
-          "Unloaded #{length(ports)} model#{if length(ports) == 1, do: "", else: "s"} (#{Enum.map_join(ports, ", ", &"port #{&1}")})" <>
+          "Unloaded #{plural(length(ports), "model")} (#{Enum.map_join(ports, ", ", &"port #{&1}")})" <>
             if(worker, do: " and the model worker.", else: ".")
       end
 

@@ -3,6 +3,8 @@ defmodule Whittle.Clock do
   Times around the world, from the Mac's own `date`. The request's words say
   which places and what time; nothing is looked up online.
   """
+  import Whittle.Said, only: [pad2: 1, plural: 2]
+
   alias Whittle.Models
 
   @date "/bin/date"
@@ -524,7 +526,7 @@ defmodule Whittle.Clock do
   end
 
   defp moment({_, zone}, day, {h, m}, run) do
-    text = "#{day} #{pad(h)}:#{pad(m)}:00"
+    text = "#{day} #{pad2(h)}:#{pad2(m)}:00"
 
     case run.({@date, [{"TZ", zone}]}, ["-j", "-f", "%Y-%m-%d %H:%M:%S", text, "+%s"]) do
       {out, 0} -> {:ok, out |> String.trim() |> String.to_integer()}
@@ -586,7 +588,7 @@ defmodule Whittle.Clock do
 
   defp long(minutes) do
     h = div(minutes, 60)
-    hours = if h > 0, do: "#{h} #{if h == 1, do: "hour", else: "hours"}"
+    hours = if h > 0, do: plural(h, "hour")
     rest = if rem(minutes, 60) > 0, do: "#{rem(minutes, 60)} minutes"
     [hours, rest] |> Enum.reject(&is_nil/1) |> Enum.join(" ")
   end
@@ -634,8 +636,7 @@ defmodule Whittle.Clock do
     |> Enum.max_by(&length/1, fn -> [] end)
   end
 
-  defp hm(minutes), do: "#{div(minutes, 60)}:#{pad(rem(minutes, 60))}"
-  defp pad(n), do: n |> to_string() |> String.pad_leading(2, "0")
+  defp hm(minutes), do: "#{div(minutes, 60)}:#{pad2(rem(minutes, 60))}"
 
   defp now(run), do: run.(@date, ["+%s"]) |> elem(0) |> String.trim() |> String.to_integer()
   defp date(nil, at, format, run), do: run.(@date, ["-r", "#{at}", format]) |> elem(0) |> String.trim()

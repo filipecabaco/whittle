@@ -38,6 +38,8 @@ defmodule Whittle.TUI.State do
   at the bottom, until it's done and says so; nothing else that changes
   anything starts meanwhile, and quitting asks first, as it would stop it.
   """
+  import Whittle.Said, only: [plural: 2]
+
   alias Whittle.TUI.{ChatState, Data}
 
   # In the order of their numbers. The first is the one it opens on.
@@ -356,7 +358,7 @@ defmodule Whittle.TUI.State do
 
       n ->
         lines = [
-          "#{Data.plural(n, "chat")} still being answered. Quitting stops that, and what's asked and answered there since isn't kept."
+          "#{plural(n, "chat")} still being answered. Quitting stops that, and what's asked and answered there since isn't kept."
         ]
 
         confirm = %{
@@ -919,7 +921,7 @@ defmodule Whittle.TUI.State do
             %{
               title: "Have the large model suggest better words for #{f.model}?",
               lines:
-                ["#{f.model} failed its checks #{Data.plural(f.failed, "time")} lately." | such] ++
+                ["#{f.model} failed its checks #{plural(f.failed, "time")} lately." | such] ++
                   [
                     "The large model reads the requests #{f.model} got wrong, kept on this Mac, and suggests a sentence for its instructions or a few examples. They're tried on failed requests it never saw, and then you keep or drop each.",
                     "It runs on this Mac, and can take a few minutes. Nothing changes until you say which to keep."

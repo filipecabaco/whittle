@@ -19,6 +19,8 @@ defmodule Whittle.Folder do
   agreeing again.
   """
 
+  import Whittle.Said, only: [plural: 2]
+
   @top %{"model.json" => :file, "tests.json" => :file, "README.md" => :file, "lab" => :dir, "skills" => :dir}
   @segment ~r/\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\z/
   @lab_files ~w(.mjs .js .cjs .exs .ex .json .md .txt .sql .css .html)
@@ -313,7 +315,7 @@ defmodule Whittle.Folder do
     [
       model["lab"] &&
         "Its lab runs lab/#{model["lab"]} on this Mac, with #{Enum.join(model["needs"] || [], " and ")}, to try what it writes. " <>
-          "It has #{length(lab)} #{if length(lab) == 1, do: "file", else: "files"}: #{Enum.join(lab, ", ")}. " <>
+          "It has #{plural(length(lab), "file")}: #{Enum.join(lab, ", ")}. " <>
           "It's run in a sandbox: it can't reach the internet, read your files, or write anywhere but a folder of its own.",
       lock &&
         "Before it can run, npm installs the #{packages} packages in its package-lock.json, as they're locked there, " <>
