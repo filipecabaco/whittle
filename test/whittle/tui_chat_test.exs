@@ -54,11 +54,6 @@ defmodule Whittle.TUIChatTest do
       assert is_binary(turn)
       assert drawn(s) =~ "▸ quit 1 S?"
 
-      # One at a time: what's written meanwhile stays.
-      {s, []} = s |> typed("more") |> State.key("Enter")
-      assert s.flash =~ "still answering"
-      assert talk(s).before == "more"
-
       s =
         got(s, [
           {:opened, :new, "id1", %{"model" => "big"}},
@@ -68,7 +63,108 @@ defmodule Whittle.TUIChatTest do
 
       assert s.chat.shown == "id1"
       assert [{:whittle, "Hello"}, {:you, _}] = talk(s).said
-      assert {_, [{:chat, {:prompt, "id1", ^folder, "more"}}]} = State.key(s, "Enter")
+      assert {_, [{:chat, {:prompt, "id1", ^folder, "more"}}]} = s |> typed("more") |> State.key("Enter")
+    end
+
+    # A chat that's being answered, with two waiting.
+    defp waiting(folder) do
+      {s, _} = folder |> on_chat() |> typed("one") |> State.key("Enter")
+      s = got(s, [{:opened, :new, "id1", %{}}])
+      {s, []} = s |> typed("two") |> State.key("Enter")
+      {s, []} = s |> typed("three") |> State.key("Enter")
+      s
+    end
+
+    defp done(s, why), do: State.got(s, {:chat, {:done, "id1", why}})
+
+    test "what's sent while it answers waits, and goes as one message after it", %{folder: folder} do
+      s = waiting(folder)
+      assert %{queue: ["two", "three"], before: ""} = talk(s)
+      assert drawn(s) =~ ~r/Goes once this is answered\..*◦ two.*◦ three/s
+
+      {s, effects} = done(s, "end_turn")
+      assert {:chat, {:prompt, "id1", folder, "two\n\nthree"}} in effects
+      assert %{queue: [], title: "one", said: [{:you, "two\n\nthree"}, {:you, "one"}], turn: "Working out" <> _} = talk(s)
+      refute drawn(s) =~ "◦"
+    end
+
+    test "Enter with nothing written, or Ctrl+Enter, stops the answer and sends them", %{folder: folder} do
+      for {written, key, sent} <- [{"", "Enter", "two\n\nthree"}, {"four", "SendNow", "two\n\nthree\n\nfour"}] do
+        assert {s, [{:chat, {:stop, "id1"}}]} = folder |> waiting() |> typed(written) |> State.key(key)
+        assert talk(s).before == ""
+        {s, effects} = done(s, "cancelled")
+        assert {:chat, {:prompt, "id1", folder, sent}} in effects
+        assert [{:you, ^sent}, {:note, "Stopped."} | _] = talk(s).said
+        # The next one that's stopped isn't followed by anything.
+        refute talk(s).now
+      end
+
+      # With nothing waiting there's nothing to stop it for.
+      {s, _} = folder |> on_chat() |> typed("one") |> State.key("Enter")
+      assert {_, []} = State.key(s, "Enter")
+    end
+
+    test "stopped, or gone wrong, what's waiting stays until it's sent", %{folder: folder} do
+      {s, [{:chat, {:stop, "id1"}}]} = folder |> waiting() |> State.key("Escape")
+
+      for {s, why} <- [{s, "cancelled"}, {waiting(folder), "broke"}] do
+        {s, [{:load, :chat}]} = done(s, why)
+        assert %{queue: ["two", "three"], turn: nil} = talk(s)
+        assert drawn(s) =~ "Not sent yet"
+        assert {_, [{:chat, {:prompt, "id1", ^folder, "two\n\nthree"}}]} = State.key(s, "Enter")
+        assert {s, [{:chat, {:prompt, "id1", ^folder, "two\n\nthree\n\nfour"}}]} = s |> typed("four") |> State.key("Enter")
+        assert talk(s).queue == []
+      end
+
+      {s, _} = State.got(waiting(folder), {:chat, {:broke, :killed}})
+      assert %{queue: [_, _], turn: nil} = talk(s)
+    end
+
+    test "the last one waiting can be changed", %{folder: folder} do
+      {s, []} = folder |> waiting() |> State.key("ArrowUp")
+      assert %{queue: ["two"], before: "three"} = talk(s)
+      # There's something written, so it scrolls as before.
+      {s, []} = State.key(s, "ArrowUp")
+      assert %{queue: ["two"], before: "three"} = talk(s)
+    end
+
+    test "one that starts with / goes on its own, and Whittle's own are done at once", %{folder: folder} do
+      {s, _} = folder |> waiting() |> State.key({:text, "/large why"})
+      {s, []} = State.key(s, "Enter")
+      {s, []} = s |> typed("five") |> State.key("Enter")
+      {s, _} = keys(s, ["/", "s", "t", "e", "p", "s", "Enter"])
+      assert %{steps: true, queue: ["two", "three", "/large why", "five"]} = talk(s)
+
+      for sent <- ["two\n\nthree", "/large why", "five"], reduce: s do
+        s ->
+          {s, effects} = done(s, "end_turn")
+          assert {:chat, {:prompt, "id1", folder, sent}} in effects
+          s
+      end
+    end
+
+    test "they go in their own chat, whichever is shown, and once one that's being opened is", %{folder: folder} do
+      s = waiting(folder)
+      {s, _} = keys(s, ["Escape"])
+      s = put_in(s.chat.shown, :new)
+      {s, effects} = done(s, "cancelled")
+      refute Enum.any?(effects, &match?({:chat, _}, &1))
+      assert s.chat.open["id1"].queue == ["two", "three"]
+
+      kept = [%{id: "old", title: "Old", cwd: folder, at: nil}]
+      s = on_chat(folder, %{kept: kept})
+      {s, _} = keys(s, ["Escape", "ArrowDown"])
+      {s, [{:chat, {:open, "old", ^folder}}]} = State.key(s, "Enter")
+      {s, []} = s |> typed("more") |> State.key("Enter")
+      # There's no answer to stop yet.
+      {s, []} = State.key(s, "Enter")
+      assert {_, [{:chat, {:prompt, "old", ^folder, "more"}}]} = State.got(s, {:chat, {:opened, "old", "old", %{}}})
+    end
+
+    test "one stopped before it had a session is stopped once it has", %{folder: folder} do
+      {s, _} = folder |> on_chat() |> typed("one") |> State.key("Enter")
+      {s, _} = State.key(s, "Escape")
+      assert {_, [{:chat, {:stop, "id1"}}]} = State.got(s, {:chat, {:opened, :new, "id1", %{}}})
     end
 
     test "the line is edited as in a shell", %{folder: folder} do
@@ -107,6 +203,10 @@ defmodule Whittle.TUIChatTest do
       assert View.key(%{"ctrlKey" => true, "key" => "j"}) == "NewLine"
       assert View.key(%{"shiftKey" => true, "key" => "Enter"}) == "NewLine"
       assert View.key("\e\r") == "NewLine"
+      assert View.key(%{"ctrlKey" => true, "key" => "Enter"}) == "SendNow"
+      # Anywhere but where something's written, it's Enter.
+      help = %State{screen: :chat, mode: :help}
+      assert State.key(help, "SendNow") == State.key(help, "Enter")
       assert View.key(%{"ctrlKey" => true, "key" => "d"}) == "^d"
       assert View.key(%{"altKey" => true, "key" => "ArrowLeft"}) == "WordLeft"
       assert View.key(%{"ctrlKey" => true, "key" => "i"}) == "\t"

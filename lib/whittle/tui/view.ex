@@ -199,6 +199,8 @@ defmodule Whittle.TUI.View do
       event["__batched_printable__"] && String.length(key) > 1 -> {:text, key}
       key in ["\d", "\b", "Backspace"] -> "Backspace"
       key == "Enter" and (event["shiftKey"] || event["altKey"]) -> "NewLine"
+      # Only from terminals that tell it apart: from the others it's Enter.
+      key == "Enter" and event["ctrlKey"] -> "SendNow"
       event["ctrlKey"] && key == "j" -> "NewLine"
       key in ["ArrowLeft", "ArrowRight"] and (event["ctrlKey"] || event["altKey"]) -> "Word" <> String.trim_leading(key, "Arrow")
       event["ctrlKey"] && key =~ ~r/\A[a-z]\z/ -> "^" <> key

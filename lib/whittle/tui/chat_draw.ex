@@ -16,6 +16,8 @@ defmodule Whittle.TUI.ChatDraw do
   @writing 6
   # And of what a `/` lists.
   @listed 10
+  # And of what's waiting to be sent.
+  @waiting 4
 
   @doc "The panels, for a screen `w` wide and `h` high."
   def panels(c, w, h) do
@@ -300,7 +302,18 @@ defmodule Whittle.TUI.ChatDraw do
       |> Draw.window(at, @writing)
 
     written = if t.before <> t.after == "", do: [[{"▸ ", :accent}, {cursor, :plain}, {"Ask Whittle", :muted}]], else: written
-    hints ++ written
+    waiting(t, w) ++ hints ++ written
+  end
+
+  # What's waiting to be sent, a line for each. The up arrow gives the last one back whole.
+  defp waiting(%{queue: []}, _), do: []
+
+  defp waiting(%{queue: queue} = t, w) do
+    head = if t.turn, do: "Goes once this is answered. Enter sends it now", else: "Not sent yet. Enter sends it"
+    {shown, more} = Enum.split(queue, @waiting)
+    rows = for text <- shown, do: [{"  ◦ ", :accent}, {text |> one_line() |> Draw.cut(w - 4), :plain}]
+    more = if more != [], do: [[{"    and #{length(more)} more", :muted}]], else: []
+    [[{"  " <> head, :muted}] | rows] ++ more
   end
 
   # What can come after a `/`: each with what it does, lined up, and what it is when it isn't Whittle's own.
