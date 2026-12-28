@@ -24,8 +24,9 @@ defmodule Whittle.MCPServers.Command do
       end
 
     theirs =
-      case for(%{server: %{}} = c <- ClaudeCode.all(), do: c.name) do
+      case with({:ok, all} <- ClaudeCode.all(), do: for(%{server: %{}} = c <- all, do: c.name)) do
         [] -> ""
+        {:error, why} -> "\n\n#{why}"
         names -> "\n\nIn Claude Code, and not here: #{Enum.join(names, ", ")}. To choose which to add: whittle servers import"
       end
 
@@ -42,31 +43,28 @@ defmodule Whittle.MCPServers.Command do
   def run(["add", name | rest], ask), do: add(name, rest, %{}, ask)
 
   def run(["import", "--json"], _) do
-    json(
-      for c <- ClaudeCode.all() do
-        base = %{name: c.name, needs: c.needs, why: c.why}
-        if c.server, do: Map.merge(shown(c.name, c.server), base), else: base
-      end
-    )
+    with {:ok, all} <- ClaudeCode.all() do
+      json(
+        for c <- all do
+          base = %{name: c.name, needs: c.needs, why: c.why}
+          if c.server, do: Map.merge(shown(c.name, c.server), base), else: base
+        end
+      )
+    end
   end
 
   def run(["import", name, "--agree", agree], _) do
-    case Enum.find(ClaudeCode.all(), &(&1.name == name)) do
-      %{server: %{} = server} = c -> with({:ok, said} <- agreed(name, server, agree), do: {:ok, said <> next(c)})
-      %{why: why} -> {:error, why}
-      nil -> {:error, "Claude Code has no server called #{name} that isn't here already."}
+    with {:ok, all} <- ClaudeCode.all() do
+      case Enum.find(all, &(&1.name == name)) do
+        %{server: %{} = server} = c -> with({:ok, said} <- agreed(name, server, agree), do: {:ok, said <> next(c)})
+        %{why: why} -> {:error, why}
+        nil -> {:error, "Claude Code has no server called #{name} that isn't here already."}
+      end
     end
   end
 
   def run(["import" | names], ask) do
-    found = for c <- ClaudeCode.all(), names == [] or c.name in names, do: c
-
-    cond do
-      Enum.any?(names, &String.starts_with?(&1, "-")) -> {:error, @try}
-      found == [] -> {:ok, "Claude Code has no servers for all your projects that aren't here already."}
-      ask == nil -> {:error, "Do it in a terminal, so you can read what each one does first."}
-      true -> {:ok, Enum.map_join(found, "\n", &chosen(&1, ask))}
-    end
+    with {:ok, all} <- ClaudeCode.all(), do: import_some(for(c <- all, names == [] or c.name in names, do: c), names, ask)
   end
 
   def run(["login", name | rest], _) when rest in [[], ["--all"]] do
@@ -101,6 +99,15 @@ defmodule Whittle.MCPServers.Command do
   end
 
   def run(_, _), do: {:error, @try}
+
+  defp import_some(found, names, ask) do
+    cond do
+      Enum.any?(names, &String.starts_with?(&1, "-")) -> {:error, @try}
+      found == [] -> {:ok, "Claude Code has no servers for all your projects that aren't here already."}
+      ask == nil -> {:error, "Do it in a terminal, so you can read what each one does first."}
+      true -> {:ok, Enum.map_join(found, "\n", &chosen(&1, ask))}
+    end
+  end
 
   defp one(name) do
     case MCPServers.all()[name] do

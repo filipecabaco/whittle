@@ -122,7 +122,6 @@ defmodule Whittle.MCPServersTest do
     assert why =~ "isn't for it as it is now" and not (why =~ value)
   end
 
-  @tag :macos
   test "Claude Code's servers are offered, with what may be a key only named" do
     home = Path.join(System.tmp_dir!(), "claude home #{System.unique_integer([:positive])}")
     File.mkdir_p!(home)
@@ -166,6 +165,15 @@ defmodule Whittle.MCPServersTest do
 
     {:ok, said} = CLI.command(["servers"])
     assert said =~ "In Claude Code, and not here: web."
+
+    # One that can't be read isn't taken for one with no servers, and what's in it isn't said.
+    File.write!(Path.join(home, ".claude.json"), "not-to-be-shown {")
+    assert {:error, "Claude Code's servers couldn't be read from " <> _ = why} = CLI.command(["servers", "import", "--json"])
+    refute why =~ "not-to-be-shown"
+    assert {:ok, "my-files" <> said} = CLI.command(["servers"])
+    assert said =~ "couldn't be read"
+    File.rm!(Path.join(home, ".claude.json"))
+    assert {:ok, "[]" <> _} = CLI.command(["servers", "import", "--json"])
   end
 
   test "outside a terminal, nothing is added without agreeing" do

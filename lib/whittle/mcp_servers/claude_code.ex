@@ -4,8 +4,8 @@ defmodule Whittle.MCPServers.ClaudeCode do
   to Whittle's without typing them again (`whittle servers import`). Each is
   still shown and agreed to, as any other.
 
-  Claude Code's file has much else in it, so `plutil` is asked for that one
-  key. A server there may have keys in its settings or headers: only their names
+  Claude Code's file has much else in it, so `jq` is asked for that one key
+  (packed, Whittle can't read the file itself). A server there may have keys in its settings or headers: only their names
   are taken, to say what has to be saved for it. A setting that can't be one, a
   path that is there, a number, or true or false, is part of what's run, so it's shown too.
   """
@@ -15,24 +15,27 @@ defmodule Whittle.MCPServers.ClaudeCode do
   Each as `%{name, server, needs, why}`: `server` as `MCPServers.preview/3`
   gives it, or nil, with `why` it can't be added, and `needs`, the names of
   the settings or headers it has there. Those Whittle has already are left out.
+  `{:ok, them}`, or `{:error, why}` when the file is there and can't be read.
   """
   def all do
-    for {name, s} <- Enum.sort(read()), is_map(s), not own?(s), one = one(name, s), do: one
+    with {:ok, servers} <- read(),
+         do: {:ok, for({name, s} <- Enum.sort(servers), is_map(s), not own?(s), one = one(name, s), do: one)}
   end
 
   defp read do
     file = Path.join(Application.get_env(:whittle, :home, System.user_home!()), ".claude.json")
 
-    with {out, 0} <-
-           System.cmd("/usr/bin/plutil", ["-extract", "mcpServers", "json", "-o", "-", "--", file], stderr_to_stdout: true),
+    with ^file <- Whittle.Host.first([file]),
+         {out, 0} <- System.cmd("/usr/bin/jq", ["-c", ".mcpServers // {}", file], stderr_to_stdout: true),
          {:ok, %{} = servers} <- JSON.decode(out) do
-      servers
+      {:ok, servers}
     else
-      _ -> %{}
+      nil -> {:ok, %{}}
+      # What jq said isn't passed on: it may have some of the file in it.
+      _ -> {:error, "Claude Code's servers couldn't be read from #{file}."}
     end
   rescue
-    # There's no plutil but on a Mac.
-    ErlangError -> %{}
+    e in ErlangError -> {:error, "Claude Code's servers couldn't be read: jq wouldn't start (#{inspect(e.original)})."}
   end
 
   # Whittle's own server would be the large model asking itself.
@@ -93,7 +96,10 @@ defmodule Whittle.MCPServers.ClaudeCode do
 
   defp settings(_), do: {[], []}
 
-  defp plain?(v), do: is_binary(v) and (v =~ ~r/\A(?:\d{1,6}|true|false)\z/i or (String.starts_with?(v, "/") and File.exists?(v)))
+  defp plain?(v),
+    do:
+      is_binary(v) and
+        (v =~ ~r/\A(?:\d{1,6}|true|false)\z/i or (String.starts_with?(v, "/") and Whittle.Host.first([v], :any) != nil))
 
   defp filled?(given), do: Enum.any?(given, &String.contains?(&1, "${"))
 

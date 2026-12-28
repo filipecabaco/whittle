@@ -138,7 +138,11 @@ defmodule Whittle.MCPServers do
 
   defp program([program | args], opts) do
     path = opts[:path] || System.get_env("PATH", "/usr/bin:/bin")
-    found = if Path.type(program) == :absolute, do: File.exists?(program) && program, else: find(program, path)
+    # A name is looked up in the PATH, and a path is as it's given.
+    found =
+      Whittle.Host.first(
+        if String.contains?(program, "/"), do: [program], else: for(dir <- String.split(path, ":"), do: Path.join(dir, program))
+      )
 
     cond do
       !found -> {:error, "#{program} isn't installed here."}
@@ -146,8 +150,6 @@ defmodule Whittle.MCPServers do
       true -> {:ok, %{"command" => [found | args], "path" => path}}
     end
   end
-
-  defp find(program, path), do: path |> String.split(":") |> Enum.map(&Path.join(&1, program)) |> Enum.find(&File.regular?/1)
 
   @doc false
   def secret?(text), do: Cleaner.count_keys(text) > 0
