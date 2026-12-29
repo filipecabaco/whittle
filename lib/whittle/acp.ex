@@ -18,7 +18,9 @@ defmodule Whittle.ACP do
   the app lends it: its files, its terminal and its MCP servers, beside the
   person's own (`Whittle.MCPServers`), in the
   session's folders, and the app asks the person before anything changes. See
-  `Whittle.ACP.Tools`. `/NAME` asks the small model called that, or has the
+  `Whittle.ACP.Tools`. A session can belong to one of the person's projects
+  (`Whittle.Projects`), named in `_meta.whittle.project`: the large model is told its
+  brief and what's remembered of it as the session opens, and can use its folders. `/NAME` asks the small model called that, or has the
   large model use the skill called that.
 
   Only what the person asked is routed. A chat handed over from another agent
@@ -38,6 +40,7 @@ defmodule Whittle.ACP do
     ACP.Sessions,
     ACP.SkillFinder,
     Coordinator,
+    Projects,
     Orchestrator,
     Scan,
     Refs,
@@ -345,6 +348,7 @@ defmodule Whittle.ACP do
              effort: if(Effort.level?(kept["effort"]), do: kept["effort"]),
              title: kept["title"],
              listed: kept["listed"] != false,
+             project: kept["project"],
              earlier: if(is_binary(kept["earlier"]), do: kept["earlier"])
            }) do
       for update <- Sessions.replay(kept["turns"]), do: update(s, kept["id"], update)
@@ -566,9 +570,12 @@ defmodule Whittle.ACP do
   # Its MCP servers connect meanwhile, each on its own, so a slow one holds nothing up.
   defp open(s, session, params, kept) do
     with "/" <> _ = cwd <- params["cwd"],
-         {:ok, system} <- system(params) do
-      folders =
-        Enum.uniq([cwd | for(d <- List.wrap(params["additionalDirectories"]), is_binary(d), String.starts_with?(d, "/"), do: d)])
+         {:ok, system} <- system(params),
+         {:ok, project} <- project(params, kept) do
+      theirs = for d <- List.wrap(params["additionalDirectories"]), is_binary(d), String.starts_with?(d, "/"), do: d
+      folders = Enum.uniq([cwd | theirs] ++ if(project, do: project["folders"], else: []))
+      # Told once, as the session opens, so each prompt starts as the last did.
+      system = if project, do: Enum.join(List.wrap(system) ++ [Projects.about(project)], "\n\n"), else: system
 
       main = self()
 
@@ -604,7 +611,7 @@ defmodule Whittle.ACP do
         # An app says when nobody asked, such as for what it does on its own: auto mode isn't for that.
         auto: if(get_in(params, ["_meta", "whittle", "auto"]) == false, do: false),
         # What its memories are about, when the folder's name doesn't say.
-        topic: get_in(params, ["_meta", "whittle", "effort"]),
+        topic: if(project, do: project["tag"], else: get_in(params, ["_meta", "whittle", "effort"])),
         # An app that keeps its own chats, with its own words around what was asked, can leave them out of the list.
         listed: get_in(params, ["_meta", "whittle", "listed"]) != false,
         skills: [],
@@ -614,10 +621,22 @@ defmodule Whittle.ACP do
       }
 
       s = put_in(s.sessions[session], Map.merge(here, Map.merge(%{pending: nil, system: system, title: nil}, kept)))
+      s = put_in(s.sessions[session][:project], project && project["id"])
       {:ok, find(s, session)}
     else
       {:error, why} -> {:error, why}
       _ -> {:error, "cwd must be a full path."}
+    end
+  end
+
+  # The project a new session names has to be there. A kept one whose project is gone carries on without it.
+  defp project(params, kept) do
+    case get_in(params, ["_meta", "whittle", "project"]) do
+      nil ->
+        {:ok, Projects.get(kept[:project])}
+
+      id ->
+        with(%{} = project <- Projects.get(id), do: {:ok, project}, else: (nil -> {:error, "There's no project called that."}))
     end
   end
 

@@ -22,7 +22,7 @@ defmodule Whittle.TUI.Effects do
   Long work reports how far it's got with `Whittle.Progress`, which
   `Whittle.TUI.View` shows. Each returns what `Whittle.TUI.State.got/2` takes.
   """
-  alias Whittle.{CLI, Jobs, Lab, Models, Orchestrator, Preflight, Progress, Share}
+  alias Whittle.{CLI, Jobs, Lab, Models, Orchestrator, Preflight, Progress, Projects, Share}
   alias Whittle.TUI.Data
 
   def run({:load, :installed}), do: {:installed, Data.installed()}
@@ -55,6 +55,33 @@ defmodule Whittle.TUI.Effects do
     {:jobs, Data.jobs()}
   rescue
     e -> {:jobs, {:error, "Couldn't read the jobs: #{Exception.message(e)}"}}
+  end
+
+  def run({:load, :projects}), do: {:projects, Data.projects()}
+
+  # What was typed comes back with it, so it isn't lost when it can't be kept.
+  def run({:save_project, input, given}) do
+    given = Map.update!(given, "folders", &String.split(&1, "\n"))
+    {:saved_project, input, if(input.project == :new, do: Projects.add(given), else: Projects.put(input.project, given))}
+  end
+
+  def run({:remove_project, id}) do
+    said =
+      with {:ok, p} <- Projects.remove(id), do: {:ok, "#{p["name"]} is removed. Its chats, folders and memories are still there."}
+
+    {:done, "Removing a project", said, [:projects, :chat]}
+  end
+
+  def run(:their_projects), do: {:their_projects, Projects.theirs()}
+
+  def run({:bring_projects, projects}) do
+    said = with {:ok, new} <- Projects.bring(projects), do: {:ok, "Brought over #{Enum.map_join(new, ", ", & &1["name"])}."}
+    {:done, "Whittle Assistant's projects", said, [:projects, :chat]}
+  end
+
+  def run({:mouse, on}) do
+    Whittle.TUI.mouse(on)
+    {:flash, if(on, do: "Clicks work again.", else: "The mouse selects text again. /mouse to click.")}
   end
 
   def run({:open_picture, picture}),

@@ -10,6 +10,7 @@ defmodule Whittle.TUI.Commands do
     {"chats", "Go to your chats, to carry on with one", :chats},
     {"model", "Pick the large model for this chat", {:choose, "model"}},
     {"effort", "Pick how much the large model thinks first", {:choose, "effort"}},
+    {"project", "Start a chat in one of your projects", {:choose, "project"}},
     {"stop", "Stop the answer being written", :stop},
     {"steps", "Show or hide what each step gave", :steps},
     {"picture", "Open the latest picture a step gave", :picture},
@@ -18,10 +19,12 @@ defmodule Whittle.TUI.Commands do
     {"settings", "Change settings, such as auto mode", {:screen, {:go, :settings}}},
     {"models", "See and add small models", {:screen, {:go, :models}}},
     {"memory", "Read what's saved in the shared memory", {:screen, {:go, :memory}}},
+    {"projects", "See, make and change your projects", {:screen, {:go, :projects}}},
     {"jobs", "See what's scheduled, or schedule something", {:screen, {:go, :jobs}}},
     {"stats", "See where the time went", {:screen, {:go, :stats}}},
     {"missed", "See the requests no model was right for", {:screen, {:go, :retro}}},
     {"evals", "Compare how the large models scored", {:screen, {:go, :evals}}},
+    {"mouse", "Let go of the mouse, to select text with it, or use it again", {:screen, :mouse}},
     {"help", "Show the keys", {:screen, :help}},
     {"quit", "Quit Whittle", {:screen, :quit}}
   ]
@@ -31,13 +34,14 @@ defmodule Whittle.TUI.Commands do
 
   @doc """
   What a line asks to be done here: `{what, argument}`, or nil when it's for
-  Whittle to answer. Only `/model` and `/effort` take anything after them.
+  Whittle to answer. Only `/model`, `/effort` and `/project` take
+  anything after them, a project's name being as many words as it has.
   """
   def asked(line) do
-    with [_, name | rest] <- Regex.run(~r/\A\/([a-z]+)(?:\s+(\S+))?\s*\z/, line),
+    with [_, name | rest] <- Regex.run(~r/\A\/([a-z]+)(?:\s+(\S.*?))?\s*\z/, line),
          {_, _, what} <- List.keyfind(@own, name, 0),
          given = List.first(rest),
-         true <- given == nil or match?({:choose, _}, what),
+         true <- given == nil or what == {:choose, "project"} or (match?({:choose, _}, what) and not (given =~ ~r/\s/)),
          do: {what, given},
          else: (_ -> nil)
   end

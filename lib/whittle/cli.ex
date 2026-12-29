@@ -173,6 +173,8 @@ defmodule Whittle.CLI do
   defp run(["job", "run", id]), do: Whittle.Jobs.run(id)
   defp run(["jobs" | rest]), do: Whittle.Jobs.Command.run(rest, if(terminal?(), do: &yes?/1))
 
+  defp run(["projects" | rest]), do: Whittle.Projects.Command.run(rest)
+
   defp run(["skills"]), do: {:ok, Skills.list()}
   defp run(["skill", "add", name]), do: Skills.add(name)
   defp run(["skill", "remove", name]), do: Skills.remove(name)

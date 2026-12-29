@@ -729,10 +729,15 @@ defmodule Whittle.Danger do
   defp special(p, texts, _, _, _) when p in ~w(whittle whittle-assistant),
     do:
       if(Enum.any?(texts, &(&1 in ~w(auto connect mcp servers add settings engine forget secret))),
-        do: ask("it changes what Whittle may do")
+        do: ask("it changes what Whittle may do"),
+        else: projects(texts)
       )
 
   defp special(_, _, _, _, _), do: :ok
+
+  # A project's brief is what every chat in it starts with, so changing one is the person's too.
+  defp projects(texts),
+    do: if("projects" in texts and Enum.any?(texts, &(&1 in ~w(change remove import))), do: ask("it changes your projects"))
 
   # `gh api graphql -f query='query { … }'`, which can only look, as `Whittle.Curl.look?/1` has it for curl. All of it has
   # to be read here: another option, a file, or anything only known once it runs is asked about.

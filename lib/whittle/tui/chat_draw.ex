@@ -9,7 +9,7 @@ defmodule Whittle.TUI.ChatDraw do
   draws as fast as a short one.
   """
   alias Whittle.Output
-  alias Whittle.TUI.{ChatState, Draw}
+  alias Whittle.TUI.{ChatState, Draw, Markdown}
 
   @split 96
   @side 32
@@ -34,29 +34,41 @@ defmodule Whittle.TUI.ChatDraw do
   defp side(c, w, h) do
     inner = w - 4
     rows = ChatState.rows(c)
+    project = ChatState.project(c)
 
     lines =
       for {row, i} <- Enum.with_index(rows) do
         here? = c.focus == :list and i == c.at
         mark = if here?, do: {"▍ ", :accent}, else: {"  ", :plain}
         tone = if here? or row.id == c.shown, do: :picked, else: :plain
-        title = if row.id == :new, do: "New chat", else: one_line(row.title || "Untitled")
+        title = if row.id == :new, do: "New chat", else: of(c, row) <> one_line(row.title || "Untitled")
         {right, right_tone} = aside(c, row)
         room = inner - 2 - Draw.width(right) - 1
         title = Draw.cut(title, room)
-        [mark, {title, tone}, {String.duplicate(" ", max(room - Draw.width(title), 0) + 1), :plain}, {right, right_tone}]
+
+        Draw.hit(
+          [mark, {title, tone}, {String.duplicate(" ", max(room - Draw.width(title), 0) + 1), :plain}, {right, right_tone}],
+          {:chat, {:open, i}}
+        )
       end
 
     note =
       case {c.loaded, ChatState.elsewhere(c)} do
         {false, _} -> [[], [{"Reading your chats…", :muted}]]
         {_, 0} -> []
-        {_, n} -> [[], [{"f", :key}, {"  #{n} more in other folders", :muted}]]
+        {_, n} -> [[], [{"f", :key}, {"  #{n} more #{if project, do: "elsewhere", else: "in other folders"}", :muted}]]
       end
 
     list = Draw.window(lines, c.at, h - 2 - length(note))
-    Draw.panel(if(c.all, do: "Every chat", else: "Chats here"), w, h, list ++ note)
+    title = if project, do: "Chats in #{project["name"]}", else: "Chats here"
+    Draw.panel(if(c.all, do: "Every chat", else: title), w, h, list ++ note)
   end
+
+  # Among every chat, which project it's in.
+  defp of(%{all: true} = c, row),
+    do: with(%{"name" => name} <- Enum.find(c.projects, &(&1["id"] == row[:project])), do: name <> ": ", else: (_ -> ""))
+
+  defp of(_, _), do: ""
 
   # What a chat is doing, or else when it was last added to.
   defp aside(c, row) do
@@ -96,8 +108,11 @@ defmodule Whittle.TUI.ChatDraw do
     room = max(h - 2 - length(under), 1)
     said = if t.said == [] and nobody?(c), do: nobody(inner), else: said(t, inner, room, t.scroll)
     title = if t.title, do: one_line(t.title), else: "New chat"
-    Draw.panel(title, w, h, said ++ List.duplicate([], max(room - length(said), 0)) ++ under, aside: folder(t.cwd))
+    Draw.panel(title, w, h, said ++ List.duplicate([], max(room - length(said), 0)) ++ under, aside: place(c, t))
   end
+
+  # Its project, or else the folder it's in.
+  defp place(c, t), do: with(%{"name" => name} <- ChatState.project(c), do: name, else: (_ -> folder(t.cwd)))
 
   defp folder(nil), do: nil
   defp folder(cwd), do: if(cwd == System.user_home(), do: "~", else: Path.basename(cwd))
@@ -158,7 +173,7 @@ defmodule Whittle.TUI.ChatDraw do
 
   # Each ends in an empty line, but for steps, which follow one another.
   defp entry({:you, text}, _, w), do: lead(text, w, {"▸ ", :accent}, :bold) ++ [[]]
-  defp entry({:whittle, text}, _, w), do: prose(text, w) ++ [[]]
+  defp entry({:whittle, text}, _, w), do: Markdown.lines(text, w) ++ [[]]
   defp entry({:note, text}, _, w), do: lead(text, w, {"  ", :plain}, :warning) ++ [[]]
 
   defp entry({:answered, title, answer}, _, w),
@@ -227,7 +242,7 @@ defmodule Whittle.TUI.ChatDraw do
   defp content(shown, w) do
     Enum.flat_map(List.wrap(shown), fn
       %{"type" => "diff", "path" => path} = d -> [[{path, :bold}] | diff(d["oldText"] || "", d["newText"] || "", w)]
-      %{"content" => %{"text" => text}} -> prose(text, w)
+      %{"content" => %{"text" => text}} -> as_it_is(text, w)
       _ -> []
     end)
   end
@@ -256,11 +271,16 @@ defmodule Whittle.TUI.ChatDraw do
   end
 
   defp asked(%{pick: %{} = p}, _, _, h) do
-    title = if p.what == "model", do: "Which large model answers in this chat?", else: "How much should it think first?"
+    title =
+      case p.what do
+        "model" -> "Which large model answers in this chat?"
+        "effort" -> "How much should it think first?"
+        "project" -> "Which project is the new chat in?"
+      end
 
     rows =
       for {name, i} <- Enum.with_index(p.options),
-          do: if(i == p.at, do: [{"▍ ", :accent}, {name, :picked}], else: [{"  ", :plain}, {name, :plain}])
+          do: option(name, i, i == p.at)
 
     [[{title, :bold}] | Draw.window(rows, p.at, max(div(h, 3), 3))]
   end
@@ -272,7 +292,7 @@ defmodule Whittle.TUI.ChatDraw do
 
     options =
       for {o, i} <- Enum.with_index(ask.options),
-          do: if(i == t.ask_at, do: [{"▍ ", :accent}, {o["name"], :picked}], else: [{"  ", :plain}, {o["name"], :plain}])
+          do: option(o["name"], i, i == t.ask_at)
 
     more = if rest != [], do: [[{"  and #{length(rest)} more to answer after this", :muted}]], else: []
     # Room is left for some of the chat above it. What's cut is said, with the key that shows it.
@@ -303,7 +323,12 @@ defmodule Whittle.TUI.ChatDraw do
       |> Draw.window(at, @writing)
 
     written = if t.before <> t.after == "", do: [[{"▸ ", :accent}, {cursor, :plain}, {"Ask Whittle", :muted}]], else: written
-    waiting(t, w) ++ hints ++ written
+    waiting(t, w) ++ hints ++ Enum.map(written, &Draw.hit(&1, {:chat, :write}))
+  end
+
+  defp option(name, i, picked?) do
+    pieces = if picked?, do: [{"▍ ", :accent}, {name, :picked}], else: [{"  ", :plain}, {name, :plain}]
+    Draw.hit(pieces, {:chat, {:option, i}})
   end
 
   # What's waiting to be sent, a line for each. The up arrow gives the last one back whole.
@@ -343,6 +368,7 @@ defmodule Whittle.TUI.ChatDraw do
           {kind, :key},
           {one_line(m.about), :muted}
         ]
+        |> Draw.hit({:chat, {:option, i}})
       end
 
     count = if length(list) > room, do: "  #{at + 1} of #{length(list)}"
@@ -385,63 +411,19 @@ defmodule Whittle.TUI.ChatDraw do
       |> Enum.flat_map(&Draw.wrap(&1, w))
       |> Enum.map(&[{&1, tone}])
 
-  # Markdown, lightly: headings and what's between ** are bold, and code is set in, as it's written.
-  defp prose(text, w) do
-    text
-    |> Output.drawable()
-    |> String.trim()
-    |> String.split("\n")
-    |> Enum.map_reduce(false, fn line, code? ->
-      cond do
-        line =~ ~r/\A\s*```/ -> {[], not code?}
-        code? -> {Enum.map(hard(line, w - 2), &[{"  ", :plain}, {&1, :plain}]), true}
-        m = Regex.run(~r/\A\#{1,6}\s+(.*)\z/, line) -> {line_of(Enum.at(m, 1), w, :bold), false}
-        # What an item in a list goes on with lines up under it.
-        m = Regex.run(~r/\A(\s*(?:[-*•]|\d+[.)])\s+)(\S.*)\z/u, line) -> {item(m, w), false}
-        true -> {line_of(line, w, :plain), false}
-      end
-    end)
-    |> elem(0)
-    |> Enum.concat()
-  end
+  # Exactly as it came, since it may be what someone's agreeing to: a formatted `*` or `\` wouldn't be seen.
+  # Only the fence that's around a command goes, the last one, so one inside the command stays.
+  defp as_it_is(text, w) do
+    text = text |> Output.drawable() |> String.trim("\n")
 
-  defp item([_, mark, rest], w) do
-    mark = Draw.cut(mark, div(w, 2), "")
-    pad = String.duplicate(" ", Draw.width(mark))
-
-    rest
-    |> line_of(w - Draw.width(mark), :plain)
-    |> Enum.with_index()
-    |> Enum.map(fn {l, i} -> [{if(i == 0, do: mark, else: pad), :plain} | l] end)
-  end
-
-  # Code keeps its spaces, so it's cut where the window ends, not between words.
-  defp hard(line, w) do
-    if Draw.width(line) <= w do
-      [line]
-    else
-      start = Draw.cut(line, w, "")
-      [start | hard(String.replace_prefix(line, start, ""), w)]
+    case Regex.run(~r/\A(`{3,})[^`\n]*\n(.*)\n\1[ ]*(?:\n(.*))?\z/s, text) do
+      [_, _, code | rest] -> Enum.map(Markdown.verbatim(code, w - 2), &[{"  ", :plain} | &1]) ++ after_code(rest, w)
+      nil -> Markdown.verbatim(text, w)
     end
   end
 
-  # Bold can go on from one line of the window to the next.
-  defp line_of(line, w, tone) do
-    {lines, _} =
-      line
-      |> Draw.wrap(w)
-      |> Enum.map_reduce(false, fn l, bold? ->
-        parts = String.split(l, "**")
-
-        {pieces, last} =
-          Enum.map_reduce(parts, bold?, fn part, bold? -> {{part, if(bold?, do: :bold, else: tone)}, not bold?} end)
-
-        {pieces, not last}
-      end)
-
-    # A lone ** isn't the start of anything.
-    if rem(length(String.split(line, "**")), 2) == 1, do: lines, else: Enum.map(Draw.wrap(line, w), &[{&1, tone}])
-  end
+  defp after_code([], _), do: []
+  defp after_code([text], w), do: text |> String.split("\n") |> Enum.flat_map(&Draw.wrap(&1, w)) |> Enum.map(&[{&1, :plain}])
 
   defp one_line(text), do: text |> Output.drawable() |> String.split() |> Enum.join(" ")
 end

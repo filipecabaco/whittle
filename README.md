@@ -28,7 +28,7 @@ It then runs `whittle setup`, which lists what's missing and how big each part i
 
 `--raw` prints what a model gave as it came, such as the JSON curl got rather than a table, so one model's answer can be piped to the next: `whittle run "get https://api.github.com/repos/filipecabaco/whittle" --raw | whittle run "the stars" --file -`. A text model, and the leak guard, take `--file` too.
 
-To build it yourself instead: `mise exec -- ampoule release` in a clone, which leaves the binary in `_build/prod/ampoule/`.
+To build it yourself instead: `mise exec -- ampoule release` in a clone, which leaves the binary in `_build/prod/ampoule/`. It needs Rust 1.95 or later with `rustup target add wasm32-wasip1-threads`, for the part that reads Markdown.
 
 Then:
 
@@ -327,7 +327,7 @@ Only words change, kept in `~/.whittle/tuned`, never a model's checks. Nothing i
 
 ### In the terminal
 
-`whittle tui`, or `whittle` on its own in a terminal, opens on a chat, the first of eight screens. Tab goes to the next, and 1 to 8 to any of them, once Esc has taken you from writing to your list of chats; `?` lists the keys there, and q or Ctrl+C quits and puts the terminal back as it was. Run from a script, a pipe or CI, `whittle` on its own prints the help, as `whittle help` does.
+`whittle tui`, or `whittle` on its own in a terminal, opens on a chat, the first of nine screens. Tab goes to the next, and 1 to 9 to any of them, once Esc has taken you from writing to your list of chats; `?` lists the keys there, and q or Ctrl+C quits and puts the terminal back as it was. Run from a script, a pipe or CI, `whittle` on its own prints the help, as `whittle help` does.
 
 - Chat: a chat with Whittle in the folder you're in. `whittle chat` opens it too. See [Chat in the terminal](#chat-in-the-terminal).
 - Models: every model added here and every one in the shared index, each with what it's for, its kind, the size it needs, its score and its reader's adapter (shared, taught here, or none). Enter shows what `whittle show` does, and what it can run. `a` adds a shared one, `d` removes one, each the way `whittle add` and `whittle remove` do, after you've read what it does and said yes. One with a lab shows all `whittle add` shows about what its lab runs, to scroll through with the arrows before saying yes, and a chain whose steps aren't added shows and asks about them with it.
@@ -337,6 +337,9 @@ Only words change, kept in `~/.whittle/tuned`, never a model's checks. Nothing i
 - Evals: a row for each large model `whittle eval` scored on this Mac at each effort, such as `glimmer · low` and `glimmer · xhigh`; runs from before the effort was kept are `glimmer · effort not kept`. Each suite comes from the newest finished run of that model and effort that has it, so a run with `--suite json` alone doesn't hide the rest, and a row made from more than one run says which. `now` marks the row at the effort the model answers at now. Each row has when, on which Mac, each suite's pass rate and how fast it writes. Under them, two rows are side by side, as `whittle eval compare` sets them, with the better number marked: the newest two, or two marked with space, which can be one model at two efforts. When the two thought at different efforts, it says so. Enter shows each case, attempt by attempt, and what went wrong, with the effort it ran at. It only reads `evals.db`: an eval loads the model and takes minutes, so it's run in a terminal, with `whittle eval NAME`.
 - Memory: what agents on this Mac have saved in the shared memory: how much each effort has, the newest first, and the picked one in full with what it follows on from. Enter reads it, `f` shows one effort at a time, and `x` forgets it, after a yes. To search, `whittle memory search WORDS`.
 - Jobs: what's scheduled, when each is next, how it last went and all it said. `n` sets a new one and `s` does one now, each after a yes; space pauses one or sets it going again; `x` cancels it, after a yes. See [Scheduled jobs](#scheduled-jobs).
+- Projects: each with its brief, its folders, how many chats it has and what's remembered of it. `c` starts a chat in one, `n` makes one, `e` changes it, `x` removes it, after a yes, and `i` copies Whittle Assistant's. See [Projects](#projects).
+
+**The mouse** works too. A click picks a row, and a click on the row that's picked is Enter. The screens along the top, the keys along the bottom, a dialog's `y` and `n`, and your chats take one click. When a chat asks something, one click picks an answer and another gives it. The wheel scrolls. While Whittle has the mouse, most terminals still select text if you hold Shift, Option or Fn; `/mouse` in a chat gives it back until you type it again.
 
 Once something's done, what it leaves to do is offered there, a question at a time, and only done with `y`:
 
@@ -356,15 +359,31 @@ It needs a terminal: run from a script or an editor, or with TERM unset or `dumb
 - **Writing.** Enter sends, and Ctrl+J starts a new line, as do Option+Enter and, in terminals that tell them apart, Shift+Enter. What you paste goes in as it is, and is never sent by a line break in it. Esc stops an answer.
 - **While it answers.** Enter adds what you write to a queue, shown above the line you write on, and the queue goes as one message when the answer is done. A message that starts with `/` goes on its own. To send it all now, press Enter again on the empty line: that stops the answer first. Ctrl+Enter does it in one go, in terminals that tell it from Enter. The up arrow on an empty line takes the last one back to change it. Esc stops the answer and leaves the queue until you send it, as does an answer that went wrong. The queue is only in the terminal: quitting drops it.
 - **Pictures.** A picture a step gives, such as a browser's screenshot, shows as a line with its size. Ctrl+P, or `/picture`, opens the latest in Preview, from `~/.whittle/shown`, where those over a day old are deleted the next time one is opened. A chat that's opened again no longer has them.
-- **`/` commands.** Typing `/` lists what can come after it, and the arrows and Enter pick one. Whittle's own are done at once and sent to no model: `/new`, `/chats`, `/model`, `/effort`, `/stop`, `/steps`, `/picture`, `/servers`, `/tokens`, `/settings`, `/help` and `/quit` among them. `/model NAME` and `/effort LEVEL` pick one without the list. Then come your skills: `/NAME` and what you want has the large model use that one. More letters narrow the list, Tab writes a name out, and Esc puts the list away.
+- **`/` commands.** Typing `/` lists what can come after it, and the arrows and Enter pick one. Whittle's own are done at once and sent to no model: `/new`, `/chats`, `/model`, `/effort`, `/project`, `/stop`, `/steps`, `/picture`, `/servers`, `/tokens`, `/settings`, `/help` and `/quit` among them. `/model NAME`, `/effort LEVEL` and `/project NAME` pick one without the list. Then come your skills: `/NAME` and what you want has the large model use that one. More letters narrow the list, Tab writes a name out, and Esc puts the list away.
 - **When it asks.** The question takes the place of what you're writing, with all it would do: a command, or a file's changes line by line. PgUp and PgDn read through it. Pick an answer with the arrows, then Enter; Esc is no. Letters do nothing there, so what you were typing never agrees to anything.
+- **Markdown.** Answers are drawn with their headings, lists, tables, quotes and code. A link shows where it goes. What Markdown would leave out shows as it was written. A question about a command shows the command exactly as it is.
 - **What it did.** Each step has a line. Ctrl+G shows what each one gave and printed. The arrows, PgUp and PgDn scroll, and what you're reading holds still while more is written.
 - **Your chats.** Esc goes to the list: this folder's chats, the latest first, and `f` for every folder's. They're the sessions Whittle keeps for editors and Whittle Assistant too, so you can carry on one from there. Enter opens one, in its own folder, and `n` starts a new one. A chat you leave while it's answering carries on, and the list says when it needs you.
+- **Projects.** `/project` starts a new chat in one of your [projects](#projects). In a folder that's in a project, a new chat is in it already. The list then has that project's chats.
 - **Which large model.** In the list, `m` picks the one for this chat, and `e` how much it thinks first.
 
 Quitting stops an answer that's still going, so it asks first. A chat is kept as each answer is finished.
 
 A lab's program is found on PATH, or else where mise (`mise which`, then `~/.local/share/mise/installs`, or `$MISE_DATA_DIR`), asdf or Homebrew installed it, so one that's installed is found even where your shell hasn't put it on PATH. Shims aren't taken: the sandbox goes by where the program really is.
+
+### Projects
+
+A project is something you're working on: a name, a brief, up to 10 folders, and what's remembered of it. Make one on the TUI's Projects screen, or with:
+
+    whittle projects add "Garden" --folder ~/code/garden --brief "A planner for the allotment. Elixir, no JavaScript."
+    whittle projects change garden --brief - < brief.md
+    whittle projects show garden
+
+The large model is told the brief (up to 8,000 characters) and the newest of what's remembered when a chat in the project opens, works in the first folder and can use the others. What it saves to the shared memory is tagged with the project. Small models are only given what you ask. A brief you change reaches chats opened after that.
+
+Projects are kept in `~/.whittle/projects.json`. Whittle Assistant keeps its own: `whittle projects import` copies them over, and after that a change to one isn't made in the other. Removing a project leaves its chats, its folders and its memories. A model that runs `whittle projects` to add, change or remove one has to ask you, in auto mode too.
+
+Over ACP, `session/new` takes a project's id in `_meta.whittle.project`, and `session/list` gives it back.
 
 ### Stats
 

@@ -30,7 +30,8 @@ defmodule Whittle.TUI.Draw do
     settings: "Settings",
     evals: "Evals",
     memory: "Memory",
-    jobs: "Jobs"
+    jobs: "Jobs",
+    projects: "Projects"
   ]
 
   # A window narrower than this has the panels one above the other.
@@ -62,6 +63,8 @@ defmodule Whittle.TUI.Draw do
   """
   def style(tone, colorterm \\ System.get_env("COLORTERM"))
   def style(tone, _) when tone in [:bold, :picked, :key], do: %{bold: true}
+  def style(:italic, _), do: %{italic: true}
+  def style(:bold_italic, _), do: %{bold: true, italic: true}
   def style(tone, _) when tone in [:muted, :border], do: %{foreground_color: 8}
   def style(:accent, colorterm), do: %{foreground_color: blue(colorterm)}
   def style(tone, _) when tone in [:success, :warning, :error], do: %{foreground_color: tone(tone)}
@@ -83,10 +86,17 @@ defmodule Whittle.TUI.Draw do
   """
   def frame(%State{} = s, %{width: w, height: h}), do: frame(s, {w, h})
 
-  def frame(%State{} = s, {w, h}) do
+  def frame(%State{} = s, size), do: s |> marked(size) |> unmarked()
+
+  @doc """
+  `frame/2`, with what can be clicked still marked, and `footer`, the keys as pieces:
+  a mark is a tone, `{:hit, what, tone}` (see `hit/2`), which `Whittle.TUI.Mouse` looks for.
+  """
+  def marked(%State{} = s, {w, h}) do
     w = max(w, 40)
     h = max(h, 10)
     busy = busy(s)
+    keys = keys(s)
 
     %{
       width: w,
@@ -95,12 +105,39 @@ defmodule Whittle.TUI.Draw do
       rule: rule(s, w),
       rows: screen(s, w, h - 3),
       dialog: dialog(s, w, h),
-      keys: keys(s),
+      keys: keys,
+      footer: footer(keys),
       busy: busy && pieces_text(busy),
       busy_pieces: busy || [],
       # While a job carries on, what's said about it still shows.
       flash: if(is_binary(s.flash) and (busy == nil or s.job != nil), do: s.flash)
     }
+  end
+
+  @doc "Pieces that do `what` when they're clicked: `{:key, name}`, `{:screen, screen}`, `{:row, i}` or `{:chat, what}`."
+  def hit(pieces, what), do: Enum.map(pieces, fn {text, tone} -> {text, {:hit, what, tone}} end)
+
+  defp unmarked(frame) do
+    rows = for row <- frame.rows, do: for(p <- row, do: %{p | lines: Enum.map(p.lines, &plain/1)})
+    dialog = frame.dialog && %{frame.dialog | lines: Enum.map(frame.dialog.lines, &plain/1)}
+    %{frame | tabs: plain(frame.tabs), footer: plain(frame.footer), rows: rows, dialog: dialog}
+  end
+
+  # As if it had never been marked: pieces side by side in one tone are one piece again.
+  defp plain(pieces) do
+    pieces
+    |> Enum.map(fn
+      {text, {:hit, _, tone}} -> {text, tone}
+      piece -> piece
+    end)
+    |> Enum.reverse()
+    |> joined()
+  end
+
+  # The keys along the bottom, each to click.
+  defp footer(keys) do
+    shown = Enum.map(keys, fn {key, label} -> hit([{key, :key}, {" " <> label, :plain}], {:key, key}) end)
+    Enum.concat([[{"  ", :plain}] | Enum.intersperse(shown, [{"  ", :plain}])])
   end
 
   defp pieces_text(pieces), do: Enum.map_join(pieces, fn {text, _} -> text end)
@@ -109,14 +146,19 @@ defmodule Whittle.TUI.Draw do
   @tabs_wide @tabs |> Enum.map(fn {_, label} -> String.length(label) + 4 end) |> Enum.sum()
   defp lead(w), do: if(w >= @tabs_wide + 13, do: "  whittle   ", else: " ")
 
+  # And the space after each, so every screen's there in a window of 80.
+  defp gap(w), do: if(w > @tabs_wide, do: " ", else: "")
+
   # The top line: whittle, the screens, and on the right how many models there are.
   defp tabs(s, w) do
     left =
       [{lead(w), :bold}] ++
         Enum.flat_map(Enum.with_index(@tabs, 1), fn {{screen, label}, n} ->
-          if screen == s.screen,
-            do: [{" #{n} ", :bold}, {label, :picked}, {" ", :plain}],
-            else: [{" #{n} ", :muted}, {label, :muted}, {" ", :plain}]
+          if(screen == s.screen,
+            do: [{" #{n} ", :bold}, {label, :picked}, {gap(w), :plain}],
+            else: [{" #{n} ", :muted}, {label, :muted}, {gap(w), :plain}]
+          )
+          |> hit({:screen, screen})
         end)
 
     right = status(s)
@@ -131,7 +173,7 @@ defmodule Whittle.TUI.Draw do
     {at, wide} =
       Enum.reduce_while(Enum.with_index(@tabs, 1), String.length(lead(w)), fn {{screen, label}, n}, at ->
         wide = String.length(" #{n} #{label}")
-        if screen == s.screen, do: {:halt, {at, wide}}, else: {:cont, at + wide + 1}
+        if screen == s.screen, do: {:halt, {at, wide}}, else: {:cont, at + wide + String.length(gap(w))}
       end)
 
     line(
@@ -171,6 +213,7 @@ defmodule Whittle.TUI.Draw do
   defp busy(%{screen: :retro, retro: :loading}), do: [{"Reading what was missed…", :muted}]
   defp busy(%{screen: :settings, settings: :loading}), do: [{"Reading the settings…", :muted}]
   defp busy(%{screen: :evals, evals: :loading}), do: [{"Reading the evals…", :muted}]
+  defp busy(%{screen: :projects, projects: :loading}), do: [{"Reading your projects…", :muted}]
   defp busy(%{screen: :memory, memory: :loading}), do: [{"Reading the memory…", :muted}]
 
   defp busy(%{screen: :chat, chat: c}) do
@@ -205,6 +248,12 @@ defmodule Whittle.TUI.Draw do
     do: [{"y", "keep"}, {"n", "drop"}, {"enter", "save #{MapSet.size(r.on)} kept"}, {"esc", "keep none"}]
 
   def keys(%{mode: {:pick, _}}), do: [{"▴▾", "pick"}, {"enter", "choose"}, {"esc", "back"}]
+
+  def keys(%{mode: {:input, %{project: _} = i}}) do
+    line = if Enum.at(i.fields, i.at)[:long], do: [{"^j", "new line"}], else: []
+    [{"enter", if(i.at == length(i.fields) - 1, do: "save", else: "next")}] ++ line ++ [{"esc", "change nothing"}]
+  end
+
   def keys(%{mode: {:input, _}}), do: [{"enter", "next"}, {"esc", "back"}]
 
   def keys(%{mode: {:choose, c}}) do
@@ -226,6 +275,8 @@ defmodule Whittle.TUI.Draw do
   end
 
   def keys(%{mode: {:details, _}, screen: :memory}), do: [{"▴▾", "scroll"}, {"x", "forget"}, {"esc", "back"}]
+
+  def keys(%{mode: {:details, _}, screen: :projects}), do: [{"▴▾", "scroll"}, {"esc", "back"}]
 
   def keys(%{mode: {:details, _}, screen: :jobs} = s),
     do: [{"▴▾", "scroll"}] ++ if(match?(%{"does" => _}, State.picked(s)), do: [{"x", "cancel it"}], else: []) ++ [{"esc", "back"}]
@@ -298,6 +349,11 @@ defmodule Whittle.TUI.Draw do
       end
 
     acts ++ [{"n", "new job"}, {"?", "keys"}, {"q", "quit"}]
+  end
+
+  def keys(%{screen: :projects} = s) do
+    acts = if State.picked(s), do: [{"enter", "read it"}, {"c", "chat in it"}, {"e", "change"}, {"x", "remove"}], else: []
+    acts ++ [{"n", "new project"}, {"i", "bring from Assistant"}, {"?", "keys"}, {"q", "quit"}]
   end
 
   def keys(%{screen: :retro} = s) do
@@ -429,6 +485,7 @@ defmodule Whittle.TUI.Draw do
   defp screen(%{screen: :evals} = s, w, h), do: evals(s, w, h)
   defp screen(%{screen: :memory} = s, w, h), do: memory(s, w, h)
   defp screen(%{screen: :jobs} = s, w, h), do: jobs(s, w, h)
+  defp screen(%{screen: :projects} = s, w, h), do: projects(s, w, h)
   defp screen(%{screen: :chat} = s, w, h), do: ChatDraw.panels(s.chat, w, h)
 
   ## Models
@@ -485,7 +542,7 @@ defmodule Whittle.TUI.Draw do
       lines =
         Enum.map(body, fn
           {:head, pieces} -> pieces
-          {:row, i, row} -> model_line(row, cols, i == s.at.models)
+          {:row, i, row} -> row |> model_line(cols, i == s.at.models) |> hit({:row, i})
         end)
 
       window(lines, at, h - length(note)) ++ note
@@ -627,7 +684,7 @@ defmodule Whittle.TUI.Draw do
         [[panel("Lately", w, h, recent(st.recent, w - 4))]]
 
       list ->
-        rows = for {x, i} <- Enum.with_index(list), do: session_line(x, w - 4, i == Map.get(s.at, :stats, 0))
+        rows = for {x, i} <- Enum.with_index(list), do: x |> session_line(w - 4, i == Map.get(s.at, :stats, 0)) |> hit({:row, i})
         [[panel("Sessions", w, h, window(rows, Map.get(s.at, :stats, 0), h - 2))]]
     end
   end
@@ -680,7 +737,7 @@ defmodule Whittle.TUI.Draw do
       []
     ]
 
-    lines = for {row, i} <- Enum.with_index(rows), do: session_row(row, inner, i == at)
+    lines = for {row, i} <- Enum.with_index(rows), do: row |> session_row(inner, i == at) |> hit({:row, i})
     title = "Session ##{x.request}, #{Enum.join(Enum.reject([x.via, x.client], &is_nil/1), " ")}, #{Data.clock(x.last_at)}"
     list_h = h - about_h
     main = panel(title, w, list_h, top ++ window(lines, at, list_h - 2 - length(top)))
@@ -940,6 +997,7 @@ defmodule Whittle.TUI.Draw do
     %{groups: groups, failed: failed} = s.retro
     picked = State.picked(%{s | screen: :retro})
     marked = MapSet.size(s.marked)
+    order = %{s | screen: :retro} |> State.retro_items() |> Enum.with_index() |> Map.new()
 
     fails_h = if failed == [], do: 0, else: min(length(failed) + 2, max(div(h, 3), 3))
     missed_h = h - fails_h
@@ -961,20 +1019,22 @@ defmodule Whittle.TUI.Draw do
         ]
 
         at = Enum.find_index(lines, &(&1 == {:item, picked})) || 0
-        hint ++ (lines |> Enum.map(&retro_line(&1, picked, s.marked, w - 4)) |> window(at, missed_h - 4))
+        hint ++ (lines |> Enum.map(&retro_line(&1, picked, s.marked, w - 4, order)) |> window(at, missed_h - 4))
       end
 
     fails =
       failed
-      |> Enum.map(&retro_row({:failed, &1}, s.marked, {:failed, &1} == picked, w - 4))
+      |> Enum.map(&retro_line({:item, {:failed, &1}}, picked, s.marked, w - 4, order))
       |> window(Enum.find_index(failed, &({:failed, &1} == picked)) || 0, fails_h - 2)
 
     [[panel("Missed requests", w, missed_h, missed, aside: if(marked > 0, do: "#{marked} marked"))]] ++
       if(fails_h > 0, do: [[panel("Failed their checks, the last 7 days", w, fails_h, fails)]], else: [])
   end
 
-  defp retro_line({:item, item}, picked, marked, w), do: retro_row(item, marked, item == picked, w)
-  defp retro_line(pieces, _, _, _), do: pieces
+  defp retro_line({:item, item}, picked, marked, w, order),
+    do: item |> retro_row(marked, item == picked, w) |> hit({:row, order[item]})
+
+  defp retro_line(pieces, _, _, _, _), do: pieces
 
   @doc """
   A row of the Retro screen, `w` wide: a group of requests no model took, under
@@ -1057,7 +1117,7 @@ defmodule Whittle.TUI.Draw do
     |> Enum.map(fn
       :gap -> []
       {:head, pieces} -> pieces
-      {:row, i, row} -> setting_line(row, w, i == at)
+      {:row, i, row} -> row |> setting_line(w, i == at) |> hit({:row, i})
     end)
     |> window(picked, h)
   end
@@ -1171,6 +1231,7 @@ defmodule Whittle.TUI.Draw do
           {if(m.link, do: "↳ ", else: ""), :accent},
           {Data.first_line(m.text), if(here?, do: :picked, else: :plain)}
         ]
+        |> hit({:row, i})
       end)
 
     over =
@@ -1228,6 +1289,7 @@ defmodule Whittle.TUI.Draw do
           {pad(cut(upcoming(job), 16), 18), :muted},
           {how, tone}
         ]
+        |> hit({:row, i})
       end
 
     going = Enum.count(s.jobs, &(&1["gone"] != true and &1["paused"] != true))
@@ -1257,6 +1319,69 @@ defmodule Whittle.TUI.Draw do
   defp went(%{"latest" => %{"refused" => [_ | _]} = run}), do: {Data.how(run), :warning}
   defp went(%{"latest" => %{"state" => "done"} = run}), do: {Data.how(run), :success}
   defp went(%{"latest" => run}), do: {Data.how(run), :plain}
+
+  ## Projects
+
+  defp projects(%{projects: :loading}, w, h), do: [[panel("Projects", w, h, [[{"Reading your projects…", :muted}]])]]
+
+  defp projects(%{projects: {:error, why}}, w, h),
+    do: [[panel("Projects", w, h, Enum.map(wrap(why, w - 4), &[{&1, :warning}]))]]
+
+  defp projects(%{projects: []}, w, h) do
+    said =
+      "You have no projects yet. A project has a brief, folders and what's remembered of it, and every chat in it starts from them."
+
+    lines =
+      Enum.map(wrap(said, w - 4), &[{&1, :plain}]) ++
+        [[], hit([{"n", :key}, {"  makes one", :muted}], {:key, "n"})] ++
+        [hit([{"i", :key}, {"  brings over Whittle Assistant's", :muted}], {:key, "i"})]
+
+    [[panel("Projects", w, h, lines)]]
+  end
+
+  # Each project, with how many chats and memories it has; and the one picked, in full.
+  defp projects(s, w, h) do
+    at = Map.get(s.at, :projects, 0)
+    picked = State.picked(s)
+    list_h = min(length(s.projects) + 2, max(div(h, 3), 4))
+    list_h = if h - list_h < 5, do: h, else: list_h
+    name_w = max(min(div(w, 3), 40), 14)
+
+    rows =
+      for {p, i} <- Enum.with_index(s.projects) do
+        here? = i == at
+        folder = with([first | _] <- p["folders"], do: Data.home(first), else: (_ -> "no folder"))
+
+        hit(
+          [
+            if(here?, do: {"▍ ", :accent}, else: {"  ", :plain}),
+            {pad(cut(p["name"], name_w - 2), name_w), if(here?, do: :picked, else: :plain)},
+            {pad(plural(p["chats"], "chat"), 11), :muted},
+            {pad("#{p["remembered"]} remembered", 17), :muted},
+            {folder, :muted}
+          ],
+          {:row, i}
+        )
+      end
+
+    list = panel("Projects", w, list_h, window(rows, at, list_h - 2))
+
+    if h == list_h or picked == nil do
+      [[list]]
+    else
+      lines = picked |> Data.project_lines() |> Enum.flat_map(&wrap(&1, w - 4)) |> Enum.map(&[{&1, :plain}])
+      room = h - list_h - 2
+
+      lines =
+        if length(lines) > room,
+          do:
+            Enum.take(lines, room - 1) ++
+              [hit([{"… #{length(lines) - room + 1} more lines: ", :muted}, {"enter", :key}], {:key, "enter"})],
+          else: lines
+
+      [[list], [panel(picked["name"], w, h - list_h, lines)]]
+    end
+  end
 
   ## Evals
 
@@ -1297,7 +1422,9 @@ defmodule Whittle.TUI.Draw do
     lines =
       runs
       |> Enum.with_index()
-      |> Enum.map(fn {run, i} -> eval_line(run, w - 4, i == s.at.evals, Data.eval_key(run) in s.pair, layout) end)
+      |> Enum.map(fn {run, i} ->
+        run |> eval_line(w - 4, i == s.at.evals, Data.eval_key(run) in s.pair, layout) |> hit({:row, i})
+      end)
 
     list = panel("Evaluated on this Mac", w, list_h, window(lines, s.at.evals, list_h - 2), aside: aside)
 
@@ -1455,12 +1582,10 @@ defmodule Whittle.TUI.Draw do
   defp dialog(%{mode: {:message, m}}, w, h), do: box(m.title, text(m.lines, min(w - 10, 76)), w, h, 76)
 
   defp dialog(%{mode: {:confirm, c}}, w, h) do
-    buttons = [
-      {" y ", :chip},
-      {"  " <> c.yes <> "      ", :plain},
-      {"n", :key},
-      {"  " <> (c[:no] || "no, change nothing"), :muted}
-    ]
+    buttons =
+      hit([{" y ", :chip}, {"  " <> c.yes, :plain}], {:key, "y"}) ++
+        [{"      ", :plain}] ++
+        hit([{"n", :key}, {"  " <> (c[:no] || "no, change nothing"), :muted}], {:key, "n"})
 
     text = text(c.lines, min(w - 10, 76))
     # The answers always show: what's read above them scrolls, as a model with a lab has a lot to read.
@@ -1490,10 +1615,10 @@ defmodule Whittle.TUI.Draw do
 
         case item do
           %{kind: :instructions, text: t} ->
-            [mark, box, {"Instructions  ", :muted}, {one_line(t), tone}]
+            hit([mark, box, {"Instructions  ", :muted}, {one_line(t), tone}], {:row, i})
 
           %{kind: :example, request: a, reply: b} ->
-            [mark, box, {"Example  ", :muted}, {one_line(a), tone}, {"  →  ", :muted}, {one_line(b), :plain}]
+            hit([mark, box, {"Example  ", :muted}, {one_line(a), tone}, {"  →  ", :muted}, {one_line(b), :plain}], {:row, i})
         end
       end
 
@@ -1574,7 +1699,7 @@ defmodule Whittle.TUI.Draw do
   defp dialog(%{mode: {:pick, p}}, w, h) do
     rows =
       for {name, i} <- Enum.with_index(p.options) do
-        if i == p.at, do: [{"▍ ", :accent}, {name, :picked}], else: [{"  ", :plain}, {name, :plain}]
+        hit(if(i == p.at, do: [{"▍ ", :accent}, {name, :picked}], else: [{"  ", :plain}, {name, :plain}]), {:row, i})
       end
 
     box(p.title, window(rows, p.at, max(h - 10, 1)), w, h, 60)
@@ -1585,7 +1710,7 @@ defmodule Whittle.TUI.Draw do
       for {{label, value}, i} <- Enum.with_index(c.options) do
         now = if State.current?(c.current, value), do: [{"   now", :muted}], else: []
         picked? = i == c.at and c.typed == ""
-        if picked?, do: [{"▍ ", :accent}, {label, :picked}] ++ now, else: [{"  ", :plain}, {label, :plain}] ++ now
+        hit(if(picked?, do: [{"▍ ", :accent}, {label, :picked}], else: [{"  ", :plain}, {label, :plain}]) ++ now, {:row, i})
       end
 
     typed =
@@ -1603,20 +1728,33 @@ defmodule Whittle.TUI.Draw do
     fields =
       for {f, n} <- Enum.with_index(i.fields) do
         on = n == i.at
-        cursor = if on, do: [{"▏", :bold}], else: []
-
-        [
-          [{String.capitalize(f.label), :muted}],
-          [{if(on, do: "▸ ", else: "  "), :accent}, {f.value, if(on, do: :bold, else: :plain)} | cursor],
-          []
-        ]
+        [[{String.capitalize(f.label), :muted}] | field(f, on, min(w - 10, i[:wide] || 64), h)] ++ [[]]
       end
 
-    error = if i[:error], do: [[{i.error, :error}]], else: []
-    box(i.title, Enum.concat(fields) ++ error, w, h, 64)
+    error = if i[:error], do: i.error |> wrap(min(w - 10, 64)) |> Enum.map(&[{&1, :error}]), else: []
+    wide = i[:wide] || 64
+    box(i.title, Enum.concat(fields) ++ error, w, h, wide, if(i[:wide], do: wide, else: 36))
   end
 
   defp dialog(_, _, _), do: nil
+
+  # What's typed in a field: one of a line, or a longer one, its lines around the cursor.
+  defp field(%{long: most} = f, on, w, h) do
+    cursor = if on, do: "▏", else: ""
+    lines = (f.value <> cursor <> f.after) |> String.split("\n") |> Enum.flat_map(&wrap(&1, w - 2))
+    at = Enum.find_index(lines, &(on and String.contains?(&1, cursor))) || 0
+    room = min(most, max(h - 20, 2))
+    shown = lines |> Enum.with_index() |> window(at, room)
+    tone = if on, do: :bold, else: :plain
+    rows = for {l, i} <- shown, do: [{if(on and i == at, do: "▸ ", else: "  "), :accent}, {l, tone}]
+    # What doesn't fit is there, and it says so.
+    rows ++ if(length(lines) > room, do: [[{"  #{length(lines)} lines, ▴▾ goes through them", :muted}]], else: [])
+  end
+
+  defp field(f, on, _, _) do
+    cursor = if on, do: [{"▏", :bold}], else: []
+    [[{if(on, do: "▸ ", else: "  "), :accent}, {f.value, if(on, do: :bold, else: :plain)} | cursor]]
+  end
 
   # A dialog as wide as its lines need, at least `least` and at most `most`, and as high, within
   # the window, with a column of space each side and a line above and below.
@@ -1657,6 +1795,15 @@ defmodule Whittle.TUI.Draw do
             {"s", "do it now as well"},
             {"x", "cancel it"},
             {"", "to change one: whittle jobs change ID --when WHEN"}
+          ])
+
+        :projects ->
+          section.("Projects", [
+            {"enter", "read its brief, its folders and what's remembered"},
+            {"c", "start a chat in it"},
+            {"n  e", "make one, or change the one picked"},
+            {"x", "remove it; its chats and folders stay"},
+            {"i", "bring over Whittle Assistant's"}
           ])
 
         :chat ->
@@ -1725,8 +1872,9 @@ defmodule Whittle.TUI.Draw do
       end
 
     section.("Everywhere", [
-      {"1 to 8", Enum.map_join(@tabs, ", ", &elem(&1, 1))},
+      {"1 to 9", Enum.map_join(@tabs, ", ", &elem(&1, 1))},
       {"▴▾  j k", "move; PgUp PgDn, g G: a page, the top, the end"},
+      {"click", "pick; again on what's picked is enter. /mouse in a chat stops it"},
       {"r", "read again"},
       {"T", "teach the orchestrator again"},
       {"S", "unload every model now; each loads again when needed"},
@@ -1828,8 +1976,14 @@ defmodule Whittle.TUI.Draw do
         if text == "", do: {kept, used}, else: {[{text, tone} | kept], used + width(text)}
       end)
 
-    if(used < w, do: [{String.duplicate(" ", w - used), :plain} | kept], else: kept)
-    |> Enum.reduce([], fn
+    # What a row does when it's clicked, it does to its end.
+    blank = with([{_, {:hit, what, _}} | _] <- kept, do: {:hit, what, :plain}, else: (_ -> :plain))
+    joined(if(used < w, do: [{String.duplicate(" ", w - used), blank} | kept], else: kept))
+  end
+
+  # Pieces, the last first, put in order.
+  defp joined(pieces) do
+    Enum.reduce(pieces, [], fn
       # Pieces side by side in one tone are one piece, so there's less to lay out.
       {text, tone}, [{next, tone} | rest] -> [{text <> next, tone} | rest]
       piece, acc -> [piece | acc]
@@ -1837,7 +1991,12 @@ defmodule Whittle.TUI.Draw do
   end
 
   @doc "How many columns text takes on the screen."
-  def width(text), do: BackBreeze.Utils.string_length(text)
+  def width(text), do: ascii(text, 0) || BackBreeze.Utils.string_length(text)
+
+  # Most text is plain ASCII, a column a character, and working out the rest is far slower.
+  defp ascii(<<c, rest::binary>>, n) when c in 32..126, do: ascii(rest, n + 1)
+  defp ascii(<<>>, n), do: n
+  defp ascii(_, _), do: nil
 
   defp pieces_width(pieces), do: Enum.sum_by(pieces, fn {text, _} -> width(text) end)
 

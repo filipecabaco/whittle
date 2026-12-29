@@ -580,7 +580,7 @@ defmodule Whittle.TUITest do
     test "the screen shown and the row picked are the ones in the accent" do
       # A narrower window says only how many are added.
       assert said(Draw.frame(loaded(), {110, 20})) =~ "2 added"
-      frame = Draw.frame(loaded(), {120, 20})
+      frame = Draw.frame(loaded(), {135, 20})
       assert {"Models", :picked} in frame.tabs
       assert {" 3 Stats", :muted} in frame.tabs
       assert said(frame) =~ "2 added,  3 more shared"

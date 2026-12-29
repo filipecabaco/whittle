@@ -21,10 +21,14 @@ defmodule Whittle.TUI.ChatState do
   (`commands/1`): Whittle's own commands, done here by `Whittle.TUI.Commands`,
   then skills. A folder's skills are looked for the first time a
   `/` is typed there.
+
+  A chat can be in one of the person's projects (`Whittle.Projects`). A new one is in
+  the project of the folder Whittle was run in, if there is one, or the project of the
+  chat it's started from, and the list then has that project's chats.
   """
   alias Whittle.ACP.Picture
-  alias Whittle.Output
-  alias Whittle.TUI.{ChatDraw, Commands}
+  alias Whittle.Projects
+  alias Whittle.TUI.{ChatDraw, Commands, Writing}
 
   @page 10
 
@@ -32,6 +36,7 @@ defmodule Whittle.TUI.ChatState do
   defstruct loaded: false,
             here: nil,
             kept: [],
+            projects: [],
             large: [],
             default: nil,
             efforts: [],
@@ -48,6 +53,8 @@ defmodule Whittle.TUI.ChatState do
   # `said` is the latest first. `still` is what was said when it was scrolled up, so it holds still while more is written.
   @talk %{
     cwd: nil,
+    # The id of the project it's in, or nil.
+    project: nil,
     title: nil,
     said: [],
     still: nil,
@@ -71,29 +78,53 @@ defmodule Whittle.TUI.ChatState do
   @stopping "Stopping…"
 
   @doc "The chat that's shown."
-  def talk(%__MODULE__{} = c), do: Map.get(c.open, c.shown) || %{@talk | cwd: c.here}
+  def talk(%__MODULE__{} = c), do: Map.get(c.open, c.shown) || fresh(c, here(c))
+
+  @doc "The project of the chat that's shown, or nil."
+  def project(%__MODULE__{} = c), do: named(c, talk(c).project)
+
+  defp named(c, id), do: id && Enum.find(c.projects, &(&1["id"] == id))
+
+  # The project of the folder Whittle was run in.
+  defp here(%{here: nil}), do: nil
+  defp here(c), do: with(%{"id" => id} <- Projects.around(c.here, c.projects), do: id)
+
+  # A chat with nothing said yet: in the project's first folder, or this one when it's in the project or the project has none.
+  defp fresh(c, id) do
+    folders = with(%{"folders" => folders} <- named(c, id), do: folders) || []
+    inside? = c.here && Enum.any?(folders, &(c.here == &1 or String.starts_with?(c.here, &1 <> "/")))
+    %{@talk | project: id, cwd: if(folders == [] or inside?, do: c.here, else: hd(folders))}
+  end
 
   @doc "How many chats are being answered or are waiting for the person."
   def going(%__MODULE__{open: open}), do: Enum.count(open, fn {_, t} -> t.turn != nil end)
 
   @doc """
   The chats in the list: a new one, then those kept, the latest first, with
-  those open here that aren't kept yet. Only this folder's, unless `all`.
+  those open here that aren't kept yet. Only this folder's, or those of the
+  project the chat that's shown is in, unless `all`.
   """
   def rows(%__MODULE__{} = c) do
     kept = MapSet.new(c.kept, & &1.id)
 
     fresh =
-      for {id, t} <- c.open, is_binary(id), id not in kept, do: %{id: id, title: t.title, cwd: t.cwd, at: nil}
+      for {id, t} <- c.open, is_binary(id), id not in kept, do: %{id: id, title: t.title, cwd: t.cwd, project: t.project, at: nil}
 
-    shown = if c.all, do: c.kept, else: Enum.filter(c.kept, &(&1.cwd == c.here or &1.id == c.shown))
+    shown = if c.all, do: c.kept, else: Enum.filter(c.kept, &listed?(c, &1))
 
     [%{id: :new, title: nil, cwd: c.here, at: nil} | fresh ++ shown]
   end
 
-  @doc "The kept chats that aren't listed, as they're of other folders."
+  defp listed?(c, row) do
+    case talk(c).project do
+      nil -> row.cwd == c.here or row.id == c.shown
+      id -> row[:project] == id or row.id == c.shown
+    end
+  end
+
+  @doc "The kept chats that aren't listed, as they're of other folders or projects."
   def elsewhere(%__MODULE__{all: true}), do: 0
-  def elsewhere(c), do: Enum.count(c.kept, &(&1.cwd != c.here and &1.id != c.shown))
+  def elsewhere(c), do: Enum.count(c.kept, &(not listed?(c, &1)))
 
   @doc "What a `/` that's being typed could be, the likeliest first, or nil when none is, or Esc put them away."
   def commands(%__MODULE__{} = c) do
@@ -121,7 +152,7 @@ defmodule Whittle.TUI.ChatState do
     case k do
       k when k in ["ArrowDown", "j"] -> {%{c | pick: %{p | at: min(p.at + 1, length(p.options) - 1)}}, []}
       k when k in ["ArrowUp", "k"] -> {%{c | pick: %{p | at: max(p.at - 1, 0)}}, []}
-      "Enter" -> picked(%{c | pick: nil}, p.what, Enum.at(p.options, p.at))
+      "Enter" -> picked(%{c | pick: nil}, p.what, Enum.at(p[:values] || p.options, p.at))
       k when k in ["Escape", "q"] -> {%{c | pick: nil}, []}
       _ -> {c, []}
     end
@@ -157,6 +188,48 @@ defmodule Whittle.TUI.ChatState do
       _ -> :pass
     end
   end
+
+  @doc """
+  What a click does on what `Whittle.TUI.ChatDraw` marked: a chat opens, and
+  one of a list's options, or of a question's answers, is picked, then taken if it was already.
+  """
+  def click(c, {:open, at}, _), do: c |> rows() |> Enum.at(at) |> then(&if(&1, do: show(%{c | pick: nil}, &1), else: {c, []}))
+  def click(c, :write, _), do: {%{c | focus: :write}, []}
+  def click(%{pick: %{at: at}} = c, {:option, at}, size), do: key(c, "Enter", size)
+  def click(%{pick: %{} = p} = c, {:option, at}, _), do: {%{c | pick: %{p | at: at}}, []}
+
+  def click(c, {:option, at}, size) do
+    t = talk(c)
+    c = %{c | focus: :write}
+
+    case {t.asks, commands(c)} do
+      {[_ | _], _} ->
+        if t.ask_at == at, do: key(c, "Enter", size), else: {put(c, %{t | ask_at: at}), []}
+
+      {[], [_ | _] = list} ->
+        if min(t.menu, length(list) - 1) == at, do: key(c, "Enter", size), else: {put(c, %{t | menu: at}), []}
+
+      _ ->
+        {c, []}
+    end
+  end
+
+  @doc """
+  What the wheel does over `what`, down with `by` 1 and up with -1: it goes through the
+  chats over their list and what's asked about where there's a question, and else scrolls
+  what was said by `lines`. It never picks an answer.
+  """
+  def wheel(%{pick: %{}} = c, _, by, _, size), do: key(c, if(by > 0, do: "ArrowDown", else: "ArrowUp"), size)
+  def wheel(%{focus: :list} = c, {:chat, {:open, _}}, by, _, size), do: key(c, if(by > 0, do: "ArrowDown", else: "ArrowUp"), size)
+
+  def wheel(c, _, by, lines, size) do
+    case talk(c) do
+      %{asks: [ask | _]} = t -> {put(c, %{t | ask_top: read_on(t, ask, by * lines, size)}), []}
+      _ -> {scroll(c, -by * lines, size), []}
+    end
+  end
+
+  defp read_on(t, ask, by, {w, _}), do: (t.ask_top + by) |> min(ChatDraw.asked_about(ask, w) - 1) |> max(0)
 
   # What a key does in the list a `/` opens, or nil for what it does without it.
   defp menu(c, t, _, "Escape"), do: {put(c, %{t | menu: :shut}), []}
@@ -198,9 +271,7 @@ defmodule Whittle.TUI.ChatState do
 
       # What's asked about is read first, so it's what scrolls while it's there.
       {k, %{asks: [ask | _]}} when k in ["PageUp", "PageDown"] ->
-        most = ChatDraw.asked_about(ask, elem(size, 0)) - 1
-        top = if k == "PageDown", do: min(t.ask_top + @page, most), else: t.ask_top - @page
-        {put(c, %{t | ask_top: max(top, 0)}), []}
+        {put(c, %{t | ask_top: read_on(t, ask, if(k == "PageDown", do: @page, else: -@page), size)}), []}
 
       {k, _} when k in ["PageUp", "PageDown"] ->
         {scroll(c, if(k == "PageUp", do: @page, else: -@page), size), []}
@@ -262,15 +333,34 @@ defmodule Whittle.TUI.ChatState do
   defp to_list(c), do: at_shown(%{c | focus: :list})
   defp at_shown(c), do: %{c | at: Enum.find_index(rows(c), &(&1.id == c.shown)) || 0}
 
+  # A new one is in the project of the one it's started from, unless something's written in it already.
+  defp show(c, %{id: :new}), do: {start(c, talk(c).project), []}
+
   defp show(c, %{id: id} = row) do
     c = %{c | shown: id, focus: :write}
 
     cond do
-      is_map_key(c.open, id) -> {c, []}
-      id == :new -> {put(c, %{@talk | cwd: c.here}), []}
-      true -> {put(c, %{@talk | cwd: row.cwd, title: row.title, turn: @opening}), [{:chat, {:open, id, row.cwd}}]}
+      is_map_key(c.open, id) ->
+        {c, []}
+
+      true ->
+        project = with(%{"id" => project} <- named(c, row[:project]), do: project)
+        t = %{@talk | cwd: row.cwd, project: project, title: row.title, turn: @opening}
+        {put(c, t), [{:chat, {:open, id, row.cwd}}]}
     end
   end
+
+  # The new chat, in project `id` or in none, with what's written in it and what was picked for it.
+  defp start(c, id) do
+    had = c.open[:new]
+    t = Map.merge(fresh(c, id), Map.take(had || %{}, [:before, :after, :options]))
+    # One that's asked already, and has no session yet, stays as it is.
+    t = if had && (had.turn || had.said != []), do: had, else: t
+    put(%{c | shown: :new, focus: :write}, t)
+  end
+
+  @doc "A new chat in project `id`, or in none with nil."
+  def in_project(c, id), do: start(%{c | pick: nil}, id)
 
   defp send_it(c, t, now \\ false) do
     text = String.trim(t.before <> t.after)
@@ -307,10 +397,11 @@ defmodule Whittle.TUI.ChatState do
     asked = text |> String.replace(~r/\A\/large(:[\w.-]+)?\s+/i, "") |> String.replace(~r/\s+/u, " ")
     title = t.title || String.slice(asked, 0, 80)
     t = %{t | said: [{:you, text} | t.said], title: title, turn: "Working out who takes it…", queue: rest}
-    what = if id == :new, do: {:new, t.cwd, text, t.options}, else: {:prompt, id, t.cwd, text}
+    what = if id == :new, do: {:new, t.cwd, text, asked_in(t)}, else: {:prompt, id, t.cwd, text}
     {%{c | open: Map.put(c.open, id, t)}, [{:chat, what}]}
   end
 
+  defp asked_in(t), do: if(t.project, do: Map.put(t.options, "project", t.project), else: t.options)
   defp alone?(text), do: String.starts_with?(text, "/")
 
   # One of Whittle's own commands. What isn't the chat's is for `Whittle.TUI.State`.
@@ -333,6 +424,17 @@ defmodule Whittle.TUI.ChatState do
   end
 
   defp own(c, {{:choose, what}, nil}), do: choose(c, what)
+
+  defp own(c, {{:choose, "project"}, name}) do
+    name = String.downcase(name)
+    named = Enum.filter(c.projects, &(name in [&1["id"], String.downcase(&1["name"])]))
+
+    case {named, name} do
+      {[project | _], _} -> picked(c, "project", project["id"])
+      {[], "none"} -> picked(c, "project", nil)
+      _ -> {c, [{:flash, "There's no project called #{String.slice(name, 0, 60)}. /project lists them."}]}
+    end
+  end
 
   defp own(%{large: []} = c, {{:choose, what}, _}), do: choose(c, what)
 
@@ -365,6 +467,16 @@ defmodule Whittle.TUI.ChatState do
     end)
   end
 
+  # Which project a new chat is in.
+  defp choose(%{projects: []} = c, "project"), do: {c, [{:flash, "You have no projects yet. /projects makes one."}]}
+
+  defp choose(c, "project") do
+    ids = [nil | Enum.map(c.projects, & &1["id"])]
+    names = ["No project" | Enum.map(c.projects, & &1["name"])]
+    at = Enum.find_index(ids, &(&1 == talk(c).project)) || 0
+    {%{c | pick: %{what: "project", options: names, values: ids, at: at}}, []}
+  end
+
   # Which large model answers here, and how much it thinks first.
   defp choose(%{large: []} = c, _),
     do: {c, [{:flash, "There's no large model yet. To add one: whittle large add NAME mlx MODEL"}]}
@@ -380,6 +492,12 @@ defmodule Whittle.TUI.ChatState do
   @doc "The `model` or `effort` of the chat that's shown."
   def option(c, "model"), do: talk(c).options["model"] || c.default
   def option(c, "effort"), do: talk(c).options["effort"] || "default"
+
+  # A chat stays where it was started, so this is always a new one.
+  defp picked(c, "project", id) do
+    c = in_project(c, id)
+    {c, [{:flash, if(p = project(c), do: "A new chat in #{p["name"]}.", else: "A new chat, in no project.")}]}
+  end
 
   defp picked(c, what, value) do
     t = talk(c)
@@ -398,7 +516,7 @@ defmodule Whittle.TUI.ChatState do
   ## Writing
 
   defp edit(c, t, k) do
-    c = edited(c, t, k)
+    c = put(c, Writing.key(t, k))
     # The list follows what's written, from its top. One put away stays so until the line's another.
     now = talk(c)
 
@@ -409,43 +527,21 @@ defmodule Whittle.TUI.ChatState do
     end
   end
 
-  defp edited(c, t, k) do
-    case k do
-      "Backspace" -> put(c, %{t | before: String.slice(t.before, 0..-2//1)})
-      k when k in ["Delete", "^d"] -> put(c, %{t | after: String.slice(t.after, 1..-1//1)})
-      k when k in ["ArrowLeft", "^b"] -> put(c, move(t, String.slice(t.before, -1..-1//1)))
-      k when k in ["ArrowRight", "^f"] -> put(c, back(t, String.slice(t.after, 0, 1)))
-      "WordLeft" -> put(c, move(t, last_word(t.before)))
-      "WordRight" -> put(c, back(t, Regex.run(~r/\A\s*\S*/u, t.after) |> hd()))
-      k when k in ["Home", "^a"] -> put(c, move(t, last_line(t.before)))
-      k when k in ["End", "^e"] -> put(c, back(t, t.after |> String.split("\n") |> hd()))
-      "^w" -> put(c, %{t | before: String.replace_suffix(t.before, last_word(t.before), "")})
-      "^u" -> put(c, %{t | before: String.replace_suffix(t.before, last_line(t.before), "")})
-      "^k" -> put(c, %{t | after: String.replace_prefix(t.after, t.after |> String.split("\n") |> hd(), "")})
-      "NewLine" -> write(c, "\n")
-      # What's pasted.
-      {:text, text} -> write(c, Output.drawable(text))
-      k -> if is_binary(k) and String.length(k) == 1 and String.printable?(k), do: write(c, k), else: c
-    end
-  end
-
-  defp write(c, text) do
-    t = talk(c)
-    put(c, %{t | before: t.before <> text})
-  end
-
-  defp move(t, text), do: %{t | before: String.replace_suffix(t.before, text, ""), after: text <> t.after}
-  defp back(t, text), do: %{t | before: t.before <> text, after: String.replace_prefix(t.after, text, "")}
-  defp last_word(text), do: Regex.run(~r/\S*\s*\z/u, text) |> hd()
-  defp last_line(text), do: text |> String.split("\n") |> List.last()
-
   ## What's found, and what Whittle says
 
   @doc "What was read for the screen (see `Whittle.TUI.Data.chats/1`)."
   def loaded(c, %{} = found) do
     was = c.focus == :list && Enum.at(rows(c), c.at)
     c = struct!(c, Map.put(found, :loaded, true))
-    c = if is_map_key(c.open, c.shown), do: c, else: put(c, %{@talk | cwd: c.here})
+
+    c =
+      case c.open[c.shown] do
+        nil -> put(c, fresh(c, here(c)))
+        # Written in before this folder was known.
+        %{cwd: nil} = t -> put(c, Map.merge(t, Map.take(fresh(c, here(c)), [:cwd, :project])))
+        _ -> c
+      end
+
     # The same chat stays picked, wherever it is now.
     %{c | at: (was && Enum.find_index(rows(c), &(&1.id == was.id))) || min(c.at, length(rows(c)) - 1)}
   end

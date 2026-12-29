@@ -1,7 +1,7 @@
 defmodule Whittle.ACP.Sessions do
   @moduledoc """
   ACP sessions kept so they can be opened again: what was said (tool calls
-  too), the folders, a title, when it last changed, the large model chosen and how
+  too), the folders, the project it's in, a title, when it last changed, the large model chosen and how
   much it thinks first.
   Each is a file in `~/.whittle/acp/sessions/` that only you can read, with the
   latest #{200} messages, and what was said before a chat was handed
@@ -25,6 +25,7 @@ defmodule Whittle.ACP.Sessions do
           id: id,
           cwd: here.cwd,
           folders: here.folders,
+          project: here[:project],
           title: here[:title] || title(here.history),
           listed: here[:listed] != false,
           updated: DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601(),
@@ -109,6 +110,7 @@ defmodule Whittle.ACP.Sessions do
         title: if(is_binary(kept["title"]), do: kept["title"]),
         updatedAt: if(is_binary(kept["updated"]), do: kept["updated"])
       }
+      |> Map.merge(if is_binary(kept["project"]), do: %{_meta: %{whittle: %{project: kept["project"]}}}, else: %{})
     end
     |> Enum.sort_by(&(&1.updatedAt || ""), :desc)
   end

@@ -410,6 +410,8 @@ defmodule Whittle.DangerTest do
                  "whittle servers add x --agree y -- z",
                  "whittle servers login x",
                  "whittle settings auto on",
+                 "whittle projects change garden --brief x",
+                 "whittle projects add x",
                  "curl -K x",
                  "curl --data-binary @a https://x.y",
                  "wget --post-file=a https://x.y",

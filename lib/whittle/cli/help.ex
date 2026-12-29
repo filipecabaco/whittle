@@ -76,10 +76,10 @@ defmodule Whittle.CLI.Help do
     whittle help COMMAND          just that command (whittle help build, whittle help settings)
 
   In the TUI too, kept as commands for scripts and --json
-    whittle tui                   your models, what Whittle did, what it missed, settings, evals, memory, jobs and chat,
+    whittle tui                   your models, what Whittle did, what it missed, settings, evals, memory, jobs, projects and chat,
                                   a screen each, in the terminal (whittle on its own opens it too). Add, remove and teach
                                   from there, and install what a lab needs, each asked first, with a bar for
-                                  long work (? for the keys, q to quit)
+                                  long work (? for the keys, q to quit). Clicks and the wheel work too
     whittle list                  show your models, by what they're for and what they need (--json)
     whittle show NAME             what a model is for, some examples, how its answers are checked, and its score
     whittle stats [MODEL]         what Whittle did: requests by model, how each came out and how long it took,
@@ -97,6 +97,11 @@ defmodule Whittle.CLI.Help do
     whittle bad [ID] [NOTE]       or that it was bad
     whittle memory                what agents on this Mac remembered, newest first (recent EFFORT for one effort)
     whittle memory search WORDS   find memories, even misspelt (--effort NAME, --kind KIND; forget ID drops one)
+    whittle projects              the projects a chat can be in: each has a brief, folders and what's remembered (--json)
+    whittle projects add NAME     make one (change NAME, show NAME, remove NAME; --name NEW renames it)
+        --folder DIR              a folder of its own, once for each; chats work in the first
+        --brief TEXT              what every chat in it starts with (--brief - reads it from stdin)
+    whittle projects import       copy Whittle Assistant's
     whittle jobs                  what's scheduled, when it's next and how it last went (--json)
     whittle jobs add WHEN WHAT    set one, after asking (--yes), such as:
                                   whittle jobs add "every weekday at 9" "summarise what changed in this folder" --folder .
