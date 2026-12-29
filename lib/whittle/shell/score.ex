@@ -6,13 +6,7 @@ defmodule Whittle.Shell.Score do
     tests = Shell.tests()
 
     with {:ok, model} <- Models.get(name),
-         fields = %{
-           model: model["base"],
-           adapter: Models.adapter(model),
-           instructions: Shell.instructions(),
-           examples: Shell.examples(),
-           inputs: Enum.map(tests, &Shell.prompt/1)
-         },
+         fields = fields(model, tests),
          {:ok, reply} <- Worker.with(&answers(&1, model, fields, on_event)) do
       rows =
         for {test, {command, tries}} <- Enum.zip(tests, reply["answers"]) do
@@ -37,6 +31,17 @@ defmodule Whittle.Shell.Score do
       File.write!(file, JSON.encode!(result))
       {:ok, result}
     end
+  end
+
+  @doc "What the worker is asked: all the tests at once, of what the model is made from."
+  def fields(model, tests) do
+    %{
+      model: Models.base(model),
+      adapter: Models.adapter(model),
+      instructions: Shell.instructions(),
+      examples: Shell.examples(),
+      inputs: Enum.map(tests, &Shell.prompt/1)
+    }
   end
 
   # As it would answer anyone, with what's wrong put right.
