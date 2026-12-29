@@ -424,7 +424,7 @@ defmodule Whittle.ACP.Answer do
   # known once its server turns one away, so then it's asked once more, with less, by the server's own count.
   defp sent(messages, tools, opts) do
     offered = Tools.offered(tools)
-    limit = Process.get({__MODULE__, :limit}) || Fit.limit(Teacher.engine(opts.model) || %{})
+    limit = Process.get({__MODULE__, :limit}) || Teacher.reads(opts.model)
     ask = fn messages -> Teacher.stream(messages, opts.said, offered, opts.model, opts[:effort]) end
     fitted = fitted(messages, tools, offered, limit, opts)
 

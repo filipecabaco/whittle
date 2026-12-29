@@ -27,6 +27,19 @@ defmodule Whittle.WholeTest do
     end
   end
 
+  # A server that says how much it reads, in the way of one kind or another.
+  defmodule Says do
+    import Plug.Conn
+    def init(said), do: said
+
+    def call(conn, said) do
+      case said["/" <> Enum.join(conn.path_info, "/")] do
+        nil -> send_resp(conn, 404, "")
+        body -> conn |> put_resp_content_type("application/json") |> send_resp(200, JSON.encode!(body))
+      end
+    end
+  end
+
   defp serve(reply) do
     server = start_supervised!({Bandit, plug: {Server, reply}, port: 0, ip: :loopback, startup_log: false}, id: make_ref())
     {:ok, {_, port}} = ThousandIsland.listener_info(server)
@@ -196,12 +209,55 @@ defmodule Whittle.WholeTest do
         %{"kind" => "mlx", "model" => model, "hub" => hub}
       end
 
+      # What the 9B says of itself: 8 of its 32 layers look at all it has read, about 32 KB a token.
+      nine = %{
+        max_position_embeddings: 262_144,
+        num_hidden_layers: 32,
+        num_attention_heads: 16,
+        num_key_value_heads: 4,
+        head_dim: 256,
+        layer_types: List.flatten(List.duplicate(~w(linear_attention linear_attention linear_attention full_attention), 8))
+      }
+
+      gb = 1024 ** 3
+      assert Fit.limit(engine.("whittle-test/nine", %{text_config: nine}), nil, 48 * gb) == 262_144
+      # Half of this memory holds 131,072 of them, and it's never given less than it was.
+      assert Fit.limit(engine.("whittle-test/nine", %{text_config: nine}), nil, 8 * gb) == 131_072
+      assert Fit.limit(engine.("whittle-test/nine", %{text_config: nine}), nil, 2 * gb) == 65_536
       assert Fit.limit(engine.("whittle-test/long", %{text_config: %{max_position_embeddings: 262_144}})) == 65_536
       assert Fit.limit(engine.("whittle-test/short", %{max_position_embeddings: 8_192})) == 8_192
       assert Fit.limit(engine.("whittle-test/unsaid", %{})) == 32_768
       assert Fit.limit(%{"kind" => "mlx", "model" => "whittle-test/gone"}) == 32_768
       assert Fit.limit(%{"kind" => "openai", "at" => "http://127.0.0.1:1"}) == 32_768
       assert Fit.limit(%{"kind" => "splash", "context" => 131_072}) == 131_072
+      # What its server says is what counts, over its recipe.
+      assert Fit.limit(%{"kind" => "splash", "context" => 65_536}, 1_048_576) == 1_048_576
+      assert Fit.limit(%{"kind" => "llama.cpp", "context" => 65_536}, 40_000) == 40_000
+    end
+
+    test "is what the server says, and what's usual when it doesn't" do
+      models = fn m -> %{"/v1/models" => %{data: [%{id: "other", context_length: 5}, Map.put(m, :id, "big")]}} end
+      props = fn n -> %{"/props" => %{default_generation_settings: %{n_ctx: n}}} end
+
+      for {kind, said, reads} <- [
+            {"splash", models.(%{context_length: 1_048_576, max_model_len: 1_048_576}), 1_048_576},
+            {"openai", models.(%{max_model_len: 200_000}), 200_000},
+            {"openai", models.(%{}), nil},
+            {"openai", %{}, nil},
+            # Its models say what the model was made for. Its slots say what it really has.
+            {"llama.cpp", Map.merge(models.(%{meta: %{n_ctx_train: 1_048_576}}), props.(763_904)), 763_904},
+            {"llama.cpp", models.(%{}), nil}
+          ] do
+        server = start_supervised!({Bandit, plug: {Says, said}, port: 0, ip: :loopback, startup_log: false}, id: make_ref())
+        {:ok, {_, port}} = ThousandIsland.listener_info(server)
+        url = "http://127.0.0.1:#{port}/v1"
+        assert OpenAI.reads(url, %{"kind" => kind, "model" => "big"}) == reads
+
+        if kind == "openai" do
+          {:ok, _} = Teacher.add("big", "openai", at: url, model: "big")
+          assert Teacher.reads("big") == (reads || 32_768)
+        end
+      end
     end
 
     test "leaves what fits alone" do

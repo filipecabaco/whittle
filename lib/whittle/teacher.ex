@@ -11,7 +11,7 @@ defmodule Whittle.Teacher do
   default's name under `default`.
   """
   alias Whittle.{Engine, Engine.OpenAI, Engine.Served, Models}
-  alias Whittle.Large.Effort
+  alias Whittle.Large.{Effort, Fit}
 
   @set "whittle large add NAME mlx MODEL"
   @first 8093
@@ -254,6 +254,17 @@ defmodule Whittle.Teacher do
           {:ok, url} -> {:ok, url, engine}
           {:error, why} -> {:error, "The large model isn't ready. #{why}"}
         end
+    end
+  end
+
+  @doc """
+  How many tokens `name`, or the default with nil, reads at once, starting it if Whittle starts it, as
+  only its server knows how much this Mac's memory holds: see `Whittle.Large.Fit.limit/3`.
+  """
+  def reads(name \\ nil) do
+    case up(name) do
+      {:ok, url, %{"kind" => kind} = engine} when kind != "mlx" -> Fit.limit(engine, OpenAI.reads(url, engine))
+      _ -> Fit.limit(engine(name) || %{})
     end
   end
 

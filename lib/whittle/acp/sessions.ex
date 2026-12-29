@@ -11,7 +11,7 @@ defmodule Whittle.ACP.Sessions do
   """
   alias Whittle.{Models, Secrets}
 
-  @most 200
+  @most 2_000
   @id ~r/\Awhittle-[0-9a-f]{16}\z/
 
   @doc "Keeps a session. `turns` is a list of turns, each a list of messages."

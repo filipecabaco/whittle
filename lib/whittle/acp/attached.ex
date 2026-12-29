@@ -21,7 +21,7 @@ defmodule Whittle.ACP.Attached do
   alias Whittle.{FileFacts, Long, Scan, Teacher}
 
   # Characters of one linked file a model's given, and how many are read.
-  @most 200_000
+  @most 1_000_000
   @files 10
 
   @doc """

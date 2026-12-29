@@ -13,16 +13,16 @@ defmodule Whittle.Large.Splash do
   alias Whittle.Models
 
   @pin %{
-    version: "1.9.0",
-    url: "https://github.com/incoai/splash/releases/download/1.9.0/splash-1.9.0-arm64-macos26.tar.gz",
-    size: 125_667_850,
-    sha256: "96a41123b4618e9023dbea8360a407200884be4b99f16c18652344a395a8bfe3"
+    version: "1.9.3",
+    url: "https://github.com/incoai/splash/releases/download/1.9.3/splash-1.9.3-arm64-macos26.tar.gz",
+    size: 130_530_151,
+    sha256: "d6af21edb269290b286c270b1e5f9e866561f49c56eb65f7e15e3ed6d1b19756"
   }
 
   @doc "Which release Whittle runs, where it's from, its size and SHA-256."
   def pin, do: @pin
 
-  @doc "Its version, such as 1.9.0."
+  @doc "Its version, such as 1.9.3."
   def version, do: @pin.version
 
   @doc "What it's called, with its version, as people are told."

@@ -16,7 +16,8 @@ defmodule Whittle.Large.Recipe do
        "effort": {"levels": ["low", "medium", "high", "xhigh"], "default": "xhigh", "send": "reasoning_effort"}}
 
   `draft`, `vision`, `speculative`, `sampling`, `effort`, `context`, `min_build`
-  and `license` may be left out. `vision` is the file that lets the model see
+  and `license` may be left out. `context` isn't a limit: a model reads as much as it's made for, or
+  as this Mac's memory holds, and llama.cpp never less than that. `vision` is the file that lets the model see
   images (an `mmproj` GGUF), from the same repository as the model. `effort` says how much the model can be told to
   think first: its `levels`, from Whittle's scale (`Whittle.Large.Effort`),
   lowest first, the one it uses when told nothing, and how it's told, which

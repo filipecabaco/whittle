@@ -256,7 +256,9 @@ defmodule Whittle.LargeTest do
                "999",
                "-fa",
                "on",
-               "-c",
+               "--fit-target",
+               "#{div(Engine.memory(), 6 * 1024 * 1024)}",
+               "--fit-ctx",
                "65536",
                "--temp",
                "1.0",
@@ -345,8 +347,6 @@ defmodule Whittle.LargeTest do
                "--draft-model",
                draft,
                "--language-only",
-               "--max-context",
-               "65536",
                "--sampling-default",
                "temperature=1.0",
                "--sampling-default",
@@ -496,7 +496,7 @@ defmodule Whittle.LargeTest do
       assert_received {:asked, question}
 
       assert question =~
-               "This downloads 1 MB from Hugging Face (someone/tiny-GGUF, someone/tiny-assistant) and splash #{Splash.version()} (126 MB) from GitHub"
+               "This downloads 1 MB from Hugging Face (someone/tiny-GGUF, someone/tiny-assistant) and splash #{Splash.version()} (131 MB) from GitHub"
     end
 
     test "a file that isn't what was pinned is deleted", %{home: home} do
@@ -613,9 +613,9 @@ defmodule Whittle.LargeTest do
   describe "splash" do
     test "is only kept if it's what Whittle pinned" do
       fetch = fn _, path -> File.write!(path, "not splash") end
-      assert {:error, "splash 1.9.0 isn't what Whittle pinned, so it wasn't kept."} = Splash.install(fetch)
+      assert {:error, "splash 1.9.3 isn't what Whittle pinned, so it wasn't kept."} = Splash.install(fetch)
       refute Splash.installed?()
-      assert Splash.pin().url == "https://github.com/incoai/splash/releases/download/1.9.0/splash-1.9.0-arm64-macos26.tar.gz"
+      assert Splash.pin().url == "https://github.com/incoai/splash/releases/download/1.9.3/splash-1.9.3-arm64-macos26.tar.gz"
     end
 
     test "is unpacked with its Python and launcher", %{home: home} do

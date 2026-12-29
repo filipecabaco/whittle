@@ -351,11 +351,14 @@ defmodule Whittle.Engine do
           arg <- [flag, "#{v}"],
           do: arg
 
+    # As long as the model's made for, or as this Mac's memory holds with room left for the rest of it,
+    # and never less than its recipe says. llama.cpp can't count the drafter, so the room has that in it.
     [server, "-m", file] ++
       draft ++
       if(e["vision"], do: ["--mmproj", e["vision"]], else: []) ++
       ["-ngl", "999", "-fa", "on"] ++
-      if(e["context"], do: ["-c", "#{e["context"]}"], else: []) ++
+      ["--fit-target", "#{div(memory(), 6 * 1024 * 1024)}"] ++
+      if(e["context"], do: ["--fit-ctx", "#{e["context"]}"], else: []) ++
       sampling ++ ["--host", "127.0.0.1", "--port", "#{port}", "--offline", "--jinja"]
   end
 
@@ -363,7 +366,8 @@ defmodule Whittle.Engine do
     do: ["llama-server", "-hf", model, "--host", "127.0.0.1", "--port", "#{port}", "--offline", "--jinja"]
 
   # Whittle's own splash, from its files: text only, unless it has a vision file.
-  # The context and sampling are a recipe's; how much it thinks is sent with each request.
+  # The sampling is a recipe's; how much it thinks is sent with each request. It isn't told how much to
+  # read: it takes what the model's made for, or the most memory holds.
   def start(%{"kind" => "splash", "file" => file, "runtime" => dir, "port" => port} = e) do
     sampling =
       for key <- ~w(temperature top_p top_k),
@@ -376,7 +380,6 @@ defmodule Whittle.Engine do
       ["--model", e["model"], "--model-dir", file] ++
       if(e["draft"], do: ["--draft-model", e["draft"]], else: []) ++
       if(e["vision"], do: ["--mmproj", e["vision"]], else: ["--language-only"]) ++
-      if(e["context"], do: ["--max-context", "#{e["context"]}"], else: []) ++
       sampling ++ ["--host", "127.0.0.1", "--port", "#{port}", "--offline", "--no-webui"]
   end
 
@@ -436,16 +439,56 @@ defmodule Whittle.Engine do
     end)
   end
 
-  @doc "How many tokens `model`, one of Hugging Face's on this Mac, says it's made to read, or nil."
-  def made_for(model, seen \\ nil) do
+  @doc """
+  What `model`, one of Hugging Face's on this Mac, says of how much it reads, or nil: `made_for`, the
+  tokens it's made for, `each`, the bytes of memory each takes, or nil if it doesn't say enough to
+  tell, and `size`, the bytes of the model itself.
+  """
+  def reads(model, seen \\ nil) do
     with dir when is_binary(dir) <- hub(model, seen),
          [file | _] <- Path.wildcard(Path.join([dir, "models--" <> String.replace(model, "/", "--"), "snapshots/*/config.json"])),
          {:ok, text} <- File.read(file),
          {:ok, %{} = config} <- JSON.decode(text) do
       # One that also sees keeps what's about words apart.
-      (config["text_config"] || config)["max_position_embeddings"]
+      config = config["text_config"] || config
+      weights = file |> Path.dirname() |> Path.join("*.safetensors") |> Path.wildcard()
+      %{made_for: config["max_position_embeddings"], each: each(config), size: Enum.sum_by(weights, &File.stat!(&1).size)}
     else
       _ -> nil
+    end
+  end
+
+  # Two numbers of two bytes for each head it keeps, in each layer that looks at all it has read.
+  # Others, a sliding window or a running state, take the same however long it is.
+  defp each(%{"num_hidden_layers" => layers, "num_attention_heads" => heads} = c) when is_integer(layers) and is_integer(heads) do
+    kept = c["num_key_value_heads"] || heads
+    width = c["head_dim"] || (c["hidden_size"] && div(c["hidden_size"], heads))
+
+    full =
+      case c["layer_types"] do
+        [_ | _] = types -> Enum.count(types, &(&1 == "full_attention"))
+        _ -> layers
+      end
+
+    if width && full > 0, do: full * kept * width * 4
+  end
+
+  defp each(_), do: nil
+
+  @doc "This Mac's memory, in bytes. 16 GB when it can't be told."
+  def memory do
+    with nil <- :persistent_term.get({__MODULE__, :memory}, nil) do
+      found =
+        with true <- File.exists?("/usr/sbin/sysctl"),
+             {out, 0} <- System.cmd("/usr/sbin/sysctl", ["-n", "hw.memsize"], stderr_to_stdout: true),
+             {n, _} <- Integer.parse(out) do
+          n
+        else
+          _ -> 16 * 1024 ** 3
+        end
+
+      :persistent_term.put({__MODULE__, :memory}, found)
+      found
     end
   end
 

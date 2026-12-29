@@ -2437,7 +2437,7 @@ defmodule Whittle.ACPToolsTest do
     assert_receive {:sent, %{"id" => 5, "error" => %{"message" => "There's no session called that."}}}
   end
 
-  test "what a kept session holds: no MCP headers, a title that stays, at most 200 messages", %{dir: dir} do
+  test "what a kept session holds: no MCP headers, a title that stays, at most 2,000 messages", %{dir: dir} do
     Model.start([{:text, "ok"}])
 
     server = %{
@@ -2457,12 +2457,12 @@ defmodule Whittle.ACPToolsTest do
     assert Bitwise.band(File.stat!(Path.dirname(file)).mode, 0o777) == 0o700
 
     # Older turns go; the title stays.
-    turns = for n <- 1..150, do: [%{role: "user", content: "q#{n}"}, %{role: "assistant", content: "a#{n}"}]
+    turns = for n <- 1..1500, do: [%{role: "user", content: "q#{n}"}, %{role: "assistant", content: "a#{n}"}]
     Whittle.ACP.Sessions.save(id, %{cwd: dir, folders: [dir], title: nil, model: nil, history: turns})
     kept = JSON.decode!(File.read!(file))
-    assert length(List.flatten(kept["turns"])) == 200
+    assert length(List.flatten(kept["turns"])) == 2_000
     assert kept["title"] == "q1"
-    assert hd(hd(kept["turns"]))["content"] == "q51"
+    assert hd(hd(kept["turns"]))["content"] == "q501"
   end
 
   test "files that aren't a kept session, Pi's among them, are left alone", %{dir: dir} do
