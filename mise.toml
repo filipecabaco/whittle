@@ -1,5 +1,5 @@
 [tools]
-erlang = "29.2"
+erlang = "29.2.1"
 elixir = "1.20.5-otp-29"
 # Packs Whittle into one file. CI installs it from here for releases.
-"github:filipecabaco/ampoule" = "0.1.21"
+"github:filipecabaco/ampoule" = "0.1.23"
