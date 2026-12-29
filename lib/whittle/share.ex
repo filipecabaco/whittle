@@ -164,7 +164,7 @@ defmodule Whittle.Share do
           {:ok, Map.take(m, ~w(name kind about own use examples instructions labels field fields route))}
 
         "command" ->
-          {:ok, Map.take(m, ~w(name kind about own examples route requests))}
+          {:ok, Map.take(m, ~w(name kind about own examples size route requests))}
 
         "chain" ->
           {:ok, Map.take(m, ~w(name kind about examples steps route requests))}
@@ -232,6 +232,10 @@ defmodule Whittle.Share do
       m["kind"] == "tool" and is_binary(m["use"]) and (m["instructions"] == nil or is_binary(m["instructions"])) and
         (m["field"] == nil or is_binary(m["field"])) and (m["fields"] == nil or examples?(m["fields"])) and labels?(m["labels"]) ->
         :ok
+
+      # whittle test scores these with the worker, which only runs the small ones.
+      m["kind"] == "command" and m["size"] not in [nil, "tiny", "medium"] ->
+        {:error, "The #{m["name"]} model should be tiny or medium."}
 
       m["kind"] == "command" ->
         :ok

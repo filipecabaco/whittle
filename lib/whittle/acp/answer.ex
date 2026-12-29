@@ -27,6 +27,7 @@ defmodule Whittle.ACP.Answer do
   alias Whittle.Engine.OpenAI
   alias Whittle.Large.Fit
   alias Whittle.Orchestrator.Advice
+  alias Whittle.Shell.Trial
 
   @most 50
   # Why what the orchestrator found in a follow-up isn't the answer.
@@ -573,10 +574,19 @@ defmodule Whittle.ACP.Answer do
     ctx = [task: work[:task], entry: :acp, decision: d, data: data(files, work)] ++ (work[:coordinator] || [])
 
     case Coordinator.answer(words, ctx) do
-      {:ok, %{proposal: nil} = r} -> tap(say(main, shaped(r.by, r.text)), fn _ -> unanswered(d, main) end)
-      {:ok, r} -> tap(act({:ask, r.proposal}, words, files, main), fn _ -> unanswered(d, main) end)
-      {:escalate, _, why} -> escalate(work, why, main)
-      {:error, why} -> escalate(work, why, main)
+      {:ok, %{proposal: nil} = r} ->
+        again = &with({:ok, %{answer: answer}} <- Runner.ask(&1, model: r.by, data: data(files, work)), do: {:ok, answer})
+        {answer, note} = tried(r.by, r.text, words, files, again)
+        tap(say(main, noted(shaped(r.by, answer), note)), fn _ -> unanswered(d, main) end)
+
+      {:ok, r} ->
+        tap(act({:ask, r.proposal}, words, files, main), fn _ -> unanswered(d, main) end)
+
+      {:escalate, _, why} ->
+        escalate(work, why, main)
+
+      {:error, why} ->
+        escalate(work, why, main)
     end
   end
 
@@ -748,24 +758,42 @@ defmodule Whittle.ACP.Answer do
   defp write(words, which, files, main) do
     start()
 
-    ask = fn data -> with {:ok, %{answer: answer}} <- Runner.ask(words, [data: data] ++ which), do: {:ok, answer} end
     name = which[:model]
 
-    said =
-      case {files, Models.get(name)} do
-        {[], _} -> with {:ok, answer} <- ask.(nil), do: {:ok, answer, nil}
-        # One that writes it again would write its name too.
-        {[{_, text}], {:ok, %{"only" => "text"} = model}} -> Long.ask(model, text, ask)
-        {files, {:ok, model}} -> Long.ask(model, Enum.map_join(files, "\n\n", fn {n, text} -> "#{n} contains: #{text}" end), ask)
-        {_, error} -> error
-      end
-
-    case said do
+    case written(words, which, files) do
       # What a writer writes is meant to look as it wrote it, and a command is one to run.
-      {:ok, answer, note} -> say(main, Enum.join([shaped(name, answer) | List.wrap(note)], "\n\n"))
-      {:error, why} -> say(main, plain(why))
+      {:ok, answer, note} ->
+        again = &with({:ok, answer, _} <- written(&1, which, files), do: {:ok, answer})
+        {answer, tried} = tried(name, answer, words, files, again)
+        say(main, shaped(name, answer) |> noted(note) |> noted(tried))
+
+      {:error, why} ->
+        say(main, plain(why))
     end
   end
+
+  defp written(words, which, files) do
+    ask = fn data -> with {:ok, %{answer: answer}} <- Runner.ask(words, [data: data] ++ which), do: {:ok, answer} end
+
+    case {files, Models.get(which[:model])} do
+      {[], _} -> with {:ok, answer} <- ask.(nil), do: {:ok, answer, nil}
+      # One that writes it again would write its name too.
+      {[{_, text}], {:ok, %{"only" => "text"} = model}} -> Long.ask(model, text, ask)
+      {files, {:ok, model}} -> Long.ask(model, Enum.map_join(files, "\n\n", fn {n, text} -> "#{n} contains: #{text}" end), ask)
+      {_, error} -> error
+    end
+  end
+
+  # A command about a file they attached is tried on it before they're given it.
+  defp tried(name, answer, words, files, again) do
+    with {:ok, model} <- Models.get(name), {:ok, answer, note} <- Trial.of(model, answer, words, files, again) do
+      {answer, note && plain(note)}
+    else
+      _ -> {answer, nil}
+    end
+  end
+
+  defp noted(text, note), do: Enum.join([text | List.wrap(note)], "\n\n")
 
   defp shaped(name, answer) do
     case Models.get(name) do

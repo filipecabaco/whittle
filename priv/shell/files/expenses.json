@@ -1,0 +1,8 @@
+[
+  {"id": "e-01", "date": "2026-01-14", "who": "Marta", "what": "Train, return", "amount": "42.50", "category": "travel", "tags": ["client", "lisbon"], "approved": true},
+  {"id": "e-02", "date": "2026-01-30", "who": "Joao", "what": "Desk lamp", "amount": "31.00", "category": "office", "tags": [], "approved": true},
+  {"id": "e-03", "date": "2026-02-02", "who": "Marta", "what": "Hotel \"Mar\"", "amount": "180.00", "category": "travel", "tags": ["client"], "approved": false},
+  {"id": "e-04", "date": "2026-02-17", "who": "Wei", "what": "Team lunch", "amount": "96.25", "category": "food", "tags": null, "approved": null},
+  {"id": "e-05", "date": "2026-02-17", "who": "Joao", "what": "Taxi", "amount": "9.75", "category": "travel", "tags": ["late"], "approved": true},
+  {"id": "e-06", "date": "2025-12-20", "who": "Wei", "what": "Paper", "amount": "12.00", "category": "office", "approved": true}
+]

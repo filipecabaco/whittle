@@ -395,7 +395,7 @@ defmodule Whittle.Harness do
       )
 
   def check("command", text, _) do
-    command = Shell.extract(text)
+    command = text |> Shell.extract() |> Shell.Command.fetched()
     with {:ok, _} <- Shell.Command.parse(command), do: {:ok, command}
   end
 

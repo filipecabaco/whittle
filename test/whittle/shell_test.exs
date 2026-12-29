@@ -18,6 +18,35 @@ defmodule Whittle.ShellTest do
   end
 
   @tag :macos
+  test "the second set: each answer works and does something, and none is in the first" do
+    fresh = Shell.fresh()
+    assert length(fresh) == 124 and length(Enum.uniq_by(fresh, & &1.id)) == 124
+    assert Enum.all?(fresh, &(&1.skill && &1.about))
+    first = MapSet.new(Shell.tests(), & &1.request)
+    assert for(t <- fresh, t.request in first, do: t.id) == []
+
+    # One that prints nothing and sends nothing would pass on a command that does nothing.
+    wrong =
+      for t <- fresh,
+          answer <- [t.answer | t.also],
+          seen = Shell.observe(answer),
+          not works?(seen),
+          do: {t.id, answer, seen.result}
+
+    assert wrong == []
+  end
+
+  defp works?(%{result: {:ok, out}} = seen), do: seen.requests != [] or String.trim(out) not in ["", "null", "[]", "{}"]
+  defp works?(_), do: false
+
+  @tag :macos
+  test "any of a test's answers will do" do
+    fresh = Enum.find(Shell.fresh(), &(&1.request =~ "comma separated"))
+    assert Enum.map([fresh.answer | fresh.also], &Shell.mark(fresh, &1)) == [:pass, :pass]
+    assert {:fail, _} = Shell.mark(fresh, "jq -c 'map(.id)' expenses.json")
+  end
+
+  @tag :macos
   test "a different command with the same result passes" do
     assert Shell.mark(find("How many issues are there"), "jq '[.[]] | length' issues.json") == :pass
     assert Shell.mark(find("sorted by created_at"), "jq -c 'sort_by(.created_at)' issues.json") == :pass
@@ -39,6 +68,27 @@ defmodule Whittle.ShellTest do
 
     assert {:fail, _} = Shell.mark(find("Delete the user"), "curl -s http://localhost:4747/users/3")
     assert {:fail, _} = Shell.mark(find("Cities" |> String.downcase()), "jq -r '.[].address.city // \"unknown\"' users.json")
+  end
+
+  test "an address given to jq is fetched with curl" do
+    for {wrote, want} <- [
+          {"jq '[.[] | .name]' http://localhost:4747/users", "curl -s http://localhost:4747/users | jq '[.[] | .name]'"},
+          {"jq -r '.[0].title' 'http://a.test/x?state=open&page=2' | jq .",
+           "curl -s 'http://a.test/x?state=open&page=2' | jq -r '.[0].title' | jq ."}
+        ] do
+      assert Command.fetched(wrote) == want
+      assert {:ok, ^want} = Whittle.Harness.check("command", wrote, [])
+    end
+
+    for same <- [
+          "jq '.a' users.json",
+          "curl -s http://a.test/x | jq '.a'",
+          "jq '.a == $u' --arg u http://a.test/x",
+          "jq '.a' users.json http://a.test/x",
+          "jq '.a",
+          "jq -n '\"http://a.test/x\"'"
+        ],
+        do: assert(Command.fetched(same) == same)
   end
 
   test "only plain jq and curl pipelines are accepted" do

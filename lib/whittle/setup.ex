@@ -73,7 +73,7 @@ defmodule Whittle.Setup do
   # Why a size is worth the download.
   @for %{
     tiny: "Most small models use it, such as those that pick a command to run.",
-    medium: "Models that write more, such as to-json, plain and triage in the starter set, use it.",
+    medium: "Models that write more, such as to-json, plain, triage and shell-helper in the starter set, use it.",
     memory: "It's an embedding model, Qwen3-Embedding 0.6B, so the memory agents share is searched by meaning as well as words."
   }
 

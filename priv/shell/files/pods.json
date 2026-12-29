@@ -1,0 +1,7 @@
+{"kind": "PodList", "items": [
+  {"metadata": {"name": "web-7d9f", "namespace": "shop", "labels": {"app": "web", "app.kubernetes.io/version": "2.1"}}, "spec": {"nodeName": "node-a", "containers": [{"name": "nginx", "image": "nginx:1.29", "limits": {"memory": "256Mi"}}, {"name": "sidecar", "image": "envoy:1.36"}]}, "status": {"phase": "Running", "restarts": 0, "ready": true}},
+  {"metadata": {"name": "web-c41b", "namespace": "shop", "labels": {"app": "web", "app.kubernetes.io/version": "2.0"}}, "spec": {"nodeName": "node-b", "containers": [{"name": "nginx", "image": "nginx:1.29", "limits": {"memory": "256Mi"}}]}, "status": {"phase": "Running", "restarts": 7, "ready": false}},
+  {"metadata": {"name": "cart-55aa", "namespace": "shop", "labels": {"app": "cart"}}, "spec": {"nodeName": "node-a", "containers": [{"name": "cart", "image": "registry.example/cart:latest"}]}, "status": {"phase": "Running", "restarts": 2, "ready": true}},
+  {"metadata": {"name": "report-0091", "namespace": "batch", "labels": {"app": "report", "tier": "job"}}, "spec": {"containers": [{"name": "report", "image": "registry.example/report:3.4"}]}, "status": {"phase": "Pending", "restarts": 0, "ready": false}},
+  {"metadata": {"name": "dns-x2", "namespace": "system"}, "spec": {"nodeName": "node-b", "containers": [{"name": "dns", "image": "coredns:1.12", "limits": {"memory": "128Mi"}}]}, "status": {"phase": "Failed", "restarts": 12, "ready": false}}
+]}

@@ -45,12 +45,19 @@ defmodule Whittle.Shell.Server do
       ["health"] -> json(conn, 200, ~s({"status": "ok", "version": "2.4.1"}))
       ["report.csv"] -> conn |> put_resp_content_type("text/csv") |> send_resp(200, "day,visits\nmon,12\ntue,30\n")
       ["users", id] -> user(conn, id)
-      [name] when name in ~w(users issues orders) -> json(conn, 200, Whittle.Shell.file(name <> ".json"))
+      [name] -> page(conn, name)
       _ -> json(conn, 404, ~s({"error": "not found"}))
     end
   end
 
   defp respond(conn, _, _), do: json(conn, 200, ~s({"ok": true, "id": 42}))
+
+  # Each of the tests' JSON files has a page of its own.
+  defp page(conn, name) do
+    if name in Whittle.Shell.data(),
+      do: json(conn, 200, Whittle.Shell.file(name <> ".json")),
+      else: json(conn, 404, ~s({"error": "not found"}))
+  end
 
   defp user(conn, id) do
     case Enum.find(JSON.decode!(Whittle.Shell.file("users.json")), &(to_string(&1["id"]) == id)) do

@@ -1,0 +1,9 @@
+{"name": "site", "type": "dir", "children": [
+  {"name": "index.html", "type": "file", "size": 2100},
+  {"name": "img", "type": "dir", "children": [
+    {"name": "logo.png", "type": "file", "size": 48000},
+    {"name": "old", "type": "dir", "children": [{"name": "banner.png", "type": "file", "size": 91000}]}
+  ]},
+  {"name": "app.js", "type": "file", "size": 15300},
+  {"name": "tmp", "type": "dir", "children": []}
+]}

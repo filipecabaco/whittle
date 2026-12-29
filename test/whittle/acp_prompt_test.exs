@@ -228,4 +228,26 @@ defmodule Whittle.ACP.PromptTest do
     assert earlier =~ "User: what's the weather in lisbon?"
     assert system =~ "Tried: plain couldn't run: no port"
   end
+
+  @tag :macos
+  test "a command about an attached file is tried on it before it's given" do
+    test = self()
+
+    small = fn _, _, _ -> {:ok, "jq -rs 'map(.name)' plants.jsonl", %{size: "tiny", verified: false}} end
+    shell = %{"name" => "shell-helper", "kind" => "command", "size" => "tiny"}
+
+    s =
+      start(&Answer.give/2,
+        sort: fn _ -> "shell-helper" end,
+        large: fn _, _ -> send(test, :large) end,
+        coordinator: [find: fn _ -> {:ok, shell} end, small: small, claim: fn _ -> nil end, learned: []]
+      )
+
+    {s, id} = session(s)
+    plants = %{"uri" => "file:///p/plants.jsonl", "text" => ~s({"name":"Fern"}\n{"name":"Moss"}\n)}
+    asked = "zz wobble the names, one per line, as plain text"
+    s |> prompt(id, [%{"type" => "resource", "resource" => plants}, text(asked)], 2) |> settle()
+    assert 2 |> said() |> Enum.join() =~ "jq -rs 'map(.name) | .[]' plants.jsonl"
+    refute_received :large
+  end
 end
