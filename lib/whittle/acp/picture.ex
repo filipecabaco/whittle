@@ -1,15 +1,20 @@
 defmodule Whittle.ACP.Picture do
   @moduledoc """
-  Pictures a tool gave back, such as a browser's screenshots: each is
+  Pictures a tool gave back, such as a browser's screenshots, and how long they and
+  the person's own stay in a chat. One a tool gave is
   `%{type: "image/png", data: base64}`. The app is sent them with the step they
   came from, and the large model is shown them if it sees (`Whittle.ACP.Answer`).
 
-  They aren't kept with the chat, nor in the stats or the memory.
+  The latest stay in the chat while it's open, as the model's server would read all
+  that follows one again if it went. They're never written to disk with the chat, nor
+  kept in the stats or the memory.
   """
 
   @types ~w(image/png image/jpeg image/gif image/webp)
   @most 10_000_000
   @start "[What your tools gave, as pictures"
+  @left "[The pictures that came with this are left out here to make room. Ask for them again if you need them.]"
+  @cannot "[An image came with this, and you can't see images. Say so if it matters.]"
 
   @doc "The picture in one of a tool's content blocks: `{:ok, picture}`, `{:error, why}`, or nil when it isn't one."
   def read(%{"type" => "image", "data" => data, "mimeType" => type}), do: checked(type, data)
@@ -52,27 +57,57 @@ defmodule Whittle.ACP.Picture do
 
   @doc """
   `messages` with only the latest pictures in them, from 4 to 7 messages of
-  them, as each takes room. The rest say they were left out. They go four at a
-  time, as a model's server reads again all that follows what changed.
+  those tools gave and as many of those the person sent, as each takes room.
+  The rest say they were left out. They go four at a time, as a model's server
+  reads again all that follows what changed.
   """
-  def latest(messages) do
-    gone = max(div(Enum.count(messages, &message?/1), 4) - 1, 0) * 4
+  def latest(messages), do: messages |> latest(&message?/1, &left/1) |> latest(&sent?/1, &left/1)
+
+  defp latest(messages, which?, left) do
+    gone = max(div(Enum.count(messages, which?), 4) - 1, 0) * 4
 
     messages
     |> Enum.map_reduce(0, fn m, n ->
       cond do
-        not message?(m) ->
-          {m, n}
-
-        n < gone ->
-          {%{m | content: [%{type: "text", text: @start <> ", are left out here to make room. Take another if you need it.]"}]},
-           n + 1}
-
-        true ->
-          {m, n + 1}
+        not which?.(m) -> {m, n}
+        n < gone -> {left.(m), n + 1}
+        true -> {m, n + 1}
       end
     end)
     |> elem(0)
+  end
+
+  # What the person sent with pictures, or that had them before they were left out.
+  defp sent?(%{role: "user", content: parts} = m) when is_list(parts),
+    do: not message?(m) and Enum.any?(parts, &(&1[:type] == "image_url" or &1[:text] == @left))
+
+  defp sent?(_), do: false
+
+  defp left(m) do
+    if message?(m),
+      do: %{m | content: [%{type: "text", text: @start <> ", are left out here to make room. Take another if you need it.]"}]},
+      else: %{
+        m
+        | content: Enum.reject(m.content, &(&1[:type] == "image_url" or &1[:text] == @left)) ++ [%{type: "text", text: @left}]
+      }
+  end
+
+  @doc "`messages` for a model that can't see: only their words, and where the person sent a picture, that they did."
+  def unseen(messages) do
+    for m <- messages, not message?(m) do
+      if sent?(m) do
+        words = for %{type: "text", text: text} <- m.content, text != @left, do: text
+        %{m | content: Enum.join(words ++ [@cannot], "\n\n")}
+      else
+        m
+      end
+    end
+  end
+
+  @doc "`latest/1` for a chat's turns, each a list of messages."
+  def latest_of(turns) do
+    {turns, []} = Enum.map_reduce(turns, turns |> Enum.concat() |> latest(), &Enum.split(&2, length(&1)))
+    turns
   end
 
   @doc "What it is, for someone who can't see it here: `Picture, 1440×900, 42 KB`."

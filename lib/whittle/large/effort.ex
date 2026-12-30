@@ -108,6 +108,16 @@ defmodule Whittle.Large.Effort do
   end
 
   @doc """
+  `fields/2`, with the date the chat began. Some models' templates, such as Glimmer's, put today's at the very
+  top, so at midnight its server would read the whole chat again. A template without one takes no notice, and a
+  server Whittle doesn't start isn't sent it.
+  """
+  def dated(fields, %{"kind" => kind}, day) when kind in ~w(splash llama.cpp) and is_binary(day),
+    do: Map.update(fields, "chat_template_kwargs", %{"current_date" => day}, &Map.put(&1, "current_date", day))
+
+  def dated(fields, _, _), do: fields
+
+  @doc """
   Whether `engine` is asked the same way at levels `a` and `b`, as a model
   with levels is at two that are sent as the same one. Never for nil, a level
   that wasn't kept.

@@ -187,6 +187,10 @@ defmodule Whittle.Jobs.Agent do
       {:known, _, _} ->
         wait(s)
 
+      # A job has one turn, so there's no next one to keep what was asked for.
+      {kind, _, _} when kind in [:given, :told] ->
+        wait(s)
+
       # Of a program already let go.
       {:ended, _, _} ->
         wait(s)

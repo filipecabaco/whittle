@@ -116,7 +116,7 @@ defmodule Whittle.CoordinatorTest do
 
   defp settle(s) do
     receive do
-      {kind, _, _} = m when kind in [:update, :ask, :pending, :stop_reason, :kept] -> settle(ACP.handle(m, s))
+      {kind, _, _} = m when kind in [:update, :ask, :pending, :stop_reason, :kept, :given, :told] -> settle(ACP.handle(m, s))
       {:EXIT, _, _} = m -> ACP.handle(m, s)
     after
       2000 -> flunk("never finished")

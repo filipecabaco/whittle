@@ -259,7 +259,18 @@ defmodule Whittle.LargeEffortTest do
     assert {:ok, _} = Teacher.stream([%{role: "user", content: "hi"}], fn _ -> :ok end)
     assert_received {:large, %{"stream" => true, "reasoning_effort" => "xhigh"}}
     assert {:ok, _} = Teacher.stream([%{role: "user", content: "hi"}], fn _ -> :ok end, [], nil, "none")
-    assert_received {:large, %{"stream" => true, "reasoning_effort" => "low"}}
+    assert_received {:large, %{"stream" => true, "reasoning_effort" => "low"} = asked}
+    refute is_map_key(asked["chat_template_kwargs"], "current_date")
+
+    # A chat keeps the date it began with, which Glimmer's template puts above everything.
+    kwargs = %{"chat_template_kwargs" => %{"reasoning_effort" => "low"}}
+    dated = %{"chat_template_kwargs" => %{"reasoning_effort" => "low", "current_date" => "2026-12-29"}}
+    assert Whittle.Large.Effort.dated(kwargs, %{"kind" => "splash"}, "2026-12-29") == dated
+    assert Whittle.Large.Effort.dated(kwargs, %{"kind" => "splash"}, nil) == kwargs
+    # A server the person runs may turn away what it doesn't know.
+    assert {:ok, _} = Teacher.stream([%{role: "user", content: "hi"}], fn _ -> :ok end, [], nil, "low", "2026-12-29")
+    assert_received {:large, asked}
+    refute is_map_key(asked["chat_template_kwargs"], "current_date")
   end
 
   describe "over /v1" do

@@ -201,12 +201,21 @@ defmodule Whittle.ACP.Tools.Told do
        }, ["server", "tool", "arguments"]}
 
   @doc "What the large model is told about its tools and folders."
-  def system(nil),
-    do:
-      "You're the large model on this Mac, answering in an editor or app for Whittle. You have no tools: you can't read files, run anything or change anything, so answer from what you're given, and say what you'd need if it isn't enough. " <>
-        today()
+  def system(t), do: t |> sections() |> Enum.map_join(&elem(&1, 1))
 
-  def system(t) do
+  @doc """
+  `system/1` in its parts, in order, each `{what it's about, its text}`. A chat keeps the first it was
+  told, and is told only of the parts that change after (`changed/2`): it's at the top of all the model
+  reads, so its server would read the whole chat again for one server that connected late, or at midnight.
+  """
+  def sections(nil),
+    do: [
+      {"what you can do",
+       "You're the large model on this Mac, answering in an editor or app for Whittle. You have no tools: you can't read files, run anything or change anything, so answer from what you're given, and say what you'd need if it isn't enough. "},
+      {"the date", today()}
+    ]
+
+  def sections(t) do
     names = t.builtin ++ Enum.sort(Map.keys(t.lent))
 
     run =
@@ -217,7 +226,7 @@ defmodule Whittle.ACP.Tools.Told do
               do:
                 " Change files with edit_file or write_file, not sed, echo or cat in a command, so the person sees each change.",
               else: ""
-            ),
+            ) <> scripts(t),
         else: ""
 
     skills =
@@ -225,15 +234,55 @@ defmodule Whittle.ACP.Tools.Told do
         do: "\n\nSkills you can read with the skill tool, when one fits the work:\n" <> listed(t.skills, t[:wanted]),
         else: ""
 
-    "You're the large model on this Mac, working in an editor or app for Whittle. You have these tools: #{Enum.join(names, ", ")}. " <>
-      "Look before you answer, and make the changes you're asked for. The app runs each tool, and the person approves every change, " <>
-      "command, web access and outside tool first. If they say no, don't try another way: carry on without it, or ask them. " <>
-      "Paths are full paths, in these folders only: #{Enum.join(t.folders, ", ")}. Hidden folders such as .git, and ~/Library, are off limits.#{run}" <>
-      web(names) <> " " <> today() <> secrets(t) <> refs(t) <> calculate(t) <> specialists(t) <> servers(t) <> memory(t) <> skills
+    you =
+      "You're the large model on this Mac, working in an editor or app for Whittle. You have these tools: #{Enum.join(names, ", ")}. " <>
+        "Look before you answer, and make the changes you're asked for. The app runs each tool, and the person approves every change, " <>
+        "command, web access and outside tool first. If they say no, don't try another way: carry on without it, or ask them. " <>
+        "Paths are full paths, in these folders only: #{Enum.join(t.folders, ", ")}. Hidden folders such as .git, and ~/Library, are off limits.#{run}" <>
+        web(names) <> " "
+
+    [
+      {"your tools and folders", you},
+      {"the date", today()},
+      {"tokens", secrets(t)},
+      {"refs", refs(t)},
+      {"sums", calculate(t)},
+      {"specialists", specialists(t)},
+      {"MCP servers", if("mcp_tools" in t.builtin, do: Servers.told(t.servers), else: "")},
+      {"MCP servers that can't be used", Servers.broken(t[:broken] || [])},
+      {"memory", memory(t)},
+      {"skills", skills}
+    ]
   end
 
-  defp servers(t),
-    do: if("mcp_tools" in t.builtin, do: Servers.told(t.servers), else: "") <> Servers.broken(t[:broken] || [])
+  @doc "What to tell a chat that was told `was` (as `sections/1`) now that it's `now`, or nil when nothing changed."
+  def changed(was, now) do
+    was = Map.new(was)
+
+    case for {about, text} <- now, text != Map.get(was, about, ""), do: {about, String.trim(text)} do
+      [] ->
+        nil
+
+      changes ->
+        "[Whittle: this changed since you were last told, and replaces what you were told of it.\n" <>
+          Enum.map_join(changes, "\n", fn
+            {about, ""} -> "- #{about}: what you were told no longer holds, and there's nothing in its place."
+            {about, text} -> "- #{about}: #{text}"
+          end) <> "]"
+    end
+  end
+
+  # Which language it writes a script in, when Elixir is here to run it.
+  defp scripts(t) do
+    if Map.get_lazy(t, :elixir, fn -> System.find_executable("elixir") end) do
+      " When a step needs a script, write it in Elixir, not Python: a NAME.exs file, run with elixir NAME.exs. " <>
+        "JSON, Regex, File, Path, System and Date come with it. For a library, start the file with " <>
+        "Mix.install([{:req, \"~> 0.7\"}]), which downloads it the first time, and put code that uses its structs or macros in a module. " <>
+        "Use another language only when the person asks for it, the project's own scripts are in it, or it has a library Elixir doesn't."
+    else
+      ""
+    end
+  end
 
   # Their names and what they're for, and never more.
   defp secrets(%{builtin: builtin} = t) do
