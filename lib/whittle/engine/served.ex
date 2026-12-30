@@ -57,12 +57,14 @@ defmodule Whittle.Engine.Served do
   end
 
   # One is started at a time, so another may be loading first. What it has to
-  # wait for is waited for here, so nobody else waits behind it.
-  defp start(engine), do: start(engine, now(), nil)
+  # wait for is waited for here, so nobody else waits behind it. The wait is counted from when it's
+  # first held, not from when it was asked for: looking can be slow, and it's always said before giving up.
+  defp start(engine), do: start(engine, nil, nil)
 
   defp start(engine, since, told) do
     case with(:ok <- free(engine, self()), do: ask(engine)) do
       {:hold, _, why} = hold ->
+        since = since || now()
         waited = now() - since
 
         if waited > busy() do
