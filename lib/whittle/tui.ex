@@ -53,6 +53,7 @@ defmodule Whittle.TUI do
     :logger.set_primary_config(:level, :none)
     encoding = unicode()
     pastes(true)
+    Whittle.Host.errors_to(Path.join([Whittle.Models.home(), "run", "tui.log"]))
 
     try do
       # Packed, Ctrl+C comes as SIGTERM, which ends Whittle at once (see Whittle.Interrupt), so the
@@ -63,6 +64,7 @@ defmodule Whittle.TUI do
           view: Whittle.TUI.View,
           start_opts: [screen: screen],
           mouse: true,
+          terminal_opts: [adapter: Whittle.TUI.Terminal],
           global_keybindings: [{"^c", fn _, term -> {:stop, term} end}]
         )
 
@@ -83,6 +85,7 @@ defmodule Whittle.TUI do
       end
     after
       Whittle.Interrupt.on_stop(nil)
+      Whittle.Host.errors_to(nil)
       pastes(false)
       mouse(false)
       :logger.set_primary_config(:level, level)
