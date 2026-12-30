@@ -502,6 +502,19 @@ defmodule Whittle.TUIChatTest do
       end
     end
 
+    test "a large model that's on hold says what it waits for, and what one thinks isn't shown" do
+      thought = %{"sessionUpdate" => "agent_thought_chunk", "content" => %{"type" => "text", "text" => "hmm, let me see"}}
+      held = put_in(thought, ["content", "text"], "qwen is on hold. glimmer is in use by an ACP turn.\n")
+      t = %{turn: "Working…", said: []}
+      held = Map.put(held, "_meta", %{"whittle" => %{"on_hold" => true}})
+
+      assert {%{open: %{"k" => t}}, []} = ChatState.got(%{open: %{"k" => t}}, {:said, "k", [held]})
+      assert t == %{turn: "On hold…", said: [{:note, "qwen is on hold. glimmer is in use by an ACP turn."}]}
+
+      assert {%{open: %{"k" => %{turn: "Thinking…", said: [_]}}}, []} =
+               ChatState.got(%{open: %{"k" => t}}, {:said, "k", [thought]})
+    end
+
     test "a picture a step gave says what it is, and ctrl+p or /picture opens the latest", %{folder: folder} do
       {s, _} = folder |> on_chat() |> typed("go") |> State.key("Enter")
       s = got(s, [{:opened, :new, "id1", %{}}])

@@ -29,6 +29,7 @@ defmodule Whittle.ACP.Answer do
   alias Whittle.Engine.OpenAI
   alias Whittle.Large.Fit
   alias Whittle.Orchestrator.Advice
+  alias Whittle.Progress
   alias Whittle.Shell.Trial
 
   @most 50
@@ -110,7 +111,7 @@ defmodule Whittle.ACP.Answer do
         )
 
       true ->
-        turn(work, model, main)
+        telling(main, fn -> turn(work, model, main) end)
     end
   end
 
@@ -141,6 +142,14 @@ defmodule Whittle.ACP.Answer do
     |> Lease.hold("an ACP turn", fn -> loop(messages, found, tools, opts, step) end)
     |> over(main)
   end
+
+  # Runs `fun`, telling the person when a large model is on hold for want of room, and why. It's marked, so
+  # an app that doesn't show thoughts can still show it.
+  defp telling(main, fun),
+    do: Progress.with(Progress.held_only(&thought(main, &1 <> "\n", %{_meta: %{whittle: %{on_hold: true}}})), fun)
+
+  defp thought(main, t, more \\ %{}),
+    do: send(main, {:update, self(), Map.merge(%{sessionUpdate: "agent_thought_chunk", content: %{type: "text", text: t}}, more)})
 
   # What's above the chat: `%{system:, now:, day:, for:, changed:}`. It's what the chat was first told, to the
   # letter, with what changed since in `changed`, for this turn's message. A chat that's new, on another model or
@@ -445,7 +454,7 @@ defmodule Whittle.ACP.Answer do
         if t =~ ~r/\S/ and Process.delete({__MODULE__, :gap}), do: say(main, "\n\n" <> t), else: say(main, t)
 
       {:thought, t} ->
-        send(main, {:update, self(), %{sessionUpdate: "agent_thought_chunk", content: %{type: "text", text: t}}})
+        thought(main, t)
     end
   end
 

@@ -639,6 +639,10 @@ defmodule Whittle.TUI.ChatState do
     end
   end
 
+  # Its large model waits for room: what for is worth reading, unlike what it thinks.
+  defp said(%{"sessionUpdate" => "agent_thought_chunk", "_meta" => %{"whittle" => %{"on_hold" => true}}} = u, t),
+    do: %{t | turn: t.turn && "On hold…", said: [{:note, String.trim(u["content"]["text"])} | t.said]}
+
   defp said(%{"sessionUpdate" => "agent_thought_chunk"}, t), do: %{t | turn: t.turn && "Thinking…"}
 
   defp said(%{"sessionUpdate" => "tool_call", "toolCallId" => id} = u, t) do

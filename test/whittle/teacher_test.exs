@@ -298,7 +298,12 @@ defmodule Whittle.TeacherTest do
     # Someone's request, still being answered.
     {:ok, asking} = :gen_tcp.connect({127, 0, 0, 1}, a, [:binary, active: false])
     assert eventually(fn -> Engine.busy?(a) end)
-    assert {:error, "The large model isn't ready. one is still answering another request" <> _} = Teacher.ready("two")
+    {why, told} = told(fn -> Teacher.ready("two") end)
+    assert {:error, "The large model isn't ready. one is still answering another request" <> rest} = why
+    assert rest =~ "So two wasn't started."
+    # And said once while it waited.
+    assert ["two is on hold. one is still answering another request, and only one large model runs at a time. " <> more] = told
+    assert more =~ "waits up to 1 minute" and more =~ "whittle engine stop"
     assert Engine.listening(a) != [] and Engine.listening(b) == []
 
     # Once it's answered, it makes way.
@@ -307,6 +312,81 @@ defmodule Whittle.TeacherTest do
     assert :ok = Teacher.ready("two")
     assert Engine.listening(a) == []
     assert Served.running() == ["http://127.0.0.1:#{b}/v1"]
+  end
+
+  # What a call gives, and what it said was on hold.
+  defp told(fun) do
+    me = self()
+    given = Whittle.Progress.with(Whittle.Progress.held_only(&send(me, {:on_hold, &1})), fun)
+    {given, on_hold()}
+  end
+
+  defp on_hold do
+    receive do
+      {:on_hold, text} -> [text | on_hold()]
+    after
+      0 -> []
+    end
+  end
+
+  @tag :macos
+  test "one on hold starts by itself once the other is let go, and holds up nobody who wants the other" do
+    fake_mlx()
+    [a, b] = ports()
+    {:ok, _} = Teacher.add("one", "mlx", model: "m", port: a)
+    {:ok, _} = Teacher.add("two", "mlx", model: "m", port: b)
+    assert :ok = Teacher.ready("one")
+    lease = Lease.take(a, "an ACP turn", spawn(fn -> Process.sleep(:infinity) end))
+    waiting = Task.async(fn -> told(fn -> Teacher.ready("two") end) end)
+    Process.sleep(1500)
+    {took, :ok} = :timer.tc(fn -> Teacher.ready("one") end)
+    assert took < 5_000_000
+    assert Engine.launched(b) == []
+
+    Lease.give_back(lease)
+    assert {:ok, ["two is on hold. one is in use by an ACP turn" <> _]} = Task.await(waiting, 60_000)
+    assert Served.running() == ["http://127.0.0.1:#{b}/v1"]
+  end
+
+  @tag :macos
+  @tag :tmp_dir
+  test "one with more in its files than this Mac has free is on hold too, until there's room", %{tmp_dir: tmp} do
+    fake_mlx()
+    [a, _] = ports()
+    file = Path.join(tmp, "m-00001-of-00002.gguf")
+    File.write!(file, "one")
+    File.write!(Path.join(tmp, "m-00002-of-00002.gguf"), "two!")
+    server = Path.join(tmp, "llama-server")
+    File.write!(server, "")
+    {:ok, _} = Teacher.add("one", "llama.cpp", model: "o/m", file: file, runtime: server, port: a)
+    assert Engine.weighs(Teacher.engine("one")) == 7
+    assert Engine.weighs(%{"model" => "somewhere/else"}) == 0
+    assert Engine.wants(Teacher.engine("one")) == 7
+
+    # One bigger than a Mac ever has free, such as Qwen4 on 48 GB, isn't kept waiting for good.
+    big = Path.join(tmp, "big.gguf")
+    File.open!(big, [:write], fn f -> :file.position(f, Engine.memory()) && :file.truncate(f) end)
+    assert Engine.weighs(%{"file" => big}) == Engine.memory()
+    assert Engine.wants(%{"file" => big}) == div(Engine.memory(), 2)
+    File.rm!(big)
+
+    Application.put_env(:whittle, :busy_wait, 5_500)
+    Application.put_env(:whittle, :memory_free, fn -> 6 end)
+    on_exit(fn -> for k <- [:busy_wait, :memory_free], do: Application.delete_env(:whittle, k) end)
+
+    assert {{:error, "The large model isn't ready. It needs " <> why}, ["one is on hold. It needs " <> held]} =
+             told(fn -> Teacher.ready("one") end)
+
+    assert why =~ "So one wasn't started. To make room, close something"
+    assert held =~ "It starts as soon as there's room"
+    assert Engine.launched(a) == []
+
+    Application.put_env(:whittle, :memory_free, fn -> 7 end)
+    # It stands in for a server but not for llama.cpp's, so it's only seen to start.
+    asking = spawn(fn -> Teacher.ready("one") end)
+    assert eventually(fn -> Engine.launched(a) != [] end)
+    Process.exit(asking, :kill)
+    Process.exit(Process.whereis(Served), :kill)
   end
 
   test "a hold is a file, gone once let go or once its holder ends, and one of a gone process or out of time counts for nothing" do

@@ -51,7 +51,8 @@ defmodule Whittle.CLI.Large do
           Whittle.Large.keep(all)
 
           "\n\nTo install with one command, whittle large add NAME:\n" <>
-            Enum.map_join(all, "\n", &("  " <> Whittle.Large.Recipe.line(&1)))
+            Enum.map_join(all, "\n", &("  " <> Whittle.Large.Recipe.line(&1))) <>
+            "\nAny other on Hugging Face, by its address: whittle large add https://huggingface.co/OWNER/NAME"
 
         _ ->
           ""
@@ -66,11 +67,17 @@ defmodule Whittle.CLI.Large do
     {:ok, Teacher.said() <> effort <> recipes}
   end
 
-  # One argument: from its recipe. More: a model you have, run on KIND.
+  # One argument: from its recipe, or from Hugging Face by its address. More: a model you have, run on KIND.
   def run(["large", "add", name | rest]) do
-    case OptionParser.parse(rest, strict: [yes: :boolean, port: :integer]) do
-      {opts, [], []} -> Whittle.Large.install(name, yes: opts[:yes], port: opts[:port], ask: if(terminal?(), do: &yes?/1))
-      _ -> large_add(name, rest)
+    case OptionParser.parse(rest, strict: [yes: :boolean, port: :integer, name: :string]) do
+      {opts, [], []} ->
+        opts = [yes: opts[:yes], port: opts[:port], name: opts[:name], ask: if(terminal?(), do: &yes?/1)]
+
+        # A recipe's name has no slash in it: with one, it's a model on Hugging Face.
+        if String.contains?(name, "/"), do: Whittle.Large.Hub.add(name, opts), else: Whittle.Large.install(name, opts)
+
+      _ ->
+        large_add(name, rest)
     end
   end
 
@@ -85,7 +92,7 @@ defmodule Whittle.CLI.Large do
   def run(["large" | _]),
     do:
       {:error,
-       "Try: whittle large, whittle large add NAME, whittle large add NAME KIND MODEL, default NAME, effort NAME LEVEL or remove NAME"}
+       "Try: whittle large, whittle large add NAME, whittle large add https://huggingface.co/OWNER/NAME, whittle large add NAME KIND MODEL, default NAME, effort NAME LEVEL or remove NAME"}
 
   def run(["websearch"]) do
     case Whittle.ACP.Web.searxng() do

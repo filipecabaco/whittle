@@ -593,6 +593,13 @@ defmodule Whittle.LargeTest do
       refute_received {:fetched, _}
     end
 
+    test "what a Mac has is found out without making the model's folder", %{home: home} do
+      dir = Path.join([home, "large", "not-here"])
+      assert %{free: free} = Large.machine(dir)
+      assert free > 0 or not File.exists?("/bin/df")
+      refute File.exists?(dir)
+    end
+
     test "asks once, with what it downloads; without a terminal or --yes it refuses", %{glimmer: g} do
       {r, files} = tiny()
       test = self()

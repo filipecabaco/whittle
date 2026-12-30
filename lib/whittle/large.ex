@@ -87,10 +87,21 @@ defmodule Whittle.Large do
   Gives `{:ok, said}` or `{:error, why}`.
   """
   def install(name, opts \\ []) do
-    fetch = opts[:fetch] || (&fetch/2)
+    with {:ok, r} <- recipe(name, opts[:get] || Index.getter()), do: install_recipe(r, opts)
+  end
 
-    with {:ok, r} <- recipe(name, opts[:get] || Index.getter()),
-         :ok <- unclaimed(name),
+  @doc """
+  Installs `r`, a checked recipe, wherever it's from: `install/2`'s options, and
+  `:note` for one Whittle made from a repository (`Whittle.Large.Hub`), with
+  what to say of it (`said`), the `link` it was added by, a `draft` that's here
+  already, and the `effort` set for the model it was made from.
+  """
+  def install_recipe(%{"name" => name} = r, opts) do
+    fetch = opts[:fetch] || (&fetch/2)
+    note = opts[:note] || %{}
+
+    with :ok <- unclaimed(name),
+         :ok <- if(opts[:note], do: unused(name, r), else: :ok),
          pin = pin(r, opts),
          :ok <- new_enough(r, pin),
          plan = plan(r, pin),
@@ -102,7 +113,7 @@ defmodule Whittle.Large do
         [
           model: r["repo"],
           file: paths["model"],
-          draft: paths["draft"],
+          draft: paths["draft"] || note[:draft],
           vision: paths["vision"],
           context: r["context"],
           speculative: r["speculative"],
@@ -119,6 +130,7 @@ defmodule Whittle.Large do
         # One that's running was started without what's changed, such as its vision.
         if before && Engine.start(before) != Engine.start(Teacher.all()[name]), do: Engine.Served.stop(before)
         keep([r])
+        if note[:effort] && before == nil, do: Teacher.effort(name, note.effort)
 
         {:ok, "#{r["title"]} is installed. #{said} Whittle starts it when it's wanted. Try: whittle run \"/large:#{name} hello\""}
       end
@@ -130,6 +142,15 @@ defmodule Whittle.Large do
     case Models.find(name) do
       {:ok, _} -> {:error, "There's a small model called #{name}, so the large one can't have that name."}
       _ -> :ok
+    end
+  end
+
+  # One added by its address doesn't take the place of another that has the name.
+  defp unused(name, r) do
+    case Teacher.all()[name] do
+      nil -> :ok
+      %{"model" => model} when model == :erlang.map_get("repo", r) -> :ok
+      _ -> {:error, "There's a large model called #{name}. Give this one another with --name."}
     end
   end
 
@@ -178,7 +199,8 @@ defmodule Whittle.Large do
   `free` is what's free on the disk `dir` would be on.
   """
   def machine(dir) do
-    File.mkdir_p(dir)
+    # It may not be there yet, and asking doesn't make it.
+    dir = dir |> Stream.iterate(&Path.dirname/1) |> Enum.find(&(File.dir?(&1) or &1 == Path.dirname(&1)))
 
     memory =
       case System.cmd("/usr/sbin/sysctl", ["-n", "hw.memsize"], stderr_to_stdout: true) do
@@ -233,8 +255,14 @@ defmodule Whittle.Large do
   defp agreed(_, %{bytes: 0, runtime: 0, files: []}, _), do: :ok
 
   defp agreed(r, plan, opts) do
+    note = opts[:note] || %{}
     question = question(r, plan)
+    question = if note[:said], do: String.replace(question, "Go ahead?", note.said <> " Go ahead?"), else: question
+    agree(question, "whittle large add #{note[:link] || r["name"]} --yes", opts)
+  end
 
+  @doc "Asks `question` as `install/2`'s options say to: `:ok`, or why not. `command` agrees without being asked."
+  def agree(question, command, opts) do
     cond do
       opts[:yes] ->
         :ok
@@ -244,7 +272,7 @@ defmodule Whittle.Large do
 
       true ->
         {:error,
-         "#{question |> String.replace_suffix(" Go ahead? [y/N] ", "")}\nRun it in a terminal to be asked, or agree now with: whittle large add #{r["name"]} --yes"}
+         "#{question |> String.replace_suffix(" Go ahead? [y/N] ", "")}\nRun it in a terminal to be asked, or agree now with: #{command}"}
     end
   end
 

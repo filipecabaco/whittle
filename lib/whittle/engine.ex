@@ -40,7 +40,7 @@ defmodule Whittle.Engine do
 
   @kinds ~w(mlx llama.cpp splash openai)
   # What a llama.cpp or splash from a recipe has. See `Whittle.Large.Recipe`.
-  @files ~w(file draft vision context speculative sampling runtime)
+  @files ~w(file draft vision adapter context speculative sampling runtime)
   @ports %{"tiny" => 8091, "medium" => 8092}
   # How long a server Whittle starts stays loaded with nobody using it.
   @idle_minutes 60
@@ -114,7 +114,8 @@ defmodule Whittle.Engine do
   @doc """
   An engine from what was said, checked: `{:ok, engine}` or `{:error, why}`.
   For llama.cpp and splash, `:file`, `:draft`, `:vision`, `:context`, `:speculative`,
-  `:sampling` and `:runtime` are as a recipe has them: see `Whittle.Large`. `:thinking`
+  `:sampling` and `:runtime` are as a recipe has them: see `Whittle.Large`. `:adapter` is
+  the folder of a LoRA adapter splash runs the model with: see `Whittle.Large.Hub`. `:thinking`
   is a recipe's `effort`, for any kind: see `Whittle.Large.Effort`.
   """
   def build(kind, opts) do
@@ -173,6 +174,9 @@ defmodule Whittle.Engine do
       not Enum.all?(["file", "runtime"], &is_map_key(engine, &1)) ->
         "A model from its files needs the file and the #{if engine["kind"] == "splash", do: "splash", else: "llama-server"} that runs it."
 
+      engine["kind"] != "splash" and is_map_key(engine, "adapter") ->
+        "Only splash runs a model with an adapter."
+
       engine["kind"] == "splash" and is_map_key(engine, "speculative") ->
         "Splash drafts on its own: leave out speculative."
 
@@ -200,7 +204,7 @@ defmodule Whittle.Engine do
   # Its draft and its splash are folders, and the splash has its launcher.
   defp splash_wrong(engine) do
     cond do
-      gone = Enum.find([engine["draft"], engine["runtime"]], &(&1 && not absolute_dir?(&1))) ->
+      gone = Enum.find([engine["draft"], engine["adapter"], engine["runtime"]], &(&1 && not absolute_dir?(&1))) ->
         "There's no folder at #{gone}."
 
       not File.regular?(Whittle.Large.Splash.launcher(engine["runtime"])) ->
@@ -323,7 +327,7 @@ defmodule Whittle.Engine do
 
   def describe(%{"kind" => "splash", "file" => file} = e),
     do:
-      "splash with #{e["model"]} (#{Path.basename(file)}#{if e["draft"], do: ", drafted by its draft"}#{if e["vision"], do: ", and it sees images"}), at #{at(e)}"
+      "splash with #{e["model"]} (#{Path.basename(file)}#{if e["adapter"], do: ", changed by its adapter"}#{if e["draft"], do: ", drafted by its draft"}#{if e["vision"], do: ", and it sees images"}), at #{at(e)}"
 
   def describe(e), do: "#{e["kind"]} with #{e["model"]}, at #{at(e)}"
 
@@ -399,6 +403,7 @@ defmodule Whittle.Engine do
     [Whittle.Large.Splash.python(dir), "-s", "-u", Whittle.Large.Splash.launcher(dir), "serve"] ++
       ["--model", e["model"], "--model-dir", file] ++
       if(e["draft"], do: ["--draft-model", e["draft"]], else: []) ++
+      if(e["adapter"], do: ["--lora", e["adapter"]], else: []) ++
       if(e["vision"], do: ["--mmproj", e["vision"]], else: ["--language-only"]) ++
       if(cache?() and Whittle.Large.Splash.encrypts?(dir), do: ["--persistent-cache"], else: []) ++
       sampling ++ ["--host", "127.0.0.1", "--port", "#{port}", "--offline", "--no-webui"]
@@ -733,6 +738,58 @@ defmodule Whittle.Engine do
   end
 
   defp noted(engine), do: Path.join([Models.home(), "servers", "#{engine["port"]}.start"])
+
+  @doc "How many bytes the files `engine` loads are, all its parts too, or 0 when Whittle doesn't have them as files."
+  def weighs(engine) do
+    parts =
+      case engine["file"] && Regex.run(~r/\A(.*)-00001-of-(\d{5})\.gguf\z/, engine["file"]) do
+        [_, stem, count] ->
+          for n <- 2..String.to_integer(count)//1, do: "#{stem}-#{String.pad_leading("#{n}", 5, "0")}-of-#{count}.gguf"
+
+        _ ->
+          []
+      end
+
+    draft = engine["draft"]
+    drafts = if draft && File.dir?(draft), do: draft |> File.ls!() |> Enum.map(&Path.join(draft, &1)), else: [draft]
+
+    [engine["file"], engine["vision"] | parts ++ drafts]
+    |> Enum.filter(& &1)
+    |> Enum.sum_by(fn file ->
+      case File.stat(file) do
+        {:ok, %{type: :regular, size: size}} -> size
+        _ -> 0
+      end
+    end)
+  end
+
+  @doc """
+  How many bytes should be free before `engine` starts: its files, or half this
+  Mac's memory if they're more. What doesn't fit of a big one is read from the
+  disk as it's needed, and a Mac never has much more than that free, so asking
+  for all of it would keep it waiting for good. 0 when its files aren't known.
+  """
+  def wants(engine), do: min(weighs(engine), div(memory(), 2))
+
+  @doc """
+  How many bytes of this Mac's memory are free, as macOS counts it when it
+  decides whether it's short: what's unused, and what it can take back. Nil
+  where it doesn't say.
+  """
+  def memory_free, do: Application.get_env(:whittle, :memory_free, &measured_free/0).()
+
+  defp measured_free do
+    case System.cmd("/usr/sbin/sysctl", ["-n", "kern.memorystatus_level", "hw.memsize"], stderr_to_stdout: true) do
+      {out, 0} ->
+        [level, all] = out |> String.split() |> Enum.map(&String.to_integer/1)
+        div(all * level, 100)
+
+      _ ->
+        nil
+    end
+  rescue
+    _ -> nil
+  end
 
   @doc "Counts as a use of the server at `port`, so it stays loaded longer."
   def used(port), do: File.touch(log(port))

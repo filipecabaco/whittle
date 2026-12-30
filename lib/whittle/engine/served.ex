@@ -11,21 +11,27 @@ defmodule Whittle.Engine.Served do
 
   Only one large model Whittle starts runs at a time: starting another stops
   it, once it's answered whoever it's answering and nobody holds it (see
-  `Whittle.Engine.Lease`). If that takes longer than `@busy` allows, the new
-  one isn't started, and that's said. One held by whoever asks for another
-  would never be let go, so that's said at once. A server you run is never
-  stopped.
+  `Whittle.Engine.Lease`). Until then the new one is held, and so it is while
+  this Mac has too little memory free for it (`Whittle.Engine.wants/1`),
+  whatever is using it.
+  Whoever asked is told what it waits for (`Whittle.Progress.held/1`). If that
+  takes longer than `@busy` allows, it isn't started, and that's said. One held
+  by whoever asks for another would never be let go, so that's said at once. A
+  server you run is never stopped.
 
   A large model whose settings have changed since it was started is started
   again when it's next wanted, unless someone else is using it.
   """
   use GenServer
-  alias Whittle.{Engine, Engine.Lease, Host}
+  alias Whittle.{Engine, Engine.Lease, Host, Progress}
+  alias Whittle.Large.Recipe
 
   # Loading one can take a while.
   @loading 10 * 60_000
-  # How long another large model's answer is waited for before saying it's busy.
-  @busy 2 * 60_000
+  # How long a large model is held while there's no room for it, before saying it wasn't started.
+  @busy 10 * 60_000
+  # Memory takes a moment to come back once a server stops, so it's only said after this.
+  @settles 5_000
 
   @doc "Its address once it answers, starting it first if Whittle starts it."
   def ready(engine) do
@@ -50,15 +56,51 @@ defmodule Whittle.Engine.Served do
     end
   end
 
-  # One is started at a time, so another may be loading first. A hold on
-  # another is waited out here, so nobody else waits behind it.
-  defp start(engine) do
-    with :ok <- unheld(engine, self(), now() + busy()) do
-      GenServer.call(server(), {:ready, engine}, @loading + busy() + 30_000)
+  # One is started at a time, so another may be loading first. What it has to
+  # wait for is waited for here, so nobody else waits behind it.
+  defp start(engine), do: start(engine, now(), nil)
+
+  defp start(engine, since, told) do
+    case with(:ok <- free(engine, self()), do: ask(engine)) do
+      {:hold, _, why} = hold ->
+        waited = now() - since
+
+        if waited > busy() do
+          {:error, "#{why} So #{engine["name"]} wasn't started. #{instead(hold)}"}
+        else
+          told = tell(hold, engine, waited, told)
+          Process.sleep(1000)
+          start(engine, since, told)
+        end
+
+      reply ->
+        reply
     end
+  end
+
+  defp ask(engine) do
+    GenServer.call(server(), {:ready, engine}, @loading + 30_000)
   catch
     :exit, _ -> {:error, "The model server took too long to start."}
   end
+
+  # Said once for each thing it waits for.
+  defp tell({:hold, what, _}, _, _, what), do: what
+  defp tell({:hold, :memory, _}, _, waited, told) when waited < @settles, do: told
+
+  defp tell({:hold, what, why}, engine, _, _) do
+    Progress.held(
+      "#{engine["name"]} is on hold. #{why} It starts as soon as there's room, and waits up to #{minutes(busy())}. " <>
+        instead({:hold, what, why})
+    )
+
+    what
+  end
+
+  defp instead({:hold, :memory, _}), do: "To make room, close something that uses a lot of memory."
+  defp instead(_), do: "To stop the other one now: whittle engine stop"
+
+  defp minutes(ms), do: Whittle.Said.plural(max(div(ms, 60_000), 1), "minute")
 
   @doc "Stops it, if a Whittle of yours started it: this one, or another."
   def stop(engine, reason \\ "stopped by Whittle") do
@@ -101,12 +143,14 @@ defmodule Whittle.Engine.Served do
 
   @impl true
   def handle_call({:ready, engine}, {asker, _}, s) do
-    # Only one large model at a time, but not by cutting off another's answer, nor one that's held.
+    # Only one large model at a time, but not by cutting off another's answer, nor one that's held. It's
+    # looked at again here, as someone may have taken it since: whoever asked then goes on waiting.
     reply =
-      with :ok <- unheld(engine, asker, now()),
-           :ok <- if(engine["name"], do: make_room(engine), else: :ok) do
+      with :ok <- free(engine, asker) do
+        if engine["name"], do: make_room(engine)
         if outdated?(engine, asker), do: Engine.halt(engine["port"], "its settings changed")
-        serving(Engine.own(engine), engine)
+
+        with :ok <- fits(engine), do: serving(Engine.own(engine), engine)
       end
 
     {:reply, reply, s}
@@ -160,21 +204,24 @@ defmodule Whittle.Engine.Served do
       Engine.own(engine) == :ours and not Engine.busy?(engine["port"])
   end
 
-  # Stops the other large models Whittle started, by any Whittle of yours, once
-  # each has finished its answer. One still answering after `@busy` is left be.
+  # Stops the other large models Whittle started, by any Whittle of yours. `free/2` said nobody's using them.
   defp make_room(engine) do
-    others = others(engine)
+    for {_, port} <- others(engine), do: Engine.halt(port, "only one large model runs at a time")
+  end
 
-    case Enum.find(others, fn {_, port} -> not idle?(port, now() + busy()) end) do
-      nil ->
-        Enum.each(others, fn {_, port} -> Engine.halt(port, "only one large model runs at a time") end)
-
-      {name, _} ->
-        {:error,
-         "#{name} is still answering another request, and only one large model runs at a time, " <>
-           "so #{engine["name"]} wasn't started. Try again once it's done, or stop it with: whittle engine stop"}
+  # Whether there's memory for it, once the others have stopped: `:ok`, or a hold. One that's
+  # running has its already, and how much one takes is only known from its files.
+  defp fits(%{"name" => name} = engine) when is_binary(name) do
+    with need when need > 0 <- Engine.wants(engine),
+         [] <- Engine.launched(engine["port"]),
+         free when is_integer(free) and free < need <- Engine.memory_free() do
+      {:hold, :memory, "It needs about #{Recipe.size(need)} of memory free, and this Mac has #{Recipe.size(free)}."}
+    else
+      _ -> :ok
     end
   end
+
+  defp fits(_), do: :ok
 
   # The other large models Whittle started, by any Whittle of yours, running now.
   defp others(engine) do
@@ -186,53 +233,31 @@ defmodule Whittle.Engine.Served do
         do: {name, e["port"]}
   end
 
-  # Waits, up to `until`, while another large model is held. One `asker` holds
-  # itself would never be let go while it waits, so that's said at once.
-  defp unheld(%{"name" => name} = engine, asker, until) when is_binary(name) do
-    case Enum.find_value(others(engine), fn {other, port} -> if (held = Lease.held(port)) != [], do: {other, held} end) do
-      nil ->
-        :ok
+  # Whether the other large models can be stopped for it: `:ok`, `{:hold, what, why}` while someone uses
+  # one, or an error if that's `asker` itself, who'd never let it go while it waits.
+  defp free(%{"name" => name} = engine, asker) when is_binary(name) do
+    Enum.find_value(others(engine), :ok, fn {other, port} ->
+      held = Lease.held(port)
 
-      {other, held} ->
-        cond do
-          Enum.any?(held, &Lease.mine?(&1, asker)) ->
-            {:error, in_use_here(other, name)}
+      cond do
+        Enum.any?(held, &Lease.mine?(&1, asker)) ->
+          {:error,
+           "#{other} is in use by this same turn, and only one large model runs at a time, so #{name} wasn't started. " <>
+             "Leave the model out to use #{other}."}
 
-          now() > until ->
-            {:error, in_use(other, hd(held), name)}
+        held != [] ->
+          {:hold, other, "#{other} is in use by #{hd(held)["what"]}, and only one large model runs at a time."}
 
-          true ->
-            Process.sleep(1000)
-            unheld(engine, asker, until)
-        end
-    end
+        Engine.busy?(port) ->
+          {:hold, other, "#{other} is still answering another request, and only one large model runs at a time."}
+
+        true ->
+          nil
+      end
+    end)
   end
 
-  defp unheld(_, _, _), do: :ok
-
-  defp in_use(other, lease, name) do
-    "#{other} is in use by #{lease["what"]}, and only one large model runs at a time, so #{name} wasn't started. " <>
-      "Try again once it's done, or stop it with: whittle engine stop"
-  end
-
-  defp in_use_here(other, name) do
-    "#{other} is in use by this same turn, and only one large model runs at a time, so #{name} wasn't started. " <>
-      "Leave the model out to use #{other}."
-  end
-
-  defp idle?(port, until) do
-    cond do
-      not Engine.busy?(port) ->
-        true
-
-      now() > until ->
-        false
-
-      true ->
-        Process.sleep(1000)
-        idle?(port, until)
-    end
-  end
+  defp free(_, _), do: :ok
 
   defp busy, do: Application.get_env(:whittle, :busy_wait, @busy)
 
