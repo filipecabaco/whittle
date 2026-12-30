@@ -251,7 +251,14 @@ defmodule Whittle.Engine do
 
     Enum.map_join(Map.keys(@ports), "\n", fn size -> "#{size}: #{if e = all[size], do: describe(e), else: "MLX"}" end) <>
       "\nA model server Whittle starts stops after #{idle()} unused minutes." <>
-      "\nWhat a large model on splash has read is #{if cache?(), do: "kept on disk, encrypted, for when it starts again", else: "forgotten when it stops"}."
+      "\nWhat a large model on splash has read is #{if cache?(), do: "kept on disk, encrypted, for when it starts again", else: "forgotten when it stops"}.#{kept_now()}"
+  end
+
+  defp kept_now do
+    case Whittle.Large.Splash.cached() do
+      0 -> ""
+      size -> " It takes #{Whittle.Large.Recipe.size(size)} now (whittle engine cache clear deletes it)."
+    end
   end
 
   @doc "How many unused minutes a server Whittle starts stays loaded for."
@@ -301,7 +308,7 @@ defmodule Whittle.Engine do
         do: "A large model on splash started from now on keeps what it has read on disk, encrypted.",
         else:
           "A large model on splash started from now on forgets what it has read when it stops. " <>
-            "What was kept is in ~/Library/Caches/Splash/prefix-cache, and splash drops it after 14 days unused."
+            "What was kept is still there, and splash drops it after 14 days unused. To delete it now: whittle engine cache clear"
       )
     )
   end

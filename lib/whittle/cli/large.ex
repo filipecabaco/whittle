@@ -36,6 +36,9 @@ defmodule Whittle.CLI.Large do
 
   def run(["engine", "idle", minutes]), do: Whittle.Engine.idle(minutes)
   def run(["engine", "cache", on_off]) when on_off in ["on", "off"], do: Whittle.Engine.cache(on_off == "on")
+  def run(["engine", "cache", "clear"]), do: Whittle.Large.Splash.clear(ask: if(terminal?(), do: &yes?/1))
+  def run(["engine", "cache", "clear", "--yes"]), do: Whittle.Large.Splash.clear(yes: true)
+  def run(["engine", "cache" | _]), do: {:error, "Try: whittle engine cache on, off or clear"}
 
   def run(["engine", size, kind | rest]) do
     case OptionParser.parse(rest, strict: [at: :string, port: :integer, key_from: :string]) do

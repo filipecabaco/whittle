@@ -420,6 +420,62 @@ defmodule Whittle.LargeTest do
     end
   end
 
+  describe "clearing what splash has read" do
+    setup %{home: home} do
+      was = Application.get_env(:whittle, :home)
+      Application.put_env(:whittle, :home, home)
+      on_exit(fn -> Application.put_env(:whittle, :home, was) end)
+      file = Path.join(Splash.cache(), "abc/kv.slots")
+      File.mkdir_p!(Path.dirname(file))
+      File.write!(file, String.duplicate("x", 3_000_000))
+      {:ok, slots: file}
+    end
+
+    test "asks first, saying how much and what's lost, and deletes only that", %{home: home, slots: file} do
+      assert String.starts_with?(file, home)
+      beside = Path.join(Path.dirname(Splash.cache()), "other")
+      File.write!(beside, "")
+      idle = fn -> false end
+
+      assert Engine.said() =~ ~r/It takes 3 MB now \(whittle engine cache clear/
+
+      no = fn question ->
+        assert question =~ "3 MB" and question =~ Splash.cache() and question =~ "No chat or model is deleted"
+        false
+      end
+
+      assert {:error, "Nothing was deleted."} = Splash.clear(running: idle, ask: no)
+      assert {:error, why} = Splash.clear(running: idle)
+      assert why =~ "whittle engine cache clear --yes"
+      assert File.exists?(file)
+
+      assert {:ok, "Deleted 3 MB" <> _} = Splash.clear(running: idle, ask: fn _ -> true end)
+      refute File.exists?(file)
+      assert File.exists?(beside)
+      assert {:ok, "Splash has nothing kept" <> _} = Splash.clear(running: idle, yes: true)
+      refute Engine.said() =~ "It takes"
+    end
+
+    test "never while splash runs, even if it starts while asking", %{slots: file} do
+      assert {:error, "A large model is running" <> _} = Splash.clear(running: fn -> true end, yes: true)
+      {:ok, on} = Agent.start_link(fn -> false end)
+      ask = fn _ -> Agent.update(on, fn _ -> true end) == :ok end
+      assert {:error, "A large model is running" <> _} = Splash.clear(running: fn -> Agent.get(on, & &1) end, ask: ask)
+      assert File.exists?(file)
+
+      for line <- [
+            "/Users/me/.whittle/splash/1.9.3/engine/splash serve-native /m auto",
+            "/opt/python3 -s -u /Users/me/.whittle/splash/1.9.3/install/launcher.py serve --model m",
+            "/opt/python3 -u -P -m server.server /m --model m",
+            "splash serve --model m"
+          ],
+          do: assert(Splash.running?("/bin/zsh\n#{line}\nvim"))
+
+      refute Splash.running?("vim splash.ex\n/Applications/Preview.app\nllama-server -m x")
+      assert {:error, "Try: whittle engine cache" <> _} = CLI.command(["engine", "cache", "purge"])
+    end
+  end
+
   describe "installing" do
     test "downloads each file, checks it, and adds it as a large model Whittle starts", %{home: home} do
       llama_installed()

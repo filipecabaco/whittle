@@ -45,6 +45,77 @@ defmodule Whittle.Large.Splash do
     end
   end
 
+  @doc "Where any splash of yours keeps what it has read, as long as it isn't told another folder."
+  def cache, do: Path.join(Application.get_env(:whittle, :home, System.user_home!()), "Library/Caches/Splash/prefix-cache")
+
+  @doc "How many bytes of the disk that takes."
+  def cached do
+    with true <- File.dir?(cache()),
+         {out, _} <- System.cmd("/usr/bin/du", ["-sk", cache()], stderr_to_stdout: true),
+         [_, kb] <- Regex.run(~r/^(\d+)\s/m, out) do
+      String.to_integer(kb) * 1024
+    else
+      _ -> 0
+    end
+  end
+
+  @doc """
+  Deletes what splash has read, once whoever asked agrees: `{:ok, said}` or
+  `{:error, why}`. Not while a splash runs, Whittle's or not, as it has those
+  files open. Options: `:yes` agrees, `:ask` is how to ask (nil when nobody can
+  be), and `:running` says whether one runs.
+  """
+  def clear(opts) do
+    running = opts[:running] || (&running?/0)
+    size = cached()
+    much = Whittle.Large.Recipe.size(size)
+
+    cond do
+      size == 0 ->
+        {:ok, "Splash has nothing kept on disk."}
+
+      running.() ->
+        in_use()
+
+      opts[:yes] || (opts[:ask] && opts[:ask].(question(much) <> " Go ahead? [y/N] ")) ->
+        # One may have started while it was being asked.
+        if running.(), do: in_use(), else: delete(much)
+
+      opts[:ask] ->
+        {:error, "Nothing was deleted."}
+
+      true ->
+        {:error, "#{question(much)}\nRun it in a terminal to be asked, or agree now with: whittle engine cache clear --yes"}
+    end
+  end
+
+  defp question(much),
+    do:
+      "This deletes the #{much} splash keeps in #{cache()}, for every model and for the Splash app if you use it. " <>
+        "No chat or model is deleted: a large model reads each older chat once more when you go back to it."
+
+  defp in_use,
+    do:
+      {:error,
+       "A large model is running on splash, and it's using what's kept, so nothing was deleted. " <>
+         "Stop it first with whittle engine stop, or quit the Splash app."}
+
+  defp delete(much) do
+    case File.rm_rf(cache()) do
+      {:ok, _} -> {:ok, "Deleted #{much} of what splash had read."}
+      {:error, why, file} -> {:error, "Couldn't delete #{file}: #{:file.format_error(why)}."}
+    end
+  end
+
+  # Its engine, or the launcher or server that's about to start one.
+  defp running? do
+    {out, _} = System.cmd("/bin/ps", ["-axww", "-o", "command="])
+    running?(out)
+  end
+
+  @doc "Whether splash is among these commands, one on each line, as `ps` gives them."
+  def running?(commands), do: commands =~ ~r{(?:^|/)splash serve|install/launcher\.py serve|-m server\.server }m
+
   @doc "Whether it's there to run."
   def installed?(pin \\ @pin), do: File.regular?(python(dir(pin))) and File.regular?(launcher(dir(pin)))
 
