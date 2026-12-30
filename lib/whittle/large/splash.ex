@@ -37,6 +37,14 @@ defmodule Whittle.Large.Splash do
   @doc "What `splash` runs."
   def launcher(dir), do: Path.join(dir, "install/launcher.py")
 
+  @doc "Whether the splash in `dir`, named by its version, encrypts the cache it keeps on disk: from 1.9.3."
+  def encrypts?(dir) do
+    case Version.parse(Path.basename(dir)) do
+      {:ok, version} -> Version.compare(version, "1.9.3") != :lt
+      :error -> false
+    end
+  end
+
   @doc "Whether it's there to run."
   def installed?(pin \\ @pin), do: File.regular?(python(dir(pin))) and File.regular?(launcher(dir(pin)))
 

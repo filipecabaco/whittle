@@ -62,6 +62,43 @@ defmodule Whittle.LargeTest do
     {r, %{"tiny.gguf" => files["tiny.gguf"], "config.json" => config, "model.safetensors" => weights}}
   end
 
+  # A model in two files, in a folder of its repository.
+  defp split do
+    file = fn name, text -> %{"file" => name, "size" => byte_size(text), "sha256" => Index.sha256(text)} end
+
+    tiny_splash(%{
+      "folder" => "Q4",
+      "model" => file.("m-00001-of-00002.gguf", "one"),
+      "parts" => [file.("m-00002-of-00002.gguf", "two")]
+    })
+    |> elem(0)
+  end
+
+  test "a model in several files has its parts beside it, from the folder they're in" do
+    r = split()
+    assert {:ok, ^r} = Recipe.check(r)
+    at = "https://huggingface.co/someone/tiny-GGUF/resolve/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/Q4/"
+
+    assert [%{"file" => "m-00001-of-00002.gguf", "url" => one}, %{"file" => "m-00002-of-00002.gguf", "url" => two} | draft] =
+             Recipe.files(r)
+
+    assert one == at <> "m-00001-of-00002.gguf" and two == at <> "m-00002-of-00002.gguf"
+    assert ["draft/config.json", "draft/model.safetensors"] = Enum.map(draft, & &1["file"])
+
+    [part] = r["parts"]
+
+    for {wrong, why} <- [
+          {%{r | "parts" => []}, "aren't a list of files"},
+          {%{r | "parts" => [%{part | "file" => "n-00002-of-00002.gguf"}]}, "aren't the rest of its model"},
+          {%{r | "parts" => [part, part]}, "aren't the rest of its model"},
+          {%{r | "parts" => [%{part | "sha256" => "x"}]}, "has a part that"},
+          {%{r | "folder" => "../up"}, "folder"}
+        ] do
+      assert {:error, said} = Recipe.check(wrong)
+      assert said =~ why
+    end
+  end
+
   # As if splash were downloaded already.
   defp splash_installed do
     for f <- [Splash.python(Splash.dir()), Splash.launcher(Splash.dir())] do
@@ -313,7 +350,7 @@ defmodule Whittle.LargeTest do
     test "starts Whittle's splash from a recipe's files, with its flags", %{home: home} do
       model = Path.join(home, "m.gguf")
       draft = Path.join(home, "draft")
-      dir = Path.join(home, "splash")
+      dir = Path.join(home, "splash/1.9.3")
       File.write!(model, "")
       File.mkdir_p!(draft)
       base = [model: "meta-models/Muse-Glimmer-1.5-30B-GGUF", file: model, runtime: dir, port: 8095]
@@ -347,6 +384,7 @@ defmodule Whittle.LargeTest do
                "--draft-model",
                draft,
                "--language-only",
+               "--persistent-cache",
                "--sampling-default",
                "temperature=1.0",
                "--sampling-default",
@@ -366,6 +404,14 @@ defmodule Whittle.LargeTest do
 
       assert Engine.describe(e) ==
                "splash with meta-models/Muse-Glimmer-1.5-30B-GGUF (m.gguf, drafted by its draft), at http://127.0.0.1:8095/v1"
+
+      # What it has read is kept on disk only while that's on, and only by a splash that encrypts it.
+      assert {:ok, "A large model on splash started from now on forgets" <> _} = CLI.command(["engine", "cache", "off"])
+      refute "--persistent-cache" in Engine.start(e)
+      assert {:ok, _} = CLI.command(["engine", "cache", "on"])
+      assert "--persistent-cache" in Engine.start(e)
+      refute "--persistent-cache" in Engine.start(%{e | "runtime" => "/x/splash/1.9.0"})
+      assert Splash.encrypts?("/x/splash/1.10.0") and not Splash.encrypts?("/opt/splash")
 
       # Without them, it's the splash on the PATH, as it was.
       {:ok, old} = Engine.build("splash", model: "org/m-GGUF:Q4_K_M", port: 8095)

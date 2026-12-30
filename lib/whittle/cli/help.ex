@@ -174,6 +174,7 @@ defmodule Whittle.CLI.Help do
                                   such as: whittle engine tiny llama.cpp unsloth/Qwen3.5-0.8B-GGUF:Q8_0
     whittle engine stop           stop the model servers Whittle started, which otherwise stay loaded
     whittle engine idle MINUTES   how long a model server stays loaded unused (60 at first; also settings idle)
+    whittle engine cache off      don't keep on disk what a large model on splash has read (on again with on)
     whittle stop                  unload every model now, and stop serving; they start again when needed
     whittle large                 the large models, which take what no small one does and write examples,
                                   and those that can be installed with one command

@@ -273,7 +273,15 @@ defmodule Whittle.Large do
   defp weights(r, fetch) do
     File.mkdir_p!(dir(r["name"]))
     [model | rest] = Recipe.files(r)
-    role = fn f -> if f["file"] == r["vision"]["file"], do: "vision", else: "draft" end
+    parts = for f <- r["parts"] || [], do: f["file"]
+
+    role = fn f ->
+      cond do
+        f["file"] == r["vision"]["file"] -> "vision"
+        f["file"] in parts -> "part"
+        true -> "draft"
+      end
+    end
 
     done =
       Enum.reduce_while([{"model", model} | Enum.map(rest, &{role.(&1), &1})], {:ok, %{}}, fn {role, f}, {:ok, paths} ->

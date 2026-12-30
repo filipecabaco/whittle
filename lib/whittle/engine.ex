@@ -246,7 +246,8 @@ defmodule Whittle.Engine do
     all = all()
 
     Enum.map_join(Map.keys(@ports), "\n", fn size -> "#{size}: #{if e = all[size], do: describe(e), else: "MLX"}" end) <>
-      "\nA model server Whittle starts stops after #{idle()} unused minutes."
+      "\nA model server Whittle starts stops after #{idle()} unused minutes." <>
+      "\nWhat a large model on splash has read is #{if cache?(), do: "kept on disk, encrypted, for when it starts again", else: "forgotten when it stops"}."
   end
 
   @doc "How many unused minutes a server Whittle starts stays loaded for."
@@ -280,6 +281,25 @@ defmodule Whittle.Engine do
 
     {:ok, served} = Whittle.Service.stop()
     "#{models} #{served} Each starts again when it's next needed."
+  end
+
+  @doc """
+  Whether splash keeps what it has read on disk, encrypted, so a chat goes on
+  without being read again once the server has stopped. On unless it's turned off.
+  """
+  def cache?, do: stored()["cache"] != false
+
+  @doc "Turns `cache?/0` on or off, for the servers started from now on."
+  def cache(on) when is_boolean(on) do
+    save(
+      Map.put(stored(), "cache", on),
+      if(on,
+        do: "A large model on splash started from now on keeps what it has read on disk, encrypted.",
+        else:
+          "A large model on splash started from now on forgets what it has read when it stops. " <>
+            "What was kept is in ~/Library/Caches/Splash/prefix-cache, and splash drops it after 14 days unused."
+      )
+    )
   end
 
   @doc "Sets `idle/0`, for the servers started from now on."
@@ -380,6 +400,7 @@ defmodule Whittle.Engine do
       ["--model", e["model"], "--model-dir", file] ++
       if(e["draft"], do: ["--draft-model", e["draft"]], else: []) ++
       if(e["vision"], do: ["--mmproj", e["vision"]], else: ["--language-only"]) ++
+      if(cache?() and Whittle.Large.Splash.encrypts?(dir), do: ["--persistent-cache"], else: []) ++
       sampling ++ ["--host", "127.0.0.1", "--port", "#{port}", "--offline", "--no-webui"]
   end
 

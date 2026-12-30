@@ -35,11 +35,14 @@ defmodule Whittle.Large.Recipe do
       "draft": {"repo": "meta-models/Muse-Glimmer-1.5-30B-assistant", "revision": "<40 hex>",
                 "files": [{"file": "config.json", "size": 1173, "sha256": "<64 hex>"}, …]}
 
+  A model in several files (`NAME-00001-of-00002.gguf`) has the first as its `model` and
+  the others, in order, as `parts`. When they're in a folder of the repository, `folder` names it.
+
   The shared ones are in the index whittle-models publishes, under `"large"`
   (see `Whittle.Index.large/1`), each from its `large/NAME.json`.
   """
 
-  @keys ~w(name title for license runtime min_build memory_gb repo revision model draft vision context speculative sampling effort)
+  @keys ~w(name title for license runtime min_build memory_gb repo revision folder model parts draft vision context speculative sampling effort)
   @needed ~w(name title for runtime memory_gb repo revision model)
   @file_keys ~w(file sha256 size)
   @runtimes ~w(llama.cpp splash)
@@ -118,6 +121,14 @@ defmodule Whittle.Large.Recipe do
       why = file_wrong(r["model"]) ->
         "has a model that #{why}"
 
+      not (is_nil(r["folder"]) or
+               (is_binary(r["folder"]) and r["folder"] =~ ~r/\A[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\z/ and
+                  not String.contains?(r["folder"], ".."))) ->
+        "has a folder that isn't the plain name of one."
+
+      why = parts_wrong(r["parts"], r["model"]) ->
+        why
+
       why = r["draft"] && r["runtime"] == "splash" && folder_wrong(r["draft"]) ->
         "has a draft that #{why}"
 
@@ -130,7 +141,8 @@ defmodule Whittle.Large.Recipe do
       why = r["vision"] && file_wrong(r["vision"]) ->
         "has a vision that #{why}"
 
-      is_map(r["vision"]) and r["vision"]["file"] in [r["model"]["file"], r["draft"]["file"]] ->
+      is_map(r["vision"]) and
+          r["vision"]["file"] in [r["model"]["file"], r["draft"]["file"] | Enum.map(r["parts"] || [], & &1["file"])] ->
         "has the same file as its vision and its model or draft."
 
       not (is_nil(r["context"]) or (is_integer(r["context"]) and r["context"] in 512..1_048_576)) ->
@@ -172,6 +184,29 @@ defmodule Whittle.Large.Recipe do
   end
 
   defp file_wrong(_), do: "isn't file, size and sha256."
+
+  # The rest of a model in several files, named as llama.cpp and splash find them from the first.
+  defp parts_wrong(nil, _), do: nil
+
+  defp parts_wrong([_ | _] = parts, model) when length(parts) < 100 do
+    count = length(parts) + 1
+    number = &String.pad_leading("#{&1}", 5, "0")
+    named = &"-#{number.(&1)}-of-#{number.(count)}.gguf"
+
+    cond do
+      why = Enum.find_value(parts, &file_wrong/1) ->
+        "has a part that #{why}"
+
+      not String.ends_with?(model["file"], named.(1)) or
+          Enum.map(parts, & &1["file"]) != for(n <- 2..count, do: String.replace_suffix(model["file"], named.(1), named.(n))) ->
+        "has parts that aren't the rest of its model, in order, such as NAME-00002-of-00002.gguf."
+
+      true ->
+        nil
+    end
+  end
+
+  defp parts_wrong(_, _), do: "has parts that aren't a list of files."
 
   # A splash draft: its own repository and commit, and its files, each pinned.
   defp folder_wrong(%{} = d) do
@@ -282,12 +317,12 @@ defmodule Whittle.Large.Recipe do
   def effort_wrong(_), do: "has an effort that isn't levels, default and send."
 
   @doc """
-  What's downloaded for it, model first and vision last, each `%{\"file\", \"size\",
+  What's downloaded for it, model first, then its parts, and vision last, each `%{\"file\", \"size\",
   \"sha256\", \"url\"}`, where `file` is where it goes in the model's folder: a
   splash draft's files go in `draft/`.
   """
   def files(r) do
-    model = Map.put(r["model"], "url", url(r, r["model"]))
+    [model | parts] = for f <- [r["model"] | r["parts"] || []], do: Map.put(f, "url", url(r, f, r["folder"]))
 
     drafts =
       case r["draft"] do
@@ -303,7 +338,7 @@ defmodule Whittle.Large.Recipe do
       end
 
     vision = if v = r["vision"], do: [Map.put(v, "url", url(r, v))], else: []
-    [model | drafts] ++ vision
+    [model | parts] ++ drafts ++ vision
   end
 
   @doc "Where a splash draft's files go, in the model's folder."
@@ -313,7 +348,8 @@ defmodule Whittle.Large.Recipe do
   def bytes(r), do: Enum.sum_by(files(r), & &1["size"])
 
   @doc "Where a file of it is on Hugging Face, at the commit it's pinned to."
-  def url(r, %{"file" => file}), do: hub_url(r["repo"], r["revision"], file)
+  def url(r, %{"file" => file}, folder \\ nil),
+    do: hub_url(r["repo"], r["revision"], if(folder, do: folder <> "/" <> file, else: file))
 
   defp hub_url(repo, revision, file), do: "https://huggingface.co/#{repo}/resolve/#{revision}/#{file}"
 
