@@ -5,8 +5,10 @@
 set -m
 # On a busy Mac, bash can warn ("child setpgid") as it starts anything. It does no
 # harm, but it mustn't get into what the program says, so what bash says is dropped:
-# only the program itself writes to our stderr.
+# only the program itself writes to our stderr, or to the file WHITTLE_ERRORS names.
 exec 3>&2 2>/dev/null
+if [ -n "${WHITTLE_ERRORS:-}" ]; then exec 3>/dev/null; [ -f "$WHITTLE_ERRORS" ] && exec 3>>"$WHITTLE_ERRORS"; fi
+unset WHITTLE_ERRORS
 input=$1; shift
 # priv:PATH is one of Whittle's own, beside this script wherever Whittle is.
 case "$1" in priv:*) program="$(dirname "$0")/${1#priv:}"; shift; set -- "$program" "$@" ;; esac

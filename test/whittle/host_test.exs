@@ -1,5 +1,6 @@
 defmodule Whittle.HostTest do
-  use ExUnit.Case, async: true
+  # Where programs' errors go is one setting for all of Whittle.
+  use ExUnit.Case, async: false
   alias Whittle.{Host, Models}
 
   test "a program in priv is passed on by where it is in there, any other as it is" do
@@ -52,6 +53,23 @@ defmodule Whittle.HostTest do
     Port.command(port, "hello\n")
     assert_receive {^port, {:data, "got hello\n"}}, 5_000
     assert_receive {^port, {:exit_status, 7}}, 5_000
+  end
+
+  @tag :tmp_dir
+  test "what a program says on stderr goes to the file set for it, unless it's read with the rest", %{tmp_dir: dir} do
+    on_exit(fn -> Host.errors_to(nil) end)
+    log = Path.join(dir, "errors.log")
+    Host.errors_to(log)
+    assert Bitwise.band(File.stat!(log).mode, 0o777) == 0o600
+
+    say = ["-c", "echo out; echo wrong >&2; echo \"set: $WHITTLE_ERRORS\""]
+    port = Host.open("/bin/sh", say, input: :pipe)
+    assert {%{"exitCode" => 0}, "out\nset: \n", false} = Host.collect(port, 1000)
+    assert File.read!(log) == "wrong\n"
+
+    port = Host.open("/bin/sh", say, port: [:stderr_to_stdout])
+    assert {%{"exitCode" => 0}, "out\nwrong\nset: \n", false} = Host.collect(port, 1000)
+    assert File.read!(log) == "wrong\n"
   end
 
   @tag :tmp_dir

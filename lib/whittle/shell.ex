@@ -20,32 +20,51 @@ defmodule Whittle.Shell do
   def instructions, do: String.trim(@instructions)
 
   def file(name), do: File.read!(Path.join(dir("files"), name))
+
+  @doc "What the tests' files are called, without their endings. Practice uses none of these names."
+  def data, do: dir("files") |> File.ls!() |> Enum.map(&Path.rootname/1)
+
   # Its tests, and the files they're about, are Whittle's own: any model for it is marked by them.
   defp dir(name), do: Path.join([:code.priv_dir(:whittle), "shell", name])
 
   ## Tests
 
-  @doc "The 100 tests, in order: id, kind, about, request, answer."
-  def tests do
-    dir("tests.txt")
+  @doc "The first 100 tests, in order: id, kind, about, request, answer."
+  def tests, do: read("tests.txt", 1)
+
+  @doc """
+  The second set, wider and worded more as people type. Each also has the
+  `skill` it tests, and `also`, other answers whose results are as right.
+  """
+  def fresh, do: read("fresh.txt", 101)
+
+  defp read(name, first) do
+    dir(name)
     |> File.read!()
     |> String.split("\n", trim: true)
-    |> Enum.reduce({nil, nil, []}, fn
-      "@ " <> about, {_, _, tests} ->
-        {about, nil, tests}
+    |> Enum.reduce(%{skill: nil, about: nil, request: nil, tests: []}, fn
+      "- " <> skill, s ->
+        %{s | skill: skill}
 
-      "? " <> request, {about, _, tests} ->
-        {about, request, tests}
+      "@ " <> about, s ->
+        %{s | about: about}
 
-      "= " <> answer, {about, request, tests} ->
-        {about, nil, [%{about: about, request: request, answer: answer, kind: kind(answer)} | tests]}
+      "? " <> request, s ->
+        %{s | request: request}
 
-      _, acc ->
-        acc
+      "= " <> answer, %{request: nil, tests: [last | tests]} = s ->
+        %{s | tests: [%{last | also: last.also ++ [answer]} | tests]}
+
+      "= " <> answer, s ->
+        test = %{about: s.about, request: s.request, answer: answer, also: [], kind: kind(answer), skill: s.skill}
+        %{s | request: nil, tests: [test | s.tests]}
+
+      _, s ->
+        s
     end)
-    |> elem(2)
+    |> Map.fetch!(:tests)
     |> Enum.reverse()
-    |> Enum.with_index(1)
+    |> Enum.with_index(first)
     |> Enum.map(fn {test, id} -> Map.put(test, :id, id) end)
   end
 
@@ -59,12 +78,13 @@ defmodule Whittle.Shell do
   end
 
   defp sample("/health"), do: ~s({"status": "ok", "version": "2.4.1"})
+  defp sample("/report.csv"), do: "day,visits\nmon,12\ntue,30"
   defp sample("/" <> name), do: sample(name <> ".json")
   defp sample("logs.jsonl"), do: file("logs.jsonl") |> String.split("\n") |> hd()
 
   # Lists are cut to their first entry, as a person would paste.
   defp sample(name) do
-    shorten(file(name))
+    if String.ends_with?(name, ".json"), do: shorten(file(name)), else: String.trim(file(name))
   end
 
   @doc "Cuts a JSON list to its first entry."
@@ -140,6 +160,12 @@ defmodule Whittle.Shell do
 
   @doc "Checks a command against a test. Returns `:pass` or `{:fail, why}`."
   def mark(test, command) do
+    with {:fail, why} <- marked(test, command) do
+      if Enum.any?(test[:also] || [], &(marked(%{test | answer: &1}, command) == :pass)), do: :pass, else: {:fail, why}
+    end
+  end
+
+  defp marked(test, command) do
     want = observe(test.answer, test[:files])
     got = observe(command, test[:files])
 

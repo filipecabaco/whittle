@@ -1,0 +1,5 @@
+host,role,cores,region
+db-1,database,16,eu
+web-1,frontend,4,eu
+web-2,frontend,4,us
+job-1,worker,8,us

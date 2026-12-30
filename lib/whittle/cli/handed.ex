@@ -112,7 +112,7 @@ defmodule Whittle.CLI.Handed do
         ]
 
         # What it can't look up again is only said to be missing.
-        {asked, left} = Fit.fit(asked, [], Fit.limit(engine), @large_most, keep: false)
+        {asked, left} = Fit.fit(asked, [], Teacher.reads(o.large), @large_most, keep: false)
         if left, do: IO.puts(:stderr, "That's more than the large model reads at once, so it's given the start and end.")
 
         # Reading comes before the first word: a large model here took 117 s to read 58,000 tokens.

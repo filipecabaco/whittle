@@ -18,7 +18,9 @@ defmodule Whittle.ACP do
   the app lends it: its files, its terminal and its MCP servers, beside the
   person's own (`Whittle.MCPServers`), in the
   session's folders, and the app asks the person before anything changes. See
-  `Whittle.ACP.Tools`. `/NAME` asks the small model called that, or has the
+  `Whittle.ACP.Tools`. A session can belong to one of the person's projects
+  (`Whittle.Projects`), named in `_meta.whittle.project`: the large model is told its
+  brief and what's remembered of it as the session opens, and can use its folders. `/NAME` asks the small model called that, or has the
   large model use the skill called that.
 
   Only what the person asked is routed. A chat handed over from another agent
@@ -33,11 +35,14 @@ defmodule Whittle.ACP do
     ACP.Answer,
     ACP.Attached,
     ACP.Folders,
+    ACP.Open,
     ACP.MCPClient,
+    ACP.Picture,
     ACP.Prompt,
     ACP.Sessions,
     ACP.SkillFinder,
     Coordinator,
+    Projects,
     Orchestrator,
     Scan,
     Refs,
@@ -48,12 +53,9 @@ defmodule Whittle.ACP do
   alias Whittle.Large.Effort
 
   @version 1
-  # Turns of a session the large model is given, the latest, and those kept. As they go ten at a time, a
-  # prompt starts as the last one did most turns, so its server needn't read it all again. If they're long,
-  # it's given fewer (see `Whittle.Large.Fit`).
-  @kept 20
-  @at_once 10
-  @stored 200
+  # Turns of a session that are kept. The large model's given all of them, and `Whittle.Large.Fit` makes room
+  # only when they're more than it reads, saying so.
+  @stored 2_000
 
   @doc "Serves until the other end goes away."
   def serve do
@@ -212,6 +214,12 @@ defmodule Whittle.ACP do
 
   def handle({:kept, pid, messages}, s), do: if(s.turns[pid], do: put_in(s.turns[pid].messages, messages), else: s)
 
+  # What was asked, as the model was given it: with the pictures sent, and the text of the files it links to.
+  def handle({:given, pid, message}, s), do: if(s.turns[pid], do: put_in(s.turns[pid][:given], message), else: s)
+
+  # What's above the chat, for its next turn to start the same way (see `Whittle.ACP.Answer`). It counts once the turn's kept.
+  def handle({:told, pid, told}, s), do: if(s.turns[pid], do: put_in(s.turns[pid][:told], told), else: s)
+
   # Why the turn ends, when it isn't that the answer's done, such as the step cap: ACP's max_turn_requests.
   def handle({:stop_reason, pid, why}, s) when is_binary(why),
     do: if(s.turns[pid], do: put_in(s.turns[pid][:stop], why), else: s)
@@ -262,22 +270,34 @@ defmodule Whittle.ACP do
   def handle(_, s), do: s
 
   # Each turn is kept whole, so a tool's result never loses the call it answers.
-  # A result too big to keep in the history is kept as a ref (see `Whittle.Refs`),
-  # whole, and the history has what it is and how to read more.
+  # The history is what the model was sent, to the letter: its server reads again all
+  # that follows what changed, which on a full Mac can be the whole chat. So a long
+  # result stays as it was, until `Whittle.Large.Fit` needs the room. On disk it's a
+  # ref (see `Whittle.Refs`), which says what it is and how to read more, and a chat
+  # opened again starts from that.
   defp kept(s, %{session: session, asked: asked, said: said} = turn) do
     said = IO.iodata_to_binary(said)
-
-    messages =
-      case turn.messages do
-        nil -> [%{role: "assistant", content: said}]
-        messages -> referred(messages)
-      end
+    messages = turn.messages || [%{role: "assistant", content: said}]
 
     if s.sessions[session] && (said != "" or turn.messages != nil) do
-      s = update_in(s.sessions[session].history, &Enum.take(&1 ++ [[%{role: "user", content: asked} | messages]], -@stored))
+      here = s.sessions[session]
+      given = [%{role: "user", content: turn[:given] || asked} | messages]
+      saved = [%{role: "user", content: asked} | messages |> Enum.reject(&Picture.message?/1) |> referred()]
+      history = Picture.latest_of(here.history ++ [given])
+
+      s =
+        put_in(
+          s.sessions[session],
+          Map.merge(here, %{
+            history: Enum.take(history, -@stored),
+            told: Map.get(turn, :told, here[:told]),
+            saved: Enum.take((here[:saved] || here.history) ++ [saved], -@stored)
+          })
+        )
+
       # Named once, by the first thing asked, so the name stays as older turns go.
-      s = update_in(s.sessions[session].title, &(&1 || Sessions.title(s.sessions[session].history)))
-      Sessions.save(session, s.sessions[session])
+      s = update_in(s.sessions[session].title, &(&1 || Sessions.title(s.sessions[session].saved)))
+      Sessions.save(session, %{s.sessions[session] | history: s.sessions[session].saved})
       s
     else
       s
@@ -345,6 +365,7 @@ defmodule Whittle.ACP do
              effort: if(Effort.level?(kept["effort"]), do: kept["effort"]),
              title: kept["title"],
              listed: kept["listed"] != false,
+             project: kept["project"],
              earlier: if(is_binary(kept["earlier"]), do: kept["earlier"])
            }) do
       for update <- Sessions.replay(kept["turns"]), do: update(s, kept["id"], update)
@@ -431,12 +452,18 @@ defmodule Whittle.ACP do
 
   # Starts the session's turn, with what answers it: `route/2` says which.
   defp prompted(s, session, params, id) do
+    # The first thing asked orders the skills the model's told of, all chat long. An opened chat has it in what was said.
+    s = update_in(s.sessions[session], &Map.put_new(&1, :first, if(&1.history == [], do: asked(params["prompt"]))))
     here = s.sessions[session]
     # Files it links to are read through the app as the turn starts (`Whittle.ACP.Attached`).
     attached = Attached.reader(params["prompt"], lent(s, here))
     images = Prompt.split(params["prompt"]).images
 
-    case route(params["prompt"], s) do
+    case to_open(s, here, params["prompt"]) || route(params["prompt"], s) do
+      {:open, message, file} ->
+        work = Map.merge(large_work(s, here, message, nil, images), %{attached: attached, asked: message, open: file})
+        turn(s, session, id, message, &Answer.open(&1, &2, straight(s.large)), work)
+
       {:small, message, decision} ->
         work = %{
           prompt: params["prompt"],
@@ -483,6 +510,18 @@ defmodule Whittle.ACP do
     end
   end
 
+  # "open the report" needs no model when it's one file for sure (see `Whittle.ACP.Open`). What came with
+  # it, or a question still waiting for its answer, makes it more than that.
+  defp to_open(s, here, prompt) do
+    with %{files: [], images: [], before: [], handoff: nil, rest: "", request: words} when words != "" <- Prompt.split(prompt),
+         true <- s[:named] == nil and here.pending == nil and s.caps["terminal"] == true and Scan.here?(),
+         file when is_binary(file) <- Open.file(words, here.history, here.cwd) do
+      {:open, words, file}
+    else
+      _ -> nil
+    end
+  end
+
   # Once a session, if a newer Whittle was installed since this one started: what this one
   # does may be out of date, such as how it starts a large model added since.
   defp outdated(s, session) do
@@ -518,15 +557,14 @@ defmodule Whittle.ACP do
 
   # What the large model's given: what was said before, and the tools the app lends it.
   defp large_work(s, here, message, name, images) do
-    old = max(length(here.history) - @kept, 0)
-    history = here.history |> Enum.drop(div(old, @at_once) * @at_once) |> List.flatten()
-
     %{
       message: message,
       images: images,
       system: here.system,
       earlier: here[:earlier],
-      history: history,
+      history: List.flatten(here.history),
+      first: here[:first],
+      told: here[:told],
       tools: lent(s, here),
       model: name || model(here),
       effort: here[:effort]
@@ -566,9 +604,12 @@ defmodule Whittle.ACP do
   # Its MCP servers connect meanwhile, each on its own, so a slow one holds nothing up.
   defp open(s, session, params, kept) do
     with "/" <> _ = cwd <- params["cwd"],
-         {:ok, system} <- system(params) do
-      folders =
-        Enum.uniq([cwd | for(d <- List.wrap(params["additionalDirectories"]), is_binary(d), String.starts_with?(d, "/"), do: d)])
+         {:ok, system} <- system(params),
+         {:ok, project} <- project(params, kept) do
+      theirs = for d <- List.wrap(params["additionalDirectories"]), is_binary(d), String.starts_with?(d, "/"), do: d
+      folders = Enum.uniq([cwd | theirs] ++ if(project, do: project["folders"], else: []))
+      # Told once, as the session opens, so each prompt starts as the last did.
+      system = if project, do: Enum.join(List.wrap(system) ++ [Projects.about(project)], "\n\n"), else: system
 
       main = self()
 
@@ -604,7 +645,7 @@ defmodule Whittle.ACP do
         # An app says when nobody asked, such as for what it does on its own: auto mode isn't for that.
         auto: if(get_in(params, ["_meta", "whittle", "auto"]) == false, do: false),
         # What its memories are about, when the folder's name doesn't say.
-        topic: get_in(params, ["_meta", "whittle", "effort"]),
+        topic: if(project, do: project["tag"], else: get_in(params, ["_meta", "whittle", "effort"])),
         # An app that keeps its own chats, with its own words around what was asked, can leave them out of the list.
         listed: get_in(params, ["_meta", "whittle", "listed"]) != false,
         skills: [],
@@ -614,10 +655,22 @@ defmodule Whittle.ACP do
       }
 
       s = put_in(s.sessions[session], Map.merge(here, Map.merge(%{pending: nil, system: system, title: nil}, kept)))
+      s = put_in(s.sessions[session][:project], project && project["id"])
       {:ok, find(s, session)}
     else
       {:error, why} -> {:error, why}
       _ -> {:error, "cwd must be a full path."}
+    end
+  end
+
+  # The project a new session names has to be there. A kept one whose project is gone carries on without it.
+  defp project(params, kept) do
+    case get_in(params, ["_meta", "whittle", "project"]) do
+      nil ->
+        {:ok, Projects.get(kept[:project])}
+
+      id ->
+        with(%{} = project <- Projects.get(id), do: {:ok, project}, else: (nil -> {:error, "There's no project called that."}))
     end
   end
 

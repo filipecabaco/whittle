@@ -1,6 +1,7 @@
 defmodule Whittle.Practice do
   @moduledoc "A model's practice examples. Each batch is saved as it's written, so you can stop and carry on."
   alias Whittle.{Models, Preflight, Shell}
+  alias Whittle.Reads.Data
 
   # Mostly jq, which the untrained model is worst at.
   @kinds {"jq", "curl", "jq", "both", "jq"}
@@ -61,15 +62,19 @@ defmodule Whittle.Practice do
       %{s | turn: s.turn + 1, failures: s.failures + 1}
   end
 
-  # Leaves out repeats and anything in the tests, so the final score stays fair.
+  # Leaves out repeats, and anything in the tests or too like one, so the final score stays fair.
   defp add(examples, good, target) do
-    tests = MapSet.new(Shell.tests(), &normal(&1.request))
+    asked = Enum.map(Shell.tests() ++ Shell.fresh(), & &1.request)
+    tests = MapSet.new(asked, &normal/1)
 
     Enum.reduce(good, examples, fn example, examples ->
       # Through JSON, so new examples look the same as loaded ones.
       example = example |> Map.drop([:files]) |> JSON.encode!() |> JSON.decode!()
       key = normal(example["request"])
-      repeat? = key in tests or Enum.any?(examples, &(normal(&1["request"]) == key and &1["about"] == example["about"]))
+
+      repeat? =
+        key in tests or Data.near?(example["request"], asked) or
+          Enum.any?(examples, &(normal(&1["request"]) == key and &1["about"] == example["about"]))
 
       if repeat? or length(kept(examples)) >= target do
         examples

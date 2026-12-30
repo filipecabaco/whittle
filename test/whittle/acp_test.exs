@@ -33,7 +33,7 @@ defmodule Whittle.ACPTest do
   # Takes in whatever the answer does, until it's over.
   defp settle(s) do
     receive do
-      {kind, _, _} = m when kind in [:update, :ask, :pending] -> settle(ACP.handle(m, s))
+      {kind, _, _} = m when kind in [:update, :ask, :pending, :given, :told] -> settle(ACP.handle(m, s))
       {:EXIT, _, _} = m -> ACP.handle(m, s)
     after
       2000 -> flunk("never finished")
@@ -325,9 +325,27 @@ defmodule Whittle.ACPTest do
                          ]
                        }}
 
-      # Later turns are given what was said, not the image again.
-      s |> prompt(id, "/large and now", 4) |> settle()
-      assert_received {:large, %{"messages" => [_, %{"content" => "what's wrong with this"}, _, %{"content" => "and now"}]}}
+      # Later turns have the image too, while the chat's open. On disk there are only the words.
+      s = s |> prompt(id, "/large and now", 4) |> settle()
+
+      assert_received {:large,
+                       %{
+                         "messages" => [
+                           _,
+                           %{"content" => [%{"text" => "what's wrong with this"}, %{"image_url" => %{"url" => ^url}}]},
+                           _,
+                           %{"content" => "and now"}
+                         ]
+                       }}
+
+      kept = File.read!(Path.join([Whittle.Models.home(), "acp/sessions", id <> ".json"]))
+      assert kept =~ "what's wrong with this"
+      refute kept =~ png
+
+      # A model that can't see is told there was one, and never sent it.
+      Whittle.Engine.store(stored)
+      s |> prompt(id, "/large still", 5) |> settle()
+      assert_received {:large, %{"messages" => [_, %{"content" => "what's wrong with this\n\n[An image came" <> _} | _]}}
     end
 
     test "that isn't set says how to have one" do

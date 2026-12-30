@@ -10,9 +10,9 @@ defmodule Whittle.Engine.OpenAI do
   # What's asked unless said otherwise: not to think first.
   @unthinking %{"chat_template_kwargs" => %{"enable_thinking" => false}}
 
-  # How long the server may say nothing: a large model on this Mac can take many
-  # minutes to read a long prompt before its first word. Whoever wants less says so.
-  @silent 30 * 60_000
+  # How long the server may say nothing: a large model on this Mac can take over
+  # half an hour to read the longest prompts before its first word. Whoever wants less says so.
+  @silent 3 * 60 * 60_000
 
   @doc "Takes the same fields as the worker, and answers as it does."
   def call(url, engine, "generate", fields, on_event) do
@@ -160,6 +160,29 @@ defmodule Whittle.Engine.OpenAI do
     do: why =~ @too_long
 
   def too_long?(_), do: false
+
+  @doc """
+  How many tokens the server at `url` says it reads at once, or nil if it doesn't. splash, vLLM and
+  others say with their models. llama.cpp's own number is each of its slots', in `/props`, as what it
+  says there is shared or may be only what the model was made for.
+  """
+  def reads(url, engine) do
+    req = [retry: false, redirect: false, receive_timeout: 2000] ++ Whittle.Engine.auth(engine)
+
+    if engine["kind"] == "llama.cpp" do
+      case Req.get(String.replace_suffix(url, "/v1", "/props"), req) do
+        {:ok, %{status: 200, body: %{"default_generation_settings" => %{"n_ctx" => n}}}} when is_integer(n) and n > 0 -> n
+        _ -> nil
+      end
+    else
+      with {:ok, %{status: 200, body: %{"data" => [_ | _] = models}}} <- Req.get(url <> "/models", req),
+           %{} = m <- Enum.find(models, hd(models), &(is_map(&1) and &1["id"] == engine["model"])) do
+        Enum.find([m["context_length"], m["max_model_len"]], &(is_integer(&1) and &1 > 0))
+      else
+        _ -> nil
+      end
+    end
+  end
 
   @doc "How many tokens a server said a request was, and how many it reads: `{was, reads}`, or nil. llama.cpp says."
   def tokens_said(why) do

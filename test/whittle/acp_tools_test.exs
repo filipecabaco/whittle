@@ -273,7 +273,7 @@ defmodule Whittle.ACPToolsTest do
     ]
 
     s = say(s, %{id: 2, method: "session/prompt", params: %{sessionId: id, prompt: blocks}})
-    {_, seen, "end_turn"} = drive(s, &app/2, 2, [])
+    {s, seen, "end_turn"} = drive(s, &app/2, 2, [])
 
     assert for(p <- asked(seen, "fs/read_text_file"), do: p["path"]) == [inside]
     %{"messages" => messages} = last_large()
@@ -282,6 +282,11 @@ defmodule Whittle.ACPToolsTest do
     assert said =~ "Attached: file://#{outside}"
     refute said =~ "not for whittle"
     assert said =~ "Attached file:///pic.png, which isn't text, so it wasn't read."
+
+    # It's still there for the next question, and nothing before that changed. The kept chat has the link.
+    {_, _, "end_turn"} = prompt(s, id, "and patches?", &app/2, 3)
+    assert List.starts_with?(last_large()["messages"], messages)
+    refute File.read!(Path.join([Whittle.Models.home(), "acp/sessions", id <> ".json"])) =~ "release on every push"
   end
 
   test "a linked PDF, or one the model reads, is read by macOS in the app's terminal, and only in the session's folders", %{
@@ -340,6 +345,65 @@ defmodule Whittle.ACPToolsTest do
     assert caps["mcpCapabilities"] == %{"http" => true, "sse" => false}
     assert caps["sessionCapabilities"]["additionalDirectories"] == %{}
     assert s.caps == JSON.decode!(JSON.encode!(@all))
+  end
+
+  # Tests have it that macOS reads and opens nothing, unless they say so.
+  defp on_a_mac do
+    Application.put_env(:whittle, :scan, true)
+    on_exit(fn -> Application.put_env(:whittle, :scan, false) end)
+  end
+
+  # Nothing is really opened: `open` is only noted.
+  defp opening(method, p) do
+    case {method, p} do
+      {"terminal/create", %{"args" => ["-c", "open " <> _ = command]}} ->
+        Process.put(:opened, command)
+        app(method, %{p | "command" => "/bin/sh", "args" => ["-c", "true"]})
+
+      _ ->
+        app(method, p)
+    end
+  end
+
+  defp typed(s, id, words, n) do
+    s = say(s, %{id: n, method: "session/prompt", params: %{sessionId: id, prompt: [%{type: "text", text: words}]}})
+    drive(s, &opening/2, n, [])
+  end
+
+  test "a page made in the chat is opened with no model, and the chat has that it was", %{dir: dir} do
+    on_a_mac()
+    page = Path.join(dir, "it's a report.html")
+    Model.start([{:calls, [{"write_file", %{path: page, content: "<p>hi"}}]}, {:text, "Written."}, {:text, "You opened it."}])
+    {s, id} = session(@all, dir)
+    {s, _, "end_turn"} = prompt(s, id, "make a report", &opening/2)
+    _ = all_large()
+
+    {s, seen, "end_turn"} = typed(s, id, "when done open the report for me to review", 3)
+    assert command = Process.get(:opened)
+    assert command == "open '" <> String.replace(page, "'", ~S('\'')) <> "'"
+    refute_received {:large, _}
+    assert [%{"title" => "Run open " <> _}] = updates(seen, "tool_call")
+    assert Enum.any?(updates(seen, "agent_message_chunk"), &(&1["content"]["text"] =~ "Opened `#{page}`."))
+
+    {_, _, "end_turn"} = prompt(s, id, "what did we do?", &opening/2, 4)
+    assert Enum.any?(last_large()["messages"], &(&1["role"] == "assistant" and &1["content"] =~ "Opened `"))
+  end
+
+  test "a page that isn't there, is outside the folder, or is a link to a script isn't opened", %{dir: dir} do
+    on_a_mac()
+    Model.start([{:text, "I can't find it."}])
+    File.write!(Path.join(dir, "run.sh"), "")
+    File.ln_s!(Path.join(dir, "run.sh"), Path.join(dir, "sly.html"))
+    {s, id} = session(@all, dir)
+
+    for {words, n} <- Enum.with_index(["open gone.html", "open /etc/x.html", "open sly.html"], 5), reduce: s do
+      s ->
+        {s, _, "end_turn"} = typed(s, id, words, n)
+        assert_received {:large, _}
+        s
+    end
+
+    assert Process.get(:opened) == nil
   end
 
   test "an edit is asked, approved and written, and always allowed after", %{dir: dir} do
@@ -592,7 +656,7 @@ defmodule Whittle.ACPToolsTest do
       if sees?, do: Whittle.Engine.store(put_in(Whittle.Engine.stored(), ["large", "big", "vision"], "/m/mmproj.gguf"))
 
       {s, id} = session(%{}, dir, %{mcpServers: mcp})
-      {_, seen, "end_turn"} = prompt(s, id, "test the page", &files/2)
+      {s, seen, "end_turn"} = prompt(s, id, "test the page", &files/2)
 
       assert [%{"content" => [%{"content" => %{"text" => "PICTURE\n[A picture, which" <> _}}, %{"content" => shown}]}] =
                seen |> updates("tool_call_update") |> Enum.filter(&(&1["status"] == "completed"))
@@ -613,6 +677,13 @@ defmodule Whittle.ACPToolsTest do
       kept = [Whittle.Models.home(), "acp/sessions", id <> ".json"] |> Path.join() |> File.read!()
       assert kept =~ "It looks right."
       refute kept =~ data
+
+      # While the chat's open, the next turn starts the same way. A model that can't see is never sent one.
+      {s, _, "end_turn"} = prompt(s, id, "sure?", &files/2, 3)
+      assert List.starts_with?(last_large()["messages"], messages)
+      Whittle.Engine.store(update_in(Whittle.Engine.stored(), ["large", "big"], &Map.delete(&1, "vision")))
+      {_, _, "end_turn"} = prompt(s, id, "still?", &files/2, 4)
+      refute JSON.encode!(last_large()) =~ data
     end
   end
 
@@ -701,13 +772,81 @@ defmodule Whittle.ACPToolsTest do
     assert again =~ ~r/\A\[ref r[0-9a-f]{10} · text from expand · /
     refute Enum.any?(results, &(&1 =~ "line 250:"))
 
-    # The next turn is given them, and can read the whole again.
+    # The next turn starts as the last was sent, to the letter, so the server doesn't read it again.
     stop_supervised!(:model)
     Model.start([{:text, "ok"}])
     {_, _, "end_turn"} = prompt(s, id, "and now?", &files/2, 3)
+    next = last_large()
+    assert List.starts_with?(next["messages"], body["messages"])
+    assert next["tools"] == body["tools"]
+    assert [^whole, ^some, ^whole, ^missing] = tool_said(next)
+
+    # The chat opened again is given the refs, and can read the whole.
+    stop_supervised!(:model)
+    Model.start([{:text, "ok"}])
+    s = say(acp(), %{id: 0, method: "initialize", params: %{protocolVersion: 1, clientCapabilities: @all}})
+    assert_receive {:sent, %{"id" => 0}}
+    s = say(s, %{id: 1, method: "session/load", params: %{sessionId: id, cwd: dir, mcpServers: []}})
+    assert_receive {:sent, %{"id" => 1, "result" => _}}
+    {_, _, "end_turn"} = s |> found(id, &app/2) |> prompt(id, "and again?", &files/2, 4)
     assert [^described, ^some, ^again, ^missing] = tool_said(last_large())
     [_, again_id] = Regex.run(~r/\[ref (r[0-9a-f]{10})/, again)
     assert Whittle.Refs.expand(again_id, %{"lines" => "250-250"}) == {:ok, Enum.at(lines, 249)}
+  end
+
+  test "what's above the chat never changes in it, and what did change is told with what's asked next", %{dir: dir} do
+    Model.start([{:text, "ok"}])
+    {s, id} = session(@all, dir)
+    skill = &%{name: &1, description: &2, dir: dir}
+    s = put_in(s.sessions[id].skills, [skill.("ant", "Small.")])
+    {s, _, "end_turn"} = prompt(s, id, "one", &files/2)
+    first = last_large()["messages"]
+
+    # A skill was added, and it's another day.
+    s = put_in(s.sessions[id].skills, [skill.("ant", "Small."), skill.("zebra", "Stripes.")])
+    was = "Today is Tuesday 29 December 2020, and the time zone here is UTC+00:00."
+    now = Enum.map(s.sessions[id].told.now, fn {about, text} -> {about, if(about == "the date", do: was, else: text)} end)
+    s = put_in(s.sessions[id].told.now, now)
+    {s, _, "end_turn"} = prompt(s, id, "two", &files/2, 3)
+    second = last_large()["messages"]
+    assert List.starts_with?(second, first)
+    said = List.last(second)["content"]
+
+    assert said =~
+             ~r/\A\[Whittle: this changed since you were last told.*\n- the date: Today is .*\n- skills: .*zebra: Stripes.*\]\n\ntwo\z/s
+
+    refute said =~ "2020"
+
+    # Told once, and never kept on disk.
+    {s, _, "end_turn"} = prompt(s, id, "three", &files/2, 4)
+    third = last_large()["messages"]
+    assert List.starts_with?(third, second) and List.last(third)["content"] == "three"
+    refute File.read!(Path.join([Whittle.Models.home(), "acp/sessions", id <> ".json"])) =~ "this changed since"
+
+    # With none left there's no skill tool either, and other tools mean it's all read again, so it's told afresh.
+    s = put_in(s.sessions[id].skills, [])
+    {_, _, "end_turn"} = prompt(s, id, "four", &files/2, 5)
+    fourth = last_large()["messages"]
+    refute hd(fourth)["content"] =~ "Skills you can read"
+    assert List.last(fourth)["content"] == "four"
+
+    alias Whittle.ACP.Tools
+    assert Tools.changed([{"a", "x"}, {"b", ""}], [{"a", "x"}, {"b", ""}]) == nil
+    assert Tools.changed([{"a", "x"}], [{"a", ""}]) =~ "- a: what you were told no longer holds"
+  end
+
+  test "it's told to write scripts in Elixir, when Elixir is here and it can run them", %{dir: dir} do
+    given = fn more ->
+      Map.merge(
+        %{builtin: ["run_command"], lent: %{}, cwd: dir, folders: [dir], servers: %{}, skills: []},
+        more
+      )
+    end
+
+    told = &Whittle.ACP.Tools.system(given.(&1))
+    assert told.(%{elixir: "/bin/elixir"}) =~ "write it in Elixir, not Python"
+    refute told.(%{elixir: nil}) =~ "Elixir"
+    refute told.(%{elixir: "/bin/elixir", builtin: ["read_file"]}) =~ "write it in Elixir"
   end
 
   test "it stops after 100 steps", %{dir: dir} do
@@ -2437,7 +2576,7 @@ defmodule Whittle.ACPToolsTest do
     assert_receive {:sent, %{"id" => 5, "error" => %{"message" => "There's no session called that."}}}
   end
 
-  test "what a kept session holds: no MCP headers, a title that stays, at most 200 messages", %{dir: dir} do
+  test "what a kept session holds: no MCP headers, a title that stays, at most 2,000 messages", %{dir: dir} do
     Model.start([{:text, "ok"}])
 
     server = %{
@@ -2457,12 +2596,12 @@ defmodule Whittle.ACPToolsTest do
     assert Bitwise.band(File.stat!(Path.dirname(file)).mode, 0o777) == 0o700
 
     # Older turns go; the title stays.
-    turns = for n <- 1..150, do: [%{role: "user", content: "q#{n}"}, %{role: "assistant", content: "a#{n}"}]
+    turns = for n <- 1..1500, do: [%{role: "user", content: "q#{n}"}, %{role: "assistant", content: "a#{n}"}]
     Whittle.ACP.Sessions.save(id, %{cwd: dir, folders: [dir], title: nil, model: nil, history: turns})
     kept = JSON.decode!(File.read!(file))
-    assert length(List.flatten(kept["turns"])) == 200
+    assert length(List.flatten(kept["turns"])) == 2_000
     assert kept["title"] == "q1"
-    assert hd(hd(kept["turns"]))["content"] == "q51"
+    assert hd(hd(kept["turns"]))["content"] == "q501"
   end
 
   test "files that aren't a kept session, Pi's among them, are left alone", %{dir: dir} do

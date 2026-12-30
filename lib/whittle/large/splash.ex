@@ -13,16 +13,16 @@ defmodule Whittle.Large.Splash do
   alias Whittle.Models
 
   @pin %{
-    version: "1.9.0",
-    url: "https://github.com/incoai/splash/releases/download/1.9.0/splash-1.9.0-arm64-macos26.tar.gz",
-    size: 125_667_850,
-    sha256: "96a41123b4618e9023dbea8360a407200884be4b99f16c18652344a395a8bfe3"
+    version: "1.9.3",
+    url: "https://github.com/incoai/splash/releases/download/1.9.3/splash-1.9.3-arm64-macos26.tar.gz",
+    size: 130_530_151,
+    sha256: "d6af21edb269290b286c270b1e5f9e866561f49c56eb65f7e15e3ed6d1b19756"
   }
 
   @doc "Which release Whittle runs, where it's from, its size and SHA-256."
   def pin, do: @pin
 
-  @doc "Its version, such as 1.9.0."
+  @doc "Its version, such as 1.9.3."
   def version, do: @pin.version
 
   @doc "What it's called, with its version, as people are told."
@@ -36,6 +36,85 @@ defmodule Whittle.Large.Splash do
 
   @doc "What `splash` runs."
   def launcher(dir), do: Path.join(dir, "install/launcher.py")
+
+  @doc "Whether the splash in `dir`, named by its version, encrypts the cache it keeps on disk: from 1.9.3."
+  def encrypts?(dir) do
+    case Version.parse(Path.basename(dir)) do
+      {:ok, version} -> Version.compare(version, "1.9.3") != :lt
+      :error -> false
+    end
+  end
+
+  @doc "Where any splash of yours keeps what it has read, as long as it isn't told another folder."
+  def cache, do: Path.join(Application.get_env(:whittle, :home, System.user_home!()), "Library/Caches/Splash/prefix-cache")
+
+  @doc "How many bytes of the disk that takes."
+  def cached do
+    with true <- File.dir?(cache()),
+         {out, _} <- System.cmd("/usr/bin/du", ["-sk", cache()], stderr_to_stdout: true),
+         [_, kb] <- Regex.run(~r/^(\d+)\s/m, out) do
+      String.to_integer(kb) * 1024
+    else
+      _ -> 0
+    end
+  end
+
+  @doc """
+  Deletes what splash has read, once whoever asked agrees: `{:ok, said}` or
+  `{:error, why}`. Not while a splash runs, Whittle's or not, as it has those
+  files open. Options: `:yes` agrees, `:ask` is how to ask (nil when nobody can
+  be), and `:running` says whether one runs.
+  """
+  def clear(opts) do
+    running = opts[:running] || (&running?/0)
+    size = cached()
+    much = Whittle.Large.Recipe.size(size)
+
+    cond do
+      size == 0 ->
+        {:ok, "Splash has nothing kept on disk."}
+
+      running.() ->
+        in_use()
+
+      opts[:yes] || (opts[:ask] && opts[:ask].(question(much) <> " Go ahead? [y/N] ")) ->
+        # One may have started while it was being asked.
+        if running.(), do: in_use(), else: delete(much)
+
+      opts[:ask] ->
+        {:error, "Nothing was deleted."}
+
+      true ->
+        {:error, "#{question(much)}\nRun it in a terminal to be asked, or agree now with: whittle engine cache clear --yes"}
+    end
+  end
+
+  defp question(much),
+    do:
+      "This deletes the #{much} splash keeps in #{cache()}, for every model and for the Splash app if you use it. " <>
+        "No chat or model is deleted: a large model reads each older chat once more when you go back to it."
+
+  defp in_use,
+    do:
+      {:error,
+       "A large model is running on splash, and it's using what's kept, so nothing was deleted. " <>
+         "Stop it first with whittle engine stop, or quit the Splash app."}
+
+  defp delete(much) do
+    case File.rm_rf(cache()) do
+      {:ok, _} -> {:ok, "Deleted #{much} of what splash had read."}
+      {:error, why, file} -> {:error, "Couldn't delete #{file}: #{:file.format_error(why)}."}
+    end
+  end
+
+  # Its engine, or the launcher or server that's about to start one.
+  defp running? do
+    {out, _} = System.cmd("/bin/ps", ["-axww", "-o", "command="])
+    running?(out)
+  end
+
+  @doc "Whether splash is among these commands, one on each line, as `ps` gives them."
+  def running?(commands), do: commands =~ ~r{(?:^|/)splash serve|install/launcher\.py serve|-m server\.server }m
 
   @doc "Whether it's there to run."
   def installed?(pin \\ @pin), do: File.regular?(python(dir(pin))) and File.regular?(launcher(dir(pin)))

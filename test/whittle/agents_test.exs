@@ -285,8 +285,9 @@ defmodule Whittle.AgentsTest do
       assert %{"messages" => [system, user, %{"tool_calls" => [_, _]}, one, two]} =
                Enum.find(asked, &(length(&1["messages"]) == 5))
 
-      assert system["content"] =~ "split between agents"
-      assert user["content"] == "compare a and b"
+      # It's only so for this turn, so it comes with what was asked, and what's above the chat stays the same.
+      refute system["content"] =~ "split between agents"
+      assert user["content"] =~ ~r/\AThe request was split between agents.*\n\ncompare a and b\z/s
       assert {one["content"], two["content"]} == {"found look at a", "found look at b"}
       assert ["Both."] = for({:update, _, %{sessionUpdate: "agent_message_chunk", content: c}} <- seen, do: c.text)
       titles = for {:update, _, %{sessionUpdate: "tool_call", title: t}} <- seen, do: t

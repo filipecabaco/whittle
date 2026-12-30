@@ -53,6 +53,7 @@ defmodule Whittle.TUI do
     :logger.set_primary_config(:level, :none)
     encoding = unicode()
     pastes(true)
+    Whittle.Host.errors_to(Path.join([Whittle.Models.home(), "run", "tui.log"]))
 
     try do
       # Packed, Ctrl+C comes as SIGTERM, which ends Whittle at once (see Whittle.Interrupt), so the
@@ -62,6 +63,8 @@ defmodule Whittle.TUI do
         Breeze.Server.start_link(
           view: Whittle.TUI.View,
           start_opts: [screen: screen],
+          mouse: true,
+          terminal_opts: [adapter: Whittle.TUI.Terminal],
           global_keybindings: [{"^c", fn _, term -> {:stop, term} end}]
         )
 
@@ -70,6 +73,7 @@ defmodule Whittle.TUI do
       Whittle.Interrupt.on_stop(fn ->
         Breeze.Server.stop(session)
         pastes(false)
+        mouse(false)
       end)
 
       ref = Process.monitor(session)
@@ -81,7 +85,9 @@ defmodule Whittle.TUI do
       end
     after
       Whittle.Interrupt.on_stop(nil)
+      Whittle.Host.errors_to(nil)
       pastes(false)
+      mouse(false)
       :logger.set_primary_config(:level, level)
       :io.setopts(:standard_io, encoding: encoding)
     end
@@ -90,6 +96,11 @@ defmodule Whittle.TUI do
   # The terminal marks what's pasted, so a line of it isn't taken for Enter, nor a letter for a key.
   # Said to the terminal itself: once Breeze has had stdout, nothing written to it the usual way gets there.
   defp pastes(on), do: File.write("/dev/tty", "\e[?2004#{if on, do: "h", else: "l"}")
+
+  @doc """
+  Has the terminal send clicks and the wheel here, or keep them, to select text and scroll with.
+  """
+  def mouse(on), do: File.write("/dev/tty", if(on, do: "\e[?1000h\e[?1006h", else: "\e[?1006l\e[?1000l"))
 
   @doc """
   Has the terminal take UTF-8, and gives the encoding it had, to put back.

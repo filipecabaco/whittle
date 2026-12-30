@@ -57,13 +57,41 @@ defmodule Whittle.Shell.Command do
   defp push(nil, ws), do: ws
   defp push(w, ws), do: [w | ws]
 
-  @doc "Runs a command in `dir`. Only `port` on this machine can be reached."
-  def run(text, dir, port) do
+  @doc """
+  The command, with an address given to jq fetched by curl instead: jq only opens
+  files, so `jq FILTER URL` never works. Only when it's plainly that. Any other
+  command is left just as it was.
+  """
+  def fetched(text) do
+    with {:ok, [["jq" | args] | rest]} <- parse(text),
+         {flags, [filter, "http" <> _ = url]} <- Enum.split_with(args, &String.starts_with?(&1, "-")),
+         true <- url =~ ~r{\Ahttps?://\S+\z},
+         # These take values of their own, so the address may be one.
+         false <- Enum.any?(flags, &(&1 =~ ~r/\A--(json)?arg|\A--(slurp|raw)file/)) do
+      written([["curl", "-s", url], ["jq" | flags ++ [filter]] | rest])
+    else
+      _ -> text
+    end
+  end
+
+  @doc "What `parse/1` gave, as a command again."
+  def written(stages), do: Enum.map_join(stages, " | ", fn words -> Enum.map_join(words, " ", &shown/1) end)
+
+  # Quoted only when it has to be, as a person would write it.
+  defp shown(word), do: if(word =~ ~r{\A[\w./:@%=,+-]+\z}, do: word, else: quote_word(word))
+
+  @doc """
+  Runs a command in `dir`. Only `port` on this machine can be reached, or nothing
+  if it's nil. With `errors: true`, what it complained of is in what it printed.
+  """
+  def run(text, dir, port, opts \\ []) do
     with {:ok, stages} <- parse(text) do
+      errors = if opts[:errors], do: "2>&1", else: "2>/dev/null"
+
       pipeline =
         Enum.map_join(stages, " | ", fn [prog | args] -> Enum.map_join(["/usr/bin/" <> prog | args], " ", &quote_word/1) end)
 
-      script = "set -o pipefail; ulimit -t 5; { #{pipeline} ; } </dev/null 2>/dev/null | head -c #{@max_output}"
+      script = "set -o pipefail; ulimit -t 5; { #{pipeline} ; } </dev/null #{errors} | head -c #{@max_output}"
 
       args =
         ["-e", "alarm 8; exec @ARGV", "/usr/bin/env", "-i", "PATH=/usr/bin:/bin", "HOME=#{dir}"] ++
@@ -86,7 +114,7 @@ defmodule Whittle.Shell.Command do
     (version 1)
     (allow default)
     (deny network*)
-    (allow network-outbound (remote ip "localhost:#{port}"))
+    #{if port, do: ~s|(allow network-outbound (remote ip "localhost:#{port}"))|}
     (deny file-write*)
     (allow file-write* (subpath "#{dir}") (literal "/dev/null"))
     (deny file-read* (subpath "/Users") (subpath "/Volumes"))

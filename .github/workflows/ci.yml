@@ -22,7 +22,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  OTP_VERSION: "29.2"
+  OTP_VERSION: "29.2.1"
   ELIXIR_VERSION: "1.20.5"
 
 jobs:
@@ -142,6 +142,8 @@ jobs:
         run: |
           mix local.hex --force
           mix local.rebar --force
+          # Ampoule builds the Markdown reader, which is Rust, for its engine.
+          rustup target add wasm32-wasip1-threads
           mix deps.get --only prod
           mix compile --warnings-as-errors
           ampoule release --target aarch64-darwin

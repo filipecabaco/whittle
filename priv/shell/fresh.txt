@@ -1,0 +1,371 @@
+# The second set of tests, wider than tests.txt: messier data, more kinds of job, and
+# requests worded more the way people type. Written by hand from common jobs, not taken
+# from anyone's requests. None is ever taught: `whittle practice` leaves out what's like one.
+#
+# "-" names the skill tested. "@", "?" and "=" are as in tests.txt, but a request may have
+# several "=": it doesn't say exactly what to print, and any of those results is right.
+# Add a test when a real request goes wrong. Don't change one to make a model pass.
+
+- pick
+@ pods.json
+? list the pod names, one per line
+= jq -r '.items[].metadata.name' pods.json
+= jq '.items[].metadata.name' pods.json
+? what phase is dns-x2 in? just the word
+= jq -r '.items[] | select(.metadata.name == "dns-x2") | .status.phase' pods.json
+? every image in use, no duplicates, one per line, no quotes
+= jq -r '[.items[].spec.containers[].image] | unique | .[]' pods.json
+@ forecast.json
+? which city is this forecast for? plain text
+= jq -r '.city' forecast.json
+? give me the last temperature in the hourly list
+= jq '.hourly.temp[-1]' forecast.json
+@ expenses.json
+? show me expense e-03
+= jq '.[] | select(.id == "e-03")' expenses.json
+= jq 'map(select(.id == "e-03"))' expenses.json
+
+- filter
+@ pods.json
+? names of pods that aren't ready, one per line, raw
+= jq -r '.items[] | select(.status.ready | not) | .metadata.name' pods.json
+? which pods in the shop namespace have restarted more than once? names as a JSON array
+= jq '[.items[] | select(.metadata.namespace == "shop" and .status.restarts > 1) | .metadata.name]' pods.json
+? names of pods running any container with an nginx image, as plain text, one per line
+= jq -r '.items[] | select(any(.spec.containers[]; .image | startswith("nginx"))) | .metadata.name' pods.json
+@ expenses.json
+? ids of the travel expenses that were approved, as a JSON array
+= jq '[.[] | select(.category == "travel" and .approved == true) | .id]' expenses.json
+? everything over 40 euros. amounts are stored as text. JSON array of the whole entries please
+= jq 'map(select((.amount | tonumber) > 40))' expenses.json
+? ids of anything Marta or Wei paid for, comma separated on one line
+= jq -r '[.[] | select(.who == "Marta" or .who == "Wei") | .id] | join(",")' expenses.json
+= jq -r '[.[] | select(.who == "Marta" or .who == "Wei") | .id] | join(", ")' expenses.json
+? ids of expenses tagged client, one per line, plain text. some have no tags at all
+= jq -r '.[] | select((.tags // []) | index("client")) | .id' expenses.json
+
+- count
+@ pods.json
+? how many containers are there across all the pods?
+= jq '[.items[].spec.containers[]] | length' pods.json
+? number of pods that are Running
+= jq '[.items[] | select(.status.phase == "Running")] | length' pods.json
+@ expenses.json
+? how many different people have expenses here?
+= jq '[.[].who] | unique | length' expenses.json
+@ lock.json
+? how many packages are in the lock file
+= jq '.packages | length' lock.json
+@ tree.json
+? how many files are there in total, at any depth? don't count folders
+= jq '[.. | objects | select(.type == "file")] | length' tree.json
+
+- group
+@ pods.json
+? count pods per namespace as one JSON object, like {"shop": 3}
+= jq '.items | group_by(.metadata.namespace) | map({(.[0].metadata.namespace): length}) | add' pods.json
+? for each node, the list of pod names on it, as one object from node to array. leave out pods with no node
+= jq '[.items[] | select(.spec.nodeName)] | group_by(.spec.nodeName) | map({(.[0].spec.nodeName): map(.metadata.name)}) | add' pods.json
+@ expenses.json
+? total spent per person, one JSON object from name to number. the amounts are strings
+= jq 'group_by(.who) | map({(.[0].who): (map(.amount | tonumber) | add)}) | add' expenses.json
+? totals by category as an array of {category, total}, biggest total first
+= jq 'group_by(.category) | map({category: .[0].category, total: (map(.amount | tonumber) | add)}) | sort_by(-.total)' expenses.json
+? which category has the most entries? just its name, no quotes
+= jq -r 'group_by(.category) | max_by(length) | .[0].category' expenses.json
+@ lock.json
+? count packages by license, as an object
+= jq '[.packages[].license] | group_by(.) | map({(.[0]): length}) | add' lock.json
+@ events.jsonl
+? one event per line in here. how many of each type? one JSON object
+= jq -s 'group_by(.type) | map({(.[0].type): length}) | add' events.jsonl
+
+- stats
+@ forecast.json
+? hottest temperature in the forecast
+= jq '.hourly.temp | max' forecast.json
+? total rain
+= jq '.hourly.rain | add' forecast.json
+? average temperature, rounded to the nearest whole number
+= jq '.hourly.temp | add / length | round' forecast.json
+@ expenses.json
+? sum of all the amounts. they're strings so convert them first
+= jq '[.[].amount | tonumber] | add' expenses.json
+? what share of the expenses is approved, as a whole percentage, number only
+= jq '([.[] | select(.approved == true)] | length) * 100 / length | round' expenses.json
+@ events.jsonl
+? this is JSON lines. average ms over the events that have one
+= jq -s 'map(.ms // empty) | add / length' events.jsonl
+
+- sort
+@ pods.json
+? pod names by restarts, most first, as a JSON array
+= jq '[.items | sort_by(-.status.restarts) | .[].metadata.name]' pods.json
+@ expenses.json
+? the three biggest expenses, biggest first, just id and amount, as an array of objects
+= jq 'sort_by(-(.amount | tonumber)) | .[:3] | map({id, amount})' expenses.json
+? newest expense first, whole entries, as an array. ties stay by id
+= jq 'sort_by(.id) | group_by(.date) | reverse | add' expenses.json
+? sort by person and then by date, and give me only the ids as an array
+= jq 'sort_by(.who, .date) | map(.id)' expenses.json
+@ tree.json
+? biggest file anywhere in the tree, just the name in plain text
+= jq -r '[.. | objects | select(.type == "file")] | max_by(.size) | .name' tree.json
+
+- reshape
+@ forecast.json
+? zip the hourly times and temps into an array of {time, temp} objects
+= jq '.hourly | [.time, .temp] | transpose | map({time: .[0], temp: .[1]})' forecast.json
+? the hours when it rains, as an array of the time strings
+= jq '.hourly | [.time, .rain] | transpose | map(select(.[1] > 0) | .[0])' forecast.json
+@ expenses.json
+? turn the list into one object keyed by id, each value the whole expense
+= jq 'map({(.id): .}) | add' expenses.json
+? give me each expense as {id, amount} with amount as a real number, in an array
+= jq 'map({id, amount: (.amount | tonumber)})' expenses.json
+@ lock.json
+? make the packages an array of {name, version}
+= jq '.packages | to_entries | map({name: .key, version: .value.version})' lock.json
+@ pods.json
+? flatten to an array with one object per container: pod, container and image
+= jq '[.items[] | .metadata.name as $p | .spec.containers[] | {pod: $p, container: .name, image}]' pods.json
+
+- lines
+@ pods.json
+? print namespace/name for every pod, one a line, no quotes
+= jq -r '.items[] | "\(.metadata.namespace)/\(.metadata.name)"' pods.json
+@ lock.json
+? print each package as name@version, one per line, plain text
+= jq -r '.packages | to_entries[] | "\(.key)@\(.value.version)"' lock.json
+@ expenses.json
+? for each expense print a line like "Marta paid 42.50 for Train, return", as plain text
+= jq -r '.[] | "\(.who) paid \(.amount) for \(.what)"' expenses.json
+? all the ids on a single line with spaces between, plain text
+= jq -r 'map(.id) | join(" ")' expenses.json
+@ en.json
+? print it as a properties file, key=value on each line
+= jq -r 'to_entries[] | "\(.key)=\(.value)"' en.json
+@ events.jsonl
+? JSON lines file. print only the purchase events, still one compact JSON object per line
+= jq -c 'select(.type == "purchase")' events.jsonl
+
+- table
+@ expenses.json
+? export id, who, what and amount as CSV, no header
+= jq -r '.[] | [.id, .who, .what, .amount] | @csv' expenses.json
+? CSV of date and amount with a header row "date","amount"
+= jq -r '["date", "amount"], (.[] | [.date, .amount]) | @csv' expenses.json
+@ pods.json
+? tab separated: pod name, phase, restarts. no header
+= jq -r '.items[] | [.metadata.name, .status.phase, .status.restarts] | @tsv' pods.json
+@ lock.json
+? markdown table rows of package and license, like "| color | MIT |", without a header
+= jq -r '.packages | to_entries[] | "| \(.key) | \(.value.license) |"' lock.json
+
+- text
+@ pods.json
+? just the tags of the images, the part after the colon, one per line, without repeats, plain text
+= jq -r '[.items[].spec.containers[].image | split(":")[1]] | unique | .[]' pods.json
+? names of the pods with a dash followed by only digits at the end, one per line, raw
+= jq -r '.items[].metadata.name | select(test("-[0-9]+$"))' pods.json
+@ expenses.json
+? the "what" text of every expense with double quotes removed, one per line as plain text
+= jq -r '.[].what | gsub("\""; "")' expenses.json
+@ lock.json
+? only the packages in the @ui scope, names without the "@ui/" part, as a JSON array
+= jq '[.packages | keys[] | select(startswith("@ui/")) | ltrimstr("@ui/")]' lock.json
+? major version of each package as an object from name to number
+= jq '.packages | map_values(.version | split(".")[0] | tonumber)' lock.json
+
+- dates
+@ expenses.json
+? how much was spent in February 2026? amounts are text, give me a number
+= jq '[.[] | select(.date | startswith("2026-02")) | .amount | tonumber] | add' expenses.json
+? ids of the expenses before 2026, as a JSON array
+= jq '[.[] | select(.date < "2026-01-01") | .id]' expenses.json
+? spending by month, one object with keys like "2026-01" and number values
+= jq 'group_by(.date[:7]) | map({(.[0].date[:7]): (map(.amount | tonumber) | add)}) | add' expenses.json
+@ events.jsonl
+? one JSON object per line, "at" is a unix timestamp. print the time of each event like 2026-01-01T00:00:00Z, one per line, no quotes
+= jq -r '.at | todate' events.jsonl
+? JSON lines. print the events from after 1767300000 as compact JSON, one per line
+= jq -c 'select(.at > 1767300000)' events.jsonl
+
+- nulls
+@ expenses.json
+? ids of expenses nobody has decided on yet (approved is null), as an array
+= jq '[.[] | select(.approved == null) | .id]' expenses.json
+? number of tags on each expense, in order, as a JSON array. no tags counts as 0
+= jq 'map(.tags | length)' expenses.json
+? every tag used, sorted, no repeats, as an array. watch out, tags can be null or missing
+= jq '[.[].tags // [] | .[]] | unique' expenses.json
+@ pods.json
+? pod name and node for each pod separated by a space, "none" when it has no node. plain text lines
+= jq -r '.items[] | "\(.metadata.name) \(.spec.nodeName // "none")"' pods.json
+? names of pods with no labels, as a JSON array
+= jq '[.items[] | select(.metadata.labels == null) | .metadata.name]' pods.json
+? names of containers without a memory limit, one per line, plain text
+= jq -r '.items[].spec.containers[] | select(.limits.memory == null) | .name' pods.json
+@ events.jsonl
+? JSON lines. users seen, no repeats, as one JSON array. some events have no user
+= jq -s 'map(.user // empty) | unique' events.jsonl
+
+- keys
+@ lock.json
+? value of lock-version
+= jq '.["lock-version"]' lock.json
+? license of @ui/theme, plain text
+= jq -r '.packages["@ui/theme"].license' lock.json
+? names of the dev packages, as an array
+= jq '[.packages | to_entries[] | select(.value.dev) | .key]' lock.json
+? is there a package called sharp? true or false
+= jq '.packages | has("sharp")' lock.json
+@ pods.json
+? the app.kubernetes.io/version label of web-7d9f, no quotes
+= jq -r '.items[] | select(.metadata.name == "web-7d9f") | .metadata.labels["app.kubernetes.io/version"]' pods.json
+@ expenses.json
+? which fields can an expense have? every key used by any of them, sorted, as an array
+= jq 'map(keys) | add | unique' expenses.json
+
+- edit
+@ en.json
+? change "bye" to "Goodbye" and print the whole file
+= jq '.bye = "Goodbye"' en.json
+? rename the key nav.help to nav.support, keep its text, print everything
+= jq '. + {"nav.support": .["nav.help"]} | del(.["nav.help"])' en.json
+? drop all the keys starting with cart. and print what's left
+= jq 'with_entries(select(.key | startswith("cart.") | not))' en.json
+@ lock.json
+? set dev to true on left-pad, whole file back
+= jq '.packages["left-pad"].dev = true' lock.json
+@ pods.json
+? the whole file but with every restarts count set to 0
+= jq '.items[].status.restarts = 0' pods.json
+@ expenses.json
+? remove the tags from all the expenses and print the list
+= jq 'map(del(.tags))' expenses.json
+? mark e-04 as approved and print the full list
+= jq 'map(if .id == "e-04" then .approved = true else . end)' expenses.json
+? add an expense to the end: {"id": "e-07", "who": "Wei", "amount": "5.00"}. print the whole list
+= jq '. + [{"id": "e-07", "who": "Wei", "amount": "5.00"}]' expenses.json
+
+- tree
+@ tree.json
+? names of all files at any depth, one per line, no quotes
+= jq -r '.. | objects | select(.type == "file") | .name' tree.json
+? total size of everything in here, including subfolders
+= jq '[.. | .size? // empty] | add' tree.json
+? names of the empty folders, as an array
+= jq '[.. | objects | select(.type == "dir" and .children == []) | .name]' tree.json
+? names of the things directly in the top folder, one per line, plain text
+= jq -r '.children[].name' tree.json
+
+- raw
+@ hosts.csv
+? this is a CSV with a header line. print just the host names, one per line, plain text, using jq
+= jq -rR 'split(",")[0] | select(. != "host")' hosts.csv
+? turn this CSV into a JSON array of objects, with the header as keys. leave all values as strings
+= jq -Rs 'split("\n") | map(select(. != "") | split(",")) | .[0] as $h | .[1:] | map([$h, .] | transpose | map({(.[0]): .[1]}) | add)' hosts.csv
+? total cores in this CSV
+= jq -Rs 'split("\n") | map(select(. != "") | split(",")) | .[1:] | map(.[2] | tonumber) | add' hosts.csv
+
+- two files
+@ en.json
+? which keys in en.json are missing from pt.json? sorted JSON array
+= jq -s '(.[0] | keys) - (.[1] | keys)' en.json pt.json
+? merge en.json and pt.json, the pt.json text wins where both have a key. print the result
+= jq -s '.[0] * .[1]' en.json pt.json
+= jq -s '.[1] * .[0] | .' pt.json en.json
+
+- send
+@ /pods
+? DELETE http://localhost:4747/pods/web-c41b
+= curl -s -X DELETE http://localhost:4747/pods/web-c41b
+? send a PUT to http://localhost:4747/pods/web-7d9f/scale with the json {"replicas": 3}
+= curl -s -X PUT --json '{"replicas": 3}' http://localhost:4747/pods/web-7d9f/scale
+@ /expenses
+? add an expense, POST to http://localhost:4747/expenses with who Wei, amount 5.00 as text and a tags list with just "late", as JSON
+= curl -s --json '{"who": "Wei", "amount": "5.00", "tags": ["late"]}' http://localhost:4747/expenses
+? post this to http://localhost:4747/notes as JSON, mind the apostrophe: {"text": "it's done"}
+= curl -s --json '{"text": "it'\''s done"}' http://localhost:4747/notes
+? POST with no body to http://localhost:4747/jobs/7/retry
+= curl -s -X POST http://localhost:4747/jobs/7/retry
+? patch http://localhost:4747/expenses/e-04, setting approved to true and note to null, JSON body
+= curl -s -X PATCH --json '{"approved": true, "note": null}' http://localhost:4747/expenses/e-04
+
+- auth
+@ /expenses
+? get http://localhost:4747/expenses with the API key k-123 in the X-Api-Key header
+= curl -s -H 'X-Api-Key: k-123' http://localhost:4747/expenses
+? delete http://localhost:4747/expenses/e-02, bearer token t0k
+= curl -s -X DELETE -H 'Authorization: Bearer t0k' http://localhost:4747/expenses/e-02
+? log in to http://localhost:4747/session by posting the form fields user=marta and pass=p&ss, encoded properly
+= curl -s --data-urlencode 'user=marta' --data-urlencode 'pass=p&ss' http://localhost:4747/session
+? fetch http://localhost:4747/pods as user ops with password hunter2, and also send X-Trace: 9
+= curl -s -u ops:hunter2 -H 'X-Trace: 9' http://localhost:4747/pods
+? GET http://localhost:4747/expenses with two cookies, sid=abc and lang=pt
+= curl -s -b 'sid=abc; lang=pt' http://localhost:4747/expenses
+
+- query
+@ /expenses
+? search http://localhost:4747/expenses for q = "train & taxi", url encoded
+= curl -sG --data-urlencode 'q=train & taxi' http://localhost:4747/expenses
+? get page 3 of http://localhost:4747/expenses, 50 per page. the parameters are page and per_page
+= curl -s 'http://localhost:4747/expenses?page=3&per_page=50'
+? http://localhost:4747/expenses filtered by category travel and who João, encoded, both as query parameters
+= curl -sG -d 'category=travel' --data-urlencode 'who=João' http://localhost:4747/expenses
+
+- files
+@ /report.csv
+? download http://localhost:4747/report.csv keeping its name
+= curl -sO http://localhost:4747/report.csv
+@ expenses.json
+? send expenses.json as the body of a POST to http://localhost:4747/expenses/bulk, content type application/json
+= curl -s --json @expenses.json http://localhost:4747/expenses/bulk
+? upload expenses.json to http://localhost:4747/files as multipart, field name "doc", plus a text field owner=marta
+= curl -s -F 'doc=@expenses.json' -F 'owner=marta' http://localhost:4747/files
+= curl -s -F 'owner=marta' -F 'doc=@expenses.json' http://localhost:4747/files
+@ hosts.csv
+? post hosts.csv to http://localhost:4747/hosts as text/csv, unchanged including line breaks
+= curl -s -H 'Content-Type: text/csv' --data-binary @hosts.csv http://localhost:4747/hosts
+
+- status
+@ /pods
+? what status code does http://localhost:4747/pods/nope give? only the number
+= curl -s -o /dev/null -w '%{http_code}' http://localhost:4747/pods/nope
+? where does http://localhost:4747/old redirect to? print just the final address after following it
+= curl -sL -o /dev/null -w '%{url_effective}' http://localhost:4747/old
+? what's the content type of http://localhost:4747/report.csv? print only that
+= curl -s -o /dev/null -w '%{content_type}' http://localhost:4747/report.csv
+
+- fetch and pick
+@ /pods
+? get http://localhost:4747/pods and list the names of the pods that are not Running, one per line, plain text
+= curl -s http://localhost:4747/pods | jq -r '.items[] | select(.status.phase != "Running") | .metadata.name'
+? total restarts across http://localhost:4747/pods
+= curl -s http://localhost:4747/pods | jq '[.items[].status.restarts] | add'
+? from http://localhost:4747/pods, using bearer token t0k, the images of the shop namespace without repeats as an array
+= curl -s -H 'Authorization: Bearer t0k' http://localhost:4747/pods | jq '[.items[] | select(.metadata.namespace == "shop") | .spec.containers[].image] | unique'
+@ /expenses
+? fetch http://localhost:4747/expenses and give me id,who,amount as CSV without a header
+= curl -s http://localhost:4747/expenses | jq -r '.[] | [.id, .who, .amount] | @csv'
+? spending per category from http://localhost:4747/expenses, one JSON object, amounts are strings
+= curl -s http://localhost:4747/expenses | jq 'group_by(.category) | map({(.[0].category): (map(.amount | tonumber) | add)}) | add'
+? how many expenses at http://localhost:4747/expenses are not approved? anything but true counts
+= curl -s http://localhost:4747/expenses | jq '[.[] | select(.approved != true)] | length'
+@ /lock
+? read http://localhost:4747/lock and print the version of left-pad, no quotes
+= curl -s http://localhost:4747/lock | jq -r '.packages["left-pad"].version'
+@ /forecast
+? is it going to rain at all according to http://localhost:4747/forecast? print true or false
+= curl -s http://localhost:4747/forecast | jq 'any(.hourly.rain[]; . > 0)'
+? from http://localhost:4747/forecast print the time of the hottest hour, plain text
+= curl -s http://localhost:4747/forecast | jq -r '.hourly | [.time, .temp] | transpose | max_by(.[1]) | .[0]'
+
+- send and pick
+@ /expenses
+? post {"who": "Wei"} as JSON to http://localhost:4747/expenses and print true if the reply's ok field is true
+= curl -s --json '{"who": "Wei"}' http://localhost:4747/expenses | jq '.ok == true'
+= curl -s --json '{"who": "Wei"}' http://localhost:4747/expenses | jq '.ok'
+? create a job: POST {"kind": "sync"} as JSON to http://localhost:4747/jobs with bearer token t0k. print the new id only, it comes back as {"ok": true, "id": 42}
+= curl -s --json '{"kind": "sync"}' -H 'Authorization: Bearer t0k' http://localhost:4747/jobs | jq '.id'

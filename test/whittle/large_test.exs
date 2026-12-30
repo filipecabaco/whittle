@@ -62,6 +62,43 @@ defmodule Whittle.LargeTest do
     {r, %{"tiny.gguf" => files["tiny.gguf"], "config.json" => config, "model.safetensors" => weights}}
   end
 
+  # A model in two files, in a folder of its repository.
+  defp split do
+    file = fn name, text -> %{"file" => name, "size" => byte_size(text), "sha256" => Index.sha256(text)} end
+
+    tiny_splash(%{
+      "folder" => "Q4",
+      "model" => file.("m-00001-of-00002.gguf", "one"),
+      "parts" => [file.("m-00002-of-00002.gguf", "two")]
+    })
+    |> elem(0)
+  end
+
+  test "a model in several files has its parts beside it, from the folder they're in" do
+    r = split()
+    assert {:ok, ^r} = Recipe.check(r)
+    at = "https://huggingface.co/someone/tiny-GGUF/resolve/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/Q4/"
+
+    assert [%{"file" => "m-00001-of-00002.gguf", "url" => one}, %{"file" => "m-00002-of-00002.gguf", "url" => two} | draft] =
+             Recipe.files(r)
+
+    assert one == at <> "m-00001-of-00002.gguf" and two == at <> "m-00002-of-00002.gguf"
+    assert ["draft/config.json", "draft/model.safetensors"] = Enum.map(draft, & &1["file"])
+
+    [part] = r["parts"]
+
+    for {wrong, why} <- [
+          {%{r | "parts" => []}, "aren't a list of files"},
+          {%{r | "parts" => [%{part | "file" => "n-00002-of-00002.gguf"}]}, "aren't the rest of its model"},
+          {%{r | "parts" => [part, part]}, "aren't the rest of its model"},
+          {%{r | "parts" => [%{part | "sha256" => "x"}]}, "has a part that"},
+          {%{r | "folder" => "../up"}, "folder"}
+        ] do
+      assert {:error, said} = Recipe.check(wrong)
+      assert said =~ why
+    end
+  end
+
   # As if splash were downloaded already.
   defp splash_installed do
     for f <- [Splash.python(Splash.dir()), Splash.launcher(Splash.dir())] do
@@ -256,7 +293,9 @@ defmodule Whittle.LargeTest do
                "999",
                "-fa",
                "on",
-               "-c",
+               "--fit-target",
+               "#{div(Engine.memory(), 6 * 1024 * 1024)}",
+               "--fit-ctx",
                "65536",
                "--temp",
                "1.0",
@@ -311,7 +350,7 @@ defmodule Whittle.LargeTest do
     test "starts Whittle's splash from a recipe's files, with its flags", %{home: home} do
       model = Path.join(home, "m.gguf")
       draft = Path.join(home, "draft")
-      dir = Path.join(home, "splash")
+      dir = Path.join(home, "splash/1.9.3")
       File.write!(model, "")
       File.mkdir_p!(draft)
       base = [model: "meta-models/Muse-Glimmer-1.5-30B-GGUF", file: model, runtime: dir, port: 8095]
@@ -345,8 +384,7 @@ defmodule Whittle.LargeTest do
                "--draft-model",
                draft,
                "--language-only",
-               "--max-context",
-               "65536",
+               "--persistent-cache",
                "--sampling-default",
                "temperature=1.0",
                "--sampling-default",
@@ -367,10 +405,166 @@ defmodule Whittle.LargeTest do
       assert Engine.describe(e) ==
                "splash with meta-models/Muse-Glimmer-1.5-30B-GGUF (m.gguf, drafted by its draft), at http://127.0.0.1:8095/v1"
 
+      # What it has read is kept on disk only while that's on, and only by a splash that encrypts it.
+      assert {:ok, "A large model on splash started from now on forgets" <> _} = CLI.command(["engine", "cache", "off"])
+      refute "--persistent-cache" in Engine.start(e)
+      assert {:ok, _} = CLI.command(["engine", "cache", "on"])
+      assert "--persistent-cache" in Engine.start(e)
+      refute "--persistent-cache" in Engine.start(%{e | "runtime" => "/x/splash/1.9.0"})
+      assert Splash.encrypts?("/x/splash/1.10.0") and not Splash.encrypts?("/opt/splash")
+
       # Without them, it's the splash on the PATH, as it was.
       {:ok, old} = Engine.build("splash", model: "org/m-GGUF:Q4_K_M", port: 8095)
       assert ["splash", "serve", "--model", "org/m-GGUF:Q4_K_M" | _] = Engine.start(old)
       assert [{~c"SPLASH_API_KEY", _}] = Engine.env(old)
+    end
+  end
+
+  describe "clearing what splash has read" do
+    setup %{home: home} do
+      was = Application.get_env(:whittle, :home)
+      Application.put_env(:whittle, :home, home)
+      on_exit(fn -> Application.put_env(:whittle, :home, was) end)
+      file = Path.join(Splash.cache(), "abc/kv.slots")
+      File.mkdir_p!(Path.dirname(file))
+      File.write!(file, String.duplicate("x", 3_000_000))
+      {:ok, slots: file}
+    end
+
+    test "asks first, saying how much and what's lost, and deletes only that", %{home: home, slots: file} do
+      assert String.starts_with?(file, home)
+      beside = Path.join(Path.dirname(Splash.cache()), "other")
+      File.write!(beside, "")
+      idle = fn -> false end
+
+      assert Engine.said() =~ ~r/It takes 3 MB now \(whittle engine cache clear/
+
+      no = fn question ->
+        assert question =~ "3 MB" and question =~ Splash.cache() and question =~ "No chat or model is deleted"
+        false
+      end
+
+      assert {:error, "Nothing was deleted."} = Splash.clear(running: idle, ask: no)
+      assert {:error, why} = Splash.clear(running: idle)
+      assert why =~ "whittle engine cache clear --yes"
+      assert File.exists?(file)
+
+      assert {:ok, "Deleted 3 MB" <> _} = Splash.clear(running: idle, ask: fn _ -> true end)
+      refute File.exists?(file)
+      assert File.exists?(beside)
+      assert {:ok, "Splash has nothing kept" <> _} = Splash.clear(running: idle, yes: true)
+      refute Engine.said() =~ "It takes"
+    end
+
+    test "never while splash runs, even if it starts while asking", %{slots: file} do
+      assert {:error, "A large model is running" <> _} = Splash.clear(running: fn -> true end, yes: true)
+      {:ok, on} = Agent.start_link(fn -> false end)
+      ask = fn _ -> Agent.update(on, fn _ -> true end) == :ok end
+      assert {:error, "A large model is running" <> _} = Splash.clear(running: fn -> Agent.get(on, & &1) end, ask: ask)
+      assert File.exists?(file)
+
+      for line <- [
+            "/Users/me/.whittle/splash/1.9.3/engine/splash serve-native /m auto",
+            "/opt/python3 -s -u /Users/me/.whittle/splash/1.9.3/install/launcher.py serve --model m",
+            "/opt/python3 -u -P -m server.server /m --model m",
+            "splash serve --model m"
+          ],
+          do: assert(Splash.running?("/bin/zsh\n#{line}\nvim"))
+
+      refute Splash.running?("vim splash.ex\n/Applications/Preview.app\nllama-server -m x")
+      assert {:error, "Try: whittle engine cache" <> _} = CLI.command(["engine", "cache", "purge"])
+    end
+  end
+
+  describe "updating what runs them" do
+    # A splash 2, as if this Whittle pinned it, and models on splash 1: one of Whittle's, and one elsewhere.
+    setup %{home: home} do
+      src = Path.join(home, "src/splash-2-arm64-macos26")
+      for f <- ["python/bin/python3", "install/launcher.py"], do: written(Path.join(src, f))
+      tarball = Path.join(home, "s.tar.gz")
+      {_, 0} = System.cmd("/usr/bin/tar", ["-czf", tarball, "-C", Path.dirname(src), Path.basename(src)])
+      pin = %{version: "2", url: "https://example.com/s.tar.gz", size: File.stat!(tarball).size, sha256: Large.sha256(tarball)}
+
+      model = written(Path.join(home, "m.gguf"))
+      old = Path.join(home, "splash/1")
+      mine = Path.join(home, "mine/1")
+      for dir <- [old, mine], do: written(Splash.launcher(dir))
+      add = &Teacher.add(&1, "splash", model: "org/m", file: model, runtime: &2, port: &3, context: 4096)
+      {:ok, _} = add.("a", old, 9101)
+      {:ok, _} = add.("b", mine, 9102)
+      {:ok, _} = Engine.cache(false)
+
+      {:ok, old: old, mine: mine, opts: [splash: pin, fetch: fn _, path -> File.cp(tarball, path) end, commands: fn -> "" end]}
+    end
+
+    defp written(path) do
+      File.mkdir_p!(Path.dirname(path))
+      File.write!(path, "")
+      path
+    end
+
+    test "moves only those on Whittle's own, after asking, and then offers to delete the old one", c do
+      before = Engine.stored()
+      assert Large.Update.due(c.opts) == "a can move to splash 2: whittle engine update"
+
+      no = fn question ->
+        assert question =~ "a will run on splash 2. This downloads splash 2 (1 MB) from GitHub."
+        false
+      end
+
+      assert {:error, "Nothing was changed."} = Large.Update.run([ask: no] ++ c.opts)
+      assert {:error, why} = Large.Update.run(c.opts)
+      assert why =~ "whittle engine update --yes"
+      assert Engine.stored() == before and not Splash.installed?(c.opts[:splash])
+
+      capture_io(:stderr, fn -> assert {:ok, "a now on splash 2." <> _} = Large.Update.run([yes: true] ++ c.opts) end)
+      # Nothing else in engines.json has changed.
+      assert Engine.stored() == put_in(before, ["large", "a", "runtime"], Splash.dir(c.opts[:splash]))
+      assert Large.Update.due(c.opts) == nil
+      assert File.dir?(c.old)
+
+      # Not while one still runs from it.
+      running = fn -> "/bin/sh\n#{c.old}/python/bin/python3 -u x\n" end
+      assert {:error, "A model is still running" <> _} = Large.Update.run([yes: true] ++ Keyword.put(c.opts, :commands, running))
+      assert {:error, "Nothing was deleted."} = Large.Update.run([ask: fn _ -> false end] ++ c.opts)
+      assert File.dir?(c.old)
+
+      written(Path.join(Path.dirname(c.old), "notes/keep.txt"))
+      assert {:ok, "Deleted splash 1."} = Large.Update.run([yes: true] ++ c.opts)
+      refute File.exists?(c.old)
+      assert File.dir?(c.mine) and File.exists?(Path.join(Path.dirname(c.old), "notes/keep.txt"))
+
+      assert {:ok, "Nothing to update. This Whittle runs large models on splash 2 and llama.cpp b13468." <> _} =
+               Large.Update.run(c.opts)
+    end
+
+    test "changes nothing when the download isn't what was pinned", c do
+      before = Engine.stored()
+      wrong = Keyword.put(c.opts, :fetch, fn _, path -> File.write(path, "other") end)
+
+      capture_io(:stderr, fn ->
+        assert {:error, "splash 2 isn't what Whittle pinned" <> _} = Large.Update.run([yes: true] ++ wrong)
+      end)
+
+      assert Engine.stored() == before and File.dir?(c.old)
+    end
+
+    test "moves one on llama.cpp too", %{home: home} = c do
+      server = written(Path.join(home, "llama.cpp/b1/llama-server"))
+      {:ok, _} = Teacher.add("l", "llama.cpp", model: "org/m", file: Path.join(home, "m.gguf"), runtime: server, port: 9103)
+      pin = %{build: 2, url: "https://example.com/l", size: 1, sha256: "x"}
+      written(LlamaCpp.server(pin))
+      written(Splash.python(Splash.dir(c.opts[:splash])))
+      written(Splash.launcher(Splash.dir(c.opts[:splash])))
+
+      ask = fn question ->
+        assert question =~ "a, l will run on splash 2 and llama.cpp b2. It's here already, so nothing is downloaded."
+        true
+      end
+
+      assert {:ok, _} = Large.Update.run([ask: ask, llama_cpp: pin] ++ c.opts)
+      assert Teacher.all()["l"]["runtime"] == LlamaCpp.server(pin)
+      assert Engine.said() =~ "a, l can move to splash 1.9.3 and llama.cpp b13468: whittle engine update"
     end
   end
 
@@ -496,7 +690,7 @@ defmodule Whittle.LargeTest do
       assert_received {:asked, question}
 
       assert question =~
-               "This downloads 1 MB from Hugging Face (someone/tiny-GGUF, someone/tiny-assistant) and splash #{Splash.version()} (126 MB) from GitHub"
+               "This downloads 1 MB from Hugging Face (someone/tiny-GGUF, someone/tiny-assistant) and splash #{Splash.version()} (131 MB) from GitHub"
     end
 
     test "a file that isn't what was pinned is deleted", %{home: home} do
@@ -545,6 +739,13 @@ defmodule Whittle.LargeTest do
       assert {:error, "Tiny Big needs 2.0 GiB free on the disk" <> _} = go.(%{@roomy | free: 1000})
       assert {:error, "Tiny Big runs on a Mac with Apple silicon, and this one isn't."} = go.(%{@roomy | arm: false})
       refute_received {:fetched, _}
+    end
+
+    test "what a Mac has is found out without making the model's folder", %{home: home} do
+      dir = Path.join([home, "large", "not-here"])
+      assert %{free: free} = Large.machine(dir)
+      assert free > 0 or not File.exists?("/bin/df")
+      refute File.exists?(dir)
     end
 
     test "asks once, with what it downloads; without a terminal or --yes it refuses", %{glimmer: g} do
@@ -613,9 +814,9 @@ defmodule Whittle.LargeTest do
   describe "splash" do
     test "is only kept if it's what Whittle pinned" do
       fetch = fn _, path -> File.write!(path, "not splash") end
-      assert {:error, "splash 1.9.0 isn't what Whittle pinned, so it wasn't kept."} = Splash.install(fetch)
+      assert {:error, "splash 1.9.3 isn't what Whittle pinned, so it wasn't kept."} = Splash.install(fetch)
       refute Splash.installed?()
-      assert Splash.pin().url == "https://github.com/incoai/splash/releases/download/1.9.0/splash-1.9.0-arm64-macos26.tar.gz"
+      assert Splash.pin().url == "https://github.com/incoai/splash/releases/download/1.9.3/splash-1.9.3-arm64-macos26.tar.gz"
     end
 
     test "is unpacked with its Python and launcher", %{home: home} do

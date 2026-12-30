@@ -6,7 +6,7 @@ defmodule Whittle.TUI.Data do
   """
   import Whittle.Said, only: [pad2: 1, plural: 2]
 
-  alias Whittle.{ACP, Decide, Missed, Models, Teacher}
+  alias Whittle.{ACP, Decide, Missed, Models, Projects, Teacher}
   alias Whittle.Large.Effort
   alias Whittle.Reads.Adapter
 
@@ -524,20 +524,63 @@ defmodule Whittle.TUI.Data do
   defp hints(r),
     do: for(h <- r.hints, do: %{key: {:hint, r.id, h.what}, what: :hint, folds: false, folded: false, request: r, says: h.says})
 
+  ## Projects
+
+  @doc """
+  Every project, by name, each with how many `"chats"` are in it, the `"memories"` it
+  has, the latest first, how many (`"remembered"`), and those of its folders that are `"missing"`.
+  """
+  def projects do
+    with {:ok, projects} <- Projects.all() do
+      chats = Enum.frequencies_by(ACP.Sessions.list(nil), &get_in(&1, [:_meta, :whittle, :project]))
+
+      for p <- projects do
+        memories = with({:ok, found} <- Projects.memories(p), do: found, else: (_ -> []))
+
+        Map.merge(p, %{
+          "chats" => chats[p["id"]] || 0,
+          "memories" => memories,
+          "remembered" => length(memories),
+          "missing" => Enum.reject(p["folders"], &Projects.there?/1)
+        })
+      end
+    end
+  end
+
+  @doc "A project in full: its brief, its folders, and what's remembered of it."
+  def project_lines(p) do
+    brief = if p["brief"] == "", do: ["It has no brief yet."], else: String.split(p["brief"], "\n")
+    gone = &if(&1 in p["missing"], do: ", which isn't there any more", else: "")
+    folders = if p["folders"] == [], do: ["No folder"], else: Enum.map(p["folders"], &("Folder: " <> home(&1) <> gone.(&1)))
+
+    remembered =
+      case p["memories"] do
+        [] -> ["Nothing is remembered of it yet."]
+        all -> ["Remembered, the newest first:" | for(m <- all, do: "#{String.slice(m.updated, 0, 10)}  #{first_line(m.text)}")]
+      end
+
+    brief ++ [""] ++ folders ++ [""] ++ remembered
+  end
+
+  @doc "A path, with ~ for the home folder."
+  def home(path), do: String.replace(path, ~r/\A#{Regex.escape(System.user_home!())}(?=\/|\z)/, "~")
+
   ## Chats
 
   @doc """
   What the Chat screen starts from, in the folder `here`: the chats kept, the
-  latest first, the large models to pick from and how much they can think, and
+  latest first, the projects, the large models to pick from and how much they can think, and
   whether there are small ones.
   """
   def chats(here) do
     kept =
-      for s <- ACP.Sessions.list(nil), do: %{id: s.sessionId, title: s.title, cwd: s.cwd, at: s.updatedAt}
+      for s <- ACP.Sessions.list(nil),
+          do: %{id: s.sessionId, title: s.title, cwd: s.cwd, at: s.updatedAt, project: get_in(s, [:_meta, :whittle, :project])}
 
     %{
       here: here,
       kept: kept,
+      projects: Projects.list(),
       large: Teacher.all() |> Map.keys() |> Enum.sort(),
       default: Teacher.default(),
       efforts: Effort.scale(),

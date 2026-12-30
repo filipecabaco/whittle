@@ -110,12 +110,23 @@ defmodule Whittle.CLI.Teach do
          {:ok, result} <- Shell.Score.run(name, &progress/1) do
       for r <- result["rows"], not r["pass"], do: IO.puts("#{r["id"]}. #{r["why"]}\n   #{String.slice(r["command"], 0, 160)}")
 
-      for {kind, rs} <- Enum.group_by(result["rows"], & &1["kind"]),
-          do: IO.puts("#{kind}: #{Enum.count(rs, & &1["pass"])} of #{length(rs)}")
+      # The second set says which skill each is for, and the first doesn't.
+      {fresh, first} = Enum.split_with(result["rows"], & &1["skill"])
+      IO.puts("\nThe first set: #{passed(first)}")
+      tally(first, "kind")
+      IO.puts("The second set, which is wider: #{passed(fresh)}")
+      tally(fresh, "skill")
 
-      {:ok, "#{result["passed"]} of #{length(result["rows"])} passed, in #{result["seconds"]} s using #{result["peak_gb"]} GB."}
+      {:ok, "#{passed(result["rows"])} passed, in #{result["seconds"]} s using #{result["peak_gb"]} GB."}
     end
   end
+
+  defp tally(rows, by) do
+    for {what, rs} <- rows |> Enum.group_by(& &1[by]) |> Enum.sort_by(fn {_, rs} -> Enum.count(rs, & &1["pass"]) / length(rs) end),
+        do: IO.puts("  #{what}: #{passed(rs)}")
+  end
+
+  defp passed(rows), do: "#{Enum.count(rows, & &1["pass"])} of #{length(rows)}"
 
   defp one_name([]), do: if(name = Capabilities.name("shell"), do: {:ok, name}, else: {:error, "Name one model."})
   defp one_name([name]), do: with({:ok, m} <- Models.get(name), do: {:ok, m["name"]})

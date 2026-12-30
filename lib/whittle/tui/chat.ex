@@ -48,7 +48,8 @@ defmodule Whittle.TUI.Chat do
   Tells it what the person wants:
 
     * `{:new, cwd, text, options}`: start a chat in a folder with what's
-      asked, with `options`, a map of `model` and `effort`, if they picked any
+      asked, with `options`, a map of `model` and `effort`, if they picked any,
+      and `project`, the id of the one it's in
     * `{:open, id, cwd}`: a kept chat, to read and carry on
     * `{:prompt, id, cwd, text}`, `{:stop, id}`: ask in it, or stop its answer
     * `{:answer, ask, option}`: what they said to a question, nil for no
@@ -84,8 +85,11 @@ defmodule Whittle.TUI.Chat do
 
   ## What the person wants
 
-  defp told(s, {:new, cwd, text, options}),
-    do: request(s, "session/new", %{cwd: cwd, mcpServers: []}, {:new, cwd, text, options})
+  defp told(s, {:new, cwd, text, options}) do
+    {project, options} = Map.pop(options, "project")
+    of = if project, do: %{_meta: %{whittle: %{project: project}}}, else: %{}
+    request(s, "session/new", Map.merge(%{cwd: cwd, mcpServers: []}, of), {:new, cwd, text, options})
+  end
 
   defp told(s, {:open, id, cwd}), do: load(s, id, cwd, {:open, id})
 
@@ -172,7 +176,7 @@ defmodule Whittle.TUI.Chat do
     at = for {key, name} <- [line: "line", limit: "limit"], is_integer(p[name]), into: %{}, do: {key, p[name]}
 
     said =
-      case File.read(p["path"]) do
+      case read(p["path"]) do
         {:ok, text} -> if String.valid?(text), do: {:ok, %{content: Files.lines(text, at)}}, else: {:error, "it isn't text"}
         {:error, why} -> {:error, to_string(:file.format_error(why))}
       end
@@ -257,6 +261,21 @@ defmodule Whittle.TUI.Chat do
 
     if s.timer, do: Process.cancel_timer(s.timer)
     %{s | said: [], timer: nil}
+  end
+
+  # Packed, Whittle sees only the folder it was run in, so what's in a project's other folders is read by `cat`,
+  # as an editor would read it. Which files may be read was settled before it was asked for.
+  defp read(path) do
+    with {:error, :enoent} <- File.read(path),
+         false <- Whittle.ACP.Folders.whole_view?(),
+         ^path <- Host.first([path]),
+         {text, 0} <- System.cmd("/bin/cat", [path]) do
+      {:ok, text}
+    else
+      {:ok, text} -> {:ok, text}
+      {:error, why} -> {:error, why}
+      _ -> {:error, :enoent}
+    end
   end
 
   ## The terminal

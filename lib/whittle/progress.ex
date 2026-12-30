@@ -76,6 +76,21 @@ defmodule Whittle.Progress do
     end
   end
 
+  @doc """
+  Says it's on hold, and what for: a large model waiting for room. It's a
+  report like any other, marked `held`, so somewhere that shows nothing else
+  can still show it (`held_only/1`).
+  """
+  def held(text) when is_binary(text), do: report(%{line: text, held: true})
+
+  @doc "A function for `with/2` that passes on only what's `held/1`, as its text."
+  def held_only(say) do
+    fn
+      %{held: true, line: text} -> say.(text)
+      _ -> :ok
+    end
+  end
+
   @doc "A line as plain text to show: no colours or cursor moves, nothing that isn't UTF-8, and trimmed."
   def plain(text) do
     text

@@ -92,6 +92,8 @@ defmodule Whittle.ACP.Tools do
 
   defdelegate offered(t), to: Told
   defdelegate system(t), to: Told
+  defdelegate sections(t), to: Told
+  defdelegate changed(was, now), to: Told
 
   def new(given, main) do
     fs = given.caps["fs"] || %{}
@@ -355,7 +357,7 @@ defmodule Whittle.ACP.Tools do
   # ref to expand (see `Whittle.Refs`). What expand gives back is already
   # short, and if a result can't be kept, its head and tail are given.
   # A file read stays whole in its turn, as before, since an edit needs its
-  # exact text; it becomes a ref only in the history kept after (see `Whittle.ACP`).
+  # exact text; it becomes a ref only in the chat kept on disk (see `Whittle.ACP`).
   # What mcp_tools says is short already, or was asked for by name, and is needed whole to use a tool.
   defp referred(said, name) when name in ["expand", "read_file", "mcp_tools"], do: cut(said)
   # A skill is steps to follow, and a model shown only how one starts skips the rest. So it's given whole,

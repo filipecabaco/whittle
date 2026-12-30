@@ -15,6 +15,11 @@ defmodule Whittle.TUITest do
       assert TUI.refusal(true, true, "dumb") =~ "TERM is dumb"
     end
 
+    # It answers in a way Breeze 0.6.0 doesn't read, which ends up typed in the prompt.
+    test "the terminal is never asked about its clipboard" do
+      assert ExUnit.CaptureIO.capture_io(fn -> TUI.Terminal.write(:shell, "\eP+q4d73\e\\") end) == ""
+    end
+
     test "run without a terminal says why, and draws nothing" do
       assert {:error, why} = TUI.run(tty: fn _ -> false end)
       assert why =~ "whittle tui needs a terminal"
@@ -580,7 +585,7 @@ defmodule Whittle.TUITest do
     test "the screen shown and the row picked are the ones in the accent" do
       # A narrower window says only how many are added.
       assert said(Draw.frame(loaded(), {110, 20})) =~ "2 added"
-      frame = Draw.frame(loaded(), {120, 20})
+      frame = Draw.frame(loaded(), {135, 20})
       assert {"Models", :picked} in frame.tabs
       assert {" 3 Stats", :muted} in frame.tabs
       assert said(frame) =~ "2 added,  3 more shared"

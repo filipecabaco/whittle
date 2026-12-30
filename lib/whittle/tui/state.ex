@@ -26,6 +26,13 @@ defmodule Whittle.TUI.State do
   Enter reads what one last said. Space pauses one or sets it going again, as
   the same key puts it back; setting, doing one now and cancelling ask first.
 
+  The Projects screen lists the person's projects (`Whittle.Projects`). Enter reads one,
+  `c` starts a chat in it, `n` and `e` make and change one in a dialog, which
+  saves it, and removing one or bringing Whittle Assistant's over asks first.
+
+  A click or the wheel comes through `Whittle.TUI.Mouse`, which uses `click/2`,
+  `show/2` and `chat/2` here.
+
   The Stats screen lists the latest sessions, and Enter opens one: each request
   with its steps against time. Enter there folds and unfolds the row picked,
   a request or an agent, and Esc goes back.
@@ -40,14 +47,14 @@ defmodule Whittle.TUI.State do
   """
   import Whittle.Said, only: [plural: 2]
 
-  alias Whittle.TUI.{ChatState, Data}
+  alias Whittle.TUI.{ChatState, Data, Writing}
 
   # In the order of their numbers. The first is the one it opens on.
-  @screens [:chat, :models, :stats, :retro, :settings, :evals, :memory, :jobs]
+  @screens [:chat, :models, :stats, :retro, :settings, :evals, :memory, :jobs, :projects]
   @page 10
 
   # The keys that start something that changes something, which wait while a job is going.
-  @changes ["a", "d", "x", "t", "n", "f", "u", "o", "T", "S"]
+  @changes ["a", "d", "x", "t", "n", "f", "u", "o", "e", "i", "T", "S"]
 
   # `taught`: a model was taught on Retro, so whether to teach the orchestrator is
   # asked once, after the last group is taught or on leaving Retro, not after each.
@@ -62,10 +69,12 @@ defmodule Whittle.TUI.State do
             evals: :loading,
             memory: :loading,
             jobs: :loading,
+            projects: :loading,
+            mouse: true,
             chat: %ChatState{},
             size: {100, 30},
             effort: nil,
-            at: %{models: 0, stats: 0, retro: 0, settings: 0, evals: 0, memory: 0, jobs: 0},
+            at: %{models: 0, stats: 0, retro: 0, settings: 0, evals: 0, memory: 0, jobs: 0, projects: 0},
             pair: [],
             marked: MapSet.new(),
             mode: :list,
@@ -107,6 +116,10 @@ defmodule Whittle.TUI.State do
   def jobs(%__MODULE__{jobs: rows}) when is_list(rows), do: rows
   def jobs(_), do: []
 
+  @doc "The projects on the Projects screen, once they're read (see `Whittle.TUI.Data.projects/0`)."
+  def projects(%__MODULE__{projects: rows}) when is_list(rows), do: rows
+  def projects(_), do: []
+
   @doc "The latest sessions on the Stats screen, once they're read (see `Whittle.Stats.Query.sessions/1`)."
   def sessions(%__MODULE__{stats: {:ok, %{sessions: list}}}), do: list
   def sessions(_), do: []
@@ -129,7 +142,36 @@ defmodule Whittle.TUI.State do
   def picked(%__MODULE__{screen: :evals} = s), do: Enum.at(evals(s), s.at.evals)
   def picked(%__MODULE__{screen: :memory} = s), do: Enum.at(memories(s), s.at.memory)
   def picked(%__MODULE__{screen: :jobs} = s), do: Enum.at(jobs(s), Map.get(s.at, :jobs, 0))
+  def picked(%__MODULE__{screen: :projects} = s), do: Enum.at(projects(s), Map.get(s.at, :projects, 0))
   def picked(_), do: nil
+
+  ## The mouse
+
+  @doc "A click on row `i` of the list, dialog or session shown: it's picked, or if it was already, it's what Enter does."
+  def click(%{mode: {:review, %{at: i}}} = s, i), do: key(s, " ")
+  def click(%{mode: {:choose, %{at: i, typed: ""}}} = s, i), do: key(s, "Enter")
+  def click(%{mode: {:choose, c}} = s, i), do: {%{s | mode: {:choose, %{c | at: i, typed: ""}}}, []}
+  def click(%{mode: {kind, %{at: i}}} = s, i) when kind in [:pick, :session], do: key(s, "Enter")
+  def click(%{mode: {kind, x}} = s, i) when kind in [:pick, :session, :review], do: {%{s | mode: {kind, %{x | at: i}}}, []}
+
+  def click(%{mode: :list} = s, i) do
+    at = Map.get(s.at, s.screen, 0)
+    if i == at, do: key(s, "Enter"), else: {move(s, i - at), []}
+  end
+
+  def click(s, _), do: {s, []}
+
+  @doc "A click on a screen's name along the top, unless a dialog's open."
+  def show(%{mode: mode} = s, screen) when mode == :list or elem(mode, 0) == :session, do: go(%{s | mode: :list}, screen)
+  def show(s, _), do: {s, []}
+
+  @doc "What `fun` does to the chat, as `Whittle.TUI.ChatState`'s functions give it."
+  def chat(%{mode: :list} = s, fun) do
+    {chat, effects} = fun.(s.chat)
+    chatted(s, chat, effects)
+  end
+
+  def chat(s, _), do: {s, []}
 
   ## Keys
 
@@ -245,8 +287,15 @@ defmodule Whittle.TUI.State do
 
   def key(%__MODULE__{mode: {:input, i}} = s, k) do
     field = Enum.at(i.fields, i.at)
+    long? = field[:long] != nil and k not in ["Escape", "Enter", "\t", "Tab", "ShiftTab"]
 
     case k do
+      k when long? ->
+        k = %{"ArrowUp" => "LineUp", "ArrowDown" => "LineDown"}[k] || k
+        t = Writing.key(%{before: field.value, after: field.after}, k)
+        fields = List.replace_at(i.fields, i.at, %{field | value: t.before, after: t.after})
+        {%{s | mode: {:input, %{i | fields: fields} |> Map.delete(:error)}}, []}
+
       "Escape" ->
         {%{s | mode: :list, flash: "Nothing changed."}, []}
 
@@ -263,6 +312,15 @@ defmodule Whittle.TUI.State do
 
           i[:setting] ->
             change(%{s | mode: :list}, i.setting, String.trim(field.value))
+
+          i[:project] ->
+            [name, brief, folders] = Enum.map(i.fields, &(&1.value <> (&1[:after] || "")))
+
+            given =
+              %{"name" => name, "brief" => brief, "folders" => folders}
+              |> Map.merge(if(i[:was], do: %{"was" => i.was}, else: %{}))
+
+            {%{s | mode: {:busy, "Saving it…"}}, [{:save_project, i, given}]}
 
           i[:draft] ->
             {%{s | mode: {:busy, "Working out when..."}}, [{:draft_job, Enum.map(i.fields, &String.trim(&1.value))}]}
@@ -331,9 +389,9 @@ defmodule Whittle.TUI.State do
 
   defp listed(s, k) do
     case k do
-      "q" -> quit(s)
+      "q" -> quitting(s)
       "?" -> {%{s | mode: :help}, []}
-      n when n in ["1", "2", "3", "4", "5", "6", "7", "8"] -> go(s, Enum.at(@screens, String.to_integer(n) - 1))
+      n when n in ["1", "2", "3", "4", "5", "6", "7", "8", "9"] -> go(s, Enum.at(@screens, String.to_integer(n) - 1))
       t when t in ["\t", "Tab", "ArrowRight", "l"] -> go(s, next(s.screen, 1))
       t when t in ["ShiftTab", "ArrowLeft", "h"] -> go(s, next(s.screen, -1))
       "r" -> {%{s | flash: "Reading again..."}, reload(s.screen)}
@@ -350,8 +408,12 @@ defmodule Whittle.TUI.State do
     end
   end
 
-  # A chat that's being answered ends with it, so that's asked first.
-  defp quit(s) do
+  @doc "Quits, once it's asked first if a chat is being answered, as that ends with it."
+  def quit(%{mode: :list, job: nil} = s), do: quitting(s)
+  def quit(%{mode: :list} = s), do: listed(s, "q")
+  def quit(s), do: {s, []}
+
+  defp quitting(s) do
     case ChatState.going(s.chat) do
       0 ->
         {s, [:quit]}
@@ -393,6 +455,7 @@ defmodule Whittle.TUI.State do
   defp asked(s, :help), do: listed(s, "?")
   defp asked(s, :quit), do: listed(s, "q")
   defp asked(s, {:go, screen}), do: go(s, screen)
+  defp asked(s, :mouse), do: {%{s | mouse: not s.mouse}, [{:mouse, not s.mouse}]}
   defp asked(s, {:read, title, args}), do: {%{s | mode: {:busy, "Reading…"}}, [{:read, title, args}]}
 
   # No to teaching says how to get it back.
@@ -424,7 +487,7 @@ defmodule Whittle.TUI.State do
   defp go(s, screen),
     do:
       {%{s | screen: screen, flash: nil},
-       if(screen in [:stats, :settings, :evals, :memory, :jobs, :chat], do: [{:load, screen}], else: [])}
+       if(screen in [:stats, :settings, :evals, :memory, :jobs, :projects, :chat], do: [{:load, screen}], else: [])}
 
   defp next(screen, by) do
     i = Enum.find_index(@screens, &(&1 == screen))
@@ -439,7 +502,7 @@ defmodule Whittle.TUI.State do
 
   defp fold(folded, _), do: folded
 
-  defp move(%{screen: screen} = s, by) when screen in [:models, :stats, :retro, :settings, :evals, :memory, :jobs] do
+  defp move(%{screen: screen} = s, by) when screen in [:models, :stats, :retro, :settings, :evals, :memory, :jobs, :projects] do
     count =
       length(
         %{
@@ -449,7 +512,8 @@ defmodule Whittle.TUI.State do
           settings: &settings/1,
           evals: &evals/1,
           memory: &memories/1,
-          jobs: &jobs/1
+          jobs: &jobs/1,
+          projects: &projects/1
         }[screen].(s)
       )
 
@@ -749,7 +813,71 @@ defmodule Whittle.TUI.State do
     end
   end
 
+  defp act(%{screen: :projects} = s, "n"),
+    do: {%{s | mode: {:input, project_input(:new, %{"name" => "", "brief" => "", "folders" => List.wrap(s.chat.here)})}}, []}
+
+  defp act(%{screen: :projects} = s, "i"),
+    do: {%{s | mode: {:busy, "Looking for Whittle Assistant's projects…"}}, [:their_projects]}
+
+  defp act(%{screen: :projects} = s, k) do
+    case {k, picked(s)} do
+      {_, nil} ->
+        {s, []}
+
+      {"Enter", p} ->
+        {%{s | mode: {:details, %{title: p["name"], lines: Data.project_lines(p), scroll: 0}}}, []}
+
+      {"c", p} ->
+        # The chat may not have been read yet, or not since the project was made.
+        projects = Enum.map(projects(s), &Map.take(&1, ~w(id name brief folders tag)))
+        go(%{s | chat: ChatState.in_project(%{s.chat | projects: projects}, p["id"])}, :chat)
+
+      {"e", p} ->
+        {%{s | mode: {:input, p["id"] |> project_input(p) |> Map.put(:was, p["brief"])}}, []}
+
+      {"x", p} ->
+        confirm = %{
+          title: "Remove #{p["name"]}?",
+          lines: ["Its brief goes. Its chats, its folders and what's remembered of it stay, and its chats are in no project."],
+          yes: "remove it",
+          effect: {:remove_project, p["id"]},
+          doing: "Removing #{p["name"]}…"
+        }
+
+        {%{s | mode: {:confirm, confirm}}, []}
+
+      _ ->
+        {s, []}
+    end
+  end
+
   defp act(s, _), do: {s, []}
+
+  defp project_input(id, p) do
+    %{
+      title: if(id == :new, do: "A new project", else: "Change #{p["name"]}"),
+      project: id,
+      wide: 80,
+      at: 0,
+      fields: [
+        %{label: "its name", value: p["name"]},
+        %{
+          label: "its brief: what it's for, its plan, how you like things done",
+          value: p["brief"],
+          after: "",
+          long: 8,
+          optional: true
+        },
+        %{
+          label: "its folders, one a line; chats work in the first",
+          value: Enum.join(p["folders"], "\n"),
+          after: "",
+          long: 3,
+          optional: true
+        }
+      ]
+    }
+  end
 
   # The dialog to choose a setting's value in, starting at the one it has.
   defp chooser(row) do
@@ -1025,6 +1153,36 @@ defmodule Whittle.TUI.State do
     {clamp(if(i, do: %{s | at: Map.put(s.at, :jobs, i)}, else: s)), []}
   end
 
+  # Read again, the same project stays picked, wherever it is now.
+  def got(s, {:projects, result}) do
+    was = with %{"id" => id} <- picked(%{s | screen: :projects}), do: id
+    s = %{s | projects: result}
+    i = was && Enum.find_index(projects(s), &(&1["id"] == was))
+    {clamp(if(i, do: %{s | at: Map.put(s.at, :projects, i)}, else: s)), []}
+  end
+
+  def got(s, {:saved_project, input, {:error, why}}), do: {%{s | mode: {:input, Map.put(input, :error, why)}}, []}
+
+  def got(s, {:saved_project, _, {:ok, p}}),
+    do: {%{s | mode: :list, flash: "#{p["name"]} is saved. c starts a chat in it."}, [{:load, :projects}, {:load, :chat}]}
+
+  def got(s, {:their_projects, {:ok, []}}),
+    do: {%{s | mode: :list, flash: "Whittle Assistant has no projects that aren't here already."}, []}
+
+  def got(s, {:their_projects, {:ok, projects}}) do
+    confirm = %{
+      title: "Bring over #{plural(length(projects), "project")} from Whittle Assistant?",
+      lines: Enum.map(projects, & &1["name"]) ++ ["", "They're copied, so a change made in one isn't made in the other."],
+      yes: "copy them",
+      effect: {:bring_projects, projects},
+      doing: "Copying them…"
+    }
+
+    {%{s | mode: {:confirm, confirm}}, []}
+  end
+
+  def got(s, {:their_projects, error}), do: {%{s | mode: {:message, %{title: "That didn't work", lines: lines(error)}}}, []}
+
   def got(s, {:chats, found}), do: {%{s | chat: ChatState.loaded(s.chat, found)}, []}
 
   def got(s, {:chat, event}) do
@@ -1176,7 +1334,8 @@ defmodule Whittle.TUI.State do
       settings: Map.get(s.at, :settings, 0) |> min(length(settings(s)) - 1) |> max(0),
       evals: Map.get(s.at, :evals, 0) |> min(length(evals(s)) - 1) |> max(0),
       memory: Map.get(s.at, :memory, 0) |> min(length(memories(s)) - 1) |> max(0),
-      jobs: Map.get(s.at, :jobs, 0) |> min(length(jobs(s)) - 1) |> max(0)
+      jobs: Map.get(s.at, :jobs, 0) |> min(length(jobs(s)) - 1) |> max(0),
+      projects: Map.get(s.at, :projects, 0) |> min(length(projects(s)) - 1) |> max(0)
     }
 
     %{s | at: at}

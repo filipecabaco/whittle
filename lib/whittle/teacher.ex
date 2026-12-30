@@ -11,7 +11,7 @@ defmodule Whittle.Teacher do
   default's name under `default`.
   """
   alias Whittle.{Engine, Engine.OpenAI, Engine.Served, Models}
-  alias Whittle.Large.Effort
+  alias Whittle.Large.{Effort, Fit}
 
   @set "whittle large add NAME mlx MODEL"
   @first 8093
@@ -257,6 +257,17 @@ defmodule Whittle.Teacher do
     end
   end
 
+  @doc """
+  How many tokens `name`, or the default with nil, reads at once, starting it if Whittle starts it, as
+  only its server knows how much this Mac's memory holds: see `Whittle.Large.Fit.limit/3`.
+  """
+  def reads(name \\ nil) do
+    case up(name) do
+      {:ok, url, %{"kind" => kind} = engine} when kind != "mlx" -> Fit.limit(engine, OpenAI.reads(url, engine))
+      _ -> Fit.limit(engine(name) || %{})
+    end
+  end
+
   # The most an answer that streams may be, in tokens: a long one, with tool calls.
   @stream_most 8192
 
@@ -293,15 +304,16 @@ defmodule Whittle.Teacher do
   Whittle runs. A request that's too long for the model isn't that: it says so.
   `model` names a large model; nil is the default. `effort` is
   how much it thinks first (`Whittle.Large.Effort`); nil is the model's
-  default, as this answers a person or an agent.
+  default, as this answers a person or an agent. `day` is the date the chat
+  began, as `2026-12-30`, for a model whose template says it.
   """
-  def stream(messages, said, tools \\ [], model \\ nil, effort \\ nil) do
+  def stream(messages, said, tools \\ [], model \\ nil, effort \\ nil, day \\ nil) do
     with {:ok, url, engine} <- up(model) do
       # Servers stop at a few hundred words unless told more: mlx_lm.server at 512.
       body = Map.merge(%{model: name(url, engine), messages: messages, max_tokens: @stream_most}, counted(engine))
       tools = if tools?(model), do: tools, else: []
       level = effort || Effort.default(engine)
-      req = [thinking: Effort.fields(engine, level)] ++ Engine.auth(engine)
+      req = [thinking: engine |> Effort.fields(level) |> Effort.dated(engine, day)] ++ Engine.auth(engine)
 
       Whittle.Stats.large(engine["name"], [effort: level], fn first ->
         said = fn part ->

@@ -4,6 +4,7 @@ defmodule Whittle.CLI.Answer do
   import Whittle.CLI.Given
   alias Whittle.CLI.Handed
   alias Whittle.FileFacts
+  alias Whittle.Shell.Trial
 
   alias Whittle.{
     Capabilities,
@@ -305,24 +306,30 @@ defmodule Whittle.CLI.Answer do
 
   # With a file, it's given as suits the model (see `Whittle.Long`), and `note` says what of it wasn't read.
   defp asked(request, name, text, opts) do
-    ask = &ask(request, model: name, data: &1, decision: opts[:decision])
+    ask = fn words, data -> ask(words, model: name, data: data, decision: opts[:decision]) end
 
     case {opts[:file], Models.get(name || "")} do
       {nil, _} ->
-        ask.(nil)
+        ask.(request, nil)
 
       {file, {:ok, model}} ->
         # One that writes it again would write the label too.
         about = if model["only"] == "text", do: & &1, else: &"#{named(file)} contains: #{&1}"
 
-        with {:ok, text} <- shortened(file, text),
-             {:ok, answer, note} <-
-               Long.ask(model, text, &with({:ok, r} <- ask.(about.(&1)), do: {:ok, r.answer})) do
+        # What's piped in has no name a command could read it by, so there's nothing to try one on.
+        files = if file == "-", do: [], else: [{file, text}]
+
+        with {:ok, short} <- shortened(file, text),
+             say = fn words -> Long.ask(model, short, &with({:ok, r} <- ask.(words, about.(&1)), do: {:ok, r.answer})) end,
+             {:ok, answer, unread} <- say.(request),
+             again = &with({:ok, answer, _} <- say.(&1), do: {:ok, answer}),
+             {:ok, answer, tried} <- Trial.of(model, answer, request, files, again) do
+          note = unread || tried
           {:ok, Map.merge(%{model: name, answer: answer}, if(note, do: %{note: note}, else: %{}))}
         end
 
       {file, _} ->
-        with {:ok, data} <- sample(file, opts[:facts]), do: ask.(data)
+        with {:ok, data} <- sample(file, opts[:facts]), do: ask.(request, data)
     end
   end
 

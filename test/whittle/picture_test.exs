@@ -44,6 +44,37 @@ defmodule Whittle.PictureTest do
     assert hd(gone).content |> hd() |> Map.get(:text) =~ "left out here"
   end
 
+  test "in a chat's turns, those left out stay out, and the turns stay as they were" do
+    turn = fn n ->
+      [%{role: "user", content: "look #{n}"}, Picture.message([picture("#{n}")]), %{role: "assistant", content: "ok"}]
+    end
+
+    turns = Enum.map(1..8, turn)
+    left = Picture.latest_of(turns)
+    assert Enum.map(left, &length/1) == List.duplicate(3, 8)
+    assert Enum.drop(left, 4) == Enum.drop(turns, 4)
+    refute hd(left) == hd(turns)
+    # Three more, and nothing changes in what was sent already.
+    assert Picture.latest_of(left ++ Enum.map(9..11, turn)) == left ++ Enum.map(9..11, turn)
+  end
+
+  test "the person's own are counted apart, so a tool's never push out what they just sent" do
+    sent = fn n ->
+      %{role: "user", content: [%{type: "text", text: "like this #{n}"}, %{type: "image_url", image_url: %{url: "u#{n}"}}]}
+    end
+
+    shots = for n <- 1..9, do: Picture.message([picture("#{n}")])
+    assert hd(Picture.latest([sent.(1) | shots])) == sent.(1)
+
+    left = 1..8 |> Enum.map(sent) |> Picture.latest()
+    assert [%{content: [%{text: "like this 1"}, %{text: "[The pictures that came with this" <> _}]} | _] = left
+    assert Enum.drop(left, 4) == Enum.map(5..8, sent)
+    assert Picture.latest(left ++ Enum.map(9..11, sent)) == left ++ Enum.map(9..11, sent)
+
+    assert [%{content: "like this 1\n\n[An image came with this" <> _}, %{content: "ok"}] =
+             Picture.unseen([sent.(1), hd(shots), %{role: "assistant", content: "ok"}])
+  end
+
   test "making room never takes what was asked for a turn that's over" do
     asked = %{role: "user", content: "ASKED NOW"}
     result = %{role: "tool", tool_call_id: "1", content: String.duplicate("word ", 4_000)}

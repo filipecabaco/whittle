@@ -23,7 +23,10 @@ defmodule Whittle.CLI do
     # Only what answers notes requests; teaching and scoring ask models too (see `Whittle.Stats`).
     unless List.first(argv) in @answering, do: Stats.quiet()
 
-    case run(argv) do
+    # A large model that's on hold for want of room says so, whatever's asked for it.
+    on_hold = Whittle.Progress.held_only(&IO.puts(:stderr, &1))
+
+    case Whittle.Progress.with(on_hold, fn -> run(argv) end) do
       :ok -> Stats.flush(2_000)
       {:ok, message} -> tap(IO.puts(message), fn _ -> Stats.flush(2_000) end)
       {:error, why} -> fail(why)
@@ -172,6 +175,8 @@ defmodule Whittle.CLI do
   # launchd runs this, at the time that was asked for.
   defp run(["job", "run", id]), do: Whittle.Jobs.run(id)
   defp run(["jobs" | rest]), do: Whittle.Jobs.Command.run(rest, if(terminal?(), do: &yes?/1))
+
+  defp run(["projects" | rest]), do: Whittle.Projects.Command.run(rest)
 
   defp run(["skills"]), do: {:ok, Skills.list()}
   defp run(["skill", "add", name]), do: Skills.add(name)

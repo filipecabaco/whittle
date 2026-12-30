@@ -18,8 +18,7 @@ defmodule Whittle.Large.Fit do
 
   # What a model is taken to read when nothing says: a server you run doesn't.
   @usual 32_768
-  # The most an MLX model is given, though many are made for more: it keeps all of it in memory, about 32 KB a
-  # token for the 9B, and the 4B already takes 43 s to read 62,000.
+  # What an MLX model made for more is given whatever the memory. mlx_lm.server doesn't look: one that runs out stops.
   @mlx 65_536
   # The last results a model is still working from.
   @latest 3
@@ -36,14 +35,27 @@ defmodule Whittle.Large.Fit do
   def tokens(text) when is_binary(text), do: div(byte_size(text) + 2, 3)
   def tokens(other), do: other |> JSON.encode!() |> tokens()
 
-  @doc "How many tokens an engine reads: its recipe's context, what an MLX model says it's made for, or what's usual."
-  def limit(%{"context" => n}) when is_integer(n), do: n
+  @doc """
+  How many tokens an engine reads. `said` is what its server says, once it's up, which is what counts:
+  see `Whittle.Teacher.reads/1`. Without that, it's its recipe's context, what an MLX model says it's
+  made for, as far as half this Mac's memory holds it, or what's usual.
+  """
+  def limit(engine, said \\ nil, memory \\ nil)
+  def limit(_, n, _) when is_integer(n) and n > 0, do: n
+  def limit(%{"context" => n}, _, _) when is_integer(n), do: n
 
-  def limit(%{"kind" => "mlx", "model" => model} = engine) do
-    with n when is_integer(n) <- Engine.made_for(model, engine["hub"]), do: min(n, @mlx), else: (_ -> @usual)
+  def limit(%{"kind" => "mlx", "model" => model} = engine, _, memory) do
+    case Engine.reads(model, engine["hub"]) do
+      %{made_for: n, each: each, size: size} when is_integer(n) ->
+        held = if each, do: div(div(memory || Engine.memory(), 2) - size, each), else: 0
+        min(n, max(held, @mlx))
+
+      _ ->
+        @usual
+    end
   end
 
-  def limit(_), do: @usual
+  def limit(_, _, _), do: @usual
 
   @doc """
   `messages` for a model that reads `limit` tokens, `answer` of them for what it writes, sent with

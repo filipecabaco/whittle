@@ -21,7 +21,7 @@ defmodule Whittle.TUI.View do
   """
   use Breeze.View
   import Breeze.Blocks
-  alias Whittle.TUI.{Chat, Draw, Effects, Output, State}
+  alias Whittle.TUI.{Chat, Draw, Effects, Mouse, Output, State}
 
   @every 5_000
   # What a terminal says a paste ends with.
@@ -98,25 +98,25 @@ defmodule Whittle.TUI.View do
     assigns =
       assign(assigns,
         right: right,
-        left: assigns.frame.width - right,
-        keys: [
-          {"  ", :plain}
-          | Enum.intersperse(Enum.map(assigns.frame.keys, fn {key, label} -> [{key, :key}, {" " <> label, :plain}] end), [
-              {"  ", :plain}
-            ])
-            |> List.flatten()
-        ]
+        left: assigns.frame.width - right
       )
 
     ~H"""
     <box class={"inline h-1 w-#{@frame.width}"}>
-      <box class={"h-1 w-#{@left} overflow-hidden"}>{spans(Draw.line(@keys, @left))}</box>
+      <box class={"h-1 w-#{@left} overflow-hidden"}>{spans(Draw.line(@frame.footer, @left))}</box>
       <box :if={@frame.busy} class={"inline h-1 w-#{@right} overflow-hidden"}>
         <.spinner id="busy" active class="w-1 h-1 bg-none" style={Draw.style(:accent)} />
         <box class={"h-1 w-#{@right - 1} overflow-hidden"}>{spans(Draw.line([{" ", :plain} | @frame.busy_pieces], @right - 2))}</box>
       </box>
     </box>
     """
+  end
+
+  # A dialog's lines start a line under its title and two columns in, as its box in render/1 has it.
+  def handle_event(:input, %{"mouse" => mouse} = event, term) do
+    inside = if event["target"] == "in-dialog", do: {event["col"] - 2, event["row"] - 1}
+    %{state: state} = term.assigns
+    %{state | size: size(term, state.size)} |> Mouse.event(mouse, inside) |> done(term)
   end
 
   def handle_event(:input, event, term) do
@@ -139,8 +139,10 @@ defmodule Whittle.TUI.View do
 
   defp pressed(key, term) do
     %{state: state} = term.assigns
-    {state, effects} = State.key(%{state | size: size(term, state.size)}, key)
+    %{state | size: size(term, state.size)} |> State.key(key) |> done(term)
+  end
 
+  defp done({state, effects}, term) do
     if :quit in effects,
       do: {:stop, term},
       else: {:noreply, term |> assign(state: state) |> carry(effects)}
@@ -298,6 +300,8 @@ defmodule Whittle.TUI.View do
   defp failed({:load, :settings}, why), do: {:settings, {:error, why}}
   defp failed({:load, :evals}, why), do: {:evals, {:error, why}}
   defp failed({:load, :memory}, why), do: {:memory, {:error, why}}
+  defp failed({:load, :projects}, why), do: {:projects, {:error, why}}
+  defp failed({:save_project, input, _}, why), do: {:saved_project, input, {:error, why}}
   defp failed({:load, :jobs}, why), do: {:jobs, {:error, why}}
   defp failed({:load, :chat}, why), do: {:flash, "Couldn't read your chats: #{why}"}
   defp failed({:setting, key, value}, why), do: {:set, key, value, {:error, why}}

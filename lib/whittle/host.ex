@@ -10,14 +10,35 @@ defmodule Whittle.Host do
   Packed, a program in `priv/` has another path on the Mac than inside Whittle,
   and only the program Whittle starts is given the Mac's. So one from `priv/`
   is passed on by where it is in there, and `until_closed.sh` finds it beside itself.
+
+  What it says on stderr goes where Whittle's own does, unless `errors_to/1` has set a file for it.
   """
   def open(program, args, opts \\ []) do
     Port.open({:spawn_executable, Path.join(Whittle.Models.priv(), "until_closed.sh")}, [
       :binary,
       :exit_status,
       {:args, ["#{opts[:input] || "none"}", in_priv(program) | args]},
-      {:env, opts[:env] || []} | opts[:port] || []
+      {:env, errors(opts[:port] || []) ++ (opts[:env] || [])} | opts[:port] || []
     ])
+  end
+
+  @doc """
+  Has what programs opened from now on say on stderr go to `file`, started afresh and only yours to
+  read, or with nil, where Whittle's own goes. The TUI sets it, as an MCP server's would be drawn over the screen.
+  """
+  def errors_to(nil), do: Application.delete_env(:whittle, :errors_to)
+
+  def errors_to(file) do
+    File.mkdir_p!(Path.dirname(file))
+    File.write!(file, "")
+    File.chmod!(file, 0o600)
+    Application.put_env(:whittle, :errors_to, file)
+  end
+
+  # One whose stderr is read with what it prints keeps it.
+  defp errors(port) do
+    file = Application.get_env(:whittle, :errors_to)
+    if file && :stderr_to_stdout not in port, do: [{~c"WHITTLE_ERRORS", String.to_charlist(file)}], else: []
   end
 
   @doc """

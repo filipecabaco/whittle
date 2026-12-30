@@ -47,6 +47,9 @@ defmodule Whittle.CLI.Models do
     end
   end
 
+  # A large model's page, which `whittle large add` takes.
+  def run(["add", "https://huggingface.co/" <> _ = link]), do: Whittle.CLI.Large.run(["large", "add", link])
+
   def run(["add", source]) do
     with {:ok, models} <- Share.fetch(source) do
       added =

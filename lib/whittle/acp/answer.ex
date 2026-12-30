@@ -2,6 +2,8 @@ defmodule Whittle.ACP.Answer do
   @moduledoc "Works out the answer to one message from an editor or app."
   alias Whittle.{
     ACP,
+    ACP.Folders,
+    ACP.Open,
     ACP.Picture,
     ACP.Servers,
     ACP.Together,
@@ -27,6 +29,8 @@ defmodule Whittle.ACP.Answer do
   alias Whittle.Engine.OpenAI
   alias Whittle.Large.Fit
   alias Whittle.Orchestrator.Advice
+  alias Whittle.Progress
+  alias Whittle.Shell.Trial
 
   @most 50
   # Why what the orchestrator found in a follow-up isn't the answer.
@@ -107,7 +111,7 @@ defmodule Whittle.ACP.Answer do
         )
 
       true ->
-        turn(work, model, main)
+        telling(main, fn -> turn(work, model, main) end)
     end
   end
 
@@ -117,19 +121,17 @@ defmodule Whittle.ACP.Answer do
 
     tools = tools && Map.put(tools, :wanted, first_asked(work))
     jobs = if tools && "task" in tools.builtin, do: work[:jobs] || [], else: []
-    # What was said before the chat was handed over comes before what the app adds.
-    system =
-      Enum.join(
-        [Tools.system(tools)] ++
-          if(jobs == [], do: [], else: [@unite]) ++ List.wrap(work[:earlier]) ++ List.wrap(work[:system]),
-        "\n\n"
-      )
+    told = told(work, tools, model)
+    # What's only so for this turn comes with it, as what's above the chat stays the same all through.
+    notes = List.wrap(told.changed) ++ if(jobs == [], do: [], else: [@unite])
+    asked = seen(Enum.join(notes ++ [message], "\n\n"), work[:images] || [], model)
+    # Kept as it was sent, pictures too, so the next turn starts the same way.
+    send(main, {:given, self(), asked})
+    send(main, {:told, self(), Map.delete(told, :changed)})
+    history = if Teacher.sees?(model), do: work[:history] || [], else: Picture.unseen(work[:history] || [])
+    messages = [%{role: "system", content: told.system} | history] ++ [%{role: "user", content: asked}]
 
-    messages =
-      [%{role: "system", content: system} | work[:history] || []] ++
-        [%{role: "user", content: seen(message, work[:images] || [], model)}]
-
-    opts = %{model: model, effort: work[:effort], steps: @steps, said: streamed(main)}
+    opts = %{model: model, effort: work[:effort], steps: @steps, said: streamed(main), day: told.day}
 
     {advice, tools} = advised(work, tools)
     {found, tools} = agents(jobs, tools, model, work[:helped] == true)
@@ -139,6 +141,42 @@ defmodule Whittle.ACP.Answer do
     Teacher.engine(model)
     |> Lease.hold("an ACP turn", fn -> loop(messages, found, tools, opts, step) end)
     |> over(main)
+  end
+
+  # Runs `fun`, telling the person when a large model is on hold for want of room, and why. It's marked, so
+  # an app that doesn't show thoughts can still show it.
+  defp telling(main, fun),
+    do: Progress.with(Progress.held_only(&thought(main, &1 <> "\n", %{_meta: %{whittle: %{on_hold: true}}})), fun)
+
+  defp thought(main, t, more \\ %{}),
+    do: send(main, {:update, self(), Map.merge(%{sessionUpdate: "agent_thought_chunk", content: %{type: "text", text: t}}, more)})
+
+  # What's above the chat: `%{system:, now:, day:, for:, changed:}`. It's what the chat was first told, to the
+  # letter, with what changed since in `changed`, for this turn's message. A chat that's new, on another model or
+  # with other tools is told afresh, as all of it is read again anyway.
+  defp told(work, tools, model) do
+    # What was said before the chat was handed over comes before what the app adds.
+    now =
+      Tools.sections(tools) ++
+        [{"what was said before this chat", work[:earlier] || ""}, {"the app's instructions", work[:system] || ""}]
+
+    here = {model || Teacher.default(), tools && {tools.builtin, tools.lent |> Map.keys() |> Enum.sort()}}
+
+    case work[:told] do
+      %{for: ^here, now: was} = told ->
+        Map.merge(told, %{now: now, changed: Tools.changed(was, now)})
+
+      _ ->
+        system = Enum.join([Tools.system(tools)] ++ List.wrap(work[:earlier]) ++ List.wrap(work[:system]), "\n\n")
+
+        %{
+          system: system,
+          now: now,
+          day: Date.to_iso8601(NaiveDateTime.to_date(NaiveDateTime.local_now())),
+          for: here,
+          changed: nil
+        }
+    end
   end
 
   # How the turn ended, said if it isn't that it was done.
@@ -190,7 +228,7 @@ defmodule Whittle.ACP.Answer do
   # top of all the model reads, and were it in another order each time, all of it would be read again.
   defp first_asked(work) do
     first = Enum.find(work[:history] || [], &((&1[:role] || &1["role"]) == "user"))
-    said = first && (first[:content] || first["content"])
+    said = work[:first] || (first && (first[:content] || first["content"]))
     if is_binary(said), do: said, else: work[:wanted]
   end
 
@@ -278,7 +316,7 @@ defmodule Whittle.ACP.Answer do
   end
 
   # What was asked, with the images that came with it, for a model that sees. One that doesn't is told
-  # there were some, so it doesn't answer as if it had looked. Only this turn has them: the history keeps the words.
+  # there were some, so it doesn't answer as if it had looked. The kept chat has only the words.
   defp seen(message, [], _), do: message
 
   defp seen(message, images, model) do
@@ -328,6 +366,50 @@ defmodule Whittle.ACP.Answer do
   end
 
   @doc """
+  Opens `work.open`, the page, PDF or picture asked for (`Whittle.ACP.Open`), with
+  no model: as the large model's `run_command` would, so it's shown, asked about
+  and kept in the chat the same way. If it isn't a file in the session's folders,
+  the large model has the request instead (`large`, as `large/2`).
+  """
+  def open(%{open: file} = work, main, large \\ &large/2) do
+    # None of the person's servers are needed, so none is waited for.
+    given = Map.merge(work.tools, %{mcp: %{}, own: [], broken: [], pending: [], skills: [], task: work[:task]})
+
+    with %{} = tools <- Tools.new(given, main),
+         {:ok, path} <- Folders.check(file, tools.roots, resolve: Folders.through(tools)),
+         # A link can lead to another kind of file.
+         true <- Open.opens?(path),
+         {:ok, %{"exitCode" => 0}, _, _} <- Tools.exec(tools, ["/bin/sh", "-c", ~S([ -f "$1" ]), "sh", path], 100) do
+      Whittle.Stats.request(:acp, work.message, [], fn -> opened(path, tools, main) end)
+    else
+      _ -> large.(work, main)
+    end
+  end
+
+  defp opened(path, tools, main) do
+    command = "open '" <> String.replace(path, "'", ~S('\'')) <> "'"
+    call = %{id: "open-1", name: "run_command", arguments: JSON.encode!(%{command: command})}
+    {said, _} = Tools.run(call, tools)
+
+    answer =
+      cond do
+        String.ends_with?(said, "[exit code 0]") -> "Opened `#{path}`."
+        said =~ ~r/\AThe person said no/ -> "It wasn't opened, as you said no."
+        true -> "That couldn't be opened: #{said}"
+      end
+
+    say(main, answer)
+    Whittle.Stats.saw(:answered, model: "whittle")
+    asked = %{id: call.id, type: "function", function: Map.take(call, [:name, :arguments])}
+
+    kept(main, [
+      %{role: "assistant", content: "", tool_calls: [asked]},
+      %{role: "tool", tool_call_id: call.id, content: said},
+      %{role: "assistant", content: answer}
+    ])
+  end
+
+  @doc """
   A sub-agent's answer to `prompt`: a fresh conversation on large model `model`
   (nil is the default), with `tools`, which are the session's but `task`. Its
   tool calls show as the session's do, and it's stopped after #{@task_steps}
@@ -342,7 +424,8 @@ defmodule Whittle.ACP.Answer do
 
     messages = [%{role: "system", content: system}, %{role: "user", content: prompt}]
 
-    opts = %{model: model, steps: @task_steps, said: fn _ -> :ok end}
+    day = Date.to_iso8601(NaiveDateTime.to_date(NaiveDateTime.local_now()))
+    opts = %{model: model, steps: @task_steps, said: fn _ -> :ok end, day: day}
 
     case Lease.hold(Teacher.engine(model), "a sub-agent", fn -> loop(messages, [], tools, opts, 1) end) do
       {:ok, new, tools} ->
@@ -371,7 +454,7 @@ defmodule Whittle.ACP.Answer do
         if t =~ ~r/\S/ and Process.delete({__MODULE__, :gap}), do: say(main, "\n\n" <> t), else: say(main, t)
 
       {:thought, t} ->
-        send(main, {:update, self(), %{sessionUpdate: "agent_thought_chunk", content: %{type: "text", text: t}}})
+        thought(main, t)
     end
   end
 
@@ -380,7 +463,7 @@ defmodule Whittle.ACP.Answer do
     gap = Enum.any?(new, &(&1.role == "assistant" and (&1.content || "") =~ ~r/\S/))
     Process.put({__MODULE__, :gap}, gap)
 
-    case sent(messages ++ Picture.latest(new), tools, opts) do
+    case sent(Picture.latest(messages ++ new), tools, opts) do
       {:ok, %{calls: [_ | _], text: text}} when n >= opts.steps ->
         {:stopped, new ++ [%{role: "assistant", content: text}], tools}
 
@@ -424,8 +507,8 @@ defmodule Whittle.ACP.Answer do
   # known once its server turns one away, so then it's asked once more, with less, by the server's own count.
   defp sent(messages, tools, opts) do
     offered = Tools.offered(tools)
-    limit = Process.get({__MODULE__, :limit}) || Fit.limit(Teacher.engine(opts.model) || %{})
-    ask = fn messages -> Teacher.stream(messages, opts.said, offered, opts.model, opts[:effort]) end
+    limit = Process.get({__MODULE__, :limit}) || Teacher.reads(opts.model)
+    ask = fn messages -> Teacher.stream(messages, opts.said, offered, opts.model, opts[:effort], opts[:day]) end
     fitted = fitted(messages, tools, offered, limit, opts)
 
     with {:error, why} = error <- ask.(fitted), true <- OpenAI.too_long?(why) || error do
@@ -458,10 +541,12 @@ defmodule Whittle.ACP.Answer do
     messages
   end
 
-  # What it did with its tools is kept for next time, as well as what it said, but no pictures.
-  defp kept(main, new),
-    do:
-      if(Enum.any?(new, &(&1.role == "tool")), do: send(main, {:kept, self(), Enum.reject(new, fn m -> Picture.message?(m) end)}))
+  # What it did with its tools is kept for next time, as well as what it said.
+  defp kept(main, new) do
+    # Room was made, so what the chat was told of a change may be gone. The next turn is told afresh.
+    if Process.get({__MODULE__, :left}), do: send(main, {:told, self(), nil})
+    if Enum.any?(new, &(&1.role == "tool")), do: send(main, {:kept, self(), new})
+  end
 
   defp say(main, words), do: send(main, {:update, self(), ACP.text(words)})
 
@@ -573,10 +658,19 @@ defmodule Whittle.ACP.Answer do
     ctx = [task: work[:task], entry: :acp, decision: d, data: data(files, work)] ++ (work[:coordinator] || [])
 
     case Coordinator.answer(words, ctx) do
-      {:ok, %{proposal: nil} = r} -> tap(say(main, shaped(r.by, r.text)), fn _ -> unanswered(d, main) end)
-      {:ok, r} -> tap(act({:ask, r.proposal}, words, files, main), fn _ -> unanswered(d, main) end)
-      {:escalate, _, why} -> escalate(work, why, main)
-      {:error, why} -> escalate(work, why, main)
+      {:ok, %{proposal: nil} = r} ->
+        again = &with({:ok, %{answer: answer}} <- Runner.ask(&1, model: r.by, data: data(files, work)), do: {:ok, answer})
+        {answer, note} = tried(r.by, r.text, words, files, again)
+        tap(say(main, noted(shaped(r.by, answer), note)), fn _ -> unanswered(d, main) end)
+
+      {:ok, r} ->
+        tap(act({:ask, r.proposal}, words, files, main), fn _ -> unanswered(d, main) end)
+
+      {:escalate, _, why} ->
+        escalate(work, why, main)
+
+      {:error, why} ->
+        escalate(work, why, main)
     end
   end
 
@@ -748,24 +842,42 @@ defmodule Whittle.ACP.Answer do
   defp write(words, which, files, main) do
     start()
 
-    ask = fn data -> with {:ok, %{answer: answer}} <- Runner.ask(words, [data: data] ++ which), do: {:ok, answer} end
     name = which[:model]
 
-    said =
-      case {files, Models.get(name)} do
-        {[], _} -> with {:ok, answer} <- ask.(nil), do: {:ok, answer, nil}
-        # One that writes it again would write its name too.
-        {[{_, text}], {:ok, %{"only" => "text"} = model}} -> Long.ask(model, text, ask)
-        {files, {:ok, model}} -> Long.ask(model, Enum.map_join(files, "\n\n", fn {n, text} -> "#{n} contains: #{text}" end), ask)
-        {_, error} -> error
-      end
-
-    case said do
+    case written(words, which, files) do
       # What a writer writes is meant to look as it wrote it, and a command is one to run.
-      {:ok, answer, note} -> say(main, Enum.join([shaped(name, answer) | List.wrap(note)], "\n\n"))
-      {:error, why} -> say(main, plain(why))
+      {:ok, answer, note} ->
+        again = &with({:ok, answer, _} <- written(&1, which, files), do: {:ok, answer})
+        {answer, tried} = tried(name, answer, words, files, again)
+        say(main, shaped(name, answer) |> noted(note) |> noted(tried))
+
+      {:error, why} ->
+        say(main, plain(why))
     end
   end
+
+  defp written(words, which, files) do
+    ask = fn data -> with {:ok, %{answer: answer}} <- Runner.ask(words, [data: data] ++ which), do: {:ok, answer} end
+
+    case {files, Models.get(which[:model])} do
+      {[], _} -> with {:ok, answer} <- ask.(nil), do: {:ok, answer, nil}
+      # One that writes it again would write its name too.
+      {[{_, text}], {:ok, %{"only" => "text"} = model}} -> Long.ask(model, text, ask)
+      {files, {:ok, model}} -> Long.ask(model, Enum.map_join(files, "\n\n", fn {n, text} -> "#{n} contains: #{text}" end), ask)
+      {_, error} -> error
+    end
+  end
+
+  # A command about a file they attached is tried on it before they're given it.
+  defp tried(name, answer, words, files, again) do
+    with {:ok, model} <- Models.get(name), {:ok, answer, note} <- Trial.of(model, answer, words, files, again) do
+      {answer, note && plain(note)}
+    else
+      _ -> {answer, nil}
+    end
+  end
+
+  defp noted(text, note), do: Enum.join([text | List.wrap(note)], "\n\n")
 
   defp shaped(name, answer) do
     case Models.get(name) do
