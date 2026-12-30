@@ -251,7 +251,8 @@ defmodule Whittle.Engine do
 
     Enum.map_join(Map.keys(@ports), "\n", fn size -> "#{size}: #{if e = all[size], do: describe(e), else: "MLX"}" end) <>
       "\nA model server Whittle starts stops after #{idle()} unused minutes." <>
-      "\nWhat a large model on splash has read is #{if cache?(), do: "kept on disk, encrypted, for when it starts again", else: "forgotten when it stops"}.#{kept_now()}"
+      "\nWhat a large model on splash has read is #{if cache?(), do: "kept on disk, encrypted, for when it starts again", else: "forgotten when it stops"}.#{kept_now()}" <>
+      if(due = Whittle.Large.Update.due(), do: "\n" <> due, else: "")
   end
 
   defp kept_now do

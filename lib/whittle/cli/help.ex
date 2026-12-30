@@ -173,6 +173,8 @@ defmodule Whittle.CLI.Help do
     whittle engine SIZE KIND [MODEL] [--at URL] [--port N] [--key-from FILE]
                                   such as: whittle engine tiny llama.cpp unsloth/Qwen3.5-0.8B-GGUF:Q8_0
     whittle engine stop           stop the model servers Whittle started, which otherwise stay loaded
+    whittle engine update         move large models to the splash and llama.cpp this Whittle has, after asking
+                                  (--yes); asked again, it deletes the versions nothing runs on any more
     whittle engine idle MINUTES   how long a model server stays loaded unused (60 at first; also settings idle)
     whittle engine cache off      don't keep on disk what a large model on splash has read (on again with on)
     whittle engine cache clear    delete what's kept, after asking (--yes)

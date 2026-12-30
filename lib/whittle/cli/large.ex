@@ -34,6 +34,9 @@ defmodule Whittle.CLI.Large do
   # Every model unloaded at once, and the server agents use: they start again when needed.
   def run(["stop"]), do: {:ok, Whittle.Engine.stop_everything()}
 
+  def run(["engine", "update"]), do: Whittle.Large.Update.run(ask: if(terminal?(), do: &yes?/1))
+  def run(["engine", "update", "--yes"]), do: Whittle.Large.Update.run(yes: true)
+  def run(["engine", "update" | _]), do: {:error, "Try: whittle engine update"}
   def run(["engine", "idle", minutes]), do: Whittle.Engine.idle(minutes)
   def run(["engine", "cache", on_off]) when on_off in ["on", "off"], do: Whittle.Engine.cache(on_off == "on")
   def run(["engine", "cache", "clear"]), do: Whittle.Large.Splash.clear(ask: if(terminal?(), do: &yes?/1))

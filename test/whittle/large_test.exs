@@ -476,6 +476,98 @@ defmodule Whittle.LargeTest do
     end
   end
 
+  describe "updating what runs them" do
+    # A splash 2, as if this Whittle pinned it, and models on splash 1: one of Whittle's, and one elsewhere.
+    setup %{home: home} do
+      src = Path.join(home, "src/splash-2-arm64-macos26")
+      for f <- ["python/bin/python3", "install/launcher.py"], do: written(Path.join(src, f))
+      tarball = Path.join(home, "s.tar.gz")
+      {_, 0} = System.cmd("/usr/bin/tar", ["-czf", tarball, "-C", Path.dirname(src), Path.basename(src)])
+      pin = %{version: "2", url: "https://example.com/s.tar.gz", size: File.stat!(tarball).size, sha256: Large.sha256(tarball)}
+
+      model = written(Path.join(home, "m.gguf"))
+      old = Path.join(home, "splash/1")
+      mine = Path.join(home, "mine/1")
+      for dir <- [old, mine], do: written(Splash.launcher(dir))
+      add = &Teacher.add(&1, "splash", model: "org/m", file: model, runtime: &2, port: &3, context: 4096)
+      {:ok, _} = add.("a", old, 9101)
+      {:ok, _} = add.("b", mine, 9102)
+      {:ok, _} = Engine.cache(false)
+
+      {:ok, old: old, mine: mine, opts: [splash: pin, fetch: fn _, path -> File.cp(tarball, path) end, commands: fn -> "" end]}
+    end
+
+    defp written(path) do
+      File.mkdir_p!(Path.dirname(path))
+      File.write!(path, "")
+      path
+    end
+
+    test "moves only those on Whittle's own, after asking, and then offers to delete the old one", c do
+      before = Engine.stored()
+      assert Large.Update.due(c.opts) == "a can move to splash 2: whittle engine update"
+
+      no = fn question ->
+        assert question =~ "a will run on splash 2. This downloads splash 2 (1 MB) from GitHub."
+        false
+      end
+
+      assert {:error, "Nothing was changed."} = Large.Update.run([ask: no] ++ c.opts)
+      assert {:error, why} = Large.Update.run(c.opts)
+      assert why =~ "whittle engine update --yes"
+      assert Engine.stored() == before and not Splash.installed?(c.opts[:splash])
+
+      capture_io(:stderr, fn -> assert {:ok, "a now on splash 2." <> _} = Large.Update.run([yes: true] ++ c.opts) end)
+      # Nothing else in engines.json has changed.
+      assert Engine.stored() == put_in(before, ["large", "a", "runtime"], Splash.dir(c.opts[:splash]))
+      assert Large.Update.due(c.opts) == nil
+      assert File.dir?(c.old)
+
+      # Not while one still runs from it.
+      running = fn -> "/bin/sh\n#{c.old}/python/bin/python3 -u x\n" end
+      assert {:error, "A model is still running" <> _} = Large.Update.run([yes: true] ++ Keyword.put(c.opts, :commands, running))
+      assert {:error, "Nothing was deleted."} = Large.Update.run([ask: fn _ -> false end] ++ c.opts)
+      assert File.dir?(c.old)
+
+      written(Path.join(Path.dirname(c.old), "notes/keep.txt"))
+      assert {:ok, "Deleted splash 1."} = Large.Update.run([yes: true] ++ c.opts)
+      refute File.exists?(c.old)
+      assert File.dir?(c.mine) and File.exists?(Path.join(Path.dirname(c.old), "notes/keep.txt"))
+
+      assert {:ok, "Nothing to update. This Whittle runs large models on splash 2 and llama.cpp b13468." <> _} =
+               Large.Update.run(c.opts)
+    end
+
+    test "changes nothing when the download isn't what was pinned", c do
+      before = Engine.stored()
+      wrong = Keyword.put(c.opts, :fetch, fn _, path -> File.write(path, "other") end)
+
+      capture_io(:stderr, fn ->
+        assert {:error, "splash 2 isn't what Whittle pinned" <> _} = Large.Update.run([yes: true] ++ wrong)
+      end)
+
+      assert Engine.stored() == before and File.dir?(c.old)
+    end
+
+    test "moves one on llama.cpp too", %{home: home} = c do
+      server = written(Path.join(home, "llama.cpp/b1/llama-server"))
+      {:ok, _} = Teacher.add("l", "llama.cpp", model: "org/m", file: Path.join(home, "m.gguf"), runtime: server, port: 9103)
+      pin = %{build: 2, url: "https://example.com/l", size: 1, sha256: "x"}
+      written(LlamaCpp.server(pin))
+      written(Splash.python(Splash.dir(c.opts[:splash])))
+      written(Splash.launcher(Splash.dir(c.opts[:splash])))
+
+      ask = fn question ->
+        assert question =~ "a, l will run on splash 2 and llama.cpp b2. It's here already, so nothing is downloaded."
+        true
+      end
+
+      assert {:ok, _} = Large.Update.run([ask: ask, llama_cpp: pin] ++ c.opts)
+      assert Teacher.all()["l"]["runtime"] == LlamaCpp.server(pin)
+      assert Engine.said() =~ "a, l can move to splash 1.9.3 and llama.cpp b13468: whittle engine update"
+    end
+  end
+
   describe "installing" do
     test "downloads each file, checks it, and adds it as a large model Whittle starts", %{home: home} do
       llama_installed()
